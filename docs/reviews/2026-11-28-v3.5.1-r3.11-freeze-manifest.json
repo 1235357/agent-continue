@@ -1,0 +1,29 @@
+{
+  "format": "agent-continue-design-freeze",
+  "version": 1,
+  "revision": "v3.5.1-R3.11",
+  "frozenAt": "2026-11-28",
+  "note": "SHA-256 of each review input as read, in the order of the design document section 0.1. This manifest is not hashed into itself; the git commit that adds it is the authoritative freeze. R3.11 is a full replacement for R3.10 and supersedes it: R3.10 review round returned three NOT READY verdicts and those verdicts are not inherited. R3.8 remains withdrawn and is deliberately not an input. R3.7 is normative only for section 0 and section 4, per R3.11 section 0.2. Nothing in the R3.10 manifest changed: the checked-in source files, tests, receipts and packaging inputs are byte-identical to R3.10; only the design document is replaced.",
+  "files": {
+    "docs/DESIGN-v3.5.1-PAUSE-TREE-TERMINATION-R3.7.md": "4d10b1a8492c88f2011fc943e2ebadaa1621ea4074d5104f37af53bb2eebb85f",
+    "docs/DESIGN-v3.5.1-PAUSE-TREE-TERMINATION-R3.11.md": "a0c1a1107c96857484738b25a2a4619c66ed5e14053aac0380cc5a85b6039a93",
+    "native/desktop-commander/lifecycle.mjs": "2b13fe88de4e3e3a05512acd558b809e121734c9af0ee72d0f882144c9d5d359",
+    "native/desktop-commander/lifecycle.test.mjs": "4467aaf25204721d2b19cdbed4f624984dd1d9502498aa66f9a1134b338d6d4f",
+    "native/desktop-commander/process-observation.mjs": "16364dddefacf23a04889766515e5f3871e6af03dd45a36a9bc8f9b670679b11",
+    "native/desktop-commander/process-observation.test.mjs": "28e80a1cd4407b455d0f8438f2eb3b01ec0279f2a0f0b6e923c75bdeea24fdb6",
+    "native/desktop-commander/windows-process-query.cs": "16c94547e349f6bcc49bcba9a48545c3cdf718c8f1c949102f7cabb02af8b8f2",
+    "native/desktop-commander/windows-admin-owner.mjs": "f5c8d55966565b5d05dda9a19151ca47e8d45763c36d087a38b8da2311a25205",
+    "native/desktop-commander/tunnel.test.mjs": "4672da59ed84f30f61732d6c2d180ccb7de5969dbaabda0e9ee11bb324bd133c",
+    "native/bootstrap/payload-layout.mjs": "26a4620841b99a78b2366f112ba29b06315d3016b5db9a95eaec19dae42edc9e",
+    "native/bootstrap/bootstrap.mjs": "11874582504e2ba50c8b03cdf1a364fc1350e5d5e3188b6e31b38144bbd6115b",
+    "scripts/Stage-WindowsAdministratorBundle.ps1": "1da07714b44a3457abd95d64e7b4b60c0a490dde82db03b73c05285bf48de5d5",
+    "docs/RUNTIME-ACCEPTANCE.md": "7970b398026d482b2a0237168af5c085fe4c3fd2d08811a0a4165d000c66c4d6",
+    "docs/receipts/2026-11-28-encoded-ceiling-probe.md": "ad07a1b2522ad998c8ffd1f058fbc4e6f85cb65c45344b91d6ada70bc17360c7",
+    "docs/receipts/2026-11-28-treekill-prototype.md": "3299f59e8d6fbfb91cf6ecca35a9b4e825cabcde7d7cde5cea3fbbeff52ea742",
+    "docs/receipts/2026-11-28-deadroot-and-exit-probe.md": "a0997b82357f8a9eae8ee67295be8a5d3db8836733313261abf906397bb42d6d",
+    "docs/receipts/2026-11-28-pause-tree-run3.md": "fde98b6c18018f01dcbeeed6dd5fa73ce8bd7320bd8990ddae163e2e4f38e5bb",
+    "docs/receipts/2026-11-28-absence-while-handle-open-probe.md": "30fded5ef42104587f2a79e3334a7bf869e34916e9b7783487f280f2c2bf2f6e",
+    "docs/receipts/2026-11-28-toolhelp32-pid4-probe.md": "c5320a27fbab37526d4ed20569dab78006b2be194f879905bb7d429c8f5c4af6",
+    "docs/receipts/2026-11-28-settle-prototype-path-probe.md": "024e3c61868c2272ec568beb88a61f3b4bc7375776c1159363ce1d108628b43e"
+  }
+}
