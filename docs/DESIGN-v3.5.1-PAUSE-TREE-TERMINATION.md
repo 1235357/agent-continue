@@ -1,9 +1,28 @@
-# Design v3.5.1 — Pause must terminate the device process tree (draft R3.2)
+# Design v3.5.1 — Pause must terminate the device process tree (draft R3.3)
 
 Status: draft, pre-freeze. R3 answered the first cold criticism of R2 (5 blockers + 8 non-blocking findings) and
 added Phase 0 local run 3, which changes the mechanism: Windows never gets a "graceful" kill window, so the tree
-is killed while it is still intact. R3.1 folded in a second independent review of R2. R3.2 answers two fresh
-independent reviews of R3.1 (comprehension and criticism, both NOT READY) and corrects its own record:
+is killed while it is still intact. R3.1 folded in a second independent review of R2. R3.2 answered two fresh
+independent reviews of R3.1 (comprehension and criticism, both NOT READY). **R3.3 answers both fresh cold reviews
+of R3.2** (comprehension findings C1-C10 and criticism blockers B1-B4 / majors M1-M5). The plan changed
+materially, and the earlier "two compiles cannot fit 5 s" reasoning was replaced with measurements:
+
+- The spawn budget is measured, not assumed: one PowerShell invocation that compiles the query source and runs a
+  query costs **0.47-0.56 s** end to end on this host (3 runs, 2026-11-28, `-NoLogo -NoProfile
+  -NonInteractive`). `taskkill /T /F` was measured at ~1.3 s in runs 3/4. The problem in R3.2 was that it
+  scheduled **four** spawns (pre-kill re-verify, snapshot, retained core `hasExited`, confirmation), not that
+  one spawn takes 5 s; the 5 s figure is the `execFile` cap (`process-observation.mjs:37,46`). R3.3 fuses the
+  re-verify into the snapshot (the root row carries identity) and covers the core inside confirmation.
+- The launcher identity is captured at spawn but **never awaited by pause**; a live root is validated at pause
+  time from the same snapshot (pid + parent == controller + executable). A dead root is enumerated through its
+  recorded PPID only when the spawn-time identity exists (Windows keeps the creator's PPID after exit, run 4).
+- The tree outcome is a **run-local state**, not a sticky global flag: `stopped()` stays a pure in-memory
+  predicate and never spawns; status/connect/restart never pay a confirmation cost (C3/M3).
+- A new `Confirm` entry point replaces the "unreadable row throws" ambiguity: unreadable = survivor (C7).
+- `treeKill` and the tree observers become **required win32 seams**; the fake-pid `12345` defence is withdrawn
+  (B3). `hasExited` is unchanged and is not called on the tree path (B4).
+
+Earlier R3.2 notes retained below as the record of that revision:
 
 - `hasExited` requires exactly `{pid,startTime,executable}` and throws on any other shape
   (`process-observation.mjs:136-138`), so `{pid,startTime}` descendants could never be verified through it.
@@ -17,21 +36,20 @@ independent reviews of R3.1 (comprehension and criticism, both NOT READY) and co
 
 The mechanism below replaces CIM enumeration with the same toolhelp/`GetProcessTimes` primitives the identity
 comparator already uses, and verifies the end state with one self-polling confirmation call instead of N
-`hasExited` calls. Not approved for implementation until a fresh cold review of R3.2 completes.
+`hasExited` calls. Not approved for implementation until a fresh cold review of R3.3 completes.
 
 Scope: Windows standard (non-elevated) tunnel path. The administrator bundle ships `windows-owner-job.cs` and
-the staging script compiles it (`Stage-WindowsAdministratorBundle.ps1:1732`; exercised by
-`tests/windows-owner-job-tests.ps1`), but no launcher code in this tree instantiates the type, so the elevated
-path's termination semantics are **not** established here and are out of scope. (R3.1 stated the elevated path
-already gets a `KILL_ON_JOB_CLOSE` job object; that claim is withdrawn.)
+the staging script compiles it (`scripts/Stage-WindowsAdministratorBundle.ps1:1731`, error check `:1732`;
+exercised by `tests/windows-owner-job-tests.ps1`), but no launcher code in this tree instantiates the type, so
+the elevated path's termination semantics are **not** established here and are out of scope.
 
 ## 1. Problem
 
 Today, pause/revoke sends `SIGTERM` to the tunnel-client child and then *observes* the host child's exit until
 the deadline, reporting `unknown` when unconfirmed ([lifecycle.mjs:448-467](file:///D:/Desktop/Northwestern%20University%20MSCS/%5BDevelop%5D/agent-continue-repo/native/desktop-commander/lifecycle.mjs#L448)).
 That behavior is honest about the two captured identities (`run.child` = tunnel client, `run.core` = the
-`host.mjs` node child, captured at `lifecycle.mjs:235-251`), but it can only end processes it captured. Nothing
-terminates descendants of the host:
+observed node child whose image equals `process.execPath`, not necessarily `host.mjs` by name, captured at
+`lifecycle.mjs:235-251`), but it can only end processes it captured. Nothing terminates descendants of the host:
 
 ```
 tunnel-client-runtime.exe            <- run.child (today's kill target)
@@ -103,77 +121,90 @@ instead of a single coarse boolean.
 Everything below is gated on `process.platform === 'win32'`. Other platforms keep today's
 `SIGTERM` + bounded observation unchanged.
 
-0. **Make `stopping` exclusive (R3.1).** Both publishers of the final phase must respect it: the non-exited
-   branch already skips when `phase !== 'stopping'` (`lifecycle.mjs:273`); the exited branch
-   (`:267-272`) must gain the same guard, so only `stopOwnedRuntime` (`:464`) publishes during a stop.
-1. **Capture identities at start (win32).**
-   - `run.launcherIdentity = observeIdentity(run.child.pid, launch.command)`, started immediately after
-     spawn and awaited in parallel with the existing core-capture loop, so a fast launcher exit does not
-     lose it within `readyTimeoutMs` (10 s, `:107`).
-   - Identity is `{pid, startTime, executable}` compared on pid + startTime + executable. It does **not**
-     reuse `observeDirectChild`'s parentPid check (`process-observation.mjs:90-93`): the launcher's parent is
-     the controller itself, already known.
-   - Failure or timeout ⇒ `run.launcherIdentity = null`; no tree kill may ever be issued for that run.
-2. **Snapshot descendants while the tree is intact.** `observeDescendants(launcherPid, 64)`: one PowerShell
-   invocation running a bundled C# `QueryTree` that enumerates with the same toolhelp snapshot and
-   `GetProcessTimes` primitives, and the same startTime encoding (FILETIME ticks decimal), as
-   `windows-process-query.cs:50-54`. There is **no CIM in the product path** (R3.1 used
-   `Get-CimInstance`; its `CreationDate` is not the comparator's encoding — withdrawn).
-   - Returns rows `{pid, parentPid, startTime, executable}` for the parent-chain walk from the launcher,
-     ≤64 descendants, ≤65536 walked entries.
-   - **Fails closed (throws) rather than returning an empty tree** on: inconsistent before/after snapshots,
-     any limit exceeded, or any descendant whose identity cannot be read (e.g. `OpenProcess` denied). A
-     successful enumeration with zero descendants is valid evidence; a *failed* enumeration is none.
-   - Must run before any kill: after the root dies the chain is unrecoverable.
-3. **Re-verify, then kill from the live root.**
-   - Immediately before the kill: `observeIdentity` the launcher again by pid + startTime + executable.
-     Mismatch or absence ⇒ no kill (`treeUnaccounted`). Residual TOCTOU is the interval between this check
-     and the taskkill spawn; it is accepted and no retry is made after a verdict is published.
-   - `treeKill(pid, timeoutMs)` = absolute `%SystemRoot%\System32\taskkill.exe /PID <pid> /T /F`,
-     `shell: false`, integer pid, `execFile` timeout = remaining budget. Returns `{code}`; never throws.
-4. **SIGTERM ordering (R3.2 fix).** On win32 the existing `run.child?.kill('SIGTERM')`
-   (`lifecycle.mjs:455`) runs **after** `treeKill`, as a completion signal for a launcher the walk did not
-   end. It is never sent first — on Windows it is `TerminateProcess`, and the R2 blocker was exactly that it
-   destroyed the root before `/T` ran. Keeping the call unconditional also preserves intent-before-signal
-   semantics and the existing `pauseAtSignal` assertions (`lifecycle.test.mjs:56,175,443,507,568,582,648,694`).
-   Non-Windows order is unchanged.
-5. **Confirm the end state.** `confirmGone(identities, timeoutMs)`: **one** PowerShell invocation that polls
-   internally (50 ms) until every identity is gone or the budget ends. Identities are `{pid, startTime}`
-   only; absence and a different startTime both count as gone; a live pid whose identity cannot be read is a
-   survivor (⇒ `unknown`). Returns `{gone, survivors}` or throws.
-   - `stopped` is published iff: the snapshot succeeded, the launcher identity was observed gone,
-     `run.core` is gone, `confirmGone` reports gone, and the run is not marked unaccounted.
-   - `taskkill`'s rc is recorded in the receipt but is **not** a gate. A nonzero rc with every snapshot
-     identity observed gone is a benign race (the launcher exited first), not a survivor.
-6. **Tree accounting.** `run.treeUnaccounted` is set (win32, a run existed) when the launcher identity was
-   never captured, the snapshot threw, the kill was skipped, or confirmation did not prove every identity
-   gone. While it is set:
-   - `stopped(run)` returns false, so `status()` cannot publish `stopped` (both branches), `connect()` cannot
-     start over the run (`:320`), `scheduleRestart` cannot relaunch over it, and `closeRuntime` fails
-     `stop_unconfirmed` (`:495`).
-   - A later pause re-attempts: resnapshot while the launcher lives, otherwise re-confirm the stored
-     snapshot identities. The flag clears only on a proven end state, so a transiently slow tree recovers.
-   - Consequence, stated honestly: an elevated survivor keeps the runtime unaccounted, so quit fails
-     `stop_unconfirmed`. That is the existing contract for an unconfirmed stop; it now names the tree.
-     A force-quit path is out of scope and needs product sign-off.
+0. **Make `stopping` exclusive (R3.2, unchanged).** Both publishers of the final phase must respect it: the
+   non-exited branch already skips when `phase !== 'stopping'` (`lifecycle.mjs:273`); the exited branch
+   (`:267-272`) gains the same guard. While `phase === 'stopping'`, `status()` returns `runtime:'unknown'`
+   immediately (not ready, no spawn, no await of the tree step). The `:455` catch and `:464` publish go through
+   one `publishStop` helper that refuses calls from non-stop paths while `'stopping'` is set (C3), so the stop
+   publishes exactly once, at its end.
+1. **Run-local tree state (C2/C3).** `run.treeState` is `'pending' | 'stopped' | 'unknown'` and
+   `run.descendants` is the snapshot's `{pid,startTime}` rows. Only `stopOwnedRuntime` writes them.
+   `stopped(run)`, `status()`, `connect()` and `scheduleRestart()` read `run.treeState` in memory and **never
+   spawn a process**; confirmation runs exactly once inside the stop. `treeState` is created only by a tree
+   stop: a run that exited spontaneously keeps today's core-only semantics (no tree claim either way), so the
+   restart/connect gates in M3 are unchanged for spontaneous exits and never pay a confirmation cost.
+2. **Launcher identity at spawn, non-blocking (C4).** Right after spawn, `observeIdentity(run.child.pid,
+   launch.command)` runs in the background and stores `run.launcherIdentity = {pid,startTime,executable}` on
+   success. Pause never awaits it and never fails because of it; it exists for the dead-root case below. The
+   R3.2 rule "identity never captured ⇒ no tree kill may ever be issued" is withdrawn for the live-root case,
+   where the snapshot itself validates the root.
+3. **Snapshot and root validation (C1/C4).** One PowerShell invocation runs `QueryTree(launcherPid, corePid,
+   64)`:
+   - It returns the **root row first** (read by pid) plus the parent-chain rows, all with
+     `{pid,parentPid,startTime,executable}` in `GetProcessTimes` ticks (`windows-process-query.cs:50-54`).
+   - The root row is valid iff `pid === run.child.pid` **and** `parentPid === process.pid` **and**
+     `executable` equals `launch.command` (path compare). This is the identity gate; there is no separate
+     pre-kill re-verify spawn (B1).
+   - If the root row is absent (launcher already dead) but `run.core` is alive with its recorded startTime,
+     `run.core` becomes the walk root and the kill anchor (its parent is the dead launcher, so no parent
+     check; the recorded startTime is the identity).
+   - If neither anchor validates but `run.launcherIdentity` exists, enumerate by `ParentProcessId ===
+     launcherPid`: Windows stores the creator's PPID and does not rewrite it when the creator exits (run 4
+     confirms the walk), so former children are still attributable to our launcher. A **complete** snapshot
+     with zero rows is positive evidence that no descendant remains; any row is a survivor (adjudication
+     below).
+   - If none of the three anchors is available, no tree action is taken (`'unknown'`, receipt
+     `tree_unattributable`); the existing SIGTERM still ends the launcher.
+   - Fails closed (throws `process_observation_failed`) on inconsistent before/after snapshots, any limit
+     exceeded, or any unreadable row. A failed enumeration is never an empty tree.
+4. **Kill (B1/C10).** `treeKill(pid, deadline)` = absolute `%SystemRoot%\System32\taskkill.exe /PID <pid>
+   /T /F`, `shell: false`, integer pid, `execFile` timeout = remaining budget. Returns
+   `{code:int|null, timedOut:boolean}`; never throws. A timeout counts as attempted; the verdict comes from
+   confirmation, not from the return code. When the anchor is the dead-root enumeration, each surviving row
+   is ended with `/F /PID` (no `/T`) after re-checking its `pid + startTime` in the confirmation query; the
+   check-to-kill TOCTOU is accepted and recorded.
+5. **SIGTERM ordering (M1).** The decision `signalAfterStop = !run.exited` is taken **before the first await**
+   of the tree step; the `run.child?.kill('SIGTERM')` call (`lifecycle.mjs:455`) is issued afterwards
+   unconditionally when `signalAfterStop` is true, so `/T` setting `run.exited` first cannot empty the
+   `pauseAtSignal` assertions. On Windows it is `TerminateProcess` and is a completion signal only; non-Windows
+   order is unchanged.
+6. **Confirm (C7/C10).** `confirmGone(identities, deadline)` is one PowerShell invocation of a new
+   `AgentContinueProcessQuery.Confirm(spec, timeoutMs)` entry point: it polls internally (50 ms) until every
+   identity is gone or the deadline ends, and returns per-pid `gone | alive | unreadable`. Identities are
+   `{pid,startTime}`; absence and a different startTime count as gone; **unreadable counts as a survivor**
+   (no throw ambiguity). The identity set is the snapshot rows plus `run.core`'s recorded identity when the
+   core was not in the rows. `hasExited` is not called on the tree path and keeps its 3-key contract (B4).
+7. **Adjudication (C1/C2).** The stop publishes `stopped` iff the snapshot succeeded, every identity
+   confirms gone, and the core is gone. It publishes `unknown` when a survivor remains, the snapshot threw
+   while an anchor was valid, or no anchor was attributable. `'unknown'` is not sticky across runs: a later
+   pause re-runs the adjudication, and a dead-root enumeration that now proves zero rows clears to `stopped`.
+   If the spawn-time identity was also never captured, the run stays `'unknown'` (honest residual, recorded in
+   the receipt). Consequence, stated honestly and unchanged from the existing contract: `status()` cannot
+   publish `stopped`, `connect()`/`scheduleRestart` cannot start over the run, and `closeRuntime` fails
+   `stop_unconfirmed` until a proven end state exists. A force-quit path remains out of scope and needs
+   product sign-off.
 
-Budget rules (R3.2):
-- `deadline` is taken at stop entry (`lifecycle.mjs:453`) and is not extended; identity check, snapshot,
-  `taskkill` and confirmation all spend from it. Waits keep today's `Math.max(1, remaining)` clamp
-  (`:456-461`); there is no 250 ms floor (R3.1's clamp sentence was wrong).
-- `stopTimeoutMs` default is 5000 (`:107`). One confirmation process with an internal loop replaces one
-  `hasExisted`-style spawn per identity (each of which pays an `Add-Type` compile, `process-observation.mjs:44-49`).
-  With two compiles (snapshot, confirmation) plus `taskkill`, small trees fit; large trees or a cold host
-  will legitimately end `unknown` by the deadline. v3.5.1 does not raise the timeout.
-- If `treeKill` runs past the budget its `execFile` timeout ends it and the verdict is `unknown`; the pause
-  may return up to that timeout late. `bounded()` does not cancel the loser (`:86-96`), so nothing relies on
-  cancellation for correctness.
+Budget rules (R3.3, measured):
+- `deadline` is taken at stop entry (`lifecycle.mjs:453`) and is not extended; snapshot and confirmation both
+  spend from it. Waits keep today's `Math.max(1, remaining)` clamp (`:456-462`); there is no 250 ms floor.
+- The win32 stop runs **exactly two PowerShell spawns** (snapshot, confirmation) **plus one `taskkill`**:
+  the pre-kill re-verify is the snapshot's root row; the core is an identity inside confirmation; `hasExited`
+  is not called on the tree path. Measured on this host (2026-11-28): one spawn that compiles
+  `windows-process-query.cs` and queries costs 0.47-0.56 s (3 runs; compile alone 0.295 s), and
+  `taskkill /T /F` cost ~1.28-1.31 s (runs 3/4). Typical total ~2.4-2.7 s, inside the 5000 ms
+  `stopTimeoutMs` (`:107`). The 5 s figure used in R3.2 is the per-spawn `execFile` cap
+  (`process-observation.mjs:37,46`), not measured latency; a genuinely slower host or a very large tree can
+  still end `unknown` by the deadline, and v3.5.1 does not raise the timeout.
+- Each spawn's remaining budget is computed from `deadline`; the `Add-Type` compile counts inside its
+  invocation (C6). If `treeKill` runs past the budget its `execFile` timeout ends it; the verdict still comes
+  from confirmation, within the remaining budget. The pause may return up to that timeout late. `bounded()`
+  does not cancel the loser (`:86-96`), so nothing relies on cancellation for correctness.
 
-Monitor / restart path (R3.2): `monitor()`'s health-failure kill (`:418`) ends only the launcher;
-`scheduleRestart` (`:376`) waits for core-only `stopped(run)` before relaunching, so a live tool child could
-outlive its parent run. Phase 1 routes that kill through the same snapshot → `treeKill` → confirm sequence,
-and the restart wait uses the tree-aware `stopped`, so an unaccountable run ends `unknown` instead of being
-replaced.
+Monitor / restart path (R3.2, clarified by M3): `monitor()`'s health-failure kill (`:418`) ends only the
+launcher; `scheduleRestart` (`:376`) waits for `stopped(run)` before relaunching. Phase 1 routes that kill
+through the same snapshot → `treeKill` → confirm sequence, so a tree-stopped run is accounted for before a
+relaunch. Runs that exited spontaneously have no snapshot and keep today's core-only semantics; the tree state
+is never invented for them, and no gate spawns a confirmation process.
 
 Out-of-snapshot spawns: children created after the snapshot but before `/T` starts are still reached by the
 walk (it runs against the live tree); children created after `/T` begins are a residual limit, narrowed by
@@ -211,39 +242,50 @@ not an option. `KILL_ON_JOB_CLOSE` would also kill on *any* handle close, not on
 ## 5. Detailed implementation
 
 Files:
-- `native/desktop-commander/windows-process-query.cs` — add `QueryTree(uint rootPid, int limit)`: toolhelp
-  snapshot, parent-chain walk from the launcher, per-row `GetProcessTimes`/`QueryFullProcessImageName` (same
-  rows and encoding as `Query`), throws `process_observation_failed` on any unreadable descendant row.
+- `native/desktop-commander/windows-process-query.cs` — add `QueryTree(launcherPid, corePid, limit)`: toolhelp
+  snapshot, validated root row first, parent-chain walk, per-row `GetProcessTimes`/`QueryFullProcessImageName`
+  (same rows and encoding as `Query`, `:50-54`); throws `process_observation_failed` on any unreadable
+  descendant row, inconsistent snapshots, or limit overflow (>64 descendants, >65536 walked). Add
+  `Confirm(spec, timeoutMs)` returning per-pid `gone | alive | unreadable` with an internal 50 ms poll;
+  unreadable is reported, not thrown (C7).
 - `native/desktop-commander/process-observation.mjs` — export `observeIdentity(pid, expectedExecutable)`
-  (existing `windowsQuery('ProcessId')`, parent-agnostic, `null` for gone or image mismatch, throws on
-  observation failure), `observeDescendants(rootPid, limit)` (single PowerShell invocation running
-  `QueryTree`), and `confirmGone(identities, timeoutMs)` (single PowerShell invocation, internal 50 ms poll,
-  `{pid,startTime}` rows only, `{gone,survivors}` or throws).
-- `native/desktop-commander/lifecycle.mjs` — `run.launcherIdentity`, `run.descendants`, `run.treeUnaccounted`;
-  stop ordering per §3; `stopped()` tree-aware; `status()` exited-branch `'stopping'` guard; monitor/restart
-  path through the same helper; `observeIdentity`, `observeDescendants`, `treeKill`, `confirmGone` in
-  `dependencies()` (`:103-115`).
+  (unchanged semantics; `null` for gone or image mismatch), `observeTree(launcherPid, corePid, limit)` (one
+  invocation of `QueryTree`), and `confirmGone(identities, deadline)` (one invocation of `Confirm`). Each takes
+  the absolute deadline; `windowsQuery` and its compile line (`:37`) are untouched (C6).
+- `native/desktop-commander/lifecycle.mjs` — `run.launcherIdentity` (background capture at spawn),
+  `run.treeState`, `run.descendants`; `publishStop` helper; pure `stopped()`; `status()` `'stopping'` guard
+  returning `runtime:'unknown'`; monitor/restart path through the same stop; `observeTree`, `confirmGone`,
+  `treeKill` in `dependencies()` (`:103-115`) as **required win32 seams** — construction throws when a seam is
+  missing, so no test can silently reach the real `taskkill` (B3).
+- `native/desktop-commander/windows-admin-owner.mjs` — forwards the new seams into the controller it
+  constructs (`:277-292`); the standard tunnel controller path is in scope for wiring (M4/M5). The elevated
+  job-object termination semantics remain out of scope, unchanged.
+- `native/desktop-commander/operation-receipts.mjs` — record the `tree_stop` event: snapshot identities,
+  survivors, `taskkill` rc/timedOut, adjudication reason (`stopped | unknown | unattributable`). Surviving pids
+  stay in receipts and logs only.
 - Tests: every fixture that injects only `spawn`/`observeCore`/`hasExited` must also inject
-  `observeIdentity`/`observeDescendants`/`treeKill`/`confirmGone`:
+  `observeTree`/`confirmGone`/`treeKill`; a fixture that constructs a controller without them now fails loudly
+  instead of falling through to the real command. Affected:
   - `lifecycle.test.mjs` fixture `:42-73` (fake pid `:47`; `child.kill` asserts `SIGTERM` at `:54`;
-    `pauseAtSignal` at `:175,443,507,568,582,648,694`; four `stop: false` cases at `:368,501,511,559`);
-  - `device-server.test.mjs:252-257`;
+    `pauseAtSignal` at `:175,443,507,568,582,648,694`; four `stop: false` cases at `:368,501,511,559`;
+    the synchronous-timer count at `:567-568` is **not** to be broken by any delay at the head of
+    `stopOwnedRuntime` (M2));
+  - `device-server.test.mjs:252-258`;
   - `device-owner.test.mjs:383-392`;
   - `tunnel-supervision.test.mjs:69` (shared `open()`), `:317-333`, and `:361-383`;
-  - `windows-admin-owner.test.mjs:638-647`, `:693-712` (owner fixture with its own `hasExited`), `:825-836`.
-  No test may reach the real `taskkill`. Two lines of defence: a fixture that does not inject
-  `observeIdentity` gets the real one, which returns `null` for the fake pid `12345` (not a live pid), so no
-  kill is attempted; and every fixture that reaches a Windows pause must inject the four seams anyway. The
-  real pid is an accident of the fixture, not the safety argument.
-  `tunnel-supervision.test.mjs:361-383` is the designated real-OS integration case: real observers, with
+  - `windows-admin-owner.test.mjs:638-647`, `:693-712` (the `hasExited` argument pin at `:693-695` stays valid
+    because `hasExited` is untouched and not called on the tree path; the tree-path expectations are
+    re-verified, not assumed), `:825-836`.
+  The R3.2 "fake pid 12345 is not a live pid" defence is **withdrawn**: several fixtures use real
+  `process.execPath` children, so only the required seam prevents a real kill.
+  `tunnel-supervision.test.mjs:361-383` remains the designated real-OS integration case: real observers, with
   `treeKill` injected as a recording wrapper that performs the real command, asserting exactly one call.
-  "Existing suites unchanged" is withdrawn: the injections are additive and no assertion is expected to
-  change, but the pause path on Windows no longer signals first, and the plan must be re-verified against
-  every listed line at implementation time. New cases: snapshot failure ⇒ no kill, `unknown`; zero-descendant
-  snapshot ⇒ `stopped`; rc ≠ 0 with all identities gone ⇒ `stopped`; survivor after rc 0 (detached fixture)
-  ⇒ `unknown`, and a later `status()` poll keeps `unknown`; a second pause confirms late disappearance and
-  clears the flag; launcher already exited ⇒ `unknown`; monitor-failure path does not relaunch an
-  unaccounted run; `status()` during `'stopping'` never publishes before `stopOwnedRuntime` resolves.
+  New cases: snapshot failure ⇒ `unknown`; zero-descendant snapshot ⇒ `stopped`; rc ≠ 0 with all identities
+  gone ⇒ `stopped`; survivor after rc 0 (detached fixture) ⇒ `unknown`, and a later `status()` poll keeps
+  `unknown` without spawning; a second pause during an in-flight stop returns the in-flight result (no second
+  snapshot); a later pause that proves a dead-root tree empty clears to `stopped`; launcher already exited
+  with identity and zero rows ⇒ `stopped`; launcher already exited without identity ⇒ `unknown`,
+  `tree_unattributable`; `status()` during `'stopping'` returns `runtime:'unknown'` and never publishes.
 - Windows-only integration fixture: the run 3 chain driven through the product code (not the receipt
   driver), asserting zero surviving identities.
 
@@ -251,22 +293,30 @@ Constraints:
 - No new privileges; only captured pids, `taskkill.exe`, no shell interpolation.
 - Admission semantics, receipts, resume-on-login unchanged.
 - Non-Windows behavior unchanged.
-- Surviving pids stay in receipts and logs, never in `status()` (`lifecycle.test.mjs:433` pins the status shape).
+- Surviving pids stay in receipts and logs, never in `status()` (`lifecycle.test.mjs:433` asserts the pid
+  string is absent; it is a no-leak check, not a shape pin).
 
 Acceptance cases:
 1. Real-tunnel pause during a 120 s tool run: descendant snapshot taken before pause; receipt lists the
    identities; status `stopped`; probe finds no survivors by `pid + startTime`.
 2. Fixture launcher alive at pause (responsive or not — Windows has no graceful path): exactly one
-   `taskkill /T /F` after identity match ⇒ root, mid, tool gone ⇒ `stopped`.
-3. Launcher identity capture failed ⇒ no kill issued; verdict `unknown` on Windows (never `stopped` on
-   core-only evidence).
-4. PID-reuse fixture (same pid, different start time) ⇒ identity mismatch ⇒ no kill ⇒ `unknown`.
+   `taskkill /T /F` after root validation ⇒ root, mid, tool gone ⇒ `stopped`.
+3. Spawn-time identity capture failed but the root is alive at pause ⇒ root validated from the snapshot
+   (pid + parent + executable) ⇒ kill proceeds; verdict `stopped` only on confirmed end state.
+4. PID-reuse fixture (same pid, different start time, wrong parent) ⇒ root row invalid ⇒ no kill from the
+   launcher; if no other anchor and no spawn-time identity ⇒ `unknown`, `tree_unattributable`.
 5. Fixture keeps a detached child past `/T` (rc 0, survivor observed) ⇒ `unknown`, and every later
-   `status()` poll stays `unknown`.
-6. Launcher already exited before pause (descendants reparented) ⇒ no snapshot possible ⇒ `unknown`,
-   recorded as a residual limit; the window is narrowed by capturing identity at spawn.
+   `status()` poll stays `unknown` without spawning and never publishes `stopped`.
+6. Launcher already exited before pause, identity captured at spawn, zero rows in a complete PPID
+   enumeration, core gone ⇒ `stopped` (run 4 established that PPIDs survive the creator). With surviving
+   rows ⇒ per-pid `/F` after identity re-check ⇒ confirmed gone ⇒ `stopped`; any survivor ⇒ `unknown`.
 7. `taskkill` rc ≠ 0 but all snapshot identities observed gone ⇒ `stopped`.
-8. `status()` during `'stopping'` never publishes; a poll after `unknown` keeps `unknown`.
+8. `status()` during `'stopping'` returns `runtime:'unknown'` and never publishes; a poll after `unknown`
+   keeps `unknown`.
+9. Snapshot throws while the root is valid ⇒ no confirmation-derived success, `unknown`, launcher still
+   receives SIGTERM; a later pause that proves the dead-root tree empty may clear to `stopped`.
+10. `hasExited` is never called on the tree path (B4); a fixture that removes a required win32 seam fails at
+    construction instead of invoking the real `taskkill` (B3).
 
 ## 6. Resolved during R2/R3/R3.2
 
@@ -301,3 +351,41 @@ absolute `node.exe` path ([lifecycle.mjs:46,54](file:///D:/Desktop/Northwestern%
 This answers the shape at source for the released binary's code; the observed two-level snapshot in 2.2 is still
 required, because the shipped build must be shown to match this source and a later child restart swaps the pid
 generation (`:365-427`).
+
+### R3.3 — dispositions of the two cold reviews of R3.2
+
+Comprehension review (C-series):
+
+| # | Finding | Disposition in R3.3 |
+|---|---------|---------------------|
+| C1 | Dead launcher: R3.2 could neither validate nor enumerate it | Dead-root path: enumerate `ParentProcessId == launcherPid` when `run.launcherIdentity` exists (run 4: PPIDs survive the creator). Zero rows ⇒ `stopped`; rows ⇒ survivors; no identity ⇒ `'unknown'`, `tree_unattributable` |
+| C2 | `treeUnaccounted` was a tautological, sticky flag | Removed. Replaced by run-local `run.treeState ∈ {'pending','stopped','unknown'}` written only by a tree stop; `'unknown'` is not sticky and a later complete adjudication may clear it |
+| C3 | Publication exclusivity vague; polling could spawn | Single `publishStop`; `stopped()`/`status()`/`connect()`/`scheduleRestart()` are pure in-memory; `status()` during `'stopping'` returns `runtime:'unknown'` and publishes nothing |
+| C4 | No owner for the spawn-time identity | `run.launcherIdentity` is background-captured, never awaited by pause; pause validates a live root from its own snapshot |
+| C5 | `observeIdentity` alone cannot detect pid reuse | A live root is validated from the snapshot root row (pid + parent == `process.pid` + executable); a dead root is guarded by the spawn-time startTime. `hasExited`-style startTime match is not the sole check |
+| C6 | Timeout ownership undefined | Every call takes an absolute deadline; `windowsQuery`'s `Add-Type` compile is inside one invocation; budget measured (0.47-0.56 s per spawn) |
+| C7 | `confirmGone` not producible from existing primitives | New `Confirm(spec, timeoutMs)` entry point; unreadable is a reported survivor, not a throw |
+| C8 | Reentrant second pause undefined | An in-flight pause returns its own promise; no second snapshot; the wire contract is "pause resolves with its own result"; `status()` sees `'unknown'` while stopping |
+| C9 | Citation errors (staging line, test line, no-leak typo, core definition) | Corrected: `Stage-WindowsAdministratorBundle.ps1:1731`, `process-observation.mjs:37`, `lifecycle.test.mjs:433` is a no-leak check, `run.core` defined at `:244` |
+| C10 | Many details undefined (kill contract, `QueryTree` return, limit overflow, receipts, descendants, fixtures) | Specified in §5: `treeKill` returns `{code, timedOut}`; `QueryTree` returns the validated root plus rows; limit overflow throws; receipts via `operation-receipts.mjs`; fixtures return `gone`; `runtime:'stopping'` maps to `'unknown'` |
+
+Criticism review (B/M-series):
+
+| # | Finding | Disposition in R3.3 |
+|---|---------|---------------------|
+| B1 | Four-spawn budget contradicted "two compiles" | Four → two spawns. The pre-kill re-verify is fused into the snapshot (root row carries identity); the core is covered by `Confirm`; `hasExited` is off the tree path. Measured: ≈ 0.5 s/spawn, ≈ 1.3 s `taskkill`, under the 5 s `execFile` cap |
+| B2 | Sticky `treeUnaccounted` could permanently brick the device | No sticky flag (see C2). An unconfirmed stop keeps the existing `stop_unconfirmed`/`unknown` contract, and a later successful adjudication can clear it. Force-quit remains a product decision, out of scope |
+| B3 | "fake pid 12345" defence was false (fixtures spawn real children) | Withdrawn. The three tree primitives are **required win32 seams**; `dependencies()` construction throws when a seam is absent, so no test reaches the real `taskkill` |
+| B4 | `hasExited` arg pin would break if repurposed | `hasExited` is untouched and never called on the tree path; its 3-key pin (`windows-admin-owner.test.mjs:693-695`) stays valid |
+| M1 | SIGTERM was gated on `run.exited` after the kill, losing the signal | `signalAfterStop = !run.exited` is decided **before** the first await; SIGTERM is issued unconditionally afterwards (preserves `pauseAtSignal` behavior) |
+| M2 | New `lifecycle.test.mjs:567-568` synchronous-timer hazard | No delay is inserted at the head of `stopOwnedRuntime`; the case is listed as a constraint |
+| M3 | Restart gate vacuous for spontaneous exits | Spontaneous exits keep core-only semantics; `run.treeState` is only produced by a tree stop |
+| M4 | `windows-admin-owner.mjs` seams not forwarded | In §5 Files: the new seams are forwarded into the controller it constructs (`:277-292`); the standard path is in scope for wiring |
+| M5 | Elevated path partially in scope | Stated explicitly: only the standard path's wiring is in scope; elevated job-object termination semantics are unchanged and out of scope |
+
+Residual risk (honest): if both the spawn-time identity capture and the pause-time snapshot fail, the run stays
+`'unknown'` until a later successful adjudication; `closeRuntime` then reports `stop_unconfirmed` per the existing
+contract. Forcing a kill in that state is not specified here and would require product sign-off.
+
+Gate unchanged: Phase 0 §2.2 (real-tunnel snapshot) is still mandatory; any survivor found there sends the
+affected case to Phase 1. Implementation is blocked until a fresh cold review of R3.3 returns READY.
