@@ -1,23 +1,24 @@
-# Design v3.5.1 — Pause must terminate the device process tree (draft R2)
+# Design v3.5.1 — Pause must terminate the device process tree (draft R3.1)
 
-Status: draft, pre-freeze. R2 fixes findings from cold comprehension review round 1 (wrong identity source for
-the kill guard, trigger ordering, missing `io` seam, overstated existing behavior) and records the Phase 0
-local experiments. Remaining unknown is narrowly scoped to the `tunnel-client-runtime.exe` → `host.mjs` edge.
-Not approved for implementation until cold review completes.
+Status: draft, pre-freeze. R3 answered the first cold criticism of R2 (5 blockers + 8 non-blocking findings) and
+added Phase 0 local run 3, which changes the mechanism: Windows never gets a "graceful" kill window, so the tree
+is killed while it is still intact. R3.1 folds in a second independent review of R2, including a lifecycle
+blocker that exists today: `status()` can publish `stopped` during the pause, before any tree step has run.
+Not approved for implementation until a fresh cold review completes.
 
 Scope: Windows standard (non-elevated) tunnel path. The elevated path gets a `KILL_ON_JOB_CLOSE` job object
-from the admin PowerShell owner launcher, not from `host.mjs`; that path is out of scope except for shared helpers.
+from the admin PowerShell owner launcher, not from `host.mjs`; out of scope except for shared helpers.
 
 ## 1. Problem
 
 Today, pause/revoke sends `SIGTERM` to the tunnel-client child and then *observes* the host child's exit until
 the deadline, reporting `unknown` when unconfirmed ([lifecycle.mjs:448-467](file:///D:/Desktop/Northwestern%20University%20MSCS/%5BDevelop%5D/agent-continue-repo/native/desktop-commander/lifecycle.mjs#L448)).
 That behavior is honest about the two captured identities (`run.child` = tunnel client, `run.core` = the
-`host.mjs` node child, `lifecycle.mjs:340`), but it can only end processes it captured. Nothing terminates
-descendants of the host:
+`host.mjs` node child, captured at `lifecycle.mjs:235-251`), but it can only end processes it captured. Nothing
+terminates descendants of the host:
 
 ```
-tunnel-client-runtime.exe            <- run.child (SIGTERM target)
+tunnel-client-runtime.exe            <- run.child (today's kill target)
   └─ node.exe app/host.mjs ...       <- run.core (observed for exit)
        └─ powershell.exe / ssh.exe   <- tool children (unowned)
 ```
@@ -29,138 +30,173 @@ Two gaps:
    `--administrator-owner` ([host.mjs:300-305](file:///D:/Desktop/Northwestern%20University%20MSCS/%5BDevelop%5D/agent-continue-repo/native/desktop-commander/host.mjs#L300)).
    Both facts push enforcement to process lifecycle.
 
+Bounds that already narrow the exposure (R3.1): the host exits on stdin EOF and hard-exits 9 s after it
+observes transport loss (`host.mjs:335,342,344`). So the realistic window is a host or tool child that outlives
+either mechanism, not an indefinite orphan.
+
+Third gap, confirmed in code (R3.1): `status()` treats `run.exited` as sufficient to publish `stopped`/`failed`
+with no `phase !== 'stopping'` guard ([lifecycle.mjs:267-272](file:///D:/Desktop/Northwestern%20University%20MSCS/%5BDevelop%5D/agent-continue-repo/native/desktop-commander/lifecycle.mjs#L267)),
+while `stopOwnedRuntime` sets `'stopping'` at `:452` and only republishes at `:464`. On Windows the launcher is
+`TerminateProcess`-ed at `:455`, so a concurrent `status()` poll in that interval reports `stopped` while the
+host and its tool children still run — the exact overclaim §1's acceptance target forbids.
+
 Acceptance target (user-visible): after pause/revoke, no process descended from the paused runtime keeps
 running, and `stopped` is reported only on observed evidence — never assumed.
 
-## 2. Phase 0 — evidence (mandatory, narrowed by R2 local runs)
+## 2. Phase 0 — evidence
 
-Local runs performed 2026-11-28 on this Windows host, using the exact API pause uses
-(`child.kill('SIGTERM')` on a Node-spawned parent), with `process.kill(pid, 0)` plus `tasklist` as the probe:
+### 2.1 Local runs (this Windows host, 2026-11-28)
 
 | Run | Setup | Result |
 |---|---|---|
 | 1 | Git Bash `kill -TERM` on fixture parent | Invalid: MSYS signal semantics, does not model `child.kill`. |
-| 2 | `driver2.cjs`: Node parent spawns `powershell -NoLogo -NoProfile -Command Start-Sleep 60` (`windowsHide`), then `parent.kill('SIGTERM')` | Grandchild PID 182152 alive before, gone 4 s after per `process.kill(pid,0)` = ESRCH and `tasklist` = no tasks. |
+| 2 | Node parent spawns `powershell -NoLogo -NoProfile -Command Start-Sleep 60`, then `parent.kill('SIGTERM')` | Grandchild gone within 4 s (`process.kill(pid,0)` ESRCH + `tasklist`). **Confounded**: driver exit can tear down a shared console; not used as a prior. |
+| 3 | Chain `node root → node mid → powershell Start-Sleep 120` (all `windowsHide`, `stdio:'ignore'`), start times snapshotted via CIM while the tree was intact, then `taskkill.exe /T /F /PID <root>` | rc 0. Root, mid and tool process all absent 1.28 s after the call; a transient grandchild named in taskkill's own output was also ended. |
 
-Conclusion: on this machine a Node-spawned grandchild does **not** survive its parent's `SIGTERM`. Mechanism is
-unverified — plausibly console teardown or job semantics, not libuv (libuv terminates only the direct child).
-Observation is the evidence; the mechanism is not assumed.
+Run 3 is the mechanism R3 ships, measured on this host: the OS walk from a live root reaches every
+descendant; creation-time snapshots taken *before* the kill are the post-kill oracle. The fixture and its raw
+output are committed at `docs/receipts/2026-11-28-pause-tree-run3.md` so the experiment is reproducible. It
+does not model the Rust launcher (2.2 remains mandatory).
 
-Narrowed Phase 0, still mandatory, on the real tunnel:
+### 2.2 Narrowed Phase 0 — real tunnel (still mandatory)
+
 1. Start the standard tunnel; issue `powershell -NoProfile -Command Start-Sleep 120` through Dot.
-2. Pause from the extension.
-3. Within 10 s, probe whether (a) `host.mjs` still exists and (b) the `powershell`/`ssh` descendants still exist;
-   record PID, parent chain, image, start time in a receipt.
-4. Gate: survivors ⇒ Phases 1–3 proceed. No survivors ⇒ close the design as "already satisfied", record the
-   receipt, ship no process code. The tunnel-client is a Rust process; whether it spawns `host.mjs` with a
-   detached/no-console configuration the local Node experiment does not cover is exactly what this step decides.
+2. **Snapshot before pausing**: launcher, `host.mjs`, and the tool shell, each `{pid, parentPid, startTime}`,
+   by one enumeration.
+3. Pause from the extension.
+4. Within 10 s, re-observe by `pid + startTime` (never by parent chain: a dead parent's PPID names a dead PID).
+5. Gate: any survivour ⇒ Phases 1 proceeds. None ⇒ close with the receipt, ship no process code.
 
-## 3. Technical plan (contingent on Phase 0 survivors)
+The gate now separates the classes (launcher / host / tool child), so it says *which* process outlives the
+stop instead of a single coarse boolean.
 
-### Phase 1 — identity-guarded tree termination in `stopOwnedRuntime` (Windows only)
+## 3. Technical plan
 
-New observation helper. `process-observation.mjs` can identify any PID but currently exposes only
-"children of parent" ([observeCore:100-134](file:///D:/Desktop/Northwestern%20University%20MSCS/%5BDevelop%5D/agent-continue-repo/native/desktop-commander/process-observation.mjs#L100))
-and "is this captured identity still alive" (`hasExited:136-145`); the private helpers `processIdentity` /
-`windowsQuery` already return `{pid,parentPid,startTime,executable}` for one PID. Export:
+### Phase 1 — identity-guarded tree kill in `stopOwnedRuntime` (Windows only)
 
-```js
-// Same validation as hasExited; null when the pid is gone; throws on ambiguity.
-export async function observeIdentity(pid, expectedExecutable) -> {pid,startTime,executable} | null
-```
+R3 mechanism (replaces R2's SIGTERM→grace→`taskkill`):
 
-Capture the launcher identity at start, not at stop. In `connect()` the tunnel-client launch is in scope
-(`launch.command`, `lifecycle.mjs:346-348`) but is not stored on `run`. Add `run.launcher = launch.command`, and
-extend `capture()` (or a sibling resolved into the same `run.capture` promise) to obtain
-`run.launcherIdentity = await observeIdentity(run.child.pid, launch.command)` (bounded by the same deadline).
-If capture fails, `run.launcherIdentity = null` and no tree kill may ever be issued for that run — fail closed,
-exactly as today, with `unknown` when exit is unconfirmed.
+0. **Make `stopping` exclusive (R3.1 blocker).** `status()` must not transition while `phase === 'stopping'`;
+   the only publisher of the final phase during a stop is `stopOwnedRuntime` (`lifecycle.mjs:464`). Without
+   this guard a poll can publish `stopped` in the interval between `:452` and the tree step, which is exactly
+   the overclaim the acceptance target forbids.
+1. **Capture at start.** In `connect()`, store `run.launcher = launch.command` and
+   `run.launcherIdentity = await observeIdentity(run.child.pid, launch.command)` inside the existing bounded
+   capture. Capture failure ⇒ `run.launcherIdentity = null`, and no tree kill may ever be issued for that run.
+2. **On stop**, only when `launcherIdentity !== null`: re-observe the launcher by `pid + startTime +
+   executable` immediately before the kill. Mismatch or absent ⇒ no kill; fall through to today's
+   observation-only path. Residual TOCTOU: the interval between this check and `taskkill` is milliseconds and
+   is accepted; this design does not claim that a PID cannot be reused inside it.
+3. **Snapshot descendants while the tree is intact.** One enumeration (single PowerShell invocation, no
+   `Add-Type`; `Get-CimInstance Win32_Process` for pid, parentPid, CreationDate, ExecutablePath; ≤4096 rows),
+   parent-chain walk from the launcher, ≤64 matches, each `{pid, startTime}`. Runs *before* any kill because
+   after the root dies the chain is unrecoverable. Enumeration failure degrades to an empty snapshot.
+4. **Kill the tree from the live root**: `io.treeKill(pid)` = `%SystemRoot%\System32\taskkill.exe /PID <pid>
+   /T /F`, absolute path, `shell: false`, integer pid. On Windows there is no graceful signal to try first —
+   Node's `child.kill('SIGTERM')` is `TerminateProcess`, so a "SIGTERM then taskkill" sequence is dead code
+   (R2 blocker 1). `treeKill` is bounded by the remaining pause deadline; exit codes 1 and 128 are returned,
+   not thrown.
+5. **Observe until the pause deadline** (existing `stopTimeoutMs` bounded loop): launcher, `run.core`, and
+   every snapshotted descendant by `pid + startTime` (`hasExited` semantics). `stopped` requires
+   `treeKill` rc 0 **and** every observed identity gone. Any survivour, rc ≠ 0, or an observation error ⇒
+   `unknown`, with the surviving pids in the receipt. taskkill's rc is evidence of the OS walk; the
+   observation is evidence of the end state; both are required because a partial `/T` (elevated or detached
+   descendants) returns success for what it did kill.
 
-Ordering fix (review round 1). R1 proposed `/T /F` only after `stopTimeoutMs` elapsed — at that point the
-launcher has usually exited and `/T` has no tree to walk. New order, all inside `stopOwnedRuntime`:
+All new `io` calls sit in `try/catch`: an observation or spawn failure is treated as "no kill" and the bounded
+observation continues, so a throw cannot strand `phase` at `'stopping'` with `current` set and break later
+calls (`stop_unconfirmed`, `lifecycle.mjs:317,495`).
 
-1. `SIGTERM` to `run.child`; wait a short grace `min(1500 ms, stopTimeoutMs / 3)` for the launcher to exit.
-2. If the launcher is still alive: re-observe with `io.observeIdentity(pid, run.launcher)`. Only on an exact
-   `startTime` + executable match, invoke `io.treeKill(pid)` = `SystemRoot\System32\taskkill.exe /T /F /PID <pid>`
-   (`shell: false`, absolute locked path, integer pid only).
-3. Continue the existing bounded observation of `run.core` / launcher exit until the deadline; `stopped` keeps
-   its current meaning (observed exit of the captured identities), `unknown` otherwise.
-4. `run.launcherIdentity === null` ⇒ step 2 is skipped; no unverified kill is ever issued.
+`stopped` therefore no longer proves only the root: with the snapshot it proves the whole observed tree.
 
-Seam. `dependencies()` rejects unknown option keys ([lifecycle.mjs:102-122](file:///D:/Desktop/Northwestern%20University%20MSCS/%5BDevelop%5D/agent-continue-repo/native/desktop-commander/lifecycle.mjs#L102)),
-so add `treeKill` (and `observeIdentity`) to `defaults` and to the function-key validation list; tests inject fakes.
+`stopTimeoutMs` may be as low as 5 (`lifecycle.mjs:117`); every wait derived from it is clamped to
+`max(250, …)`, and observations always end at the pause deadline.
 
-### Phase 2 — host-side child cleanup (specified only if Phase 0 shows tool children outliving the host)
+Scope: `stopOwnedRuntime` is also reached by `dispose()` and `beginQuiesce` (`lifecycle.mjs:438-446,
+479-489`). All three end the runtime, so all three take this path; there is no shutdown variant.
 
-- Upstream already ends a tool session's tree on `force_terminate` and on `node:local` timeout via
-  `terminateProcessTree(child)` (`process-tree.js:197-223`); Phase 2's gap is only the sessions that no one
-  terminates because the host is exiting. Prefer reusing that function for live sessions over a parallel
-  implementation; the enumeration below is what still has to be built.
-- Registry in `windows-child.mjs`: `{pid, imageName}` per spawned child, ≤ 32 entries, entries removed on child
-  exit. Node exposes no creation time at spawn, so the registry cannot hold `startTime` without issuing a
-  `windowsQuery` per spawn — rejected as too costly per tool call.
-- Graceful path (host sees transport close / `closeHostResources`): one bounded `windowsQuery('ParentProcessId',
-  process.pid)`, intersect with the registry by pid + executable, then `taskkill /T /F` each match.
-- `process.on('exit')` path: synchronous only; guard is `tasklist /FI "PID eq N" /FO CSV` image-name match.
-  This is weaker than `startTime`; the residual PID-reuse exposure in the host's last milliseconds must be stated
-  in the design and accepted explicitly, not hand-waved.
-- `host.mjs` imports `windows-child` dynamically inside `main()` ([host.mjs:297](file:///D:/Desktop/Northwestern%20University%20MSCS/%5BDevelop%5D/agent-continue-repo/native/desktop-commander/host.mjs#L297));
-  `closeHostResources` must take the cleanup function as a parameter, and its ordering relative to
-  `server.close()` (which may await a running tool) is a decision for the R3 revision backed by Phase 0 data.
+Seam. `dependencies()` rejects unknown option keys (`lifecycle.mjs:102-122`): add `observeIdentity`,
+`observeDescendants` and `treeKill` to `defaults` and to the validation list. `observeIdentity` reuses the
+private `processIdentity` and `observeDirectChild`'s shape (`process-observation.mjs:89-98`); contract:
+`{pid, startTime}` plus the normalised *expected* executable; `null` for gone OR executable mismatch; throws
+only on observation failure; `invalid_process_identity` for a bad pid; Linux keeps `executable: null`
+semantics from `processIdentity`. Wording fixed (R2 review): `processIdentity` identifies a pid when its
+query succeeds; `OpenProcess` failure is an error (`unknown`), not a silent "not found"
+(`windows-process-query.cs:44-45`).
 
-### Phase 3 — optional hardening (only if Phase 1 proves insufficient)
+Non-Windows: unchanged (`child.kill('SIGTERM')` + bounded observation). No process-group signaling is claimed
+anywhere.
 
-Launch the standard tunnel inside `WindowsOwnerJob` (`KILL_ON_JOB_CLOSE`) via `windows-owner-job.cs`. Cost: the
-C# helper and its compile step enter the standard bundle (today only the admin bundle stages it,
-`Stage-WindowsAdministratorBundle.ps1:521`, `Prepare-ReleaseNative.ps1:18-26`).
+### Phase 2 — deferred out of v3.5.1
+
+Phase 1 already ends tool children as descendants of the launcher. A separate host-side sweep must run inside
+`host.mjs`'s own 9000 ms hard exit (`host.mjs:335`), while one `windowsQuery` can take its full 5 s compile
+and one `taskkill` may run 10 s — the budget does not fit, and `process.on('exit')` cannot await. It is
+recorded as deferred with that constraint, not silently dropped. For live sessions inside the host, upstream
+`terminateProcessTree(child)` (`process-tree.js:197-223`) remains the existing mechanism and is unchanged.
+
+### Phase 3 — rejected
+
+`WindowsOwnerJob.Start` rejects redirected stdio (`windows-owner-job.cs:42-45`) while the launch uses pipes
+(`lifecycle.mjs:347`) and needs `child.pid`/exit events (`:349`); adopting it would be a launcher rewrite,
+not an option. `KILL_ON_JOB_CLOSE` would also kill on *any* handle close, not on pause.
 
 ## 4. Alternatives
 
 | Option | Rejected because |
 |---|---|
-| Job object only (Phase 3 alone) | Standard bundle gains a C#/Add-Type compile step; larger supply-chain delta than the observed gap justifies until Phase 0 says otherwise. |
-| `taskkill /T` after the fact | Once the parent exits, children are orphaned and `/T` finds nothing. Hence the grace-window ordering above. |
+| SIGTERM, wait, then `taskkill /T` (R2) | On Windows SIGTERM is `TerminateProcess`; by the time a grace elapsed the root is gone and `/T` has no tree. |
+| Kill from `run.core` instead of the launcher | The core's parent is the launcher; walking down from the core misses siblings and is racy. The launcher is the only stable root. |
+| Job object only (Phase 3 alone) | Rejects redirected stdio; requires rewriting the launcher's stdio plumbing. |
 | Host-side cleanup only | Leaves `host.mjs` itself alive; lifecycle is the authority boundary. |
-| Tool-boundary `canAdmit` gate in standard mode | Narrows the window instead of ending effects; separate design. |
-| WMI descendant scan | Racy and broad; can hit unrelated processes. |
-| Relying on the observed local result | The local experiment covers a Node parent only; the Rust tunnel client is exactly the uncovered case. Hence Phase 0. |
+| WMI descendant scan at pause only | Must run while the tree is intact anyway; run 3 shows a CIM snapshot + `/T` covers it with one enumeration. |
+| Relying on run 2's result | Confounded by a shared console; run 3 replaces it with the shipped mechanism. |
 
 ## 5. Detailed implementation
 
 Files:
-- `native/desktop-commander/process-observation.mjs` — export `observeIdentity` (reuse private
-  `processIdentity`; same validation as `hasExited`).
-- `native/desktop-commander/lifecycle.mjs` — `run.launcher`, `run.launcherIdentity`, grace-window tree kill,
-  `treeKill`/`observeIdentity` in `dependencies()`.
-- `native/desktop-commander/windows-child.mjs` + `host.mjs` — only if Phase 0 justifies Phase 2.
-- Tests: `lifecycle.test.mjs` with injected fake `spawn`/`observeIdentity`/`treeKill`/`hasExited` asserting:
-  kill only on identity match; kill inside the grace window (before the launcher exits); `unknown` and no kill
-  when `launcherIdentity` is null; existing suites unchanged. A Windows-only integration fixture runs the
-  Phase 0 scenario and asserts zero surviving descendants.
+- `native/desktop-commander/process-observation.mjs` — export `observeIdentity(pid, expectedExecutable)` and
+  `observeDescendants(rootPid, limit)` (single CIM enumeration, no `Add-Type`; returns validated
+  `{pid, parentPid, startTime, executable}` rows; throws on ambiguity).
+- `native/desktop-commander/lifecycle.mjs` — `run.launcher`, `run.launcherIdentity`, descendant snapshot,
+  `treeKill` ordering above; `observeIdentity`/`treeKill` in `dependencies()`.
+- Tests: every fixture that injects only `spawn`/`observeCore`/`hasExited` must also inject
+  `observeIdentity`/`observeDescendants`/`treeKill` — `lifecycle.test.mjs` (`:42-73`; the four tests whose fake
+  launcher deliberately survives kill at `:368, :501, :511, :559`, fake pid `12345` at `:50`),
+  `device-server.test.mjs:252-257`, `tunnel-supervision.test.mjs:46-53`, `windows-admin-owner.test.mjs:698-704`.
+  No test may reach the real `taskkill` or the real PowerShell. "Existing suites unchanged" is withdrawn: the
+  update is additive injections, no assertion changes. A real `observeIdentity` in a fixture would also match
+  a live process on Windows (fake pids aside) and could `taskkill` a test-runner child, so injection is
+  mandatory, not optional. New cases: identity mismatch ⇒ no kill; snapshot taken before kill; `stopped` only
+  on rc 0 + all identities gone; rc ≠ 0 ⇒ `unknown`; null `launcherIdentity` ⇒ `unknown` and no kill;
+  `stopTimeoutMs` 5 ⇒ waits clamped; `status()` during `'stopping'` never returns `stopped` before the tree
+  step resolves.
+- Windows-only integration fixture: the run 3 chain, asserting zero surviving identities.
 
 Constraints:
 - No new privileges; only captured pids, `taskkill.exe`, no shell interpolation.
 - Admission semantics, receipts, resume-on-login unchanged.
-- Non-Windows behavior unchanged; no process-group signaling is claimed anywhere (R1 said so and was wrong).
+- Non-Windows behavior unchanged.
 
 Acceptance cases:
-1. Graceful pause during a 120 s tool run, host sees EOF → `stopped` only after observed exits; probe receipt
-   shows zero descendants.
-2. Launcher ignores `SIGTERM` (fixture) → exactly one `taskkill /T /F` with identity match → observed exit →
-   `stopped`.
-3. Launcher identity capture failed → no kill issued; unconfirmed exit ⇒ `unknown`.
-4. PID reuse fixture (same pid, different start time) → observation mismatch ⇒ no kill.
-5. Host force-killed without EOF → covered only if Phase 2 ships; otherwise recorded as residual risk with
-   Phase 0 evidence, not silently claimed.
+1. Real-tunnel pause during a 120 s tool run: descendant snapshot taken before pause; receipt shows all
+   snapshotted identities gone; status `stopped`; probe finds no survivors by `pid + startTime`.
+2. Fixture launcher alive at pause (responsive or not — Windows has no graceful path): exactly one
+   `taskkill /T /F` with identity match ⇒ root, mid, tool gone ⇒ `stopped`.
+3. Launcher identity capture failed ⇒ no kill issued; unconfirmed exit ⇒ `unknown`.
+4. PID-reuse fixture (same pid, different start time) ⇒ identity mismatch ⇒ no kill.
+5. `taskkill` partially fails (fixture keeps a detached child) ⇒ rc 0 but survivor observed ⇒ `unknown`.
+6. Launcher already exited before pause (descendants reparented) ⇒ snapshot cannot reconstruct the tree ⇒
+   recorded as residual limit, not claimed as covered; the window is narrowed by killing while alive.
 
-Resolved during R2:
-- Upstream `@wonderwhy-er/desktop-commander` `dist/utils/process-tree.js` is not macOS/Linux-only: on Windows
-  `terminateProcessTree(child)` runs `taskkill /PID <pid> /T /F` from `SystemRoot\System32`
-  (`process-tree.js:188-204`), and its header states the same reparenting limit this design avoids by killing
-  inside the grace window. It is per tool session inside the host, not a host-shutdown sweep — so Phase 2 can
-  reuse it for live sessions rather than reimplementing the kill, and Phase 1 can adopt its absolute-path
-  `taskkill` convention.
+## 6. Resolved during R2/R3
 
-Open questions for review:
-- Does `tunnel-client-runtime.exe` terminate or orphan its stdio child on exit? (Phase 0, real tunnel.)
-- Distinct `pause-unconfirmed` status vs reusing `unknown`?
+- Upstream `dist/utils/process-tree.js` is Windows-capable (`taskkill /PID … /T /F` from `SystemRoot\System32`,
+  `:188-204`) and documents the reparenting limit this design avoids (`:24-25`).
+- R2 review: Node `kill('SIGTERM')` on Windows = `TerminateProcess` (no signal delivery, no graceful path);
+  R2's grace-window ordering was therefore unreachable. R3 kills the tree while the root is alive.
+- R2 review: descendant observations must be snapshotted before the kill and matched by start time; R3 does.
+- R2 review: Phase 2's budget exceeds `host.mjs`'s 9000 ms exit; deferred with the number recorded.
+
+Open question for Phase 0: does `tunnel-client-runtime.exe` spawn `host.mjs` as its direct child (so `/T`
+from the launcher reaches it) or through an intermediate? The run 3 shape answers this only for Node parents.
