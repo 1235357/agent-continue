@@ -265,10 +265,25 @@ receipt for the 「一键授权，全自动」 question:
 The invariant is therefore narrower, and should be stated exactly so: **the
 browser extension cannot mint the tunnel binding.** A person at a console, or a
 script the person runs, may. Full automation is consequently not blocked by a
-missing capability — `install.ps1 -ExtensionId <32> -Apply -Consent
-accept-install -SetupRequest … -TunnelId … -RuntimeKeyFile …` reaches
-`writeTunnelProfile` today with no console prompt. What the design deliberately
-refuses is letting the extension supply those two values.
+missing capability: `install.ps1 -ExtensionId <32> -Apply -Consent
+accept-install -SetupRequest … -TunnelId … -RuntimeKeyFile …` dispatches
+`Invoke-Bootstrap @('setup', …)` (`install.ps1:1253-1254`), which `bin.mjs:244`
+maps to the `setup` verb and `bin.mjs:290` routes to `setupDevice`, and
+`device-setup.mjs:569-572` calls `profile.writeTunnelProfile` — all without a
+console prompt. What the design deliberately refuses is letting the extension
+supply those two values.
+
+That reachability is conditional, and the conditions matter because they decide
+*which* install dir gets a profile. Every gate is create-only:
+`install.ps1:1122` `if ($Apply -and (Test-Path -LiteralPath $InstallDir)) { throw
+'destination_exists' }`, `device-setup.mjs:528-529` surfacing `preflight`'s
+`destination_exists` (`:365`), and `profile.mjs:148` failing `binding_exists` if
+either `tunnel.yaml` or `binding.json` is already present before both files are
+written `{flag:'wx',mode:0o600}` at `:161-163`. So the scripted path configures
+a **fresh** `-InstallDir`, never the existing `%LOCALAPPDATA%\AgentContinue`
+state that §1 records as already carrying a hand-authored profile; and it is
+still subject to `verifyTunnelExecutable`'s `release === 'v0.0.19'` pin and
+`verifyUpstream()` (`profile.mjs:120-129`, `:156`).
 
 Two consequences follow, and neither is a claim of working end-to-end:
 
