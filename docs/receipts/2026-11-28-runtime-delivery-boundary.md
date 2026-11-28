@@ -61,7 +61,32 @@ reproduced here.
    whose integrity was verified in
    `docs/receipts/2026-11-28-v3.5.0-one-click-integrity.md`.
 
-## 4. Boundary
+## 4. Isolated bridge probe, run after this inspection
+
+`node native/desktop-commander/runtime-acceptance.mjs` was then executed. The
+harness is self-declared read-only: one temp owner fixture, the real native
+host, one status frame, no registry write, no install, no tunnel start, and it
+removes its own scratch directory.
+
+Observed: `RESULT pass=12 fail=0`, exit 0, scratch removed. Notable lines:
+`host_status_reply` returned `{paused: true, connection: disconnected}` for the
+staged default intent; `PASS owner_mac_recomputed` over
+`domain=device-request-v1,device-response-v1`; `PASS host_handshake` with one
+frame and an id/action echo; refusals verified for `wrong_origin`,
+`extra_argument` and `oversized_frame` (each exit 1,
+`device_bridge_unavailable`, empty stdout) with `channel_unchanged_after_refusals`
+and `binding_unchanged_after_refusals`; `PASS owner_clean_exit code=0`;
+`PASS channel_removed_on_close`; `PASS no_transient_files_left`.
+`host_copy_sha256=3507dab4a657110ad81c238414f5a9d6cd301ced8907c88a5bc526dbdfefe0b2`.
+
+This is the strongest end-to-end evidence available without touching the live
+tunnel: the bridge, its IPC owner, and the challenge/request/reply MACs work
+against the real native host in isolation. The harness's own header states what
+it does **not** prove — Chrome registration, a live tunnel, MCP tool
+authorization, chat authorization — and that limitation is accepted here
+verbatim.
+
+## 5. Boundary
 
 Proven by this receipt: the official tunnel transport is live and forwarding
 commands, the native-host manifest is well-formed, and our journal/consent
