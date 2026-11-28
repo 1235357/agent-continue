@@ -171,7 +171,12 @@ proximate blocker for task #37, because the sequencing that receipt
 recommends — regenerate, then reinstall — has no reinstall step that will
 succeed while the old tree exists.
 
-This is a design gap to be closed in the R3.11 lineage or a successor
-revision, not something to hot-patch by hand on this machine. No change to
-`install.ps1`, `bootstrap.mjs`, `bin.mjs` or the installed tree was made or
-is proposed here.
+Note on scope: the frozen R3.11 design already declares this out of scope, not
+an oversight. Its Non-goals section states "In-place upgrade of an existing
+install" (line 1151), and §6 records "Upgrade from a `0.3.0` install is **not
+verified**" and defers the in-place question to §8. So this receipt does not
+contradict the freeze and is not a finding against it; it records that the
+acceptance sequencing in #37 depends on a capability R3.11 deliberately does
+not provide, which must be handled by an explicit fresh-install step or a
+successor revision, not by hand on this machine. No change to `install.ps1`,
+`bootstrap.mjs`, `bin.mjs` or the installed tree was made or is proposed here.
