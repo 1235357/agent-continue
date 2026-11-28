@@ -85,3 +85,29 @@ nothing.
 - No drain, job, lifecycle, or lease interaction is involved. This is a process-tree probe only.
 - `Get-Process` absence after 600 ms is the only liveness check used for the survivors; it is not
   a substitute for the confirmation-round logic in the contract.
+
+## Post-freeze check: §6.3's repair-surface citation (2026-11-28, after commit `1d1acab`)
+
+While the R3.9 reviewers were running, §6.3's parenthetical was checked against the product tree.
+Recorded as an **erratum candidate**, not a contract change; the frozen R3.9 bytes and the
+in-flight review inputs are unchanged.
+
+Evidence (repo root, excluding `node_modules`, `.artifacts`, `dist`, `tests`, `*test*`):
+
+- `installerStartArgs` occurs **only** in test files (`native/desktop-commander/tunnel.test.mjs`
+  and artifact copies). It is not a product symbol.
+- `repair` occurs **nowhere** in the extension sources (zero matches across `*.js`, `*.html`,
+  `*.json` at the root).
+- `setup-entry-release.js:3` — `export const SETUP_ENTRY_RELEASE = null;` — with the comment
+  "A verified combined release projects its exact entry descriptor at packaging". So the
+  one-click re-activation surface exists only in **packaged** builds, keyed on that descriptor.
+- `native/bootstrap/bootstrap.mjs` does fail closed with `payload_invalid`; `bin.mjs` includes
+  `payload_invalid` in its surfaced code set. Nothing in the extension sources references that
+  code string directly.
+
+Consequence: §6.3's operative claim (a `dirty`/`unconfirmed` stop keeps the lease, the device is
+not connectable until the existing activation surface is re-run, and there is no terminal
+instruction) stands. The parenthetical naming `installerStartArgs` / the extension's "repair"
+action is inaccurate and should read "re-run the packaged setup entry (`SETUP_ENTRY_RELEASE`)"
+in the next revision. Whether the packaged UI surfaces `payload_invalid` to a human was not
+observed here; the packaged entry is `null` in a source checkout.
