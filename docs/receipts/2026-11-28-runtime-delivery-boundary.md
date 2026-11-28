@@ -203,3 +203,83 @@ What it does support: the administrator path that produces the sealed tunnel
 profile is under active regression coverage and is green on this machine for
 its pause semantics. The blocker to a working one-click flow is still the
 unreached call in §6, not a defective stager.
+
+## 8. Two corrections to this receipt, forced by reading the writer itself
+
+§2 and §6 were written from a function-signature read of the stager. Reading
+the actual renderer contradicts them in ways that matter, so they are corrected
+here rather than silently edited.
+
+### 8.1 The canonical profile writer is in JS, not "in PowerShell rather than JS"
+
+`native/desktop-commander/profile.mjs:67` `profileDocument()` is the canonical
+renderer and emits the same key set attributed to the stager in §2 —
+`config_version`, `control_plane{base_url,tunnel_id,api_key:'file:'+key}`,
+`health{listen_addr,url_file}`, `admin_ui{open_browser}`,
+`log{level,format,file,http_raw_unsafe:false}`, and
+`mcp{commands[{channel,command}],stdio_failure_policy:'exit'}`
+(`native/desktop-commander/profile.mjs:69-74`). `writeTunnelProfile`
+(`:143`) writes it plus a `binding.json` receipt to `tunnel.yaml`
+(`:139-141`), create-only via `flag:'wx'`, mode `0o600`, and refuses to touch an
+existing entry (`binding_exists`, `:148`). It returns
+`{configured:true, activated:false, authenticationVerified:false}` (`:164`) —
+configuring never implies authority.
+
+So §2's "a tunnel-profile writer **does** exist, in PowerShell rather than JS"
+is wrong in its second half: there are **two** writers, and the JS one is the
+one the ordinary flow reaches. `native/desktop-commander/setup-cli.mjs:41-46`
+(`configure`) and `native/bootstrap/device-setup.mjs:569-572` (`setup`) both
+call `writeTunnelProfile`; the stager's `New-AdministratorHostedDocument` is the
+elevated administrator variant. `createSealedWindowsProfileDocument`
+(`native/desktop-commander/profile.mjs:80-93`) is the shared renderer for the
+sealed-bundle case, pinning the command to bundled `runtime\node.exe` plus
+`app\host.mjs`.
+
+This strengthens §3 consequence 1 rather than weakening it: **two independent
+writers** both emit `stdio_failure_policy:'exit'` and `http_raw_unsafe:false`,
+and **neither** ever emits `stdio_send_initialized_notification` — the string
+appears nowhere in tracked source. A profile matching the live
+`private-research.yaml` cannot come from either product path, so the hand-authoring
+conclusion no longer rests on the stager alone.
+
+### 8.2 The `TunnelId`/`RuntimeKeyFile` ban is scoped to the browser, not to scripting
+
+§6 reads as though nothing may supply the tunnel binding non-interactively. The
+bytes say otherwise, and the distinction is the single most useful fact in this
+receipt for the 「一键授权，全自动」 question:
+
+- The ban applies to **browser-driven paths only** — `install.ps1:548`
+  (`-Administrator`) and `install.ps1:551-553` (`-InstallLocal -BrowserManaged`).
+- `install.ps1:1104-1105` exempts `-InstallLocal`: under
+  `-ManagerOnly -Apply` the pair is permitted when `-InstallLocal` is present.
+- The ordinary non-browser `setup` path **requires** both —
+  `install.ps1:1249` `if (-not $SetupRequest -or -not $TunnelId -or -not
+  $RuntimeKeyFile) { throw 'install_argument_missing' }` — and forwards them to
+  `Invoke-Bootstrap @('setup', …, '--tunnel-id', $TunnelId, '--runtime-key-file',
+  $RuntimeKeyFile)` at `:1253-1254`. `install.ps1:21-22` is the contrasting `-ManagerOnly` form: it takes no pair and
+  is annotated "prepared, not connected". The synopsis's connected forms are
+  `install.ps1:23-24` (the `setup` path, with the pair) and `install.ps1:11-12`
+  (`-InstallLocal -Consent accept-install -SetupRequest … -TunnelId …
+  -RuntimeKeyFile …`, with neither `-BrowserManaged` nor `-PromptForConnection`).
+
+The invariant is therefore narrower, and should be stated exactly so: **the
+browser extension cannot mint the tunnel binding.** A person at a console, or a
+script the person runs, may. Full automation is consequently not blocked by a
+missing capability — `install.ps1 -ExtensionId <32> -Apply -Consent
+accept-install -SetupRequest … -TunnelId … -RuntimeKeyFile …` reaches
+`writeTunnelProfile` today with no console prompt. What the design deliberately
+refuses is letting the extension supply those two values.
+
+Two consequences follow, and neither is a claim of working end-to-end:
+
+1. Reducing ceremony without weakening the security property means moving the
+   two values **out of the browser and into a human-held artifact** (a file the
+   person obtains from OpenAI's control plane and hands to the installer once),
+   not into the extension. That is already the shape the code expects —
+   `runtimeKeyFile` is a path, never a key (`profile.mjs:112-118` validates the
+   reference and deliberately never reads it).
+2. Whatever is later claimed about automation must still be witnessed by
+   `device-operations.jsonl` for the **installed** payload. §8.2 proves a
+   scripted path exists in source; it proves nothing about whether it produces a
+   working provider, and §5's four steps and their separate real-machine
+   authorizations are unchanged by this section.
