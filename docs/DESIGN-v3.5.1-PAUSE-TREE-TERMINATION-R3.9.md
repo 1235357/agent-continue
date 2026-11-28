@@ -1,4 +1,4 @@
-# v3.5.1 — Pause / Stop Tree Termination — Revision 3.9 (delta)
+# v3.5.1 — Pause / Stop Tree Termination — Revision 3.9a (delta, amendment A)
 
 Status: **frozen design, not implemented.** This document is a delta. R3.7 remains the normative
 base; everything in R3.7 §0–§6 that R3.9 does not restate or amend stays in force verbatim.
@@ -12,14 +12,15 @@ A review of R3.9 must not raise findings against R3.8 text.
 |---|---|---|---|
 | v3.5.1 pause/stop tree termination | R3.7 §0 tables (cumulative), `04d5cb5` | in force (base) | — |
 | same | R3.8 | **withdrawn**, never shipped | superseded by R3.9; not an input |
-| same | **R3.9**, this file, frozen by the manifest commit | frozen, awaiting fresh review | delta over R3.7; amends R3.7 §3.1, §3.2, §3.4, §5 edits A–I, §5.2, §6.3, §10; adds §4 packaging and §7 fixture inventory |
+| same | R3.9 | superseded by R3.9a (its reviews did not return) | delta over R3.7; amends R3.7 §3.1, §3.2, §3.4, §5 edits A–I, §5.2, §6.3, §10; adds §4 packaging and §7 fixture inventory |
+| same | **R3.9a**, this file, frozen by the r3.9a manifest commit | frozen, awaiting fresh review | amendment A: corrects only the §6.3/§6.4 recovery-surface citations and the §4.3 cross-reference; no contract clause, enum, field, budget, threshold or test case changes |
 
 Line numbers quoted anywhere in this document are **advisory pins as of `04d5cb5`**. The freeze
 manifest, not the line number, is authoritative.
 
 ### 0.1 Inputs
 
-Hashed in `docs/reviews/2026-11-28-v3.5.1-r3.9-freeze-manifest.json`, in this order:
+Hashed in `docs/reviews/2026-11-28-v3.5.1-r3.9a-freeze-manifest.json`, in this order:
 
 1. `docs/DESIGN-v3.5.1-PAUSE-TREE-TERMINATION-R3.7.md` (normative base)
 2. this file
@@ -263,7 +264,8 @@ enumerations; adding a member is a contract change requiring a new frozen revisi
 (`payload-layout.mjs:5-13`, currently 21 entries). `BOOTSTRAP_VERSION` moves from `0.3.0` to
 `0.3.1`. `bootstrap.mjs:70-79` requires `manifest.files.length === RUNTIME_FILES.length` and
 `verifyFiles` (`:86`) compares the directory exactly, so an install at the old version fails
-verification until re-activated. That is intended: §6.3's repair path is the same re-activation.
+verification until re-activated. That is intended: §6.3's recovery surface is re-running the
+packaged activation entry.
 The payload copies are byte-identical to the native originals; the build regenerates both files
 rather than hand-copying them.
 
@@ -360,16 +362,22 @@ A `dirty` or `unconfirmed` leaves `controller.lease` in place, `process.exitCode
 `admin_owner_stop_unconfirmed` in the owner log. The device is then not connectable until repair.
 That is a deliberate trade: an orphaned core that holds the tunnel is worse than a device that
 asks to be repaired. The user-visible recovery is the product's existing one-click surface —
-re-run activation (`installerStartArgs` / the extension's "repair" action), which performs a job
+re-run the packaged activation entry (`SETUP_ENTRY_RELEASE`, projected into the built extension;
+`null` in a source checkout by design), which performs a job
 drain and a fresh `gone`-only re-walk under the tombstone. There is no separate manual procedure
 and no instruction to the user to open a terminal.
 
 ### 6.4 Upgrade consequence
 
 Because `RUNTIME_FILES` gains two entries and the directory compare is exact, an existing install
-does not verify against the new payload. Activation must regenerate the payload; a stale payload
-fails closed at `payload_invalid`, which routes the user to the same repair action. This is
-recorded so the bundle version and the acceptance run are not confused later.
+does not verify against the new payload. Two verified facts bound the upgrade path: a stale
+packaged payload fails closed at `payload_invalid` **before** any install root is created
+(`bootstrap.mjs:248` precedes `:262`), and staging at an already-existing root is refused with
+`destination_exists` (`bootstrap.mjs:262-263`). Which install root the built entry passes is set
+at packaging (`SETUP_ENTRY_RELEASE`) and is not observable in a source checkout. Consequences:
+the upgrade necessarily lands in a root that does not exist yet, or the old root must be cleared
+by the packaged entry first; the one-click re-activation promise for upgrades must be confirmed
+against a packaged build during acceptance (§7.4) and is **not** claimed as verified here.
 
 ## 7. Tests
 
