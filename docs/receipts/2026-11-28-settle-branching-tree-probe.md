@@ -111,3 +111,17 @@ instruction) stands. The parenthetical naming `installerStartArgs` / the extensi
 action is inaccurate and should read "re-run the packaged setup entry (`SETUP_ENTRY_RELEASE`)"
 in the next revision. Whether the packaged UI surfaces `payload_invalid` to a human was not
 observed here; the packaged entry is `null` in a source checkout.
+
+### Second finding: §6.4's upgrade path is unverified from this repository
+
+`stageRuntime` verifies the new payload first (`bootstrap.mjs:248`) and only then creates the
+install root (`:262`), so a **stale packaged payload** does fail `payload_invalid` exactly as
+§6.4 says. But a **fresh** payload at an already-existing root stops at `destination_exists`
+(`:262-263`); nothing in this repository removes or rotates that root, and no extension source
+passes `--install-dir` (the flag exists only in `native/bootstrap/bin.mjs`). The component that
+chooses the install directory — the packaged setup entry — is `SETUP_ENTRY_RELEASE` and is
+`null` here by design. Therefore §6.4's "activation must regenerate the payload … routes the
+user to the same repair action" cannot be confirmed or refuted from this repo. It does not
+touch the termination contract, but it is a real evidence gap for the one-click upgrade
+promise and should be either confirmed against a packaged build or softened in the next
+revision.
