@@ -130,3 +130,48 @@ separate explicit authorization and was not performed here.
 Stated plainly: this receipt supplies **input** to task #37, not a verdict on
 it. The R3.11 implementation gate (#30–#33) remains closed and no READY
 verdict is claimed by anything in this document.
+
+## Follow-up: the installer has no upgrade path over an existing install
+
+Finding: with the Nov 3 tree in place, re-running the installer cannot replace
+it. Three independent read-only checks of the shipped code agree.
+
+| Location | Behaviour |
+|---|---|
+| [native/bootstrap/install.ps1:1122](../../native/bootstrap/install.ps1) | `if ($Apply -and (Test-Path -LiteralPath $InstallDir)) { throw 'destination_exists' }`, with the comment above it stating the intent: "Retain partial installations for explicit verification, never overwrite them." |
+| [native/bootstrap/install.ps1:574](../../native/bootstrap/install.ps1) | The `-InstallLocal` route has the same guard: `if (Test-Path -LiteralPath $InstallDir) { throw 'destination_exists' }`. |
+| [native/bootstrap/bootstrap.mjs:263](../../native/bootstrap/bootstrap.mjs) | The Node side maps `EEXIST` to `fail('destination_exists')`, and every payload write at `:267` and `:272` uses `flag: 'wx'`, so nothing can be overwritten even in principle. |
+
+`-Uninstall` is not an escape hatch. It is a **dry-run planner only**:
+`Assert-UninstallResult` at [native/bootstrap/install.ps1:916](../../native/bootstrap/install.ps1)
+rejects any result where `ok` is not `true` **or `dryRun` is not `true`**, and
+the Node side can only ever produce that shape — `bin.mjs:181` returns
+`{ ok: true, dryRun: true, plan }` from `buildUninstallPlan`, and no
+`unlink`/`rmSync`/`rmdir` call exists anywhere in `native/bootstrap/bin.mjs`.
+So uninstall can describe removal; it cannot perform it.
+
+The one-click browser path does not update either. With an install already
+present, [native/bootstrap/install.ps1:997](../../native/bootstrap/install.ps1)
+routes to `Invoke-ExistingBrowserInstallation`, whose own comment at `:471`
+says "never fetch or provision here"; it runs the read-only
+`browser-install-status` command and returns. `mutationPerformed` is fixed
+`$false` in its fallback shape at `:468`.
+
+### Consequence
+
+A machine that has ever been installed is **permanently pinned to that first
+payload** as far as the supported tooling is concerned. Getting the current
+runtime onto this machine requires manually deleting
+`%LOCALAPPDATA%\AgentContinue` — an action no installer flag performs, and
+one that is explicitly outside the authorization given so far.
+
+This makes the gap a real product defect against 「一键授权，全自动安装、链接」:
+a returning user gets a status readout, never an update. It is also the
+proximate blocker for task #37, because the sequencing that receipt
+recommends — regenerate, then reinstall — has no reinstall step that will
+succeed while the old tree exists.
+
+This is a design gap to be closed in the R3.11 lineage or a successor
+revision, not something to hot-patch by hand on this machine. No change to
+`install.ps1`, `bootstrap.mjs`, `bin.mjs` or the installed tree was made or
+is proposed here.
