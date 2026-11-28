@@ -174,3 +174,32 @@ The irreducible human input is therefore two values that only OpenAI's control
 plane can mint: a tunnel id and its API key. A one-click design can pre-stage
 everything else and reduce this to a single confirm-once pairing step; it cannot
 remove the authorization itself.
+
+## 7. The stager's own pause fixtures, run on this machine
+
+Because §6 relocates the gap to a missing call rather than a broken writer, the
+writer's health had to be checked rather than assumed. Ran the isolated fixture
+subset of the administrator stager's regression suite:
+
+```
+powershell.exe -NoLogo -NoProfile -NonInteractive \
+  -File ./tests/windows-administrator-bundle-tests.ps1 -BrowserPauseFixturesOnly
+```
+
+Observed: exit code `0`, five `PASS` lines, zero failure or throw lines. The
+five assertions cover preflight sharing, refusal of untrusted identity / paths /
+enrollment / ACLs / bytes before launch, honest cancellation acknowledgements
+(never claiming a Pause was committed), stale-target reconciliation launching
+only the fixed fence command, and the native interactive-token anchors.
+
+Scope limit, stated so it is not over-read: `-BrowserPauseFixturesOnly` returns
+at `tests/windows-administrator-bundle-tests.ps1:263`, before the temp-directory
+and child-process work that begins at `:268`. This run therefore exercises
+pure in-memory fixtures over the stager's parsed AST — it does **not** run the
+full 1,564-line suite and does **not** prove the stager can install or start
+anything. No install, registry write, tunnel start or process stop occurred.
+
+What it does support: the administrator path that produces the sealed tunnel
+profile is under active regression coverage and is green on this machine for
+its pause semantics. The blocker to a working one-click flow is still the
+unreached call in §6, not a defective stager.
