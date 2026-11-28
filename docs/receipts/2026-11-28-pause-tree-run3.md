@@ -53,6 +53,21 @@ async function snap(pids) {
 {"phase":"after","goneAfterMs":1283,"rootAlive":false,"midAlive":false,"toolAlive":false}
 ```
 
+## Run 4 — same chain, `detached: true` mid
+
+Identical fixture, except `root.cjs` spawns `mid.cjs` with `detached: true` (new process group on Windows).
+Raw output:
+
+```
+{"phase":"formed","rootPid":169544,"midPid":176528,"toolPid":152072}
+{"phase":"before","root":true,"mid":true,"tool":true,"ppid":[169544,176528]}
+{"phase":"taskkill","code":0,"out":"SUCCESS: The process with PID 180192 (child process of PID 152072) has been terminated."}
+{"phase":"after","goneAfterMs":1308,"rootAlive":false,"midAlive":false,"toolAlive":false}
+```
+
+A separate process group did not exclude the mid or its tool child from `/T`; the walk follows the immutable
+parent-PID chain. This does not cover elevated descendants or a child whose parent died before the walk.
+
 ## What this shows
 
 - All three snapshotted identities were present with the expected parent chain before the kill:
