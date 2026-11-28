@@ -132,3 +132,45 @@ tool call and produce a matched `started`/`succeeded` pair for a single
 `callId` in `device-operations.jsonl`; then repeat for the SSH-to-research-
 server path. Each needs a separate explicit real-machine authorization, and
 the acceptance witness must be `device-operations.jsonl`, not the case study.
+
+## 6. Why 「一键授权，全自动」 stalls — traced to the guard, not a missing link
+
+The chain from the browser button to a sealed tunnel profile is complete, and
+every link was read rather than assumed:
+
+1. The extension hands over a single command
+   (`setup-entry.js:23`, `setup-client.js:14`):
+   `.\install.ps1 -Administrator -Apply -Consent accept-administrator-browser-installation -PromptForConnection -ExtensionId …`.
+2. `install.ps1:1015` forwards to the payload's `install-administrator.ps1`
+   and re-passes `-PromptForConnection` (`:1023`).
+3. `install-administrator.ps1:314-321` obtains the two connection inputs via
+   `Read-Host` — the tunnel id, and the **path** to a runtime-key file (never
+   the key itself).
+4. The stager's `New-AdministratorHostedDocument`
+   (`Stage-WindowsAdministratorBundle.ps1:470`) then produces the profile and
+   `Assert-AdministratorHostedVault` (`:487`) pins it into a sealed
+   `<bundle>.secrets/` vault.
+
+So nothing is missing. What stops the flow from being one click is a deliberate
+fail-closed guard, in two halves:
+
+- `install.ps1:548` — `if ($PromptForConnection -and ($TunnelId -or
+  $RuntimeKeyFile)) { throw 'invalid_manager_arguments' }`. The browser-managed
+  path is **forbidden** from supplying the tunnel id or the key file. The values
+  must come from a human at a console.
+- `install-administrator.ps1:315` — the prompt only runs when
+  `$Host.Name -eq 'ConsoleHost'` and `[Console]::IsInputRedirected` is false, so
+  a detached or redirected spawn simply `throw 'stop'`.
+
+This is a security property, not a defect: it is what prevents the extension
+from silently wiring an arbitrary tunnel into the machine, and it is the same
+separation the installer itself states — Windows elevation and ChatGPT tool
+authorization are separate confirmations (`:316-318`). Any move toward 「全自动」
+has to preserve the part that matters, namely that a **person** authorizes the
+tunnel binding; shortening the ceremony is legitimate, letting the extension
+supply `TunnelId`/`RuntimeKeyFile` is not.
+
+The irreducible human input is therefore two values that only OpenAI's control
+plane can mint: a tunnel id and its API key. A one-click design can pre-stage
+everything else and reduce this to a single confirm-once pairing step; it cannot
+remove the authorization itself.
