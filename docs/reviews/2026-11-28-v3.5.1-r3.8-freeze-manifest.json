@@ -1,0 +1,15 @@
+{
+  "format": "agent-continue-design-freeze",
+  "version": 1,
+  "revision": "v3.5.1-R3.8",
+  "frozenAt": "2026-11-28",
+  "note": "SHA-256 of each review input as read. This manifest is not hashed into itself; the git commit that adds it is the authoritative freeze. R3.8 supersedes named sections of R3.7; unnamed R3.7 sections remain in force.",
+  "files": {
+    "docs/DESIGN-v3.5.1-PAUSE-TREE-TERMINATION-R3.7.md": "4d10b1a8492c88f2011fc943e2ebadaa1621ea4074d5104f37af53bb2eebb85f",
+    "docs/DESIGN-v3.5.1-PAUSE-TREE-TERMINATION-R3.8.md": "ca91b418e7d5028458769cdbb579cb41033111ddb81cfcd68bec5e5de777ddd8",
+    "docs/reviews/2026-11-28-v3.5.1-r3.6-comprehension.md": "bf96eb6c231179d344500257f8d15b1ecebf4d6cf4c377edbe7751940801c25a",
+    "docs/reviews/2026-11-28-v3.5.1-r3.6-criticism.md": "50df8e558a8bb07cf2c1eaf94806f66215bd299bba1fb18270d131068e8ead4c",
+    "docs/receipts/2026-11-28-pre-implementation-green-baseline.md": "d2a7ba5a33de0ce0394f877e4d90fa663b425c7e002e62d9790f824420336eec",
+    "docs/receipts/2026-11-28-addtype-compile-probe.md": "fa5d4dae8d9c4fb26e575c7feca79bd51b362d8087cd6707cb930ad95b760a98"
+  }
+}
