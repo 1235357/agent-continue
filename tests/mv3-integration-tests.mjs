@@ -225,7 +225,7 @@ try {
   const storedBeforeDevices = await worker.evaluate(() => chrome.storage.local.get(null));
   await control.locator('#tab-settings').click();
   const openedDevices = context.waitForEvent('page', { timeout: 15000 });
-  await control.getByRole('button', { name: 'Open device controls', exact: true }).click();
+  await control.locator('#manageDevices').click();
   const devices = await openedDevices;
   await devices.waitForFunction(() => !document.querySelector('[data-action="status"]')?.disabled);
   assert.equal(devices.url(), `chrome-extension://${id}/devices.html?mode=browser-managed`);
