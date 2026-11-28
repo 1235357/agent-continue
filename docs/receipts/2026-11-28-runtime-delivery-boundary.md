@@ -39,12 +39,35 @@ reproduced here.
   string occurs in exactly one file, the prose case study
   `docs/TUNNEL-BRINGUP-CASE-STUDY.md`. Any acceptance argument that cites
   `tool-audit.jsonl` as the witness is citing a document, not the product.
+- A tunnel-profile writer **does** exist, in PowerShell rather than JS:
+  `New-AdministratorHostedDocument`
+  (`scripts/Stage-WindowsAdministratorBundle.ps1:470`) returns the config as an
+  ordered map — `config_version`, `control_plane{base_url,tunnel_id,api_key}`,
+  `health{listen_addr,url_file}`, `admin_ui{open_browser}`,
+  `log{level,format,file,http_raw_unsafe}`, and
+  `mcp{commands[{channel,command}],stdio_failure_policy:'exit'}` — which
+  `Assert-AdministratorHostedVault` (`:487`) then pins byte-for-byte into a
+  sealed `<bundle>.secrets/tunnel.yaml` beside `runtime.key` and
+  `binding.json`. `:3704` repoints `mcp.commands[0].command` at a bundled
+  `node.exe` plus a runner. The JS setup path
+  (`native/bootstrap/device-setup.mjs`, `native/desktop-commander/setup-cli.mjs`)
+  writes the native-host binding and receipts only; it is not the tunnel-config
+  writer. So the one-click gap is not a missing writer — it is that the writer
+  lives behind the administrator-bundle stager and nothing in the extension
+  flow drives it.
 
 ## 3. Consequences that follow directly
 
 1. **The live tunnel is not the packaged product.** The running
    `tunnel-client` is configured to forward every MCP call to a hand-placed
    `server.cjs` on the Desktop, not to the `AgentContinue` installed payload.
+   This is structural, not inferred. Comparing key sets only — no values were
+   transcribed — the on-machine config differs from
+   `New-AdministratorHostedDocument` in exactly two places:
+   `mcp.stdio_failure_policy` is **absent** (the stager always emits `'exit'`),
+   and `mcp.stdio_send_initialized_notification` is **present** (the stager
+   never emits it). `log.http_raw_unsafe` is likewise absent. A profile that
+   the stager wrote cannot look like this, so the live config was hand-authored.
    Real traffic therefore proves OpenAI's official tunnel path works; it does
    **not** prove that anything `install.ps1` installs is what served that
    traffic.
@@ -100,7 +123,10 @@ servers works through the product rather than through a manually configured
 shell.
 
 Required to close the goal, in order: bring up a tunnel whose MCP command is
-the installed payload; complete the extension consent step so `activated`
+the installed payload — using a profile produced by
+`New-AdministratorHostedDocument` and pinned by `Assert-AdministratorHostedVault`
+into a sealed `<bundle>.secrets/tunnel.yaml`, not a hand-authored yaml; complete
+the extension consent step so `activated`
 becomes true and `protectedInstallationVerified` is recorded; issue one real
 tool call and produce a matched `started`/`succeeded` pair for a single
 `callId` in `device-operations.jsonl`; then repeat for the SSH-to-research-
