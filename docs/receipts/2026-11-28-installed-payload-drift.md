@@ -1,0 +1,132 @@
+# Installed Windows payload drift audit (read-only)
+
+Date: 2026-11-28. Method: read-only inspection of the installed payload root
+`%LOCALAPPDATA%\AgentContinue` and SHA-256 comparison against the repository
+working tree. Nothing on the machine was written, executed, stopped, or
+reinstalled to produce this receipt.
+
+## Why this was checked
+
+Task #37 (端到端验收必须走已安装 payload 而非手工 server.cjs) requires that
+end-to-end acceptance run against the **installed** payload, with
+`state\device-operations.jsonl` as the witness. Before any real-machine
+acceptance can be scheduled, the installed payload has to be the artifact
+under test. This audit answers that precondition. It is an observation, not
+an acceptance result.
+
+## What is on disk
+
+Install root contents: `app\`, `native-host.json`, `native-launcher.exe`,
+`payload-manifest.json`, `state\`. Directory timestamps are 2026-11-03; the
+`payload-manifest.json` was last written 2026-11-03 23:18.
+
+`payload-manifest.json` declares `format: agent-continue-payload`,
+`version: 1`, provider `@wonderwhy-er/desktop-commander` **0.3.1**, and
+**17** files. `native-host.json` registers
+`com.agentcontinue.device_control` pointing at `native-launcher.exe` with a
+single `chrome-extension://<extension-id>/` allowed origin.
+
+`state\` contains `consent.json`, `device-operations.jsonl`, `home\`,
+`temp\`, `work\`.
+
+## Finding 1 — the installed manifest is 17 files; the current allowlist is 21
+
+`RUNTIME_FILES` in [native/bootstrap/payload-layout.mjs:1](../../native/bootstrap/payload-layout.mjs)
+is the exact 21-entry allowlist. Four of its members are **absent** from the
+installed payload:
+
+- `operation-receipts.mjs`
+- `prepared-process.mjs`
+- `research-handoff.mjs`
+- `research-runner.mjs`
+
+No installed file is outside `RUNTIME_FILES`. So the installed tree is a
+strict subset: an older generation of the runtime, not a tampered or
+extra-file one.
+
+## Finding 2 — ten of the seventeen installed files do not match the source tree
+
+Hashing the repository working tree against `payload-manifest.json`, matched
+by file name:
+
+| Result | Count |
+|---|---|
+| SHA-256 identical to source | 7 |
+| SHA-256 differs from source | 10 |
+| Present in install, absent from source | 0 |
+
+The ten that differ are: `device-native-host.mjs`, `device-operations.mjs`,
+`device-owner.mjs`, `device-server.mjs`, `host.mjs`, `lifecycle.mjs`,
+`package-lock.json`, `package.json`, `process-observation.mjs`, `profile.mjs`.
+
+The three files the R3.11 design is centred on make the gap concrete:
+
+| File | freeze manifest | source tree | installed | frozen == source | source == installed |
+|---|---|---|---|---|---|
+| `lifecycle.mjs` | `2b13fe88…d5d359` | `2b13fe88…d5d359` | `b40c1aa6…8779e5` | yes | **no** |
+| `process-observation.mjs` | `16364ddd…679b11` | `16364ddd…679b11` | `cc9dd4ab…40b648` | yes | **no** |
+| `windows-process-query.cs` | `16c94547…f8b8f2` | `16c94547…f8b8f2` | `16c94547…f8b8f2` | yes | yes |
+
+The frozen manifest and the working tree agree for all three (the freeze is
+still byte-true, `files=20 drift=0`). The installed payload disagrees for the
+two `.mjs` files. `windows-process-query.cs` is the only R3.11-relevant file
+the machine actually has at the reviewed bytes.
+
+## Finding 3 — the #37 witness is header-only
+
+`state\device-operations.jsonl` is 58 bytes and contains exactly one line:
+
+```
+{"format":"agent-continue-device-operations","version":1}
+```
+
+The header exists and the format/version are as expected, but **no operation
+records have ever been appended**. A run whose evidence is this file would
+show a tool call happened with no record of it. This is consistent with the
+Nov 3 install predating the audit-log requirement, and it means the witness
+the acceptance plan depends on has never actually produced a record on this
+machine.
+
+## Finding 4 — consent state on this machine is inactive
+
+`state\consent.json` reports, in fields and values:
+`version: 1`, `provider: @wonderwhy-er/desktop-commander`,
+`providerVersion: "0.3.1"`, `scope: "full-account"`,
+`protectedInstallationVerified: false`, `activated: false`.
+
+Both `activated` and `protectedInstallationVerified` are false at the time of
+this inspection. Whatever was exercised earlier on this machine is not
+reflected in the current consent state.
+
+## Version coordinates, for the record
+
+| Surface | Value |
+|---|---|
+| `manifest.json` (extension) | `3.5.0` |
+| `BOOTSTRAP_VERSION` (`payload-layout.mjs:1`) | `0.3.0` |
+| `PROVIDER.version` (`payload-layout.mjs:2`) | `0.3.1` |
+| installed `payload-manifest.json` provider | `0.3.1` |
+| installed `consent.json` providerVersion | `0.3.1` |
+
+The provider pin agrees; the **runtime files do not**. Same provider version
+over different shipped files is exactly the case the payload manifest digest
+list exists to catch, and it is why task #32 (payload regeneration) cannot be
+skipped.
+
+## What this rules in and out
+
+Ruled out: running the #37 end-to-end acceptance against the payload that is
+installed right now. It is a Nov 3 tree, missing four runtime modules, with
+ten files at the wrong digests and an audit log that has never recorded a
+line. A pass on it would not be a pass on the reviewed code.
+
+Ruled in: the sequencing the acceptance boundary already implies. Regenerate
+and reinstall the payload (task #32, which also has to edit `RUNTIME_FILES`
+to carry the new `.cs`), **then** observe `device-operations.jsonl` growing,
+**then** run the acceptance steps. Any real-machine action — reinstall,
+consent activation, or launching the bridge — is a separate step requiring
+separate explicit authorization and was not performed here.
+
+Stated plainly: this receipt supplies **input** to task #37, not a verdict on
+it. The R3.11 implementation gate (#30–#33) remains closed and no READY
+verdict is claimed by anything in this document.
