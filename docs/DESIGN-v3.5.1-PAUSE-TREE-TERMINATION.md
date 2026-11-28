@@ -290,3 +290,14 @@ Acceptance cases:
 
 Open question for Phase 0: does `tunnel-client-runtime.exe` spawn `host.mjs` as its direct child (so `/T`
 from the launcher reaches it) or through an intermediate? The run 3 shape answers this only for Node parents.
+
+R3.2a (source evidence, 2026-11-28): the official client is Go, not Rust. `pkg/mcpclient/stdio_command.go`
+at `openai/tunnel-client@393bbd74` starts the configured stdio command with
+`exec.Command(t.commandArgs[0], t.commandArgs[1:]...)` (`:186`) and `cmd.Start()` (`:215`), with no
+`SysProcAttr`, no `cmd.exe /c` and no job object; the start is wired to the fx lifecycle (`:139-142`), so the
+child exists as soon as the runtime starts. On Windows Go's `os/exec` calls `CreateProcess` on the resolved
+executable directly, so `host.mjs` is a direct child of the runtime process, and our `--mcp.command` passes the
+absolute `node.exe` path ([lifecycle.mjs:46,54](file:///D:/Desktop/Northwestern%20University%20MSCS/%5BDevelop%5D/agent-continue-repo/native/desktop-commander/lifecycle.mjs#L46)).
+This answers the shape at source for the released binary's code; the observed two-level snapshot in 2.2 is still
+required, because the shipped build must be shown to match this source and a later child restart swaps the pid
+generation (`:365-427`).
