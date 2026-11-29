@@ -4,7 +4,7 @@
   "default_locale": "en",
   "author": "Zhentong Ye",
   "homepage_url": "https://github.com/1235357/agent-continue",
-  "version": "3.5.0",
+  "version": "3.6.1",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -48,6 +48,11 @@
   "host_permissions": [
     "https://chatgpt.com/*"
   ],
+  "optional_host_permissions": [
+    "https://github.com/*",
+    "https://release-assets.githubusercontent.com/*",
+    "https://objects.githubusercontent.com/*"
+  ],
   "optional_permissions": [
     "power",
     "nativeMessaging"
@@ -57,7 +62,7 @@
     "open_in_tab": true
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self' http://127.0.0.1:*"
+    "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' https://github.com https://release-assets.githubusercontent.com https://objects.githubusercontent.com; frame-src 'self' http://127.0.0.1:*"
   },
   "icons": {
     "16": "icons/icon-16.png",

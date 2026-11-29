@@ -17,6 +17,95 @@ export function validSetupEntryMetadata(value, version) {
     pin(value.entrySha256) && pin(value.sumsSha256);
 }
 
+const graphicalInstallerKeys = ['format', 'version', 'releaseTag', 'arch', 'byteLength', 'sha256', 'publisherThumbprint'];
+const installerByteLimit = 32 * 1024 * 1024;
+const installerCDNs = new Set(['https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com']);
+const installerOrigins = ['https://github.com', ...installerCDNs];
+export const WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS = Object.freeze(installerOrigins.map(origin => `${origin}/*`));
+
+function exactSources(values, expected) {
+  return Array.isArray(values) && values.length === expected.length && expected.every(value => values.includes(value));
+}
+
+export function hasWindowsInstallerDownloadPolicy(manifest) {
+  const policy = manifest?.content_security_policy?.extension_pages;
+  if (typeof policy !== 'string' || !exactSources(manifest.optional_host_permissions, WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS)) return false;
+  const connect = policy.split(';').map(directive => directive.trim().split(/\s+/))
+    .filter(([name]) => name.toLowerCase() === 'connect-src');
+  return connect.length === 1 && exactSources(connect[0].slice(1), ["'self'", ...installerOrigins]);
+}
+
+export function resolveWindowsGraphicalInstaller(metadata, version, platform) {
+  const arch = platform?.arch === 'x86-64' ? 'x64' : platform?.arch === 'arm64' ? 'arm64' : null;
+  const parts = typeof version === 'string' ? version.split('.') : [];
+  if (platform?.os !== 'win' || !arch || parts.length !== 3 ||
+      !parts.every(part => /^[0-9]{1,5}$/.test(part) && Number(part) <= 65535 && String(Number(part)) === part) ||
+      !metadata || typeof metadata !== 'object' || Array.isArray(metadata) ||
+      Object.keys(metadata).length !== graphicalInstallerKeys.length ||
+      !graphicalInstallerKeys.every(key => Object.hasOwn(metadata, key)) ||
+      metadata.format !== 'agent-continue-windows-graphical-installer' || metadata.version !== 1 ||
+      metadata.releaseTag !== `v${version}` || metadata.arch !== arch ||
+      !Number.isSafeInteger(metadata.byteLength) || metadata.byteLength < 1 || metadata.byteLength > installerByteLimit ||
+      !pin(metadata.sha256) || typeof metadata.publisherThumbprint !== 'string' ||
+      metadata.publisherThumbprint.length !== 40 || !/^[0-9a-f]{40}$/.test(metadata.publisherThumbprint)) return null;
+  const fileName = `agent-continue-windows-${arch}-setup.exe`;
+  return Object.freeze({ ...metadata, fileName,
+    url: `https://github.com/1235357/agent-continue/releases/download/v${version}/${fileName}` });
+}
+
+function validInstallerResponseURL(url, expected) {
+  if (url === expected) return true;
+  try {
+    const destination = new URL(url);
+    return installerCDNs.has(destination.origin) && !destination.username && !destination.password && !destination.hash;
+  } catch { return false; }
+}
+
+// Publisher verification belongs to release packaging; the browser verifies the pinned download bytes.
+export async function acquireWindowsGraphicalInstaller({ metadata, version, platform, signal, fetchImpl = globalThis.fetch } = {}) {
+  const installer = resolveWindowsGraphicalInstaller(metadata, version, platform);
+  if (!installer) throw new Error('installer_unavailable');
+  const manifest = globalThis.chrome?.runtime?.getManifest?.();
+  // Fetch follows GitHub redirects; Chrome's CSP must fence each network hop before it happens.
+  if ((manifest || fetchImpl === globalThis.fetch) && !hasWindowsInstallerDownloadPolicy(manifest)) {
+    throw new Error('installer_network_policy_unavailable');
+  }
+  const timeout = AbortSignal.timeout(45000);
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  requestSignal.throwIfAborted();
+  const response = await fetchImpl(installer.url, { credentials: 'omit', referrerPolicy: 'no-referrer',
+    cache: 'no-store', signal: requestSignal });
+  const declaredLength = response.headers.get('content-length');
+  if (response.status !== 200 || !response.body || !validInstallerResponseURL(response.url, installer.url) ||
+      (declaredLength !== null && declaredLength !== String(installer.byteLength))) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error('installer_response_invalid');
+  }
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(installer.byteLength);
+  let offset = 0, finished = false;
+  try {
+    for (;;) {
+      requestSignal.throwIfAborted();
+      const chunk = await reader.read();
+      if (chunk.done) { finished = true; break; }
+      if (chunk.value.byteLength > bytes.byteLength - offset) throw new Error('installer_response_invalid');
+      bytes.set(chunk.value, offset);
+      offset += chunk.value.byteLength;
+    }
+  } finally {
+    if (!finished) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  if (offset !== bytes.byteLength) throw new Error('installer_response_invalid');
+  requestSignal.throwIfAborted();
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const actual = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  requestSignal.throwIfAborted();
+  if (actual !== installer.sha256) throw new Error('installer_digest_mismatch');
+  return Object.freeze({ fileName: installer.fileName, blob: new Blob([bytes], { type: 'application/octet-stream' }) });
+}
+
 function localCommand(extensionId, shell, setupId, scope) {
   const suffix = setupId === undefined ? '' : ` -BrowserSetupId ${setupId}`;
   if (shell === 'browserPowerShell') return scope === 'administrator'

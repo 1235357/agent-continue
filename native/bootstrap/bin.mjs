@@ -36,6 +36,10 @@ function validateRegistrationManifest(file, extensionId) {
 }
 
 export async function main(args) {
+  if (args[0] === 'payload-audit') {
+    const { runPayloadAudit } = await import('./payload-audit.mjs');
+    return runPayloadAudit(args.slice(1));
+  }
   if (args[0] === 'browser-install-status') {
     if (![3, 5].includes(args.length) || args[1] !== '--install-dir' || typeof args[2] !== 'string' || !args[2] || args[2].startsWith('--') ||
         (args.length === 5 && (args[3] !== '--extension-id' || typeof args[4] !== 'string' || !/^[a-p]{32}$/.test(args[4])))) {
@@ -138,7 +142,7 @@ export async function main(args) {
     const { runSshPreflight } = await import('./ssh-preflight.mjs');
     return runSshPreflight(options);
   }
-  if (args.length === 1 && args[0] === 'help') return { ok: true, commands: ['help', 'version', 'stage', 'acquire', 'setup', 'setup-server', 'setup-manager', 'install-local', 'start-manager', 'manager-status', 'browser-install-status', 'manager-control', 'manager-browser', 'enroll-ssh', 'ssh-preflight', 'install-plan', 'uninstall', 'register', 'register-browser-wake', 'status', 'verify'] };
+  if (args.length === 1 && args[0] === 'help') return { ok: true, commands: ['help', 'version', 'stage', 'acquire', 'setup', 'setup-server', 'setup-manager', 'install-local', 'start-manager', 'manager-status', 'browser-install-status', 'payload-audit', 'manager-control', 'manager-browser', 'enroll-ssh', 'ssh-preflight', 'install-plan', 'uninstall', 'register', 'register-browser-wake', 'status', 'verify'] };
   if (args.length === 1 && args[0] === 'version') return { ok: true, version: BOOTSTRAP_VERSION };
   if (args[0] === 'install-plan') {
     const allowed = { '--os': 'os', '--arch': 'arch', '--install-dir': 'installRoot', '--extension-id': 'extensionId',
@@ -332,7 +336,8 @@ if (direct) {
     } else {
       const result = await main(argv);
       process.stdout.write(JSON.stringify(result) + '\n');
-      if (result?.ok === false) process.exitCode = 1;
+      if (first === 'payload-audit' && result?.status === 'upgrade-required') process.exitCode = 2;
+      else if (result?.ok === false) process.exitCode = 1;
     }
   }
   catch (error) {

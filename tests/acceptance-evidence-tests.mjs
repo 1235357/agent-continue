@@ -1,0 +1,684 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { parseToolAudit, parseCallBindings, verifyCallPair, verifySetupReceipt, verifyAcceptanceEvidence,
+  parseLifecycle, parseOperationJournal, verifyControlSnapshots, verifyOfficialControlSnapshots, verifyBootReadiness } from '../native/bootstrap/acceptance-evidence.mjs';
+import { regularEvidence } from '../scripts/verify-acceptance.mjs';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ids = {
+  dotWindows: '11111111-1111-4111-8111-111111111111',
+  chatgptWindows: '22222222-2222-4222-8222-222222222222',
+  dot15: '33333333-3333-4333-8333-333333333333',
+  dot18: '44444444-4444-4444-8444-444444444444',
+  chatgpt15: '55555555-5555-4555-8555-555555555555',
+  chatgpt18: '66666666-6666-4666-8666-666666666666',
+};
+const row = (callId, outcome, tool, pid, time) => ({ callId, outcome, tool, pid, time });
+const validRows = [
+  row(ids.dotWindows, 'started', 'windows_status', 100, '2026-11-29T00:00:00.000Z'),
+  row(ids.dotWindows, 'succeeded', 'windows_status', 100, '2026-11-29T00:00:01.000Z'),
+  row(ids.chatgptWindows, 'started', 'windows_status', 100, '2026-11-29T00:00:02.000Z'),
+  row(ids.chatgptWindows, 'succeeded', 'windows_status', 100, '2026-11-29T00:00:03.000Z'),
+  row(ids.dot15, 'started', 'research_ssh', 100, '2026-11-29T00:00:04.000Z'),
+  row(ids.dot15, 'succeeded', 'research_ssh', 100, '2026-11-29T00:00:05.000Z'),
+  row(ids.dot18, 'started', 'research_ssh', 100, '2026-11-29T00:00:06.000Z'),
+  row(ids.dot18, 'succeeded', 'research_ssh', 100, '2026-11-29T00:00:07.000Z'),
+  row(ids.chatgpt15, 'started', 'research_ssh', 100, '2026-11-29T00:00:08.000Z'),
+  row(ids.chatgpt15, 'succeeded', 'research_ssh', 100, '2026-11-29T00:00:09.000Z'),
+  row(ids.chatgpt18, 'started', 'research_ssh', 100, '2026-11-29T00:00:10.000Z'),
+  row(ids.chatgpt18, 'succeeded', 'research_ssh', 100, '2026-11-29T00:00:11.000Z'),
+];
+const auditBytes = rows => Buffer.from(rows.map(value => JSON.stringify(value)).join('\n') + '\n');
+const extensionId = 'a'.repeat(32);
+const setupReceipt = { format: 'agent-continue-device-setup-result', version: 1, status: 'configured',
+  providerVersion: '0.3.1', tunnelRelease: 'v0.0.19', target: 'windows', extensionId,
+  nativeHost: 'com.agentcontinue.device_control', requestSha256: 'b'.repeat(64), configured: true,
+  activated: false, authenticationVerified: false, nativeRegistrationVerified: false,
+  chatAuthorizationVerified: false, protectedInstallationVerified: false, nativeDependenciesVerified: false };
+const operationHeader = '{"format":"agent-continue-device-operations","version":1}\n';
+const operationBytes = rows => operationHeader + rows.map(value => JSON.stringify(value)).join('\n') +
+  (rows.length ? '\n' : '');
+const pauseOperationId = 'pause-operation', recoveryOperationId = 'recovery-operation';
+const pauseRows = [
+  { id: pauseOperationId, action: 'disconnect-and-pause', status: 'in-progress' },
+  { id: pauseOperationId, action: 'disconnect-and-pause', status: 'settled' },
+];
+const recoveryRows = [...pauseRows,
+  { id: recoveryOperationId, action: 'reconnect', status: 'in-progress' },
+  { id: recoveryOperationId, action: 'reconnect', status: 'settled' },
+];
+const pausedLifecycle = '{"format":"agent-continue-lifecycle","version":1,"paused":true}\n';
+const runningLifecycle = '{"format":"agent-continue-lifecycle","version":1,"paused":false}\n';
+const controlSnapshots = () => ({
+  pauseOperationId, recoveryOperationId,
+  paused: { lifecycle: pausedLifecycle, operations: operationBytes(pauseRows) },
+  revoked: { lifecycle: pausedLifecycle, operations: operationBytes(pauseRows), revoked: true },
+  recovered: { lifecycle: runningLifecycle, operations: operationBytes(recoveryRows), revoked: false },
+});
+const officialControlBytes = (paused, alias = 'private-research', profileSha256 = 'c'.repeat(64), clientPath = 'C:\\Tools\\tunnel-client.exe') =>
+  JSON.stringify({ format: 'agent-continue-official-runtime', version: 1, paused, alias, profileSha256, clientPath }) + '\n';
+const officialOperationBytes = (id, action, status) =>
+  JSON.stringify({ format: 'agent-continue-official-operation', version: 1, id, action, status }) + '\n';
+const officialCaptureBytes = (phase, control, operation, overrides = {}) => JSON.stringify({
+  format: 'agent-continue-official-control-capture', version: 1, phase,
+  observedAt: '2026-11-29T12:00:00.000Z', operationId: JSON.parse(operation).id,
+  controlSha256: createHash('sha256').update(control).digest('hex'),
+  operationSha256: createHash('sha256').update(operation).digest('hex'),
+  ...overrides,
+}) + '\n';
+const officialSnapshot = (phase, control, operation) => ({
+  control, operation, capture: officialCaptureBytes(phase, control, operation),
+});
+const officialControlSnapshots = () => ({
+  revokeOperationId: 'official-revoke', recoveryOperationId: 'official-adopt',
+  revoked: officialSnapshot('revoked', officialControlBytes(true),
+    officialOperationBytes('official-revoke', 'revoke', 'settled')),
+  recovered: officialSnapshot('recovered', officialControlBytes(false),
+    officialOperationBytes('official-adopt', 'adopt', 'settled')),
+});
+const bootReadiness = () => ({
+  Format: 'agent-continue-wku-boot-readiness', Version: 4,
+  ObservedAt: '2026-11-29T07:00:00.000Z', LastBootUpTime: '2026-11-28T22:05:02.5000000-06:00',
+  PhysicalAdaptersUp: [{ Status: 'Up' }], PhysicalIPv4: [{}], PhysicalDefaultGateways: [{}],
+  EasyConnectAdapters: [{ Status: 'Up' }], EasyConnectIPv4: [{}], EasyConnectProcesses: [{}],
+  EasyConnectLoginState: 'Online', EasyConnectLoginObservedAt: '2026-11-29T06:59:00.000Z',
+  EasyConnectAutoLoginObservedAt: '2026-11-29T06:58:00.000Z',
+  TunnelClientProcesses: [{}],
+  TunnelHealthFile: { LastWriteTime: '2026-11-29T06:59:00.000Z' },
+  McpAuditFile: { LastWriteTime: '2026-11-29T06:59:30.000Z' },
+  ScheduledTasks: [
+    { TaskName: 'Private Research MCP Admin', State: 'Running' },
+    { TaskName: 'Private Research MCP Login Resume', State: 'Ready' },
+  ],
+  NetworkProfileEvents: [],
+  LatestReconcileReceipt: { State: 'VerifiedSplit', RolledBack: false },
+  ActionsTaken: [],
+});
+const requirements = [
+  { name: 'dot-windows', callId: ids.dotWindows, tool: 'windows_status', surface: 'dot', destination: 'windows' },
+  { name: 'chatgpt-windows', callId: ids.chatgptWindows, tool: 'windows_status', surface: 'chatgpt', destination: 'windows' },
+  { name: 'dot-ssh-15', callId: ids.dot15, tool: 'research_ssh', surface: 'dot', destination: 'zye-15' },
+  { name: 'dot-ssh-18', callId: ids.dot18, tool: 'research_ssh', surface: 'dot', destination: 'zye-18' },
+  { name: 'chatgpt-ssh-15', callId: ids.chatgpt15, tool: 'research_ssh', surface: 'chatgpt', destination: 'zye-15' },
+  { name: 'chatgpt-ssh-18', callId: ids.chatgpt18, tool: 'research_ssh', surface: 'chatgpt', destination: 'zye-18' },
+];
+const bindingBytes = rows => Buffer.from(JSON.stringify({ format: 'agent-continue-acceptance-call-bindings',
+  version: 1, calls: rows.map(({ callId, tool, surface, destination }) => ({ callId, tool, surface, destination })) }) + '\n');
+const bindings = rows => parseCallBindings(bindingBytes(rows));
+
+test('acceptance evidence verifies setup and every requested started/succeeded call pair', () => {
+  const audit = parseToolAudit(auditBytes(validRows));
+  assert.deepEqual(verifySetupReceipt(setupReceipt, extensionId), { ok: true, status: 'configured', extensionIdPrefix: 'aaaaaaaa' });
+  for (const requirement of requirements) assert.equal(verifyCallPair(audit, requirement.callId, requirement.tool).ok, true);
+  const result = verifyAcceptanceEvidence({ setupReceipt, extensionId, audit, requirements,
+    bindings: bindings(requirements) });
+  assert.equal(result.ok, true);
+  assert.equal(result.checks.length, requirements.length + 1);
+  assert.equal(result.checks[1].surface, 'dot');
+  assert.equal(result.checks[1].destination, 'windows');
+  assert.ok(result.limitations.some(value => /caller-supplied|conversation origin/.test(value)));
+  assert.equal(JSON.stringify(result).includes(ids.dotWindows), false);
+});
+
+test('acceptance requires a matching caller-supplied surface and authorized destination binding', () => {
+  const audit = parseToolAudit(auditBytes(validRows));
+  for (const [name, rows] of [
+    ['missing', []],
+    ['surface mismatch', [{ ...requirements[0], surface: 'chatgpt' }]],
+    ['destination mismatch', [{ ...requirements[0], tool: 'research_ssh', destination: 'zye-15' }]],
+    ['tool mismatch', [{ ...requirements[0], tool: 'research_ssh', destination: 'zye-15' }]],
+  ]) {
+    const result = verifyAcceptanceEvidence({ setupReceipt, extensionId, audit,
+      requirements: [requirements[0]], bindings: rows.length ? bindings(rows) : new Map() });
+    assert.equal(result.ok, false, name);
+    assert.equal(result.checks[1].reason, name === 'missing' ? 'acceptance_binding_missing' : 'acceptance_binding_mismatch');
+  }
+});
+
+test('call bindings reject noncanonical, duplicate, incompatible and unauthorized records', () => {
+  const call = { callId: ids.dot15, tool: 'research_ssh', surface: 'dot', destination: 'zye-15' };
+  const encode = value => Buffer.from(JSON.stringify(value) + '\n');
+  for (const [name, bytes] of [
+    ['missing newline', Buffer.from(JSON.stringify({ format: 'agent-continue-acceptance-call-bindings', version: 1, calls: [call] }))],
+    ['extra top-level field', encode({ format: 'agent-continue-acceptance-call-bindings', version: 1, calls: [call], extra: true })],
+    ['duplicate call', encode({ format: 'agent-continue-acceptance-call-bindings', version: 1, calls: [call, call] })],
+    ['extra call field', encode({ format: 'agent-continue-acceptance-call-bindings', version: 1, calls: [{ ...call, command: 'secret' }] })],
+    ['unknown surface', encode({ format: 'agent-continue-acceptance-call-bindings', version: 1, calls: [{ ...call, surface: 'other' }] })],
+    ['unauthorized destination', encode({ format: 'agent-continue-acceptance-call-bindings', version: 1, calls: [{ ...call, destination: 'other-host' }] })],
+    ['incompatible destination', encode({ format: 'agent-continue-acceptance-call-bindings', version: 1, calls: [{ ...call, tool: 'windows_status' }] })],
+  ]) {
+    assert.throws(() => parseCallBindings(bytes), error => error.code === 'acceptance_binding_invalid', name);
+  }
+});
+
+test('acceptance rejects binding rows that are not part of the requested evidence set', () => {
+  const result = verifyAcceptanceEvidence({ setupReceipt, extensionId,
+    audit: parseToolAudit(auditBytes(validRows)), requirements: [requirements[0]],
+    bindings: bindings([requirements[0], requirements[2]]) });
+  assert.equal(result.ok, false);
+  assert.equal(result.checks.some(check => check.reason === 'acceptance_binding_extra'), true);
+});
+
+test('Dot and ordinary ChatGPT cannot reuse one call id as separate evidence', () => {
+  const result = verifyAcceptanceEvidence({ setupReceipt, extensionId,
+    audit: parseToolAudit(auditBytes(validRows)), requirements: [
+      { name: 'dot-windows', callId: ids.dotWindows, tool: 'windows_status', surface: 'dot', destination: 'windows' },
+      { name: 'chatgpt-windows', callId: ids.dotWindows, tool: 'windows_status', surface: 'chatgpt', destination: 'windows' },
+    ], bindings: bindings(requirements) });
+  assert.equal(result.ok, false);
+  assert.equal(result.checks.some(check => check.reason === 'acceptance_call_duplicate'), true);
+});
+
+test('control snapshots prove pause, revocation and explicit recovery remain separate', () => {
+  const snapshots = controlSnapshots();
+  assert.equal(parseLifecycle(snapshots.paused.lifecycle).paused, true);
+  assert.equal(parseOperationJournal(snapshots.paused.operations).operations.get(pauseOperationId).status, 'settled');
+  const result = verifyControlSnapshots(snapshots);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.checks.map(check => check.name), ['paused', 'revoked', 'recovered']);
+});
+
+test('control snapshots reject a revoked marker that survives recovery', () => {
+  const snapshots = controlSnapshots();
+  snapshots.recovered.revoked = true;
+  assert.equal(verifyControlSnapshots(snapshots).ok, false);
+});
+
+test('control snapshots reject recovery without an explicit later reconnect', () => {
+  const snapshots = controlSnapshots();
+  snapshots.recovered.operations = operationBytes(pauseRows);
+  assert.equal(verifyControlSnapshots(snapshots).ok, false);
+});
+
+test('control snapshots reject a recovery that precedes the pause', () => {
+  const snapshots = controlSnapshots();
+  snapshots.recovered.operations = operationBytes([
+    { id: recoveryOperationId, action: 'reconnect', status: 'in-progress' },
+    { id: recoveryOperationId, action: 'reconnect', status: 'settled' },
+    ...pauseRows,
+  ]);
+  assert.equal(verifyControlSnapshots(snapshots).ok, false);
+});
+
+test('control snapshots reject an unsettled pause or a paused recovered lifecycle', () => {
+  const unsettled = controlSnapshots();
+  unsettled.paused.operations = operationBytes([pauseRows[0]]);
+  assert.equal(verifyControlSnapshots(unsettled).ok, false);
+  const paused = controlSnapshots();
+  paused.recovered.lifecycle = pausedLifecycle;
+  assert.equal(verifyControlSnapshots(paused).ok, false);
+});
+
+test('control snapshots reject not-executed pause and recovery records', () => {
+  const pauseNotExecuted = controlSnapshots();
+  pauseNotExecuted.paused.operations = operationBytes([
+    { id: pauseOperationId, action: 'disconnect-and-pause', status: 'in-progress' },
+    { id: pauseOperationId, action: 'disconnect-and-pause', status: 'not-executed' },
+  ]);
+  assert.equal(verifyControlSnapshots(pauseNotExecuted).ok, false);
+  const recoveryNotExecuted = controlSnapshots();
+  recoveryNotExecuted.recovered.operations = operationBytes([
+    ...pauseRows,
+    { id: recoveryOperationId, action: 'reconnect', status: 'in-progress' },
+    { id: recoveryOperationId, action: 'reconnect', status: 'not-executed' },
+  ]);
+  assert.equal(verifyControlSnapshots(recoveryNotExecuted).ok, false);
+});
+
+test('official control snapshots require settled revoke, explicit adopt and a stable binding', () => {
+  const snapshots = officialControlSnapshots();
+  const result = verifyOfficialControlSnapshots(snapshots);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.checks.map(check => check.name), ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture']);
+  assert.equal(JSON.stringify(result).includes('C:\\Tools\\tunnel-client.exe'), false);
+  assert.equal(JSON.stringify(result).includes('c'.repeat(64)), false);
+});
+
+test('official control snapshots reject implicit recovery and unsettled outcomes', () => {
+  for (const [name, change] of [
+    ['revoke not settled', value => { value.revoked.operation = officialOperationBytes('official-revoke', 'revoke', 'unknown'); }],
+    ['revoke did not pause', value => { value.revoked.control = officialControlBytes(false); }],
+    ['repair cannot clear revocation', value => { value.recovered.operation = officialOperationBytes('official-adopt', 'repair', 'settled'); }],
+    ['adopt not settled', value => { value.recovered.operation = officialOperationBytes('official-adopt', 'adopt', 'in-progress'); }],
+    ['adopt did not resume', value => { value.recovered.control = officialControlBytes(true); }],
+    ['alias drift', value => { value.recovered.control = officialControlBytes(false, 'other-profile'); }],
+    ['profile drift', value => { value.recovered.control = officialControlBytes(false, 'private-research', 'd'.repeat(64)); }],
+    ['client drift', value => { value.recovered.control = officialControlBytes(false, 'private-research', 'c'.repeat(64), 'C:\\Other\\tunnel-client.exe'); }],
+  ]) {
+    const value = officialControlSnapshots();
+    change(value);
+    assert.equal(verifyOfficialControlSnapshots(value).ok, false, name);
+  }
+});
+
+test('official control snapshots reject malformed or noncanonical records', () => {
+  for (const [name, change] of [
+    ['extra control field', value => { value.revoked.control = JSON.stringify({ ...JSON.parse(value.revoked.control), extra: true }) + '\n'; }],
+    ['missing newline', value => { value.revoked.control = value.revoked.control.trimEnd(); }],
+    ['bad operation action', value => { value.recovered.operation = officialOperationBytes('official-adopt', 'other', 'settled'); }],
+    ['same operation id', value => { value.recoveryOperationId = value.revokeOperationId; }],
+  ]) {
+    const value = officialControlSnapshots();
+    change(value);
+    assert.equal(verifyOfficialControlSnapshots(value).ok, false, name);
+  }
+});
+
+test('official control snapshots require capture phase and hashes to match copied records', () => {
+  for (const [name, change] of [
+    ['missing capture', value => { delete value.revoked.capture; }],
+    ['wrong phase', value => { value.revoked.capture = officialCaptureBytes('recovered', value.revoked.control, value.revoked.operation); }],
+    ['wrong operation id', value => { value.recovered.capture = officialCaptureBytes('recovered', value.recovered.control, value.recovered.operation, { operationId: 'other-operation' }); }],
+    ['wrong control hash', value => { value.revoked.capture = officialCaptureBytes('revoked', value.revoked.control, value.revoked.operation, { controlSha256: '0'.repeat(64) }); }],
+    ['wrong operation hash', value => { value.recovered.capture = officialCaptureBytes('recovered', value.recovered.control, value.recovered.operation, { operationSha256: '0'.repeat(64) }); }],
+    ['noncanonical capture', value => { value.recovered.capture = value.recovered.capture.trimEnd(); }],
+  ]) {
+    const value = officialControlSnapshots();
+    change(value);
+    assert.equal(verifyOfficialControlSnapshots(value).ok, false, name);
+  }
+});
+
+test('boot readiness requires a post-boot tunnel, enabled MCP tasks and verified split', () => {
+  const result = verifyBootReadiness(bootReadiness());
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.checks.map(check => check.name), [
+    'boot-schema', 'observed-after-boot', 'physical-network', 'vpn-adapter', 'vpn-authenticated',
+    'vpn-auto-login', 'tunnel-process', 'mcp-autostart', 'split-verified', 'health-fresh', 'audit-fresh', 'read-only',
+  ]);
+  assert.equal(JSON.stringify(result).includes('Private Research MCP Admin'), false);
+});
+
+test('boot readiness rejects disabled autostart, missing tunnel, stale evidence and actions', () => {
+  for (const [name, change, reason] of [
+    ['disabled task', value => { value.ScheduledTasks[0].State = 'Disabled'; }, 'acceptance_boot_autostart'],
+    ['missing tunnel', value => { value.TunnelClientProcesses = []; }, 'acceptance_boot_tunnel'],
+    ['login required', value => { value.EasyConnectLoginState = 'LoginRequired'; }, 'acceptance_boot_login'],
+    ['authentication starting', value => { value.EasyConnectLoginState = 'Starting'; }, 'acceptance_boot_login'],
+    ['login unknown', value => { value.EasyConnectLoginState = 'Unknown'; value.EasyConnectLoginObservedAt = null; }, 'acceptance_boot_login'],
+    ['stale login marker', value => { value.EasyConnectLoginObservedAt = '2026-11-28T22:00:00.000Z'; }, 'acceptance_boot_login'],
+    ['future login marker', value => { value.EasyConnectLoginObservedAt = '2026-11-29T07:00:01.000Z'; }, 'acceptance_boot_login'],
+    ['missing auto login marker', value => { value.EasyConnectAutoLoginObservedAt = null; }, 'acceptance_boot_auto_login'],
+    ['stale auto login marker', value => { value.EasyConnectAutoLoginObservedAt = '2026-11-28T22:00:00.000Z'; }, 'acceptance_boot_auto_login'],
+    ['future auto login marker', value => { value.EasyConnectAutoLoginObservedAt = '2026-11-29T07:00:01.000Z'; }, 'acceptance_boot_auto_login'],
+    ['auto login after online', value => { value.EasyConnectAutoLoginObservedAt = '2026-11-29T06:59:01.000Z'; }, 'acceptance_boot_auto_login'],
+    ['split drift', value => { value.LatestReconcileReceipt.State = 'AwaitingApprovedNetwork'; }, 'acceptance_boot_split'],
+    ['stale audit', value => { value.McpAuditFile.LastWriteTime = '2026-11-28T22:00:00.000Z'; }, 'acceptance_boot_audit'],
+    ['actions taken', value => { value.ActionsTaken = ['reconnect']; }, 'acceptance_boot_actions'],
+  ]) {
+    const value = bootReadiness();
+    change(value);
+    const result = verifyBootReadiness(value);
+    assert.equal(result.ok, false, name);
+    assert.equal(result.checks.some(check => check.reason === reason), true, name);
+  }
+});
+
+test('boot readiness rejects extra schema fields, old schema and malformed timestamps', () => {
+  const extra = bootReadiness();
+  extra.secret = 'must-not-be-accepted';
+  assert.equal(verifyBootReadiness(extra).ok, false);
+  const oldSchema = bootReadiness();
+  oldSchema.Version = 2;
+  assert.equal(verifyBootReadiness(oldSchema).ok, false);
+  const missingLogin = bootReadiness();
+  delete missingLogin.EasyConnectLoginState;
+  assert.equal(verifyBootReadiness(missingLogin).ok, false);
+  const missingLoginTime = bootReadiness();
+  delete missingLoginTime.EasyConnectLoginObservedAt;
+  assert.equal(verifyBootReadiness(missingLoginTime).ok, false);
+  const missingAutoLoginTime = bootReadiness();
+  delete missingAutoLoginTime.EasyConnectAutoLoginObservedAt;
+  assert.equal(verifyBootReadiness(missingAutoLoginTime).ok, false);
+  const malformed = bootReadiness();
+  malformed.ObservedAt = 'not-a-time';
+  assert.equal(verifyBootReadiness(malformed).ok, false);
+});
+
+test('lifecycle and operation parsers reject noncanonical or unsafe state', () => {
+  for (const value of ['{}\n', '{"format":"agent-continue-lifecycle","version":1,"paused":1}\n',
+    '{"format":"agent-continue-lifecycle","version":2,"paused":true,"resumeOnLogin":true,"loginGeneration":-1}\n']) {
+    assert.throws(() => parseLifecycle(value));
+  }
+  assert.throws(() => parseOperationJournal(operationHeader + '{"id":"pause","action":"reconnect","status":"settled"}\n'));
+  const pending = parseOperationJournal(operationHeader + '{"id":"pause","action":"disconnect-and-pause","status":"in-progress"}\n');
+  assert.equal(pending.operations.get('pause').status, 'in-progress');
+});
+
+for (const [name, rows] of [
+  ['missing terminal', validRows.slice(0, 1)],
+  ['duplicate terminal', [...validRows, validRows[1]]],
+  ['tool drift', [validRows[0], { ...validRows[1], tool: 'windows_powershell' }]],
+  ['pid drift', [validRows[0], { ...validRows[1], pid: 101 }]],
+  ['reverse time', [validRows[0], { ...validRows[1], time: '2026-11-28T23:59:59.000Z' }]],
+  ['extra field', [{ ...validRows[0], command: 'must-not-be-recorded' }, validRows[1]]],
+]) {
+  test(`acceptance evidence rejects ${name}`, () => {
+    assert.throws(() => parseToolAudit(auditBytes(rows)));
+  });
+}
+
+test('unknown and failed terminal outcomes never count as successful calls', () => {
+  for (const outcome of ['unknown_outcome', 'failed']) {
+    const audit = parseToolAudit(auditBytes([validRows[0], { ...validRows[1], outcome }]));
+    assert.equal(verifyCallPair(audit, ids.dotWindows, 'windows_status').ok, false);
+  }
+});
+
+test('setup receipt cannot claim activation or chat authorization', () => {
+  for (const change of [{ extensionId: 'b'.repeat(32) }, { configured: false }, { activated: true },
+    { chatAuthorizationVerified: true }, { status: 'prepared' }, { extra: true }]) {
+    assert.equal(verifySetupReceipt({ ...setupReceipt, ...change }, extensionId).ok, false);
+  }
+});
+
+test('regular evidence reads pin the opened file and reject replacement, links and oversize input', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-evidence-read-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'evidence.json');
+  fs.writeFileSync(file, '{"ok":true}\n');
+  assert.equal(regularEvidence(file, 1024n).toString('utf8'), '{"ok":true}\n');
+  const hardlink = path.join(root, 'hardlink.json');
+  fs.linkSync(file, hardlink);
+  assert.throws(() => regularEvidence(hardlink, 1024n), error => error.message === 'acceptance_input_unavailable');
+  const oversized = path.join(root, 'oversized.json');
+  fs.writeFileSync(oversized, Buffer.alloc(1025));
+  assert.throws(() => regularEvidence(oversized, 1024n), error => error.message === 'acceptance_input_unavailable');
+  const replacement = path.join(root, 'replacement.json'), originalRead = fs.readSync;
+  let swapped = false;
+  fs.readSync = function(...args) {
+    const count = originalRead.apply(this, args);
+    if (!swapped) {
+      swapped = true;
+      fs.renameSync(file, replacement);
+      fs.writeFileSync(file, '{"ok":false}\n');
+    }
+    return count;
+  };
+  try {
+    assert.throws(() => regularEvidence(file, 1024n), error => error.message === 'acceptance_input_unavailable');
+  } finally {
+    fs.readSync = originalRead;
+  }
+});
+
+test('acceptance CLI requires SSH evidence for both surfaces and both authorized hosts', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-required-ssh-cli-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
+  const bindingsFile = path.join(root, 'call-bindings.json');
+  fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
+  fs.writeFileSync(auditFile, auditBytes(validRows));
+  fs.writeFileSync(bindingsFile, bindingBytes(requirements.slice(0, 2)));
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'),
+    '--setup-receipt', receiptFile, '--extension-id', extensionId, '--audit-log', auditFile,
+    '--call-bindings', bindingsFile, '--dot-windows-call-id', ids.dotWindows,
+    '--chatgpt-windows-call-id', ids.chatgptWindows], { encoding: 'utf8', timeout: 10000,
+    windowsHide: true, shell: false });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'invalid_arguments\n');
+});
+
+test('acceptance CLI requires pause revocation and explicit recovery snapshots', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-required-control-cli-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
+  const bindingsFile = path.join(root, 'call-bindings.json');
+  fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
+  fs.writeFileSync(auditFile, auditBytes(validRows));
+  fs.writeFileSync(bindingsFile, bindingBytes(requirements));
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'),
+    '--setup-receipt', receiptFile, '--extension-id', extensionId, '--audit-log', auditFile,
+    '--call-bindings', bindingsFile, '--dot-windows-call-id', ids.dotWindows,
+    '--chatgpt-windows-call-id', ids.chatgptWindows, '--dot-ssh-15-call-id', ids.dot15,
+    '--dot-ssh-18-call-id', ids.dot18, '--chatgpt-ssh-15-call-id', ids.chatgpt15,
+    '--chatgpt-ssh-18-call-id', ids.chatgpt18], { encoding: 'utf8', timeout: 10000,
+    windowsHide: true, shell: false });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'invalid_arguments\n');
+});
+
+test('acceptance CLI requires post-boot readiness evidence', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-required-boot-cli-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
+  const bindingsFile = path.join(root, 'call-bindings.json');
+  fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
+  fs.writeFileSync(auditFile, auditBytes(validRows));
+  fs.writeFileSync(bindingsFile, bindingBytes(requirements));
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'),
+    '--setup-receipt', receiptFile, '--extension-id', extensionId, '--audit-log', auditFile,
+    '--call-bindings', bindingsFile, '--dot-windows-call-id', ids.dotWindows,
+    '--chatgpt-windows-call-id', ids.chatgptWindows, '--dot-ssh-15-call-id', ids.dot15,
+    '--dot-ssh-18-call-id', ids.dot18, '--chatgpt-ssh-15-call-id', ids.chatgpt15,
+    '--chatgpt-ssh-18-call-id', ids.chatgpt18,
+    '--paused-state-dir', root, '--revoked-state-dir', root, '--recovered-state-dir', root,
+    '--revoked-marker', path.join(root, 'revoked'), '--recovered-marker', path.join(root, 'recovered'),
+    '--pause-operation-id', pauseOperationId, '--recovery-operation-id', recoveryOperationId],
+  { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'invalid_arguments\n');
+});
+
+test('acceptance CLI reads pause revoke and recovery snapshots without writing them', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-control-cli-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
+  const bindingsFile = path.join(root, 'call-bindings.json');
+  fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
+  fs.writeFileSync(auditFile, auditBytes(validRows));
+  fs.writeFileSync(bindingsFile, bindingBytes(requirements));
+  const bootFile = path.join(root, 'boot-readiness.json');
+  fs.writeFileSync(bootFile, JSON.stringify(bootReadiness()) + '\n');
+  const state = (name, lifecycle, operations) => {
+    const directory = path.join(root, name);
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'lifecycle.json'), lifecycle);
+    fs.writeFileSync(path.join(directory, 'device-operations.jsonl'), operations);
+    return directory;
+  };
+  const paused = state('paused', pausedLifecycle, operationBytes(pauseRows));
+  const revoked = state('revoked', pausedLifecycle, operationBytes(pauseRows));
+  const recovered = state('recovered', runningLifecycle, operationBytes(recoveryRows));
+  const revokedMarker = path.join(revoked, 'owner-revoked'), recoveredMarker = path.join(recovered, 'owner-revoked');
+  fs.writeFileSync(revokedMarker, 'revoked\n');
+  const args = ['--setup-receipt', receiptFile, '--extension-id', extensionId, '--audit-log', auditFile,
+    '--call-bindings', bindingsFile, '--boot-readiness', bootFile,
+    '--dot-windows-call-id', ids.dotWindows, '--chatgpt-windows-call-id', ids.chatgptWindows,
+    '--dot-ssh-15-call-id', ids.dot15, '--dot-ssh-18-call-id', ids.dot18,
+    '--chatgpt-ssh-15-call-id', ids.chatgpt15, '--chatgpt-ssh-18-call-id', ids.chatgpt18,
+    '--paused-state-dir', paused, '--revoked-state-dir', revoked, '--recovered-state-dir', recovered,
+    '--revoked-marker', revokedMarker, '--recovered-marker', recoveredMarker,
+    '--pause-operation-id', pauseOperationId, '--recovery-operation-id', recoveryOperationId];
+  const before = fs.readdirSync(root).sort();
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],
+    { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  const value = JSON.parse(result.stdout);
+  assert.equal(value.ok, true);
+  assert.equal(value.control.ok, true);
+  assert.deepEqual(fs.readdirSync(root).sort(), before);
+  fs.writeFileSync(recoveredMarker, 'must-not-survive\n');
+  const failed = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],
+    { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(failed.status, 1);
+  assert.equal(JSON.parse(failed.stdout).control.ok, false);
+});
+
+test('acceptance CLI verifies official revoke and explicit adopt snapshots in official mode', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-official-control-cli-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
+  const bindingsFile = path.join(root, 'call-bindings.json'), bootFile = path.join(root, 'boot-readiness.json');
+  fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
+  fs.writeFileSync(auditFile, auditBytes(validRows));
+  fs.writeFileSync(bindingsFile, bindingBytes(requirements));
+  fs.writeFileSync(bootFile, JSON.stringify(bootReadiness()) + '\n');
+  const snapshots = officialControlSnapshots();
+  const state = (name, control, operation, capture) => {
+    const directory = path.join(root, name);
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'official-runtime.json'), control);
+    fs.writeFileSync(path.join(directory, 'official-runtime-operation.json'), operation);
+    fs.writeFileSync(path.join(directory, 'capture.json'), capture);
+    return directory;
+  };
+  const revoked = state('revoked', snapshots.revoked.control, snapshots.revoked.operation, snapshots.revoked.capture);
+  const recovered = state('recovered', snapshots.recovered.control, snapshots.recovered.operation, snapshots.recovered.capture);
+  const args = ['--setup-receipt', receiptFile, '--extension-id', extensionId, '--audit-log', auditFile,
+    '--call-bindings', bindingsFile, '--boot-readiness', bootFile,
+    '--dot-windows-call-id', ids.dotWindows, '--chatgpt-windows-call-id', ids.chatgptWindows,
+    '--dot-ssh-15-call-id', ids.dot15, '--dot-ssh-18-call-id', ids.dot18,
+    '--chatgpt-ssh-15-call-id', ids.chatgpt15, '--chatgpt-ssh-18-call-id', ids.chatgpt18,
+    '--control-mode', 'official', '--revoked-state-dir', revoked, '--recovered-state-dir', recovered,
+    '--revoke-operation-id', snapshots.revokeOperationId, '--adopt-operation-id', snapshots.recoveryOperationId];
+  const before = fs.readdirSync(root).sort();
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],
+    { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  const value = JSON.parse(result.stdout);
+  assert.equal(value.ok, true);
+  assert.deepEqual(value.control.checks.map(check => check.name), ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture']);
+  assert.deepEqual(fs.readdirSync(root).sort(), before);
+  fs.writeFileSync(path.join(recovered, 'capture.json'), officialCaptureBytes('recovered',
+    snapshots.recovered.control, snapshots.recovered.operation, { controlSha256: '0'.repeat(64) }));
+  const captureFailed = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],
+    { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(captureFailed.status, 1);
+  assert.equal(JSON.parse(captureFailed.stdout).control.ok, false);
+  fs.writeFileSync(path.join(recovered, 'capture.json'), snapshots.recovered.capture);
+  fs.writeFileSync(path.join(recovered, 'official-runtime.json'), snapshots.revoked.control);
+  const failed = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],
+    { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(failed.status, 1);
+  assert.equal(JSON.parse(failed.stdout).control.ok, false);
+});
+
+test('official control snapshot collector copies phase evidence without mutating runtime', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-official-capture-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const state = path.join(root, 'state'), output = path.join(root, 'revoked');
+  fs.mkdirSync(state);
+  const snapshots = officialControlSnapshots();
+  fs.writeFileSync(path.join(state, 'official-runtime.json'), snapshots.revoked.control);
+  fs.writeFileSync(path.join(state, 'official-runtime-operation.json'), snapshots.revoked.operation);
+  const before = fs.readdirSync(state).sort();
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/capture-official-control-snapshot.mjs'),
+    '--state-dir', state, '--output-dir', output, '--phase', 'revoked'],
+  { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).ok, true);
+  assert.equal(fs.readFileSync(path.join(output, 'official-runtime.json'), 'utf8'), snapshots.revoked.control);
+  assert.equal(fs.readFileSync(path.join(output, 'official-runtime-operation.json'), 'utf8'), snapshots.revoked.operation);
+  const capture = JSON.parse(fs.readFileSync(path.join(output, 'capture.json'), 'utf8'));
+  assert.equal(capture.phase, 'revoked');
+  assert.equal(capture.operationId, snapshots.revokeOperationId);
+  assert.match(capture.controlSha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(fs.readdirSync(state).sort(), before);
+});
+
+test('official control snapshot collector rejects phase drift and existing output', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-official-capture-reject-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const state = path.join(root, 'state'), output = path.join(root, 'recovered');
+  fs.mkdirSync(state);
+  const snapshots = officialControlSnapshots();
+  fs.writeFileSync(path.join(state, 'official-runtime.json'), snapshots.revoked.control);
+  fs.writeFileSync(path.join(state, 'official-runtime-operation.json'), snapshots.revoked.operation);
+  const script = path.join(repo, 'scripts/capture-official-control-snapshot.mjs');
+  const mismatch = spawnSync(process.execPath, [script, '--state-dir', state, '--output-dir', output, '--phase', 'recovered'],
+    { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(mismatch.status, 1);
+  assert.equal(JSON.parse(mismatch.stdout).ok, false);
+  assert.equal(fs.existsSync(output), false);
+  fs.mkdirSync(output);
+  const existing = spawnSync(process.execPath, [script, '--state-dir', state, '--output-dir', output, '--phase', 'revoked'],
+    { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(existing.status, 1);
+  assert.equal(JSON.parse(existing.stdout).ok, false);
+});
+
+test('acceptance CLI is read-only and reports missing evidence without leaking full call ids', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-acceptance-cli-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
+  const bindingsFile = path.join(root, 'call-bindings.json');
+  fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
+  fs.writeFileSync(auditFile, auditBytes(validRows));
+  fs.writeFileSync(bindingsFile, bindingBytes(requirements));
+  const bootFile = path.join(root, 'boot-readiness.json');
+  fs.writeFileSync(bootFile, JSON.stringify(bootReadiness()) + '\n');
+  const state = (name, lifecycle, operations) => {
+    const directory = path.join(root, name);
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'lifecycle.json'), lifecycle);
+    fs.writeFileSync(path.join(directory, 'device-operations.jsonl'), operations);
+    return directory;
+  };
+  const paused = state('paused', pausedLifecycle, operationBytes(pauseRows));
+  const revoked = state('revoked', pausedLifecycle, operationBytes(pauseRows));
+  const recovered = state('recovered', runningLifecycle, operationBytes(recoveryRows));
+  const revokedMarker = path.join(revoked, 'owner-revoked'), recoveredMarker = path.join(recovered, 'owner-revoked');
+  fs.writeFileSync(revokedMarker, 'revoked\n');
+  const controlArgs = ['--paused-state-dir', paused, '--revoked-state-dir', revoked,
+    '--recovered-state-dir', recovered, '--revoked-marker', revokedMarker,
+    '--recovered-marker', recoveredMarker, '--pause-operation-id', pauseOperationId,
+    '--recovery-operation-id', recoveryOperationId];
+  const args = ['--setup-receipt', receiptFile, '--extension-id', extensionId, '--audit-log', auditFile,
+    '--call-bindings', bindingsFile, '--boot-readiness', bootFile,
+    '--dot-windows-call-id', ids.dotWindows, '--chatgpt-windows-call-id', ids.chatgptWindows,
+    '--dot-ssh-15-call-id', ids.dot15, '--dot-ssh-18-call-id', ids.dot18,
+    '--chatgpt-ssh-15-call-id', ids.chatgpt15, '--chatgpt-ssh-18-call-id', ids.chatgpt18,
+    ...controlArgs];
+  const before = fs.readdirSync(root).sort();
+  const result = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],
+    { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  const value = JSON.parse(result.stdout);
+  assert.equal(value.ok, true);
+  assert.equal(JSON.stringify(value).includes(ids.dotWindows), false);
+  assert.equal(JSON.stringify(value).includes(extensionId), false);
+  assert.deepEqual(fs.readdirSync(root).sort(), before);
+  const missing = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'),
+    '--setup-receipt', receiptFile, '--extension-id', extensionId, '--audit-log', auditFile,
+    '--call-bindings', bindingsFile, '--boot-readiness', bootFile,
+    '--dot-windows-call-id', ids.dotWindows, '--chatgpt-windows-call-id', '77777777-7777-4777-8777-777777777777',
+    '--dot-ssh-15-call-id', ids.dot15, '--dot-ssh-18-call-id', ids.dot18,
+    '--chatgpt-ssh-15-call-id', ids.chatgpt15, '--chatgpt-ssh-18-call-id', ids.chatgpt18,
+    ...controlArgs],
+  { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  assert.equal(missing.status, 1);
+  assert.equal(missing.stderr, '');
+  assert.equal(JSON.parse(missing.stdout).ok, false);
+  assert.deepEqual(fs.readdirSync(root).sort(), before);
+});
+
+test('boot readiness observer allows an omitted MCP audit path', { skip: process.platform !== 'win32' }, () => {
+  const env = { ...process.env };
+  delete env.AGENT_CONTINUE_MCP_AUDIT_PATH;
+  const powershell = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const result = spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File',
+    path.join(repo, 'scripts/observe-wku-boot-readiness.ps1')],
+  { env, encoding: 'utf8', timeout: 20000, windowsHide: true, shell: false });
+  assert.equal(result.status, 0, result.stderr);
+  const value = JSON.parse(result.stdout);
+  assert.equal(value.Format, 'agent-continue-wku-boot-readiness');
+  assert.equal(value.Version, 4);
+  assert.equal(['Online', 'LoginRequired', 'Starting', 'Unknown'].includes(value.EasyConnectLoginState), true);
+  assert.equal(Number.isFinite(Date.parse(value.EasyConnectLoginObservedAt)), true);
+  assert.equal(value.EasyConnectAutoLoginObservedAt === null || Number.isFinite(Date.parse(value.EasyConnectAutoLoginObservedAt)), true);
+  assert.equal(value.McpAuditFile, null);
+  assert.deepEqual(value.ActionsTaken, []);
+});

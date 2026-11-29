@@ -20,7 +20,7 @@ const cleanups = new Set();
 afterEach(async () => { for (const cleanup of cleanups) await cleanup(); cleanups.clear(); });
 
 async function fixture({ lastPause = record(), language = 'en' } = {}) {
-  const elements = new Map(), messages = [], writes = [], storageListeners = [], permissionListeners = [], timers = new Map();
+  const elements = new Map(), messages = [], diagnosticMessages = [], writes = [], storageListeners = [], permissionListeners = [], timers = new Map();
   const documentListeners = new Map(), windowListeners = new Map();
   const data = { [pauseKey]: lastPause };
   let timerId = 0, now = 0, onMessage, onGet, onPermission;
@@ -71,6 +71,10 @@ async function fixture({ lastPause = record(), language = 'en' } = {}) {
     createDeviceController: ({ onChange }) => ({ getState: () => state, initialize: async () => onChange(), refreshPending: async () => {} }),
     chrome: {
       runtime: { async sendMessage(message) {
+        if (message.type === 'ACTIVITY_DIAGNOSTIC') {
+          diagnosticMessages.push(JSON.parse(JSON.stringify(message)));
+          return { ok: true };
+        }
         messages.push(JSON.parse(JSON.stringify(message)));
         if (onMessage) return onMessage(messages.at(-1));
         if (message.type === adminBrowser.ADMIN_BROWSER_MESSAGE) return { state: 'ready', generation: otherId };
@@ -90,7 +94,7 @@ async function fixture({ lastPause = record(), language = 'en' } = {}) {
   await vm.runInContext(`(async () => {\n${executable}\n})()`, context);
   cleanups.add(async () => { dispatch(windowListeners, 'pagehide'); await tick(); assert.equal(timers.size, 0, 'no fixture timers remain'); });
   return {
-    get, messages, writes, state, timers, save, notify,
+    get, messages, diagnosticMessages, writes, state, timers, save, notify,
     handle(handler) { onMessage = handler; },
     handleGet(handler) { onGet = handler; },
     handlePermission(handler) { onPermission = handler; },

@@ -280,6 +280,7 @@ test('PowerShell bootstrap forwards a redacted operation failure and exits nonze
   });
 
 test('actual root npm tarball contains verified payload and a runnable CLI', { timeout: 60000 }, async () => {
+  const originalReceipt = JSON.parse(fs.readFileSync(path.join(repo, 'native', 'bootstrap', 'windows-release', 'release.json'), 'utf8'));
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-root-package-'));
   try {
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -316,13 +317,16 @@ test('actual root npm tarball contains verified payload and a runnable CLI', { t
     assert.equal(names.includes('native/bootstrap/Build-NativeLauncher.ps1'),false);
     assert.ok(names.includes('native/bootstrap/Prepare-ReleaseNative.ps1'));
     assert.ok(names.includes('native/bootstrap/native-publishers.json'));
-    await run('tar', ['-xf', path.join(scratch, receipt.filename), '-C', scratch], { windowsHide: true });
+    const archive = path.join(scratch, receipt.filename);
+    const tarArgs = process.platform === 'win32'
+      ? ['--force-local', '-xf', archive.replaceAll('\\', '/'), '-C', scratch.replaceAll('\\', '/')]
+      : ['-xf', archive, '-C', scratch];
+    await run('tar', tarArgs, { windowsHide: true });
     const root = path.join(scratch, 'package');
     const bootstrap = path.join(root, 'native', 'bootstrap');
     assert.ok(names.includes('native/bootstrap/windows-release.mjs'));
     const { validateWindowsRelease, WINDOWS_RELEASE_ASSETS } = await import(pathToFileURL(path.join(bootstrap, 'windows-release.mjs')));
     const releaseMetadata = validateWindowsRelease(path.join(bootstrap, 'windows-release'));
-    const originalReceipt = JSON.parse(fs.readFileSync(process.env.AGENT_CONTINUE_WINDOWS_RELEASE_RECEIPT, 'utf8'));
     assert.deepEqual(releaseMetadata.assets, originalReceipt.assets, 'the shipped six-file closure matches the original builder receipt');
     assert.equal(releaseMetadata.releaseTag, originalReceipt.releaseTag);
     for (const asset of WINDOWS_RELEASE_ASSETS) assert.ok(names.includes('native/bootstrap/windows-release/' + asset));
@@ -337,8 +341,9 @@ test('actual root npm tarball contains verified payload and a runnable CLI', { t
     const api = await import(pathToFileURL(path.join(bootstrap, 'bootstrap.mjs')));
     const expectedRuntimeFiles = [
       'device-native-host.mjs', 'device-operations.mjs', 'device-owner.mjs', 'device-server.mjs', 'device-ssh.mjs',
-      'host.mjs', 'lifecycle.mjs', 'operation-receipts.mjs', 'package-lock.json', 'package.json', 'prepared-process.mjs',
-      'process-observation.mjs', 'profile.mjs', 'research-handoff.mjs', 'research-runner.mjs', 'runtime.mjs', 'setup-cli.mjs',
+      'host.mjs', 'lifecycle.mjs', 'official-startup-maintenance.mjs', 'official-startup-runtime.mjs', 'official-startup.mjs',
+      'operation-receipts.mjs', 'package-lock.json', 'package.json', 'prepared-process.mjs',
+      'process-observation.mjs', 'profile.mjs', 'research-handoff.mjs', 'research-runner.mjs', 'runtime-diagnostics.mjs', 'runtime.mjs', 'setup-cli.mjs',
       'tunnel-pins.json', 'upstream-pin.json', 'windows-child.mjs', 'windows-process-query.cs',
     ];
     assert.deepEqual(fs.readdirSync(path.join(bootstrap, 'payload')).sort(), expectedRuntimeFiles.toSorted());

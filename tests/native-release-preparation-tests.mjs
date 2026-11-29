@@ -169,6 +169,14 @@ test('preparation source is standalone, create-only, and cannot build, run, sign
   assert.equal((source.match(/\[Console\]::Out\.Write/g) || []).length, 1);
 });
 
+test('preparation source and package builder declare the identical ordered runtime payload', () => {
+  const source = fs.readFileSync(script, 'utf8');
+  const declaration = source.match(/\$script:runtimeFiles\s*=\s*@\(([\s\S]*?)\)/);
+  assert.ok(declaration, 'missing production runtime payload declaration');
+  const productionFiles = [...declaration[1].matchAll(/'([^']+)'/g)].map(match => match[1]);
+  assert.deepEqual(productionFiles, RUNTIME_FILES);
+});
+
 test('publisher trust is empty, byte-pinned in trusted code, and checked before launcher acceptance', () => {
   const bytes = fs.readFileSync(publisherPath);
   assert.equal(bytes.toString('utf8'), encode(emptyPublishers));

@@ -218,6 +218,34 @@ adapter can later own this library; another periodic watchdog is not required.
 PID-file takeover, lease expiry and blind restart after an observation timeout
 are deliberately not recovery strategies.
 
+The pinned official v0.0.19 CLI exposes `run`, `doctor`, `health`, `profiles`,
+and `runtimes` lifecycle commands, but no service-install or autostart command.
+The official Secure MCP Tunnel guide documents foreground `tunnel-client run`
+and VM/systemd as deployment patterns; it does not document Windows logon
+recovery. The current-user AtLogon adapter is therefore an OS lifecycle layer,
+not an OpenAI-provided autostart feature. It remains opt-in and fail-closed. Its
+login helper re-reads the bound profile, pause/revocation state, client process
+and operation journal before each of at most four repair attempts. Only a
+definite `not-executed` outcome is retried after 10 seconds; `unknown`, thrown
+errors and every unsafe state stop without replay.
+
+Explicit official-runtime repair also handles a single running client only after
+two consecutive unhealthy observations. Tunnel health and MCP protocol health
+are separate: `/readyz` establishes tunnel readiness, while `/health/mcp` must
+report `initialized`, `server_discovered` or `discovered` for MCP discovery
+readiness. `not_observed` is reported as idle and does not by itself trigger a
+restart; it means no forwarded discovery evidence has been observed, not that
+no chat session exists. Health reads are historical evidence and never
+initialize MCP; an ordinary successful `tools/call` does not itself move
+`not_observed`. `failed` is a repair candidate. Repair uses the official
+`runtimes stop`, requires a stopped-client
+readback, then reconnects with the same bound profile, alias, tunnel and
+device-side key reference. If the stop succeeded but reconnect cannot start, the
+operation remains `unknown`. Ready, idle, unknown, ambiguous, paused and revoked
+states never stop the client. The Devices page keeps its 15-second read-only
+poll separate from an opt-in maintenance cycle (first check after 65 seconds,
+then every minute); hiding the page stops both.
+
 ### Detailed Implementation and Acceptance
 
 - Opening/inspecting never starts a process. No saved intent defaults to paused.

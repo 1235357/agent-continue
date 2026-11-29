@@ -50,6 +50,7 @@ test('browser lifetime loss disposes the owner without pause and closes its witn
         dispose: async () => { active = false; f.events.push('dispose'); },
         pause: async () => assert.fail('browser loss is not user pause'),
         reconnect: async () => assert.fail('browser session must not clear pause'),
+        repairSavedConnection: async () => assert.fail('browser loss is not saved-connection repair'),
       };
     },
   });
@@ -106,7 +107,8 @@ test('browser loss while first status is pending cannot acquire a journal after 
     openBrowserSession: async () => ({ isLive: () => true, finished: browserFinished, close: async () => {} }),
     openController: () => ({ status: () => { calls++; return firstStatus; },
       startSavedIntent: async () => assert.fail('disposed startup continued'),
-      reconnect: async () => {}, pause: async () => assert.fail('unexpected pause'), dispose: async () => {} }),
+      reconnect: async () => {}, pause: async () => assert.fail('unexpected pause'),
+      repairSavedConnection: async () => assert.fail('unexpected repair'), dispose: async () => {} }),
   });
   while (!calls) await delay(1);
   lost(); await delay(5);
@@ -123,7 +125,8 @@ test('owner shutdown closes the independent witness before waiting for controlle
     openBrowserSession: async () => ({ isLive: () => true, finished: new Promise(() => {}),
       close: () => { closeWitness++; return Promise.resolve(); } }),
     openController: () => ({ status: async () => ({ paused: false, ready: true, runtime: 'running' }),
-      startSavedIntent: async () => {}, reconnect: async () => {}, pause: async () => {}, dispose: () => disposal }),
+      startSavedIntent: async () => {}, reconnect: async () => {}, pause: async () => {},
+      repairSavedConnection: async () => assert.fail('unexpected repair'), dispose: () => disposal }),
   });
   t.after(() => { finishDispose(); return owner.close(); });
   const closing = owner.close();
@@ -198,6 +201,7 @@ function fixture(t, { paused = false, activated = true, pending = false, guarded
       if (authorize()) { active = true; events.push('launch'); }
     },
     async reconnect() { assert.fail('wake must never invoke reconnect'); },
+    async repairSavedConnection() { assert.fail('wake must never invoke saved-connection repair'); },
     async pause() { assert.fail('wake must never rewrite the saved intent'); },
     async dispose() { active = false; events.push('dispose'); },
   };
@@ -752,6 +756,7 @@ test('the owner remains alive after its last child handle is gone until terminal
             return { paused: false, runtime: started ? 'running' : 'stopped', ready: started };
           },
           async reconnect() { throw new Error('unexpected_reconnect'); },
+          async repairSavedConnection() { throw new Error('unexpected_repair'); },
           async pause() { throw new Error('unexpected_pause'); },
           async dispose() {},
         };

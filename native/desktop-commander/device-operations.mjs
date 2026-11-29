@@ -7,8 +7,8 @@ const encode = value => JSON.stringify(value) + '\n';
 const header = encode({ format: 'agent-continue-device-operations', version: 1 });
 const limit = 2 * 1024 * 1024;
 const maxOperations = 4096;
-const actions = new Set(['status', 'reconnect', 'disconnect-and-pause']);
-const mutations = new Set(['reconnect', 'disconnect-and-pause']);
+const actions = new Set(['status', 'reconnect', 'repair-saved-connection', 'disconnect-and-pause']);
+const mutations = new Set(['reconnect', 'repair-saved-connection', 'disconnect-and-pause']);
 const statuses = new Set(['in-progress', 'unknown-running', 'settled', 'not-executed', 'unknown']);
 const terminal = new Set(['settled', 'not-executed']);
 const idOK = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value);
@@ -239,7 +239,7 @@ export function deviceOperationRecoverySettled(root) {
 
 // Current-user source integration; protected installer/OS ACL verification is separate.
 export function openDeviceOperations(root, controller) {
-  if (!controller || ['status', 'reconnect', 'pause'].some(key => typeof controller[key] !== 'function')) fail('invalid_device_controller');
+  if (!controller || ['status', 'reconnect', 'repairSavedConnection', 'pause'].some(key => typeof controller[key] !== 'function')) fail('invalid_device_controller');
   root = readState(root).root;
   const rootIdentity = fs.lstatSync(root, { bigint: true });
   const lease = path.join(root, 'device-operations.lease');
@@ -395,7 +395,8 @@ export function openDeviceOperations(root, controller) {
     active.add(request.id);
     let observed = null, status = 'unknown';
     try {
-      observed = await controller[request.action === 'reconnect' ? 'reconnect' : 'pause']();
+      observed = await controller[request.action === 'reconnect' ? 'reconnect' :
+        request.action === 'repair-saved-connection' ? 'repairSavedConnection' : 'pause']();
       owned();
       if (typeof observed?.paused !== 'boolean' || typeof observed.ready !== 'boolean' ||
           !['stopped', 'failed', 'running', 'unknown', 'starting', 'stopping'].includes(observed.runtime)) fail('invalid_device_observation');

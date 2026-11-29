@@ -284,6 +284,13 @@ export function openController(root, options = {}) {
     return requestStart();
   }
 
+  function repairSavedConnection() {
+    owned();
+    // A saved-running repair must never publish new intent over a concurrent pause.
+    if (paused) return status();
+    return requestStart(null, () => !paused, true);
+  }
+
   function mayResume(pausedAtLogin) {
     const observed = loginGeneration();
     return saved.resumeOnLogin === true && saved.loginGeneration === pausedAtLogin &&
@@ -501,5 +508,5 @@ export function openController(root, options = {}) {
   }
 
   if (!io.deferStartup) void startSavedIntent();
-  return Object.freeze({ reconnect, pause, pauseUntilLogin, resumeAfterInteractiveLogin, status, dispose, beginQuiesce, startSavedIntent });
+  return Object.freeze({ reconnect, repairSavedConnection, pause, pauseUntilLogin, resumeAfterInteractiveLogin, status, dispose, beginQuiesce, startSavedIntent });
 }

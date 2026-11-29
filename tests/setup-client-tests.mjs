@@ -7,7 +7,9 @@ import { resolveStatusView } from '../native/bootstrap/registration-status-view.
 import { buildInstallPlan } from '../native/bootstrap/install-plan.mjs';
 import { bindSetupInstallation } from '../setup-controller.js';
 import { SETUP_CONNECT_BLOCKER } from '../setup-handoff.js';
-import { validSetupEntryMetadata } from '../setup-entry.js';
+import { validSetupEntryMetadata, resolveWindowsGraphicalInstaller,
+  acquireWindowsGraphicalInstaller, WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS } from '../setup-entry.js';
+import { parsePayloadAuditResult, renderPayloadAuditResult } from '../setup-payload-audit.js';
 
 const source = await import('../setup-client.js').catch(error => {
   if (error.code === 'ERR_MODULE_NOT_FOUND') return {};
@@ -69,6 +71,7 @@ function fixture(options = {}) {
     crypto: { getRandomValues(bytes) { generated++; bytes.fill(0xaa); return bytes; } },
     page: { addEventListener(name, fn) { assert.equal(name, 'pagehide'); hidden.addListener(fn); } },
     timers, now: timers.now, maxMs: options.maxMs ?? 60000, callTimeoutMs: 5000,
+    ...(options.probeExisting ? { probeExisting: options.probeExisting } : {}),
     onChange: state => { states.push(structuredClone(state)); options.onChange?.(state); },
   });
   return { client, api, context, calls, copies, states, timers, removed, hidden,
@@ -115,6 +118,35 @@ test('missing release metadata or a rejecting builder prevents permission, Begin
     assert.equal(f.calls.length,0);assert.equal(f.copies.length,0);
     assert.equal(f.requests,0);assert.equal(f.generated,0);
   }
+});
+
+test('waiting setup surfaces an existing bridge without connecting or adopting it',async()=>{
+  const f=fixture({context:{scope:'current-account',connectionConsent:true},
+    send:async message=>message.type===types.BEGIN?
+      {...reply('waiting',{automaticConnect:true}),scope:'current-account'}:
+      {...reply('waiting'),scope:'current-account'},
+    probeExisting:async()=>({kind:'observed',connection:'ready',paused:false})});
+  await f.click();
+  const state=f.client.getState();
+  assert.equal(state.state,'existing');
+  assert.deepEqual(state.existingBridge,{connection:'ready',paused:false});
+  assert.equal(state.installationVerified,false);
+  assert.equal(f.count('CONNECT'),0);
+  assert.equal(f.count('CANCEL'),1);
+  assert.equal(f.generated,1);
+});
+
+test('malformed existing-bridge observations never stop setup or authorize connection',async()=>{
+  const f=fixture({context:{scope:'current-account',connectionConsent:true},
+    send:async message=>message.type===types.BEGIN?
+      {...reply('waiting',{automaticConnect:true}),scope:'current-account'}:
+      {...reply('waiting'),scope:'current-account'},
+    probeExisting:async()=>({kind:'observed',connection:'invalid',paused:'no'})});
+  await f.click();
+  assert.equal(f.client.getState().state,'waiting');
+  assert.equal(f.client.getState().existingBridge,undefined);
+  assert.equal(f.count('CONNECT'),0);
+  assert.equal(f.count('CANCEL'),0);
 });
 
 test('current-account fresh connection consent uses its own scope and exact command precomputed before Begin',async()=>{
@@ -470,24 +502,27 @@ async function setupPage(options = {}) {
       close() { this.open = false; }, showModal() { this.open = true; } });
     return nodes.get(id);
   };
-  const script = fs.readFileSync(new URL('../setup.js', import.meta.url), 'utf8').replace(/^import .+ from '.+';\r?$/gm, '');
+  const script = fs.readFileSync(new URL('../setup.js', import.meta.url), 'utf8').replace(/^import\s+[\s\S]*?\s+from\s+'.+';\r?$/gm, '');
   const context = {
     createSetupClient: options => source.createSetupClient({ ...options, api: context.chrome,
       buildCommand:localCommand,
       clipboard: context.navigator.clipboard, crypto: context.crypto, page: context }),
     administratorSetupCommand: source.administratorSetupCommand,
     buildWindowsSetupCommand: localCommand,
-    validSetupEntryMetadata, SETUP_CONNECT_BLOCKER,
+    validSetupEntryMetadata, resolveWindowsGraphicalInstaller, acquireWindowsGraphicalInstaller,
+    WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS, WINDOWS_GRAPHICAL_INSTALLER_RELEASE: null, SETUP_CONNECT_BLOCKER,
     SETUP_ENTRY_RELEASE: {format:'agent-continue-windows-setup-entry',version:1,releaseTag:'v2.3.4',
       entryUrl:'https://github.com/1235357/agent-continue/releases/download/v2.3.4/install.ps1',
       entrySha256:'a'.repeat(64),sumsSha256:'b'.repeat(64)},
     buildSetupRequest, serializeSetupRequest, describeTarget, resolveStatusView, buildInstallPlan,
+    parsePayloadAuditResult, renderPayloadAuditResult,
+    controlDevice: options.controlDevice ?? (async () => ({kind:'unavailable',reason:'host-absent'})),
     createTranslator: catalog => text => language === 'en' ? catalog[text] ?? text : text,
     initializeLanguage: async () => {}, subscribeLanguage() {}, getLanguage: () => language,
     setLanguage: async value => { language = value; },
     document: { getElementById: node, querySelectorAll: () => [], documentElement: {} },
     chrome: { runtime: { id: extensionId, getManifest: () => ({version:'2.3.4'}),
-      getURL: name => `chrome-extension://${extensionId}/${name}`, async sendMessage(message) {
+      getURL: name => `chrome-extension://${extensionId}/${name}`, async sendNativeMessage() { throw Error('unexpected native message'); }, async sendMessage(message) {
       messages.push(message);
       const deliver = () => {
         if (controller) return controller.handleMessage(message, { id: extensionId, frameId: 0,
@@ -555,6 +590,37 @@ test('page routes both account scopes through the client and never restores lega
   assert.match(f.copies[1], new RegExp(`-BrowserSetupId ${'ab'.repeat(16)}$`));
   assert.equal(f.messages.filter(value => value.type === types.CONNECT).length, 2);
   assert.match(f.node('installFeedback').textContent, /requested.*unconfirmed/i);
+});
+
+test('page surfaces an existing bridge during setup without connecting or adopting it', async () => {
+  let probes = 0;
+  const f = await setupPage({
+    send: async message => ({ ...reply('waiting', {automaticConnect:true}), setupId:message.setupId, scope:'current-account' }),
+    controlDevice: async () => { probes++; return {kind:'observed',connection:'ready',paused:false}; },
+  });
+  await f.emit('installConsent','change',{target:{checked:true}});
+  await f.emit('copyWindowsBrowserPowerShell','click',{isTrusted:true});
+  assert.equal(probes, 1);
+  assert.match(f.node('installFeedback').textContent, /existing Agent Continue local bridge/i);
+  assert.match(f.node('installDetection').textContent, /version not verified/i);
+  assert.equal(f.messages.some(value => value.type === types.CONNECT), false);
+  assert.equal(f.messages.filter(value => value.type === types.CANCEL).length, 1);
+});
+
+test('page renders pasted payload audit results without performing repair', async () => {
+  const f = await setupPage();
+  f.node('windowsPayloadAuditJson').value = JSON.stringify({
+    ok:true,status:'upgrade-required',currentFiles:25,installedFiles:17,installedProviderVersion:'0.3.1',
+    missing:['runtime-diagnostics.mjs'],drifted:['host.mjs'],extra:['device-native-binding.json'],
+    manifestDrift:['host.mjs'],manifestMatches:false,
+  });
+  await f.emit('checkWindowsPayloadAudit','click',{isTrusted:true});
+  assert.match(f.node('windowsPayloadAuditResult').textContent,/Upgrade required/i);
+  assert.match(f.node('windowsPayloadAuditResult').textContent,/runtime-diagnostics\.mjs/);
+  assert.match(f.node('windowsPayloadAuditResult').textContent,/not changed/i);
+  f.node('windowsPayloadAuditJson').value = 'not json';
+  await f.emit('checkWindowsPayloadAudit','click',{isTrusted:true});
+  assert.match(f.node('windowsPayloadAuditResult').textContent,/invalid/i);
 });
 
 test('page consent withdrawal, scope changes, OS switches and pagehide cancel without new HTML IDs', async () => {

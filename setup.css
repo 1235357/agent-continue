@@ -9,6 +9,31 @@
 .windows-access-field select { min-width: 0; max-width: 100%; }
 .resource-links { padding-left: 20px; }
 .resource-links li + li { margin-top: 8px; }
+.existing-mcp h2 { margin-bottom: 2px; }
+.existing-mcp-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 0; }
+.existing-mcp-diagnostics { margin-top: 0; }
+.existing-mcp-diagnostics > summary {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid #9aa7af;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+.existing-mcp-diagnostics > summary:hover { border-color: #17654b; }
+.existing-mcp-diagnostics > summary:focus-visible { outline: 2px solid #17654b; outline-offset: 2px; }
+.existing-mcp-diagnostics > summary[aria-disabled="true"] { cursor: wait; opacity: .65; }
+.existing-mcp-diagnostic-body { margin-top: 8px; }
+#existingMcpSummaryState { color: #17654b; font-weight: 600; }
+.existing-mcp-status { margin-top: 8px; font-size: 13px; }
+#existingMcpFeedback { margin-bottom: 4px; }
 .handoff-command { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, Consolas, monospace; }
 #request-preview { margin: 16px 0; padding: 12px; border: 1px solid #cfd5da; border-radius: 4px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, Consolas, monospace; }
 #reviewSetup { background: #17654b; border-color: #17654b; color: #fff; }
@@ -54,15 +79,19 @@
   .setup-brand h1 { font-size: 16px; margin-top: 2px; }
   .language-field { width: 128px; margin-left: auto; }
   .language-field label { margin-bottom: 2px; font-size: 11px; line-height: 1.3; }
-  #installSection { padding-top: 6px; }
-  #installSection .release-state { margin-top: 4px; line-height: 1.4; }
+  .existing-mcp { padding-block: 2px; }
+  .existing-mcp h2 { font-size: 14px; }
+  .existing-mcp p { margin-top: 2px; font-size: 12px; line-height: 1.4; }
+  #installSection { padding-top: 4px; }
+  #installSection .release-state { margin-top: 2px; font-size: 12px; line-height: 1.35; }
   .windows-access-field { margin-top: 4px; }
   .windows-access-field label { margin-bottom: 2px; line-height: 1.4; }
   #setupRisk { margin-top: 6px; }
-  #installSection .notice { padding: 6px 10px; font-size: 13px; line-height: 1.5; }
-  #setupGrantBoundary { margin-top: 8px; font-size: 12px; }
-  #installConsentLabel { margin-top: 8px; margin-bottom: 4px; }
+  #installSection .notice { padding: 5px 10px; font-size: 12px; line-height: 1.5; }
+  #setupGrantBoundary { margin-top: 6px; font-size: 12px; line-height: 1.45; }
+  #installConsentLabel { margin-top: 6px; margin-bottom: 4px; }
   #installFeedback { line-height: 1.4; }
+  .primary-setup-action { margin-top: 4px; }
 }
 @media (prefers-color-scheme: dark) {
   .target-field label { color: #bdc6cd; }

@@ -1,6 +1,6 @@
 # Chrome Web Store Listing - English
 
-English listing source for Agent Continue (candidate **3.5.0**). Item `jgjoeiidbnpmgbbhhmphicehbcdgbhga` was submitted as version 3.0.22 on 2026-11-16 (America/Chicago), with automatic publication after review selected. The item was observed publicly listing 3.0.22 on 2026-11-20. Neither observation establishes submission or publication of 3.5.0. The original item `jpioilmpbolfokedaefmbfbjeaahfdkl` was not modified by that submission; a new item is not an update for its existing users.
+English listing source for Agent Continue (candidate **3.6.1**). Item `jgjoeiidbnpmgbbhhmphicehbcdgbhga` was submitted as version 3.0.22 on 2026-11-16 (America/Chicago), with automatic publication after review selected. The item was observed publicly listing 3.0.22 on 2026-11-20. Neither observation establishes submission or publication of 3.6.1. The original item `jpioilmpbolfokedaefmbfbjeaahfdkl` was not modified by that submission; a new item is not an update for its existing users.
 
 The copy uses plain-text URLs rather than relying on Markdown rendering. Do not withdraw an existing review merely to apply source copy. Detailed technical notes below are not consumer-facing Store description text and do not certify the current artifact.
 
@@ -95,7 +95,7 @@ Author's LinkedIn: https://www.linkedin.com/in/tony-zhentong-ye/
 
 For a bug report, manually provide your extension version, browser version, operating system, steps to reproduce with synthetic prompts, and expected and actual behavior. Select ordinary ChatGPT, Your dot, or Not applicable / extension interface for an interface, settings, or import problem. Browser and OS details are not auto-detected or collected through fingerprinting. The separate Suggestion form does not require a conversation target or logs.
 
-Activity and support-page exports share schema 5 JSON diagnostics. Reports identify format agent-continue-activity and version 5, and contain extensionVersion, timestampMode, excludedEntries, logs, deliveries, coverage and diagnosticsHealth. Retained entries include an allowlisted event, event timing and an optional diagnostic code and finite numeric durationMs rounded and bounded to 0–Number.MAX_SAFE_INTEGER ms. Stored free-text messages and unknown fields are omitted, but locally collected activity metadata remains.
+Activity and support-page exports share schema 6 JSON diagnostics. Reports identify format agent-continue-activity and version 5, and contain extensionVersion, timestampMode, excludedEntries, logs, deliveries, coverage and diagnosticsHealth. Retained entries include an allowlisted event, event timing and an optional diagnostic code and finite numeric durationMs rounded and bounded to 0–Number.MAX_SAFE_INTEGER ms. Stored free-text messages and unknown fields are omitted, but locally collected activity metadata remains.
 
 New delivery snapshots include a count of scheduled pre-send transport waits (`preSubmitTransportBackoffs`) and the longest requested interval in milliseconds (`maxPreSubmitTransportBackoffMs`), even if the last wait was cancelled. The fields do not measure actual wait duration, identify content, or confirm a send.
 
@@ -122,6 +122,9 @@ This is an independent personal project, not an official OpenAI product. A unive
 | `alarms` | Wake the service worker for scheduled due checks and task timing. |
 | Optional `power` | Prevent system idle sleep only when the user explicitly enables that setting; ordinary use does not require it. |
 | Optional `nativeMessaging` | Reach the separately installed, extension-bound Windows bridge for bounded status, connection, Pause, Revoke, recovery and prepared-process reference checks. It does not install/elevate software or grant chat access. Hosted file/shell/process requests use the official tunnel, not arbitrary commands in Native Messaging. |
+| Optional host permissions: `https://github.com/*`, `https://release-assets.githubusercontent.com/*`, `https://objects.githubusercontent.com/*` | Request the three reviewed release-download origins only after an explicit trusted click on **Download and verify installer**. The extension checks a fixed-version, architecture-matched installer's declared length and SHA-256. It does not run the installer, request elevation, or complete Windows confirmation or ChatGPT / Dot authorization. |
+
+Existing-MCP reuse does not request these installer host permissions or download anything. When a verified graphical installer is available, the user must run the downloaded file manually and complete Windows confirmation and OpenAI workspace/plugin authorization. Download and SHA-256 verification are not installation, connection, or authorization evidence.
 
 ## Data Handling and Remote Code
 

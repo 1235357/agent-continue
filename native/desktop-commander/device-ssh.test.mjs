@@ -210,6 +210,7 @@ check('real independent server request processes retain mutations across a simul
   let paused = true; const calls = [];
   const controller = { async status() { return { paused, runtime: paused ? 'stopped' : 'running', ready: !paused }; },
     async reconnect() { calls.push('reconnect'); paused = false; return this.status(); },
+    async repairSavedConnection() { throw new Error('unexpected repair'); },
     async pause() { calls.push('pause'); paused = true; return this.status(); }, async dispose() {} };
   const running = await owner.startServerOwner(root, { controller }); f.cleanup.push(() => running.close());
   const children = new Set();

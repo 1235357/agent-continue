@@ -45,6 +45,7 @@ test('actual native wake transport consumes scoped setup through the unchanged s
   const f=fixture(t),calls=[];
   const controller={status:async()=>({paused:true,runtime:'stopped',ready:false}),
     reconnect:async()=>{calls.push('reconnect');return {paused:false,runtime:'running',ready:true};},
+    repairSavedConnection:()=>assert.fail('setup proof must not alias saved-connection repair'),
     pause:async()=>({paused:true,runtime:'stopped',ready:false})};
   const operations=openDeviceOperations(f.root,controller);
   const running=serveBrowserWake({...f,origin,args:[origin],startOwner:async()=>({
@@ -62,7 +63,8 @@ test('actual native wake transport consumes scoped setup through the unchanged s
 
 test('setup frames cannot use a foreign binding or become unscoped ordinary reconnect',async t=>{
   const f=fixture(t),operations=openDeviceOperations(f.root,{status:async()=>({paused:true,runtime:'stopped',ready:false}),
-    reconnect:()=>assert.fail('wrong binding cannot reconnect'),pause:async()=>({paused:true,runtime:'stopped',ready:false})});
+    reconnect:()=>assert.fail('wrong binding cannot reconnect'),
+    repairSavedConnection:()=>assert.fail('wrong binding cannot repair'),pause:async()=>({paused:true,runtime:'stopped',ready:false})});
   const running=serveBrowserWake({...f,origin,args:[origin],startOwner:async()=>({request:v=>operations.handle(v),close:async()=>operations.close()})});
   const ask=async frame=>{const reply=readFrame(f.output);await writeFrame(f.input,frame);return reply;};
   try{

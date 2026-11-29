@@ -7844,8 +7844,14 @@ try {
       assert.equal(stored.session.job.enabled, false);
       assert.equal(stored.local.resumeJob.enabled, false);
       const versions = new Map();
+      let targetVersionId = null;
+      let stoppedAt = null;
+      // A pending extension message can restart the worker immediately after the stop event.
       session.on('ServiceWorker.workerVersionUpdated', event => {
-        for (const version of event.versions) versions.set(version.versionId, version);
+        for (const version of event.versions) {
+          versions.set(version.versionId, version);
+          if (version.versionId === targetVersionId && version.runningStatus === 'stopped') stoppedAt = Date.now();
+        }
       });
       await session.send('ServiceWorker.enable');
       const startedAt = Date.now();
@@ -7853,13 +7859,15 @@ try {
         await new Promise(resolve => setTimeout(resolve, 20));
       const running = [...versions.values()].find(version => version.scriptURL === worker.url() && version.runningStatus === 'running');
       assert.ok(running);
+      targetVersionId = running.versionId;
+      stoppedAt = null;
       stopping = true;
       await session.send('ServiceWorker.stopWorker', { versionId: running.versionId });
-      const stoppedAt = Date.now();
-      while (versions.get(running.versionId)?.runningStatus !== 'stopped' && Date.now() - stoppedAt < 5000)
+      const stopRequestedAt = Date.now();
+      while (stoppedAt === null && Date.now() - stopRequestedAt < 5000)
         await new Promise(resolve => setTimeout(resolve, 20));
-      assert.equal(versions.get(running.versionId)?.runningStatus, 'stopped');
-      assert.ok(Date.now() - cancel.at < 3000, 'The worker must stop before the cancellation ACK timeout');
+      assert.ok(stoppedAt, 'The worker must emit a stopped event before the cancellation ACK timeout');
+      assert.ok(stoppedAt - cancel.at < 3000, 'The worker must stop before the cancellation ACK timeout');
       const state = await call({ type: 'GET_STATE' });
       worker = context.serviceWorkers().find(item => item.url().endsWith('/background.js'))
         || await context.waitForEvent('serviceworker', { predicate: item => item.url().endsWith('/background.js'), timeout: 15000 });

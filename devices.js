@@ -1,10 +1,182 @@
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
-import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY } from './device-control.js';
+import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, controlOfficialStartup } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
 
+const officialMaintenancePrompt = `You are maintaining an existing OpenAI Secure MCP Tunnel on this Windows device.
+Use only the official tunnel-client CLI and the existing profile, alias, tunnel ID, MCP command, and device-side key reference.
+Do not expose keys, credentials, local paths, or private audit contents.
+1. Run tunnel-client doctor against the existing profile, tunnel-client health against the existing health URL file, and tunnel-client runtimes status for the existing alias. Read /health/mcp from the bound profile's loopback health URL: initialized, server_discovered or discovered means MCP discovery evidence is ready; not_observed means no discovery has been observed, and failed is a repair candidate. Health reads are historical evidence and never initialize MCP or probe dependencies; a successful tools/call does not by itself move not_observed. Never use /readyz alone as proof that MCP tools are callable.
+2. If the managed runtime is stopped, reuse the existing alias and profile with tunnel-client runtimes connect, attaching the existing tunnel ID and passing the existing file: or env: key reference. Never print or paste the key itself.
+3. Do not delete or replace the profile, stop unrelated processes, change EasyConnect routes, add a relay, or clear any pause or revocation marker.
+4. After repair, rerun runtimes status, /readyz and /health/mcp. Report only bounded states: profile validity, client running/stopped, tunnel ready/stale/unreachable, MCP initialized/server_discovered/discovered/not_observed/failed, pause/revocation boundary, and remaining uncertainty.
+5. Do not claim chat authorization or a successful remote call without a matching local receipt.
+6. Separate hosted transport/session initialization, local MCP dispatch, remote tool execution, and downstream process failure. HTTP 429 from openai.org is a hosted gateway rejection. HTTP 409 with JSON-RPC -32002 mcp_initialization_required means tunnel-client rejected tools/call before initialize plus notifications/initialized completed. A local started receipt proves dispatch only; a remote tool receipt may still contain a nonzero exit or timeout. Never collapse these stages or treat any of them as proof of a later stage.
+7. For the 409 initialization gate, first confirm exactly one tunnel-client and inspect the existing profile for mcp.stdio_send_initialized_notification: true. Use only an explicitly approved repair/reconnect, then rerun doctor, health and runtimes status. Use a fresh read-only call to verify; never replay a command with an uncertain outcome.
+8. For reboot recovery, inspect existing current-user Task Scheduler and startup entries read-only before proposing changes. Do not enable disabled tasks, alter EasyConnect authentication or routes, or create administrator tasks without explicit approval. Keep device revocation separate from prompt scheduling. EasyConnect's vendor-supported unattended path is the client's Remember me and Auto login setting, not a public CLI/API. Those settings can already be active while the portal returns User not login. Reason: By User Action; treat that as an interactive/vendor session blocker, and do not claim unattended recovery without a natural-reboot receipt.
+9. After any approved change, verify tunnel health after a natural reboot and require matching local receipts for real calls.`;
 const catalog = {
+  '使用已有 MCP 连接': 'Use an existing MCP connection',
+  '打开 ChatGPT 插件': 'Open ChatGPT Plugins',
+  '在 ChatGPT 或 Dot 中选择已配置的插件。': 'Select your plugin in ChatGPT or Dot.',
+  '只读识别当前用户已有的官方 MCP 配置与隧道健康；不安装、不重连、不修改现有连接。':
+    "Read-only detection of the current user's official MCP configuration and tunnel health. It does not install, reconnect or modify an existing connection.",
+  'MCP 配置': 'MCP configuration',
+  'MCP 初始化健康': 'MCP initialization health',
+  '未观测到发现流程': 'No discovery observed',
+  '失败': 'Failed',
+  '官方隧道配置': 'Official tunnel configuration',
+  '隧道客户端': 'Tunnel client',
+  '官方隧道健康': 'Official tunnel health',
+  '官方 CLI 诊断': 'Official CLI diagnostics',
+  '仅手动运行官方 tunnel-client doctor --json；只显示检查 ID 与 PASS/FAIL/SKIP，不显示原始描述、路径或隧道标识。':
+    'Runs the official tunnel-client doctor --json only on demand. It shows only check IDs and PASS/FAIL/SKIP, never raw descriptions, paths or tunnel identifiers.',
+  '运行官方 doctor': 'Run official doctor',
+  '尚未运行官方 doctor。': 'Official doctor has not been run.',
+  '正在运行官方 doctor；不会安装、修复或重连。': 'Running official doctor; it will not install, repair or reconnect.',
+  '官方 doctor 已完成：{0} PASS、{1} FAIL、{2} SKIP；原始描述已丢弃。':
+    'Official doctor completed: {0} PASS, {1} FAIL, {2} SKIP. Raw descriptions were discarded.',
+  '官方 doctor 未返回有效的有界结果；未执行修复。': 'Official doctor returned no valid bounded result; nothing was repaired.',
+  '设备访问': 'Device access',
+  '未启用': 'Not adopted',
+  '官方运行时操作仍在进行；结果未确认。': 'The official runtime operation is still in progress; the outcome is unconfirmed.',
+  '官方运行时控制': 'Official runtime controls',
+  '仅复用当前用户已有的官方 profile、隧道编号、MCP 命令和设备端密钥引用；不创建隧道、不要求管理员提权、不更改提示词调度。':
+    "Reuses only the current user's existing official profile, tunnel ID, MCP command, and device-side key reference. It does not create a tunnel, request administrator elevation, or change prompt scheduling.",
+  '自动修复官方运行时': 'Automatically repair official runtime',
+  '默认关闭。仅在已启用、配置有效、未撤销且隧道未就绪或 MCP 初始化失败时尝试修复；结果未知时不会自动重试。':
+    'Off by default. Repairs only an adopted, configured, unpaused runtime whose tunnel is not ready or whose MCP initialization failed. An unknown outcome is never retried automatically.',
+  '默认关闭。设备页可见时每 15 秒只读检查；每分钟最多尝试一次，仅修复已启用、配置有效、未撤销且客户端已停止或单实例明确不可达/过期或 MCP 初始化失败的运行时。未知结果不会自动重试。':
+    'Off by default. While Devices is visible, read-only checks run every 15 seconds; repair is attempted at most once per minute only for an adopted, configured, unpaused runtime whose client is stopped or a single clearly unreachable/stale instance or whose MCP initialization failed. Unknown outcomes are never retried automatically.',
+  '启用现有官方运行时': 'Adopt existing official runtime',
+  '修复官方运行时': 'Repair official runtime',
+  '撤销官方运行时设备访问': 'Revoke official runtime device access',
+  '尚未更改官方运行时。': 'The official runtime has not been changed.',
+  '正在启用官方运行时。': 'Adopting the official runtime.',
+  '正在修复官方运行时。': 'Repairing the official runtime.',
+  '正在自动修复官方运行时。': 'Automatically repairing the official runtime.',
+  '正在撤销官方运行时设备访问。': 'Revoking official runtime device access.',
+  '已启用现有官方运行时；未创建隧道，也不代表对话授权或调用成功。':
+    'The existing official runtime was adopted; no tunnel was created, and chat authorization or a successful call is not established.',
+  '官方运行时修复已收尾；请以当前健康状态为准，不代表对话授权或调用成功。':
+    'The official runtime repair settled; use the current health state. Chat authorization or a successful call is not established.',
+  '官方运行时设备访问已撤销；提示词调度未更改。':
+    'Official runtime device access was revoked; prompt scheduling was not changed.',
+  '未执行；未建立就绪或对话访问。': 'Not executed; no readiness or chat access is established.',
+  '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。':
+    'The official runtime outcome is unknown; there is no automatic retry. Explicitly adopt or revoke to proceed.',
+  '官方运行时请求被拒绝；结果未确认，不会自动重试。':
+    'The official runtime request was rejected; the outcome is unconfirmed and will not be retried automatically.',
+  '无法确认官方运行时操作结果；不会自动重试。':
+    'The official runtime outcome could not be confirmed; there is no automatic retry.',
+  '无法读取官方运行时安全记录；修复保持禁用。': 'The official runtime safety record could not be read; repair remains disabled.',
+  '无法保存官方运行时安全记录；修复保持禁用。': 'The official runtime safety record could not be saved; repair remains disabled.',
+  '自动修复设置保存失败；已恢复原设置。': 'Could not save the automatic repair setting; the previous setting was restored.',
+  '启用会绑定当前用户已有的官方 profile，并明确恢复设备访问；不会创建隧道或授予对话权限。是否继续？':
+    'Adopt binds the current user\'s existing official profile and explicitly resumes device access. It does not create a tunnel or grant chat tools. Continue?',
+  '修复只复用已绑定的 profile、隧道编号、MCP 命令和设备端密钥引用；不会解除撤销或授予对话权限。是否继续？':
+    'Repair reuses only the adopted profile, tunnel ID, MCP command, and device-side key reference. It cannot undo revocation or grant chat tools. Continue?',
+  '撤销会禁止此官方运行时的后续设备访问，并停止当前活动隧道、中断 Dot 的设备调用；不会暂停提示词调度或更改对话授权。是否继续？':
+    'Revoke denies future device access for this official runtime, stops the active tunnel, and interrupts Dot device calls. It does not pause prompt scheduling or change chat grants. Continue?',
+  '检查现有 MCP 与官方隧道': 'Check existing MCP and official tunnel',
+  'OpenAI 隧道管理': 'OpenAI tunnel management',
+  'OpenAI API 密钥': 'OpenAI API keys',
+  'ChatGPT 连接器设置': 'ChatGPT connector settings',
+  '交给 Dot 或 ChatGPT 维护': 'Hand off maintenance to Dot or ChatGPT',
+  '复制内置提示词，让对话端使用官方 CLI 检查、修复并维护现有隧道；不要粘贴密钥或私人审计内容。':
+    'Copy the built-in prompt so the chat can inspect, repair and maintain the existing tunnel with the official CLI. Do not paste keys or private audit contents.',
+  '维护提示词': 'Maintenance prompt',
+  '复制维护提示词': 'Copy maintenance prompt',
+  '维护提示词已复制。': 'Maintenance prompt copied.',
+  '无法自动复制；提示词已选中，请手动复制。': 'Could not copy automatically; the prompt is selected for manual copying.',
+  '尚未检查现有 MCP 与官方隧道。': 'Existing MCP and official tunnel have not been checked.',
+  '正在只读检查现有 MCP 与官方隧道。': 'Checking existing MCP and official tunnel read-only.',
+  '现有 MCP 与官方隧道只读检查已完成；不代表对话授权或远端调用成功。':
+    'Existing MCP and official tunnel read-only checks completed; this does not establish chat authorization or a successful remote call.',
+  '运行中': 'Running', '多实例歧义': 'Multiple instances',
+  '登录后自动恢复': 'Recover after sign-in',
+  '仅当前用户、Interactive、Limited、AtLogon；复用已绑定 profile。未启用、暂停/撤销、profile 漂移、未知修复或任务冲突均不会启动。':
+    'Current user only, Interactive, Limited, AtLogon, reusing the bound profile. It does not start when disabled, paused or revoked, the profile has drifted, a repair outcome is unknown, or the task conflicts.',
+  '优先使用 AtLogon 计划任务；若 Windows 拒绝非提权用户创建任务，则回退到当前用户 Startup 文件夹中的精确快捷方式。两种方式都不会请求管理员提权。':
+    'AtLogon Task Scheduler is preferred. If Windows denies task creation for the non-elevated user, recovery falls back to an exact shortcut in the current user\'s Startup folder. Neither method requests administrator elevation.',
+  '恢复设置': 'Recovery setting',
+  '计划任务': 'Scheduled task',
+  '启动项': 'Startup entry',
+  '恢复方式': 'Recovery mechanism',
+  '计划任务方式': 'Task Scheduler', 'Startup 文件夹方式': 'Startup folder', '无': 'None',
+  '登录助手': 'Sign-in helper',
+  '绑定 profile': 'Bound profile',
+  '当前用户': 'Current user',
+  '检查登录恢复': 'Check sign-in recovery',
+  '启用登录恢复': 'Enable sign-in recovery',
+  '停用登录恢复': 'Disable sign-in recovery',
+  '尚未检查登录恢复。': 'Sign-in recovery has not been checked.',
+  '已启用': 'Enabled', '已停用': 'Disabled', '冲突': 'Conflict', '有效': 'Valid', '缺失': 'Missing',
+  '已绑定': 'Bound', '未绑定': 'Not adopted', '已撤销': 'Revoked', '已漂移': 'Drift',
+  '当前': 'Current', '不匹配': 'Mismatch',
+  '正在只读检查登录恢复。': 'Checking sign-in recovery read-only.',
+  '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。':
+    'Sign-in recovery checks completed; tunnel startup or a successful chat call is not established.',
+  '登录恢复诊断不可用；未创建、启用或停用计划任务。':
+    'Sign-in recovery diagnostics are unavailable; no scheduled task or Startup entry was created, enabled or disabled.',
+  '正在启用登录恢复。': 'Enabling sign-in recovery.',
+  '正在停用登录恢复。': 'Disabling sign-in recovery.',
+  '登录恢复已启用；需在一次自然登录后验证，不代表隧道或调用已成功。':
+    'Sign-in recovery was enabled; verify after a natural sign-in. Tunnel readiness or a successful call is not established.',
+  '登录恢复已停用；已停用匹配的计划任务，仅移除本应用拥有的精确 Startup 快捷方式；未更改设备访问或提示词调度。':
+    'Sign-in recovery was disabled; the matching scheduled task was disabled and only the app-owned exact Startup shortcut was removed. Device access or prompt scheduling was not changed.',
+  '未执行登录恢复变更。': 'The sign-in recovery change was not executed.',
+  '登录恢复操作结果未知；不会自动重试。': 'The sign-in recovery outcome is unknown; there is no automatic retry.',
+  '登录恢复请求被拒绝；结果未确认，不会自动重试。':
+    'The sign-in recovery request was rejected; the outcome is unconfirmed and will not be retried automatically.',
+  '无法确认登录恢复操作结果；不会自动重试。':
+    'The sign-in recovery outcome is unknown and could not be confirmed; there is no automatic retry.',
+  '启用会优先为当前用户创建 AtLogon 计划任务，以 Interactive、Limited 权限运行登录助手；若 Windows 拒绝创建任务，则使用当前用户 Startup 文件夹中的精确快捷方式。复用已绑定 profile，不请求管理员提权、不更改设备访问或提示词调度。是否继续？':
+    'Enable prefers a current user AtLogon task with Interactive and Limited rights. If Windows denies task creation, it uses an exact Startup folder shortcut instead. It reuses the bound profile, requests no administrator elevation, and does not change device access or prompt scheduling. Continue?',
+  '停用会阻止登录助手下次自动运行，停用匹配的计划任务，并只移除精确拥有的 Startup 快捷方式；不会撤销设备访问或暂停提示词调度。是否继续？':
+    'Disable prevents the sign-in helper from running at the next logon, disables the matching scheduled task, and removes only the app-owned exact Startup shortcut. It does not revoke device access or pause prompt scheduling. Continue?',
+  '未观测': 'Not observed',
+  'MCP 与隧道诊断': 'MCP and tunnel diagnostics',
+  'Agent Continue 运行时诊断': 'Agent Continue runtime diagnostics',
+  '只读检查此安装的配置与健康状态；不会启动、修复或更改暂停。':
+    'Read-only checks for this installation\'s configuration and health. It does not start, repair or change pause.',
+  '隧道配置': 'Tunnel configuration',
+  '隧道健康': 'Tunnel health',
+  '本机安装': 'Local installation',
+  '对话授权': 'Chat authorization',
+  '检查 MCP 与隧道': 'Check MCP and tunnel',
+  '修复已保存连接': 'Repair saved connection',
+  '自动修复已保存连接': 'Automatically repair saved connection',
+  '仅在本机安装与配置有效、连接已停止且未暂停时尝试恢复；不会解除暂停或撤销。':
+    'Only tries recovery when installation and configuration are valid, the connection is stopped, and pause is off. It cannot clear pause or revocation.',
+  '托管网关 429 与 409 初始化门控都不同于本机桥接故障；本机就绪不代表对话传输、授权或远端执行成功。':
+    'Hosted gateway 429 and the 409 initialization gate are both separate from local bridge failures; local readiness does not prove chat transport, authorization, or remote execution.',
+  '正在自动修复已保存连接。': 'Automatically repairing the saved connection.',
+  '自动修复设置保存失败；已恢复原设置。': 'Could not save the automatic repair setting; the previous setting was restored.',
+  '修复只恢复已保存为运行且当前未暂停的连接，不会解除暂停或撤销，也不会授予对话权限。':
+    'Repair only resumes a saved-running, currently unpaused connection. It cannot clear pause or revocation or grant chat access.',
+  '尚未检查 MCP 与隧道。': 'MCP and tunnel have not been checked.',
+  '未验证': 'Not verified',
+  '正在只读检查 MCP 与隧道。': 'Checking MCP and tunnel read-only.',
+  '本机诊断不可用；未启动或修复任何组件。': 'Local diagnostics are unavailable; no component was started or repaired.',
+  '无法刷新现有 MCP 与官方隧道；显示上次成功状态。': 'Could not refresh existing MCP and official tunnel; showing the last successful state.',
+  '无法刷新本机诊断；显示上次成功状态。': 'Could not refresh local diagnostics; showing the last successful state.',
+  '无法刷新登录恢复；显示上次成功状态。': 'Could not refresh sign-in recovery; showing the last successful state.',
+  '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。':
+    'The local bridge may be outdated or returned an invalid response; update the Agent Continue local component. Showing the last successful state.',
+  '未获得本机桥接权限；未发起诊断。': 'Local bridge permission is not granted; diagnostics were not requested.',
+  '此页面只检查本机 Windows。': 'This page checks only the local Windows device.',
+  '已验证': 'Verified',
+  '无效': 'Invalid',
+  '已配置': 'Configured',
+  '未配置': 'Not configured',
+  '就绪': 'Ready',
+  '过期': 'Stale',
+  '不可达': 'Unreachable',
+  '未观测': 'Not observed',
+  '已停止': 'Stopped',
+  '只读诊断已完成；不代表对话授权或远端调用成功。': 'Read-only diagnostics completed; this does not establish chat authorization or a successful remote call.',
   '重新核对浏览器权限': 'Check browser permission',
   '浏览器权限已授权': 'Browser permission granted',
   '正在读取浏览器权限。不会发起设备连接。': 'Checking browser permission. This does not connect a device.',
@@ -284,14 +456,60 @@ const feedbackKeys = {
 const operationKeys = { 'in-progress': '进行中，尚未完成', 'unknown-running': '仍在执行，结果未知', settled: '已收尾，不代表成功', 'not-executed': '未执行', unknown: '结果未确认' };
 const browserManagedActionKeys = {
   status: '检查普通权限连接',
+  'repair-saved-connection': '修复已保存连接',
   'disconnect-and-pause': '断开并暂停普通权限连接',
   reconnect: '重连普通权限连接',
 };
 const browserManagedRiskKeys = {
   'disconnect-and-pause': '断开普通权限 MCP 并保留暂停？管理员连接和提示词调度不会暂停。',
+  'repair-saved-connection': '修复只恢复已保存为运行且当前未暂停的连接，不会解除暂停或撤销，也不会授予对话权限。',
   reconnect: '恢复普通权限 MCP 的远程访问？此操作不会重连管理员连接，也不会更改对话授权。',
 };
-let pendingAction = null, languageError = false;
+let pendingAction = null, pendingOfficialAction = null, languageError = false;
+let runtimeDiagnostic = null, runtimeDiagnosticBusy = false, runtimeDiagnosticSequence = 0, runtimeDiagnosticStale = false;
+let runtimeDiagnosticFeedback = '尚未检查 MCP 与隧道。';
+let officialTunnelDiagnostic = null, officialTunnelDiagnosticBusy = false, officialTunnelDiagnosticSequence = 0, officialTunnelDiagnosticStale = false;
+let officialTunnelDiagnosticFeedback = '尚未检查现有 MCP 与官方隧道。';
+let officialDoctorDiagnostic = null, officialDoctorBusy = false, officialDoctorSequence = 0;
+let officialDoctorFeedback = '尚未运行官方 doctor。';
+let officialMaintenanceFeedbackKey = '';
+const OFFICIAL_AUTO_REPAIR_KEY = 'officialRuntimeAutoRepairV1';
+const OFFICIAL_REPAIR_BLOCK_KEY = 'officialRuntimeRepairBlockedV1';
+const validOfficialRepairBlock = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+  Object.keys(value).length === 3 && typeof value.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value.id) &&
+  value.action === 'repair' && value.status === 'unknown';
+let officialAutoRepairEnabled = false, officialAutoRepairLoaded = false, officialAutoRepairPreferenceFailed = false;
+let officialControlBusy = false, officialControlSequence = 0, officialOperation = null, officialOperationStorageReady = false, officialOperationSaveFailed = false;
+let officialLastRepairAt = 0, officialControlFeedback = '尚未更改官方运行时。';
+const officialActionLabels = { adopt: '启用现有官方运行时', repair: '修复官方运行时', revoke: '撤销官方运行时设备访问' };
+const officialActionRisk = {
+  adopt: '启用会绑定当前用户已有的官方 profile，并明确恢复设备访问；不会创建隧道或授予对话权限。是否继续？',
+  repair: '修复只复用已绑定的 profile、隧道编号、MCP 命令和设备端密钥引用；不会解除撤销或授予对话权限。是否继续？',
+  revoke: '撤销会禁止此官方运行时的后续设备访问，并停止当前活动隧道、中断 Dot 的设备调用；不会暂停提示词调度或更改对话授权。是否继续？',
+};
+let officialStartupDiagnostic = null, officialStartupDiagnosticBusy = false, officialStartupDiagnosticSequence = 0, officialStartupDiagnosticStale = false;
+let officialStartupControlBusy = false, officialStartupControlSequence = 0, officialStartupOperation = null;
+let officialStartupControlFeedback = '尚未检查登录恢复。', pendingOfficialStartupAction = null;
+const officialStartupActionLabels = { enable: '启用登录恢复', disable: '停用登录恢复' };
+const officialStartupActionRisk = {
+  enable: '启用会优先为当前用户创建 AtLogon 计划任务，以 Interactive、Limited 权限运行登录助手；若 Windows 拒绝创建任务，则使用当前用户 Startup 文件夹中的精确快捷方式。复用已绑定 profile，不请求管理员提权、不更改设备访问或提示词调度。是否继续？',
+  disable: '停用会阻止登录助手下次自动运行，停用匹配的计划任务，并只移除精确拥有的 Startup 快捷方式；不会撤销设备访问或暂停提示词调度。是否继续？',
+};
+const officialStartupLabelKeys = {
+  enabled: '已启用', disabled: '已停用', 'not-configured': '未配置', invalid: '无效',
+  ready: '就绪', 'not-observed': '未观测', conflict: '冲突', unknown: '未知',
+  'task-scheduler': '计划任务方式', 'startup-folder': 'Startup 文件夹方式', none: '无',
+  valid: '有效', missing: '缺失', bound: '已绑定', 'not-adopted': '未绑定', revoked: '已撤销', drift: '已漂移',
+  current: '当前', mismatch: '不匹配',
+};
+const RUNTIME_AUTO_REPAIR_KEY = 'deviceRuntimeAutoRepairV1';
+let runtimeAutoRepairEnabled = false, runtimeAutoRepairLoaded = false, runtimeRepairBusy = false;
+let runtimeLastRepairAt = 0, runtimeRepairPreferenceFailed = false;
+const runtimeLabelKeys = {
+  verified: '已验证', invalid: '无效', configured: '已配置', missing: '未配置',
+  ready: '就绪', running: '运行中', stopped: '已停止', ambiguous: '多实例歧义', unknown: '未知', stale: '过期', unreachable: '不可达',
+  idle: '未观测到发现流程', failed: '失败', 'not-observed': '未观测', 'not-configured': '未配置',
+};
 const initialParams = new URL(globalThis.location.href).searchParams;
 const accounts = initialParams.getAll('account');
 const accountHint = accounts.length === 1 && ['current', 'administrator'].includes(accounts[0]) &&
@@ -1096,6 +1314,418 @@ async function runPrepared(action) {
   render();
 }
 
+function runtimeDiagnosticEligible(state = controller.getState()) {
+  return validSelection && target === null && (!browserManaged || selectedAccount === 'current') &&
+    state.initialized && state.permission === 'granted' && !state.requestingPermission;
+}
+
+function runtimeRepairEligible() {
+  const state = runtimeDiagnostic?.state;
+  return !runtimeDiagnosticStale && state?.installation === 'verified' && state.configuration === 'configured' &&
+    state.manager === 'stopped' && state.paused === false && state.tunnel !== 'ready';
+}
+
+function officialActionPermitted(action, state = controller.getState()) {
+  const value = officialTunnelDiagnostic?.state;
+  if (!runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy || officialTunnelDiagnosticStale || officialControlBusy || !value ||
+      value.mcp !== 'configured' || value.configuration !== 'configured' ||
+      officialOperation?.status === 'in-progress') return false;
+  if (action === 'adopt') return ['running', 'stopped'].includes(value.client);
+  if (action === 'repair') {
+    const unhealthy = value.client === 'stopped'
+      ? value.tunnel !== 'ready' || value.mcpHealth === 'failed'
+      : value.client === 'running' && (['unreachable', 'stale'].includes(value.tunnel) || value.mcpHealth === 'failed');
+    return officialOperationStorageReady && unhealthy && value.paused === false && officialOperation?.status !== 'unknown';
+  }
+  return action === 'revoke' && value.paused !== null;
+}
+
+function renderOfficialDoctor(state = controller.getState()) {
+  const value = officialDoctorDiagnostic?.state;
+  const list = $('officialDoctorChecks');
+  list.replaceChildren();
+  if (value) {
+    const counts = { PASS: 0, FAIL: 0, SKIP: 0 };
+    for (const check of value.checks) {
+      counts[check.status]++;
+      const item = document.createElement('li');
+      item.textContent = `${check.id}: ${check.status}`;
+      list.append(item);
+    }
+    officialDoctorFeedback = t`官方 doctor 已完成：${counts.PASS} PASS、${counts.FAIL} FAIL、${counts.SKIP} SKIP；原始描述已丢弃。`;
+  }
+  text('officialDoctorFeedback', t(officialDoctorFeedback));
+  $('runOfficialDoctor').disabled = !runtimeDiagnosticEligible(state) || officialDoctorBusy || officialTunnelDiagnosticBusy;
+}
+
+function renderOfficialTunnelDiagnostics(state = controller.getState()) {
+  const value = officialTunnelDiagnostic?.state;
+  for (const [id, key] of [['officialMcp', 'mcp'], ['officialMcpHealth', 'mcpHealth'],
+    ['officialConfiguration', 'configuration'], ['officialClient', 'client'], ['officialTunnel', 'tunnel']]) {
+    text(id, t(value ? runtimeLabelKeys[value[key]] : '未验证'));
+  }
+  text('officialPause', t(value ? value.paused === null ? '未启用' : value.paused ? '已暂停' : '未暂停' : '未验证'));
+  text('officialChat', t(value ? '未观测' : '未验证'));
+  text('officialFeedback', t(officialTunnelDiagnosticFeedback));
+  $('officialMaintenancePrompt').value = officialMaintenancePrompt;
+  text('officialMaintenanceFeedback', t(officialMaintenanceFeedbackKey));
+  $('checkOfficialTunnelStatus').disabled = !runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy;
+  $('officialRuntimeAutoRepair').checked = officialAutoRepairEnabled;
+  $('officialRuntimeAutoRepair').disabled = !state.initialized || officialControlBusy;
+  text('officialRuntimeFeedback', t(officialOperationSaveFailed ? '无法保存官方运行时安全记录；修复保持禁用。' :
+    !officialOperationStorageReady ? '无法读取官方运行时安全记录；修复保持禁用。' :
+    officialAutoRepairPreferenceFailed ? '自动修复设置保存失败；已恢复原设置。' : officialControlFeedback));
+  for (const action of ['adopt', 'repair', 'revoke']) {
+    $('officialRuntime' + action[0].toUpperCase() + action.slice(1)).disabled = !officialActionPermitted(action, state);
+  }
+  if (pendingOfficialAction && !officialActionPermitted(pendingOfficialAction, state)) {
+    pendingOfficialAction = null;
+    $('operationDialog').close();
+  }
+}
+
+function officialStartupActionPermitted(action, state = controller.getState()) {
+  const value = officialStartupDiagnostic?.state;
+  if (!runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupDiagnosticStale || officialStartupControlBusy ||
+      officialControlBusy || officialOperation?.status === 'in-progress' || !value ||
+      officialStartupOperation?.status === 'unknown' || pendingAction || pendingOfficialAction) return false;
+  if (action === 'disable') return ['enabled', 'disabled'].includes(value.enabled) &&
+    (['ready', 'disabled'].includes(value.task) || value.entry === 'ready') &&
+    ['task-scheduler', 'startup-folder', 'none'].includes(value.mechanism) && value.user === 'current';
+  if (action !== 'enable') return false;
+  if (value.enabled === 'not-configured') {
+    const official = officialTunnelDiagnostic?.state;
+    return Boolean(official && official.mcp === 'configured' && official.configuration === 'configured' &&
+      ['running', 'stopped'].includes(official.client) && official.paused === false);
+  }
+  if (value.enabled !== 'disabled' || value.helper !== 'valid' || value.profile !== 'bound' || value.user !== 'current') return false;
+  if (value.mechanism === 'startup-folder') return value.entry === 'ready';
+  return ['task-scheduler', 'none'].includes(value.mechanism) &&
+    ['disabled', 'ready', 'not-observed'].includes(value.task);
+}
+
+function renderOfficialStartup(state = controller.getState()) {
+  const value = officialStartupDiagnostic?.state;
+  for (const [id, key] of [['startupEnabled', 'enabled'], ['startupTask', 'task'], ['startupEntry', 'entry'],
+    ['startupMechanism', 'mechanism'], ['startupHelper', 'helper'], ['startupProfile', 'profile'], ['startupUser', 'user']]) {
+    text(id, t(value ? officialStartupLabelKeys[value[key]] : '未验证'));
+  }
+  text('startupFeedback', t(officialStartupControlFeedback));
+  $('checkOfficialStartup').disabled = !runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupControlBusy;
+  $('officialStartupEnable').disabled = !officialStartupActionPermitted('enable', state);
+  $('officialStartupDisable').disabled = !officialStartupActionPermitted('disable', state);
+  if (pendingOfficialStartupAction && !officialStartupActionPermitted(pendingOfficialStartupAction, state)) {
+    pendingOfficialStartupAction = null;
+    $('operationDialog').close();
+  }
+}
+
+async function checkOfficialStartupStatus() {
+  const state = controller.getState();
+  if (!runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupControlBusy) return;
+  const revision = ++officialStartupDiagnosticSequence;
+  officialStartupDiagnosticBusy = true;
+  officialStartupControlFeedback = '正在只读检查登录恢复。';
+  render();
+  try {
+    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const result = await readOfficialStartupStatus(globalThis.chrome?.runtime, undefined, 5000, host);
+    if (revision !== officialStartupDiagnosticSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') {
+      officialStartupDiagnostic = result;
+      officialStartupDiagnosticStale = false;
+      officialStartupControlFeedback = officialStartupOperation?.status === 'unknown' ?
+        '登录恢复操作结果未知；不会自动重试。' : '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。';
+    } else {
+      officialStartupDiagnosticStale = true;
+      officialStartupControlFeedback = result.reason === 'invalid-response' && officialStartupDiagnostic ?
+        '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。' :
+        officialStartupDiagnostic ? '无法刷新登录恢复；显示上次成功状态。' : '登录恢复诊断不可用；未创建、启用或停用计划任务。';
+    }
+  } catch {
+    if (revision === officialStartupDiagnosticSequence) {
+      officialStartupDiagnosticStale = true;
+      officialStartupControlFeedback = officialStartupDiagnostic ?
+        '无法刷新登录恢复；显示上次成功状态。' : '登录恢复诊断不可用；未创建、启用或停用计划任务。';
+    }
+  } finally {
+    if (revision === officialStartupDiagnosticSequence) { officialStartupDiagnosticBusy = false; render(); }
+  }
+}
+
+async function executeOfficialStartupControl(action) {
+  if (!officialStartupActionPermitted(action)) return;
+  const revision = ++officialStartupControlSequence, id = crypto.randomUUID();
+  officialStartupControlBusy = true;
+  officialStartupControlFeedback = action === 'enable' ? '正在启用登录恢复。' : '正在停用登录恢复。';
+  render();
+  try {
+    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const result = await controlOfficialStartup(globalThis.chrome?.runtime, action, id, 45000, host);
+    if (revision !== officialStartupControlSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') {
+      officialStartupDiagnostic = result;
+      officialStartupOperation = result.operation;
+      officialStartupControlFeedback = result.operation.status === 'unknown' ? '登录恢复操作结果未知；不会自动重试。' :
+        result.operation.status === 'not-executed' ? '未执行登录恢复变更。' :
+        action === 'enable' ? '登录恢复已启用；需在一次自然登录后验证，不代表隧道或调用已成功。' :
+        '登录恢复已停用；已停用匹配的计划任务，仅移除本应用拥有的精确 Startup 快捷方式；未更改设备访问或提示词调度。';
+    } else {
+      officialStartupDiagnostic = null;
+      officialStartupOperation = { id, action, status: 'unknown' };
+      officialStartupControlFeedback = result.kind === 'rejected' ? '登录恢复请求被拒绝；结果未确认，不会自动重试。' :
+        '无法确认登录恢复操作结果；不会自动重试。';
+    }
+  } finally {
+    officialStartupControlBusy = false;
+    render();
+  }
+}
+
+async function executeOfficialControl(action, automatic = false) {
+  if (!officialActionPermitted(action)) return;
+  const revision = officialControlSequence, id = crypto.randomUUID();
+  officialControlBusy = true;
+  officialOperationSaveFailed = false;
+  officialControlFeedback = automatic ? '正在自动修复官方运行时。' :
+    action === 'adopt' ? '正在启用官方运行时。' : action === 'repair' ? '正在修复官方运行时。' : '正在撤销官方运行时设备访问。';
+  render();
+  try {
+    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const result = await controlOfficialRuntime(globalThis.chrome?.runtime, action, id, 45000, host);
+    if (revision !== officialControlSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') {
+      officialTunnelDiagnostic = { kind: 'observed', state: result.state };
+      officialOperation = result.operation;
+      officialControlFeedback = result.operation.status === 'unknown' ? '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。' :
+        result.operation.status === 'not-executed' ? '未执行；未建立就绪或对话访问。' :
+        result.operation.status === 'in-progress' ? '官方运行时操作仍在进行；结果未确认。' :
+        action === 'adopt' ? '已启用现有官方运行时；未创建隧道，也不代表对话授权或调用成功。' :
+        action === 'repair' ? '官方运行时修复已收尾；请以当前健康状态为准，不代表对话授权或调用成功。' :
+        '官方运行时设备访问已撤销；提示词调度未更改。';
+    } else {
+      officialOperation = { id, action, status: 'unknown' };
+      officialControlFeedback = result.kind === 'rejected' ? '官方运行时请求被拒绝；结果未确认，不会自动重试。' :
+        '无法确认官方运行时操作结果；不会自动重试。';
+    }
+    try { await saveOfficialRepairBlock(officialOperation); }
+    catch {
+      officialOperationStorageReady = false;
+      officialOperationSaveFailed = true;
+    }
+  } finally {
+    if (action === 'repair') officialLastRepairAt = Date.now();
+    officialControlBusy = false;
+    render();
+  }
+}
+
+async function saveOfficialRepairBlock(operation) {
+  const blocked = operation?.action === 'repair' && operation.status === 'unknown';
+  const cleared = operation && ['adopt', 'revoke'].includes(operation.action) && operation.status === 'settled';
+  if (!blocked && !cleared) return;
+  await adminStorage.set({ [OFFICIAL_REPAIR_BLOCK_KEY]: blocked ? { id: operation.id, action: 'repair', status: 'unknown' } : null });
+  officialOperationStorageReady = true;
+  officialOperationSaveFailed = false;
+}
+
+async function loadOfficialRepairBlock() {
+  try {
+    const saved = (await adminStorage.get([OFFICIAL_REPAIR_BLOCK_KEY]))[OFFICIAL_REPAIR_BLOCK_KEY];
+    if (saved !== null && saved !== undefined && !validOfficialRepairBlock(saved)) throw new Error('invalid_official_repair_block');
+    officialOperation = validOfficialRepairBlock(saved) ? Object.freeze({ id: saved.id, action: 'repair', status: 'unknown' }) : null;
+    officialOperationStorageReady = true;
+    officialOperationSaveFailed = false;
+    if (officialOperation) officialControlFeedback = '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。';
+  } catch {
+    officialOperation = null;
+    officialOperationStorageReady = false;
+  }
+  render();
+}
+
+async function maybeAutoRepairOfficialRuntime() {
+  if (!officialAutoRepairLoaded || !officialAutoRepairEnabled || !officialActionPermitted('repair') ||
+      Date.now() - officialLastRepairAt < 60000) return;
+  await executeOfficialControl('repair', true);
+}
+
+async function loadOfficialRepairPreference() {
+  try {
+    const values = await adminStorage.get([OFFICIAL_AUTO_REPAIR_KEY]);
+    officialAutoRepairEnabled = values[OFFICIAL_AUTO_REPAIR_KEY] === true;
+  } catch { officialAutoRepairEnabled = false; }
+  officialAutoRepairLoaded = true;
+  render();
+}
+
+function renderRuntimeDiagnostics(state = controller.getState()) {
+  const value = runtimeDiagnostic?.state;
+  for (const [id, key] of [['runtimeInstallation', 'installation'], ['runtimeConfiguration', 'configuration'],
+    ['runtimeTunnel', 'tunnel']]) {
+    text(id, t(value ? runtimeLabelKeys[value[key]] : '未验证'));
+  }
+  text('runtimeChat', t('未验证'));
+  text('runtimeFeedback', t(runtimeRepairPreferenceFailed ? '自动修复设置保存失败；已恢复原设置。' : runtimeDiagnosticFeedback));
+  $('checkRuntimeStatus').disabled = !runtimeDiagnosticEligible(state) || runtimeDiagnosticBusy;
+  $('autoRepairSavedConnection').checked = runtimeAutoRepairEnabled;
+  $('autoRepairSavedConnection').disabled = !state.initialized || runtimeRepairBusy;
+}
+
+async function checkRuntimeStatus() {
+  const state = controller.getState();
+  if (!runtimeDiagnosticEligible(state) || runtimeDiagnosticBusy) return;
+  const revision = ++runtimeDiagnosticSequence;
+  runtimeDiagnosticBusy = true;
+  runtimeDiagnosticFeedback = '正在只读检查 MCP 与隧道。';
+  render();
+  try {
+    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const result = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, host);
+    if (revision !== runtimeDiagnosticSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') {
+      runtimeDiagnostic = result;
+      runtimeDiagnosticStale = false;
+      runtimeDiagnosticFeedback = '只读诊断已完成；不代表对话授权或远端调用成功。';
+    } else {
+      runtimeDiagnosticStale = true;
+      runtimeDiagnosticFeedback = result.reason === 'host-absent' ?
+        '未获得本机桥接权限；未发起诊断。' : result.reason === 'invalid-response' && runtimeDiagnostic ?
+          '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。' :
+          runtimeDiagnostic ? '无法刷新本机诊断；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
+    }
+  } catch {
+    if (revision === runtimeDiagnosticSequence) {
+      runtimeDiagnosticStale = true;
+      runtimeDiagnosticFeedback = runtimeDiagnostic ?
+        '无法刷新本机诊断；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
+    }
+  } finally {
+    if (revision === runtimeDiagnosticSequence) { runtimeDiagnosticBusy = false; render(); }
+  }
+}
+
+async function checkOfficialTunnelStatus() {
+  const state = controller.getState();
+  if (!runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy) return;
+  const revision = ++officialTunnelDiagnosticSequence;
+  officialTunnelDiagnosticBusy = true;
+  officialTunnelDiagnosticFeedback = '正在只读检查现有 MCP 与官方隧道。';
+  render();
+  try {
+    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const result = await readOfficialTunnelStatus(globalThis.chrome?.runtime, undefined, 5000, host);
+    if (revision !== officialTunnelDiagnosticSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') {
+      officialTunnelDiagnostic = result;
+      officialTunnelDiagnosticStale = false;
+      officialTunnelDiagnosticFeedback = '现有 MCP 与官方隧道只读检查已完成；不代表对话授权或远端调用成功。';
+    } else {
+      officialTunnelDiagnosticStale = true;
+      officialTunnelDiagnosticFeedback = result.reason === 'host-absent' ?
+        '未获得本机桥接权限；未发起诊断。' : result.reason === 'invalid-response' && officialTunnelDiagnostic ?
+          '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。' :
+          officialTunnelDiagnostic ? '无法刷新现有 MCP 与官方隧道；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
+    }
+  } catch {
+    if (revision === officialTunnelDiagnosticSequence) {
+      officialTunnelDiagnosticStale = true;
+      officialTunnelDiagnosticFeedback = officialTunnelDiagnostic ?
+        '无法刷新现有 MCP 与官方隧道；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
+    }
+  } finally {
+    if (revision === officialTunnelDiagnosticSequence) { officialTunnelDiagnosticBusy = false; render(); }
+  }
+}
+
+async function runOfficialDoctor() {
+  const state = controller.getState();
+  if (!runtimeDiagnosticEligible(state) || officialDoctorBusy || officialTunnelDiagnosticBusy) return;
+  const revision = ++officialDoctorSequence;
+  officialDoctorBusy = true;
+  officialDoctorDiagnostic = null;
+  officialDoctorFeedback = '正在运行官方 doctor；不会安装、修复或重连。';
+  render();
+  try {
+    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const result = await readOfficialTunnelDoctor(globalThis.chrome?.runtime, undefined, 10000, host);
+    if (revision !== officialDoctorSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') officialDoctorDiagnostic = result;
+    else officialDoctorFeedback = '官方 doctor 未返回有效的有界结果；未执行修复。';
+  } catch {
+    if (revision === officialDoctorSequence) officialDoctorFeedback = '官方 doctor 未返回有效的有界结果；未执行修复。';
+  } finally {
+    if (revision === officialDoctorSequence) { officialDoctorBusy = false; render(); }
+  }
+}
+
+async function refreshRuntimeDiagnostics() {
+  if (runtimeDiagnosticEligible()) {
+    await Promise.all([checkRuntimeStatus(), checkOfficialTunnelStatus()]);
+    await maybeAutoRepair();
+    await maybeAutoRepairOfficialRuntime();
+  }
+}
+
+async function maybeAutoRepair() {
+  if (!runtimeAutoRepairLoaded || !runtimeAutoRepairEnabled || runtimeRepairBusy || runtimeDiagnosticBusy ||
+      !runtimeDiagnosticEligible() || !runtimeRepairEligible() || Date.now() - runtimeLastRepairAt < 60000) return;
+  runtimeRepairBusy = true;
+  runtimeDiagnosticFeedback = '正在自动修复已保存连接。';
+  render();
+  try {
+    if (!controller.getState().canRepair) await controller.run('status');
+    if (runtimeDiagnosticEligible() && runtimeRepairEligible() && controller.getState().canRepair) {
+      await controller.run('repair-saved-connection');
+    }
+  } finally {
+    runtimeLastRepairAt = Date.now();
+    runtimeRepairBusy = false;
+    await refreshRuntimeDiagnostics();
+  }
+}
+
+async function loadRuntimeRepairPreference() {
+  try {
+    const values = await adminStorage.get([RUNTIME_AUTO_REPAIR_KEY]);
+    runtimeAutoRepairEnabled = values[RUNTIME_AUTO_REPAIR_KEY] === true;
+  } catch { runtimeAutoRepairEnabled = false; }
+  runtimeAutoRepairLoaded = true;
+  render();
+}
+
+function invalidateRuntimeDiagnostics(feedback = '尚未检查 MCP 与隧道。') {
+  runtimeDiagnosticSequence++;
+  runtimeDiagnostic = null;
+  runtimeDiagnosticBusy = false;
+  runtimeDiagnosticStale = false;
+  runtimeDiagnosticFeedback = feedback;
+  officialTunnelDiagnosticSequence++;
+  officialControlSequence++;
+  officialTunnelDiagnostic = null;
+  officialTunnelDiagnosticBusy = false;
+  officialTunnelDiagnosticStale = false;
+  officialTunnelDiagnosticFeedback = feedback === '未获得本机桥接权限；未发起诊断。' ? feedback : '尚未检查现有 MCP 与官方隧道。';
+  officialDoctorSequence++;
+  officialDoctorDiagnostic = null;
+  officialDoctorBusy = false;
+  officialDoctorFeedback = feedback === '未获得本机桥接权限；未发起诊断。' ? feedback : '尚未运行官方 doctor。';
+  officialControlFeedback = officialOperation?.status === 'unknown' ? '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。' :
+    feedback === '未获得本机桥接权限；未发起诊断。' ? feedback : '尚未更改官方运行时。';
+  officialStartupDiagnosticSequence++;
+  officialStartupControlSequence++;
+  officialStartupDiagnostic = null;
+  officialStartupDiagnosticBusy = false;
+  officialStartupDiagnosticStale = false;
+  officialStartupControlBusy = false;
+  officialStartupControlFeedback = officialStartupOperation?.status === 'unknown' ? '登录恢复操作结果未知；不会自动重试。' :
+    feedback === '未获得本机桥接权限；未发起诊断。' ? feedback : '尚未检查登录恢复。';
+  pendingOfficialAction = null;
+  pendingOfficialStartupAction = null;
+  if ($('operationDialog').open && !pendingAction) $('operationDialog').close();
+  render();
+}
+
 function render() {
   // Translate only authored interface keys, never bridge IDs or user-owned content.
   for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = t(element.dataset.i18n);
@@ -1160,16 +1790,24 @@ function render() {
                   $('riskConsent').checked ? '风险确认已勾选，但浏览器权限尚未授予。请点击允许并完成浏览器弹窗。' :
                     '浏览器权限尚未授予。请先勾选风险确认，再点击允许并完成浏览器弹窗。';
   text('permission-feedback', t(permissionFeedback));
+  renderOfficialDoctor(s);
+  renderOfficialTunnelDiagnostics(s);
+  renderOfficialStartup(s);
+  renderRuntimeDiagnostics(s);
   renderAdministrator(s);
   renderPrepared(s);
   renderAccountSurface();
-  if (pendingAction) {
-    text('dialog-title', t(browserManaged ? browserManagedActionKeys[pendingAction] : pendingAction === 'reconnect' ? '重新连接' : '断开并暂停'));
-    const risk = browserManaged ? browserManagedRiskKeys[pendingAction] :
-      pendingAction === 'reconnect' ? '重新连接会恢复选定设备 MCP 的远程访问。此操作不会更改 Dot 或普通对话的工具授权。是否继续？' :
+  if (pendingAction || pendingOfficialAction || pendingOfficialStartupAction) {
+    const startup = Boolean(pendingOfficialStartupAction);
+    const action = pendingOfficialStartupAction || pendingOfficialAction || pendingAction;
+    text('dialog-title', t(startup ? officialStartupActionLabels[action] : pendingOfficialAction ? officialActionLabels[action] : browserManaged ? browserManagedActionKeys[action] : action === 'reconnect' ? '重新连接' :
+      action === 'repair-saved-connection' ? '修复已保存连接' : '断开并暂停'));
+    const risk = startup ? officialStartupActionRisk[action] : pendingOfficialAction ? officialActionRisk[action] : browserManaged ? browserManagedRiskKeys[action] :
+      action === 'reconnect' ? '重新连接会恢复选定设备 MCP 的远程访问。此操作不会更改 Dot 或普通对话的工具授权。是否继续？' :
+      action === 'repair-saved-connection' ? '修复只恢复已保存为运行且当前未暂停的连接，不会解除暂停或撤销，也不会授予对话权限。是否继续？' :
       '断开并暂停会中断选定设备 MCP 的远程访问并保留手动暂停。此操作不会暂停提示词调度或更改对话授权。是否继续？';
     text('dialog-risk', t(risk));
-    if (!actionPermitted(s, pendingAction) || adminPermissionUnverified) $('operationDialog').close();
+    if (startup ? !officialStartupActionPermitted(action, s) : pendingOfficialAction ? !officialActionPermitted(action, s) : !actionPermitted(s, action) || adminPermissionUnverified) $('operationDialog').close();
   }
 }
 
@@ -1410,6 +2048,7 @@ if (browserManaged) {
 }
 
 function actionPermitted(state, action) {
+  if (action === 'repair-saved-connection') return state.canRepair && runtimeRepairEligible();
   return browserManaged && action === 'disconnect-and-pause' ? state.canPause : state.canMutate;
 }
 for (const button of document.querySelectorAll('[data-action]')) button.addEventListener('click', () => {
@@ -1422,19 +2061,40 @@ for (const button of document.querySelectorAll('[data-action]')) button.addEvent
 });
 $('cancelOperation').addEventListener('click', () => {
   pendingAction = null;
+  pendingOfficialAction = null;
+  pendingOfficialStartupAction = null;
   $('operationDialog').close();
 });
-$('operationDialog').addEventListener('cancel', () => { pendingAction = null; });
+$('operationDialog').addEventListener('cancel', () => {
+  pendingAction = null;
+  pendingOfficialAction = null;
+  pendingOfficialStartupAction = null;
+});
 $('operationDialog').addEventListener('close', () => {
   // A queued close from an older review must not consume a newly opened one.
-  if (!$('operationDialog').open) pendingAction = null;
+  if (!$('operationDialog').open) {
+    pendingAction = null;
+    pendingOfficialAction = null;
+    pendingOfficialStartupAction = null;
+  }
 });
 $('confirmOperation').addEventListener('click', () => {
-  if (!$('operationDialog').open || !pendingAction) return;
-  const action = pendingAction;
+  if (!$('operationDialog').open || !pendingAction && !pendingOfficialAction && !pendingOfficialStartupAction) return;
+  const startup = Boolean(pendingOfficialStartupAction);
+  const official = Boolean(pendingOfficialAction);
+  const action = pendingOfficialStartupAction || pendingOfficialAction || pendingAction;
   pendingAction = null;
+  pendingOfficialAction = null;
+  pendingOfficialStartupAction = null;
   $('operationDialog').close();
-  if (actionPermitted(controller.getState(), action) && !adminPermissionUnverified) void controller.run(action);
+  if (startup ? officialStartupActionPermitted(action) && !adminPermissionUnverified : official ? officialActionPermitted(action) && !adminPermissionUnverified : actionPermitted(controller.getState(), action) && !adminPermissionUnverified) {
+    if (startup) void executeOfficialStartupControl(action);
+    else if (official) void executeOfficialControl(action);
+    else if (action === 'repair-saved-connection') {
+      runtimeLastRepairAt = Date.now();
+      void controller.run(action).finally(() => refreshRuntimeDiagnostics());
+    } else void controller.run(action);
+  }
 });
 $('riskConsent').addEventListener('change', () => {
   if (!$('riskConsent').checked && adminGuidedBusy) {
@@ -1444,6 +2104,62 @@ $('riskConsent').addEventListener('change', () => {
   render();
 });
 $('grantPermission').addEventListener('click', () => { void controller.requestPermission($('riskConsent').checked); });
+$('checkRuntimeStatus').addEventListener('click', () => { void checkRuntimeStatus(); });
+$('checkOfficialTunnelStatus').addEventListener('click', () => { void checkOfficialTunnelStatus(); });
+$('runOfficialDoctor').addEventListener('click', () => { void runOfficialDoctor(); });
+$('checkOfficialStartup').addEventListener('click', () => { void checkOfficialStartupStatus(); });
+for (const action of ['adopt', 'repair', 'revoke']) $('officialRuntime' + action[0].toUpperCase() + action.slice(1)).addEventListener('click', () => {
+  if (!officialActionPermitted(action) || $('operationDialog').open) return;
+  pendingOfficialAction = action;
+  render();
+  $('operationDialog').showModal();
+});
+for (const action of ['enable', 'disable']) $('officialStartup' + action[0].toUpperCase() + action.slice(1)).addEventListener('click', () => {
+  if (!officialStartupActionPermitted(action) || $('operationDialog').open) return;
+  pendingOfficialStartupAction = action;
+  render();
+  $('operationDialog').showModal();
+});
+$('officialRuntimeAutoRepair').addEventListener('change', async event => {
+  const previous = officialAutoRepairEnabled, enabled = event.target.checked;
+  officialAutoRepairEnabled = enabled;
+  officialAutoRepairPreferenceFailed = false;
+  render();
+  try { await adminStorage.set({ [OFFICIAL_AUTO_REPAIR_KEY]: enabled }); }
+  catch {
+    officialAutoRepairEnabled = previous;
+    officialAutoRepairPreferenceFailed = true;
+    render();
+    return;
+  }
+  if (enabled) void refreshRuntimeDiagnostics();
+});
+$('copyOfficialMaintenancePrompt').addEventListener('click', async () => {
+  try {
+    if (typeof globalThis.navigator?.clipboard?.writeText !== 'function') throw new Error('clipboard_unavailable');
+    await globalThis.navigator.clipboard.writeText(officialMaintenancePrompt);
+    officialMaintenanceFeedbackKey = '维护提示词已复制。';
+  } catch {
+    officialMaintenanceFeedbackKey = '无法自动复制；提示词已选中，请手动复制。';
+    $('officialMaintenancePrompt').focus();
+    $('officialMaintenancePrompt').select();
+  }
+  render();
+});
+$('autoRepairSavedConnection').addEventListener('change', async event => {
+  const previous = runtimeAutoRepairEnabled, enabled = event.target.checked;
+  runtimeAutoRepairEnabled = enabled;
+  runtimeRepairPreferenceFailed = false;
+  render();
+  try { await adminStorage.set({ [RUNTIME_AUTO_REPAIR_KEY]: enabled }); }
+  catch {
+    runtimeAutoRepairEnabled = previous;
+    runtimeRepairPreferenceFailed = true;
+    render();
+    return;
+  }
+  if (enabled) void refreshRuntimeDiagnostics();
+});
 $('permission-check').addEventListener('click', () => {
   const state = controller.getState();
   if (!state.initialized || adminPermissionRefreshing || state.requestingPermission || state.statusBusy || state.mutationBusy || state.pauseBusy) return;
@@ -1461,10 +2177,21 @@ for (const account of ['current', 'administrator']) $('account-' + account).addE
   selectedAccount = account;
   accountSelectionMade = true;
   renderAccountSurface();
+  invalidateRuntimeDiagnostics();
+  if (account === 'current') void refreshRuntimeDiagnostics();
 });
 globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
   if (browserManaged && area === 'local' && Object.hasOwn(changes, ADMIN_BROWSER_RESTORE)) {
     void loadAdministratorPreference();
+  }
+  if (area === 'local' && Object.hasOwn(changes, RUNTIME_AUTO_REPAIR_KEY)) {
+    void loadRuntimeRepairPreference();
+  }
+  if (area === 'local' && Object.hasOwn(changes, OFFICIAL_AUTO_REPAIR_KEY)) {
+    void loadOfficialRepairPreference();
+  }
+  if (area === 'local' && Object.hasOwn(changes, OFFICIAL_REPAIR_BLOCK_KEY)) {
+    void loadOfficialRepairBlock();
   }
   if (adminPauseRoute() && area === 'local' && Object.hasOwn(changes, ADMIN_BROWSER_PAUSE_LAST)) {
     cancelAdministratorStartupFollowup();
@@ -1522,12 +2249,63 @@ async function refreshBrowserPermission(preserveRevoke = false) {
     }
   }
 }
-for (const event of [globalThis.chrome?.permissions?.onAdded, globalThis.chrome?.permissions?.onRemoved]) {
-  event?.addListener(change => {
-    if (!change?.permissions?.includes('nativeMessaging')) return;
-    void refreshBrowserPermission();
-  });
+globalThis.chrome?.permissions?.onAdded?.addListener(change => {
+  if (!change?.permissions?.includes('nativeMessaging')) return;
+  void refreshBrowserPermission().then(() => refreshRuntimeDiagnostics());
+});
+globalThis.chrome?.permissions?.onRemoved?.addListener(change => {
+  if (!change?.permissions?.includes('nativeMessaging')) return;
+  invalidateRuntimeDiagnostics('未获得本机桥接权限；未发起诊断。');
+  void refreshBrowserPermission();
+});
+for (const event of ['pagehide', 'beforeunload', 'popstate', 'hashchange']) {
+  globalThis.addEventListener?.(event, () => { invalidateRuntimeDiagnostics(); stopRuntimePolling(); });
 }
+const RUNTIME_POLL_INTERVAL_MS = 15000;
+const RUNTIME_MAINTENANCE_INTERVAL_MS = 60000;
+const RUNTIME_MAINTENANCE_INITIAL_DELAY_MS = 65000;
+let runtimePollTimer = null, runtimeMaintenanceTimer = null;
+function pollVisibleRuntimeDiagnostics() {
+  if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible()) return;
+  void Promise.all([checkRuntimeStatus(), checkOfficialTunnelStatus()]);
+}
+async function maintainVisibleRuntimeDiagnostics() {
+  if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible() ||
+      !officialAutoRepairLoaded || !officialAutoRepairEnabled || officialControlBusy || officialTunnelDiagnosticBusy) return;
+  await maybeAutoRepairOfficialRuntime();
+}
+function scheduleRuntimeMaintenance(delay = RUNTIME_MAINTENANCE_INTERVAL_MS) {
+  if (runtimeMaintenanceTimer !== null) clearTimeout(runtimeMaintenanceTimer);
+  runtimeMaintenanceTimer = null;
+  if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible()) return;
+  runtimeMaintenanceTimer = setTimeout(() => {
+    runtimeMaintenanceTimer = null;
+    void maintainVisibleRuntimeDiagnostics().finally(() => scheduleRuntimeMaintenance());
+  }, delay);
+}
+function stopRuntimePolling() {
+  if (runtimePollTimer !== null) clearInterval(runtimePollTimer);
+  if (runtimeMaintenanceTimer !== null) clearTimeout(runtimeMaintenanceTimer);
+  runtimePollTimer = null;
+  runtimeMaintenanceTimer = null;
+}
+function updateRuntimePolling() {
+  stopRuntimePolling();
+  if (document.visibilityState === 'visible') {
+    runtimePollTimer = setInterval(pollVisibleRuntimeDiagnostics, RUNTIME_POLL_INTERVAL_MS);
+    scheduleRuntimeMaintenance(RUNTIME_MAINTENANCE_INITIAL_DELAY_MS);
+  }
+}
+function refreshVisibleRuntimeDiagnostics() {
+  if (document.visibilityState === 'visible') {
+    void refreshRuntimeDiagnostics();
+    updateRuntimePolling();
+  } else {
+    stopRuntimePolling();
+  }
+}
+globalThis.addEventListener?.('focus', refreshVisibleRuntimeDiagnostics);
+document.addEventListener?.('visibilitychange', refreshVisibleRuntimeDiagnostics);
 if (browserManaged) {
   for (const event of ['click', 'input', 'change', 'submit']) {
     document.addEventListener?.(event, interruptAdministratorPauseFollowup, true);
@@ -1540,6 +2318,9 @@ if (browserManaged) {
 await initializeLanguage();
 subscribeLanguage(render);
 await controller.initialize();
+await loadRuntimeRepairPreference();
+await loadOfficialRepairPreference();
+await loadOfficialRepairBlock();
 if (browserManaged) await loadAdministratorPreference();
 if (browserManaged && !accountHint && !accountSelectionMade && (adminRestore === true || adminStatus?.state === 'ready')) {
   selectedAccount = 'administrator';
@@ -1547,3 +2328,5 @@ if (browserManaged && !accountHint && !accountSelectionMade && (adminRestore ===
 }
 if (adminPauseRoute()) await loadAdministratorPauseRecord();
 if (adminPauseRoute()) await loadAdministratorControlJournal();
+void refreshRuntimeDiagnostics();
+updateRuntimePolling();

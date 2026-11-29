@@ -463,7 +463,7 @@ try {
         background: { service_worker: workerName, type: 'module' },
         ...(productWorker ? { action: {}, commands: { 'toggle-running': { description: 'Toggle task' } } } : {}),
       }));
-      for (const name of ['browser-wake.js', 'admin-browser.js', 'admin-control.js', 'devices.html', 'devices.css', 'devices.js', 'device-control.js', 'i18n.js',
+      for (const name of ['browser-wake.js', 'admin-browser.js', 'admin-control.js', 'devices.html', 'devices.css', 'devices.js', 'device-control.js', 'native-bridge-diagnostics.js', 'i18n.js',
         ...(productWorker ? workerDependencies : [])]) {
         const source = hosted ? path.join(path.dirname(process.env.AC_HOSTED_SETUP), 'AgentContinue', name) : new URL(name, project);
         await fs.copyFile(source, path.join(extension, name));

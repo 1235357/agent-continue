@@ -4708,6 +4708,97 @@ The separate submission receipt's local hash matched the retained EXE, the
 pre-submission JSON remained unchanged, `.artifacts/` was confirmed ignored,
 and `git diff --check` exited zero (line-ending warnings only).
 
+## Boot readiness acceptance gate (November 29, Chicago)
+
+`scripts/verify-acceptance.mjs` now requires `--boot-readiness` in addition to
+the setup receipt and six conversation-call bindings. Control evidence has two
+explicit modes. The default `legacy` mode retains the
+`lifecycle.json`/`device-operations.jsonl` pause, revocation and explicit
+recovery checks. `--control-mode official` instead reads `official-runtime.json`,
+`official-runtime-operation.json` and `capture.json` from the revoked and
+recovered snapshot directories; it does not require a legacy paused-state
+directory. Official mode requires a settled `revoke` with `paused:true`, a
+settled explicit `adopt` with `paused:false`, and an unchanged
+alias/profile/client binding. The official control record itself is the
+revocation authority; official mode does not require or infer a separate
+external marker. `repair` cannot count as recovery, and official mode does not
+claim that prompt scheduling was paused. An isolated
+integration test now drives `controlOfficialRuntime` through
+`adopt -> revoke -> adopt`, captures both official control files and capture
+metadata after each transition, and passes those snapshots directly to
+`verifyOfficialControlSnapshots`; it uses temporary profile/client paths and
+does not touch the production Private Research MCP. Produce the
+boot snapshot with the read-only
+`scripts/observe-wku-boot-readiness.ps1 -McpAuditPath <local-audit-file>`.
+Capture each official control phase with the read-only
+`scripts/capture-official-control-snapshot.mjs --state-dir <state-dir>
+--output-dir <new-snapshot-dir> --phase revoked|recovered`. The collector uses
+the same canonical parsers as the verifier, requires a settled `revoke` for
+`revoked` or a settled `adopt` for `recovered`, copies both official files
+byte-for-byte, and writes bounded hashes and phase metadata to `capture.json`.
+Official acceptance requires that capture file and verifies its phase, operation
+ID and both hashes against the copied records. Capture metadata is integrity
+evidence only; the official control record remains the revocation authority.
+It rejects malformed records, phase drift, an output inside the state directory,
+and any existing output path. It never creates or infers an external revocation
+marker and never writes to the source state directory. These collector checks
+are synthetic tests. A read-only production recovered baseline was captured at
+2026-11-29 17:50 Chicago in the ignored local `.artifacts/` directory; its
+`paused:false` control record and settled `adopt` operation match the source
+bytes and capture hashes. No production `revoke` snapshot or subsequent
+same-binding `adopt` cycle has been captured.
+
+Treat the resulting snapshot as private audit evidence: it contains local paths,
+adapter details and process metadata, and must not be published as a release asset.
+The current snapshot schema is version 4 and must show a post-boot physical network, an
+up EasyConnect adapter and client, `EasyConnectLoginState: Online`, an
+`EasyConnectLoginObservedAt` later than `LastBootUpTime` and no later than the
+snapshot observation time, and an `EasyConnectAutoLoginObservedAt` after boot and
+no later than the online marker. `LoginRequired`, `Starting`, `Unknown`, a
+missing or malformed login/auto-login timestamp, a stale or future marker, or a
+version 1/2/3 snapshot fails closed. The verifier returns bounded reason codes and
+does not echo task names, paths, process IDs or call IDs. The earlier real
+version 3 snapshot correctly failed `acceptance_boot_tunnel`,
+`acceptance_boot_autostart`, `acceptance_boot_health` and `acceptance_boot_audit`;
+a green synthetic fixture does not change that. Acceptance tests pass 37/37.
+
+A fresh read-only version 3 state snapshot at 2026-11-29 11:18 Chicago passed all
+eleven `verifyBootReadiness` checks, including `EasyConnectLoginState: Online`
+with a login marker after the current boot, enabled MCP autostart, one tunnel
+client, `VerifiedSplit`, fresh health and fresh audit evidence. The private
+snapshot is retained only in the ignored local `.artifacts/` directory. This
+supersedes the earlier failing state observation, but not the natural-reboot
+acceptance gap: the current boot still includes the documented manual
+EasyConnect login and later state repair, and the snapshot does not prove which
+transition happened without intervention. A future user-initiated reboot must
+produce the first post-boot receipts and real calls before that gate can close.
+
+A fresh read-only version 4 snapshot at 2026-11-29 20:31 Chicago passed all
+twelve `verifyBootReadiness` checks. It records the post-boot `auto login`
+attempt at 22:45:13, the later Online marker at 06:16:40, one tunnel client,
+enabled MCP autostart, `VerifiedSplit`, fresh health/audit files and no actions.
+The private snapshot is `.artifacts/acceptance-20261129/boot-readiness-v4.json`.
+This strengthens the evidence chain but still does not prove that no interactive
+session change occurred; natural-reboot causality and real post-boot calls
+remain separate gates.
+
+## Azure Artifact Signing integration (November 29, Chicago)
+
+`Sign-WindowsRelease.ps1` now has two explicit providers. `LocalCertificate`
+retains the original `CurrentUser\My` thumbprint path. `AzureArtifactSigning`
+uses the official SignTool/dlib flow with explicitly supplied
+`-AzureSignToolPath`, `-AzureDlibPath`, and `-AzureMetadataPath` values; the
+script does not install those tools or select credentials implicitly. Plan
+mode validates bounded metadata and the regional
+`*.codesigning.azure.net` endpoint without creating an output. Sign mode still
+requires `-Consent accept-sign`, creates a new output copy, uses
+`http://timestamp.acs.microsoft.com/`, and requires a valid timestamped
+Authenticode readback. Azure certificates are short-lived, so timestamping is
+mandatory. The real unsigned v3.5.0 GUI candidate reports
+`signingProviderReady=false` until account metadata and official tools are
+configured. Windows signing tests pass 9/9; no Azure account, certificate,
+signing request, installation, or publication has been created.
+
 ## Windows release security and signing (November 4 correction)
 
 The owner explicitly authorized legitimate signing and remediation research.
@@ -7969,3 +8060,834 @@ during the natural hidden delayed-Send alarm; Pause prevented stale-alarm sends.
 Logs:.artifacts/scheduler-305-current-package-natural-alarm.log and
 .artifacts/scheduler-305-current-package-capacity.log. These are local fixtures,
 not proof of acceptance by the owner's installed real ChatGPT/Dot pages.
+
+## Official runtime reuse and current-user logon recovery (2026-11-29)
+
+Live read-only diagnostics observed one running official tunnel client, ready
+current-boot health, configured MCP/profile, and no adopted Agent Continue
+binding. Adoption `f6a37976-5edf-4f48-9464-8102a3a83c1d` settled and bound that
+existing profile with `paused:false`; it did not create, restart, stop, or
+reconfigure the Private Research MCP or its tunnel.
+
+Startup enable attempts `4368a87a-868e-414d-a5b6-3c7b4ca95950` and
+`b07b5290-615b-4afe-9575-47baa99e2dc0` returned `not-executed`. A controlled
+diagnostic invocation `1eb8631b-a211-4d84-8b99-d1aa9694ebba` isolated the failure
+to `Register-ScheduledTask: Access is denied`. No startup record or scheduled
+task was created, and no administrator elevation was attempted. Natural-login
+recovery therefore remains unaccepted on this machine.
+
+The first failure also exposed a PATH-dependent SID/Node discovery issue under
+Git Bash. Startup now invokes the fixed System32 `whoami.exe` directly and uses
+the current Node executable rather than PATH discovery. The polluted-PATH
+regression passes, the 25-file payload was rebuilt and byte-verified, and the
+startup core, device UI, package, native-release, syntax, and offline tarball
+regressions passed. Ordinary ChatGPT SSH, EasyConnect unattended login/split
+routing, physical new-user installation, and natural reboot acceptance remain
+open gates.
+
+Ordinary ChatGPT subsequently completed a separate read-only `windows_status`
+call in the built-in browser. Call `b9c4b8a6-5525-4149-8140-e7cc11dff586`
+returned `success:true`, `readOnly:true`, `configurationChanged:false`, and
+`auditRecorded:true`. The device-side audit contains the matching `started` and
+`succeeded` pair at `2026-11-29T12:33:28.650Z` and `.651Z` under PID 57452. No
+PowerShell, SSH, reconnect, repair, or configuration change was requested.
+The same ordinary ChatGPT surface then completed read-only `hostname` calls to
+both authorized research hosts. `zye-15` call
+`0f351f93-ebb5-4742-89df-fe26a023a569` returned `GauravGupta`, empty stderr,
+exit code 0, and a matching audit pair at `2026-11-29T12:35:08.991Z` and
+`12:35:15.784Z`. `zye-18` call
+`1cef205e-524c-4bb4-b54e-388632244927` returned `GuanchaoTong`, empty stderr,
+exit code 0, and a matching audit pair at `2026-11-29T12:35:45.265Z` and
+`12:35:50.635Z`. No other command, reconnect, repair, or configuration change
+was requested.
+
+A separate read-only boot-readiness observation at `2026-11-29T06:36:45-06:00`
+found one EasyConnect adapter up, one EasyConnect process, one tunnel client,
+the Private Research MCP Admin/Login Resume and EasyConnect route/transport
+tasks ready, both tray tasks running, and the latest reconcile state
+`VerifiedSplit` with no rollback. `ActionsTaken` was empty. This establishes the
+current post-reboot state only; it does not prove unattended authentication or
+causality across a future natural reboot. The saved snapshot at
+`.artifacts/acceptance-20261129/boot-readiness.json` passes all ten
+`verifyBootReadiness` checks.
+
+## Independent review reconciliation (2026-11-29)
+
+A fresh read-only review reported seven actionable findings. Each was reproduced
+with a failing regression before implementation: production payload order,
+scheduled-task action count, interrupted repair replay, unverified revocation,
+multi-command adoption, shared diagnostic timeout, and partial startup-transition
+UI recovery. All seven are now covered by passing tests. Revocation is settled
+only after a zero exit and a stopped-client observation; adoption requires the
+single command that repair can reproduce; `unknown` and `in-progress` repairs are
+non-replayable; health probes share a bounded budget; and explicit enable/disable
+can finish a persisted partial transition without silently changing access.
+
+Fresh verification: native startup/diagnostics 62/62, device UI 108/108, complete
+`test:devices` exited 0, native-release 54/54, setup UI 92/92, complete
+`test:setup` exited 0, and package 116/116 exited 0 with the verified combined
+release inputs. The 25-file payload was rebuilt and byte-verified. These are
+synthetic/package results, not new live tool calls or natural-login acceptance.
+
+GitHub was rechecked read-only. Issue
+[#5](https://github.com/1235357/agent-continue/issues/5) remains the only open
+issue and still records the earlier hosted 429/409 transport observations; no
+issue or comment was changed. A later current read-only observation found one
+tunnel-client process in session 1, while official startup status remains
+`not-configured` and the `AgentContinue Official Runtime` task is absent. The
+previously isolated `Register-ScheduledTask: Access is denied` policy blocker,
+natural reboot, EasyConnect unattended-login causality, official-runtime live
+pause/revoke/recovery, and physical new-user installation therefore remain open.
+
+## Official autostart boundary and login hardening (2026-11-29)
+
+The pinned official v0.0.19 CLI was rechecked read-only. It exposes `run`,
+`doctor`, `health`, `profiles`, and `runtimes`, but no service-install or
+autostart command. The official Secure MCP Tunnel guide documents foreground
+`tunnel-client run` and VM/systemd deployment patterns, not Windows logon
+recovery. The AtLogon adapter remains an opt-in Windows lifecycle layer rather
+than an OpenAI-provided feature.
+
+The login helper now resolves `%SystemRoot%\System32\whoami.exe` directly and
+accepts an explicit environment, so a polluted login PATH cannot prevent SID
+discovery. Startup status PowerShell and SID subprocesses are bounded to three
+seconds, leaving room inside the five-second native diagnostic deadline. Fresh
+startup/diagnostics tests pass 64/64, native-release 54/54, and package 116/116;
+the 25-file payload was rebuilt and byte-verified. These checks do not remove
+the observed `Register-ScheduledTask: Access is denied` OS-policy blocker or
+establish natural-login recovery.
+
+## Hosted transport guidance follow-up (2026-11-29)
+
+GitHub issue #5 remains open. The Devices maintenance prompt and boundary copy
+now distinguish hosted HTTP 429 from HTTP 409 JSON-RPC `-32002
+mcp_initialization_required`: the former is a hosted gateway rejection, while
+the latter is the official client's pre-initialization `tools/call` gate. The
+prompt requires one client, checks
+`mcp.stdio_send_initialized_notification: true`, limits repair to explicit
+approval, and forbids replaying uncertain commands. Device UI passes 108/108 and
+the complete `test:devices` suite exits 0. This is guidance and synthetic UI
+verification, not a new hosted transport probe or remote call.
+
+## Fresh-install diagnostic handoff (2026-11-29)
+
+The current-account fresh-install flow now performs exactly one read-only
+`official-tunnel-status` check after the installation receipt is verified and
+the connection request leaves the `connecting` state. A configured result
+switches the page to the existing-connection reuse view; an unhealthy or
+missing result remains explicitly unverified and routes maintenance to Devices.
+The administrator flow never applies current-account official diagnostics.
+No additional permission request, scheduler write, installer execution, or
+connection replay is introduced.
+
+Fresh setup UI verification passes 94/94, the complete `test:setup` suite exits
+0, and package verification passes 116/116. These are synthetic flow and package
+checks; physical new-user installation, natural reboot, and real conversation
+calls remain separate acceptance gates.
+
+## Bounded official doctor handoff (2026-11-29)
+
+Devices now exposes a manual, read-only `official-tunnel-doctor` action. The
+native host runs the official `tunnel-client doctor --profile-dir ... --profile
+... --json` against exactly one discovered official profile, with `shell:false`,
+a five-second child timeout, and a 64 KiB output cap. Only
+`{result, failedChecks, checks[{id,status}]}` crosses the native boundary.
+Official `summary`, `why`, `evidence`, and `next` fields are discarded before
+the response is written; the page renders only aggregate PASS/FAIL/SKIP counts
+and bounded check IDs/statuses. Malformed, ambiguous, duplicate-ID, or
+inconsistent output fails closed without repair, reconnect, owner startup, or
+scheduler writes.
+
+Core doctor tests pass 5/5, the device client rejects malformed and duplicate
+failure IDs, and Device UI passes 112/112. The 25-file payload was rebuilt and
+byte verification is part of the native regression. The v0.0.19 live output
+uses top-level `result`, `checks`, and `next`; it does not contain
+`failed_checks`. PASS and SKIP checks may use the three-field form, PASS may
+add `next`, and detailed checks use `why`, `evidence`, and `next`. All raw
+optional content is discarded before projection.
+
+One bounded live call through the rebuilt payload's native host returned `ok`
+with 12 PASS, 0 FAIL, and 3 SKIP. Only check IDs/statuses were reported. This
+did not use the stale installed payload, wake a device owner, change a tunnel,
+or prove a conversation tool call. Natural reboot, pause/revoke/recovery,
+EasyConnect unattended-login causality, and physical new-user installation
+remain separate acceptance gates.
+
+## Read-only installed payload audit (2026-11-29)
+
+`node .\bin.mjs payload-audit --install-dir <directory>` compares an
+installed `payload-manifest.json` and `app/` tree with the current bootstrap
+package. The command is included in the packaged `bin.mjs`; the default source
+is that package's bootstrap directory, and `--package-root` can select another
+verified package root. The command never executes installed code and never
+writes the installation. It returns `current` (exit 0),
+`upgrade-required` (exit 2), `invalid`, or `absent` (exit 1), with bounded
+`missing`, `drifted`, `extra`, and `manifestDrift` filename lists and no
+absolute paths. Overlapping install/package roots are rejected in either
+direction. A different installed provider version is reported as upgrade
+drift, while semantically irrelevant JSON key order does not create drift.
+
+Nine regressions cover a current install, provider-version drift, key-order
+normalization, mixed missing/drifted/extra/manifest drift, the default source
+path, packaged CLI exit codes, bidirectional root overlap, malformed installed
+metadata, and an incomplete source package. A real read-only audit of the
+November 3 installation found 17 installed files against 25 current files,
+eight missing modules, ten hash mismatches, ten manifest/file inconsistencies,
+and the non-payload `device-native-binding.json`. The JSON receipt is retained
+only in the ignored `.artifacts/installed-payload-audit-20261129.json`
+directory. This reproduces the earlier drift finding with a repeatable
+command; it does not upgrade, delete, reinstall, or validate the separate
+working Private Research MCP.
+
+The Windows setup page now has a separate read-only audit section outside the
+source-install controls. It accepts only the bounded audit JSON shape, renders
+counts and up to eight filenames per category, including valid space and Unicode
+filenames, and states that no files or connections were changed and no repair
+or upgrade was performed. Untrusted clicks cannot replace the last valid
+result. During setup waiting, a read-only native status probe can surface an
+existing bridge; that stops automatic connection without adopting the bridge,
+clearing pause/revocation, overwriting an installation, or claiming version
+currency.
+
+Verification for this integration: installed-payload audit 9/9, setup client
+45/45, audit parser/renderer 5/5, real Chromium setup UI 95/95, `npm run check`
+164/164 plus 11/11, package regression 125/125 using the existing verified
+combined-v3 release receipt, native release regression 54/54, and acceptance
+evidence regression 37/37. Additional release checks pass: graphical
+installer 11/11, signing 10/10, install plan 18/18, and public documentation
+19/19. The live Dot call after the MCP child restart was still unverified at this
+checkpoint because the in-app Browser surface was not visible; no scripted
+click or surface bypass was used. The later post-restart section records the
+matching Dot reply and local receipt.
+
+## Post-restart Dot status and SSH timeout boundary (2026-11-29)
+
+After the MCP child restart, a real Dot `windows_status` call at 19:35:36Z ran
+on child 49664 and recorded `started`/`succeeded`. Dot's visible 19:36:07Z
+reply explicitly reported that the Windows status interface showed the
+execution slot idle. This closes the previously missing post-restart Dot
+Windows-call gate without a scripted click or browser-surface bypass.
+
+A following read-only research-host check at 19:35:39Z ended at 19:35:50Z with
+`unknown_outcome`; Dot reported no automatic retry. Read-only inspection then
+found EasyConnect online, its VPN adapter up, the enrolled host routed through
+that adapter, the official tunnel live/ready, and no remaining MCP-owned SSH
+child. Separate ChatGPT SSH sessions were established. The official tunnel log
+contains only dispatcher-forward events for the two calls in that window and
+no WARN/ERROR, so the unknown outcome occurred after transport dispatch.
+Those later observations do not establish the timed-out command's result, so
+it was not replayed.
+
+A read-only audit recheck at 20:19Z found exactly one `unknown_outcome` in the
+relevant window. Its call sequence is `started -> unknown_outcome`, with no
+later `started` row for the same call ID. The only later tool rows are a
+`windows_status` `started`/`succeeded` pair. This accepts the safety behavior:
+no automatic replay, a bounded unknown state, and a subsequent successful
+read-only health call. The remote command result remains permanently unknown;
+this receipt does not claim that it succeeded or failed.
+
+Natural reboot recovery, unattended EasyConnect login, the production
+official-runtime revoke/adopt cycle, and physical new-user installation remain
+open gates.
+
+## Current-user Startup fallback (2026-11-29)
+
+The sign-in recovery action still prefers the exact current-user `AtLogon`
+Task Scheduler task with `Interactive` and `Limited` rights. If task registration
+is denied specifically with `Access is denied` / `0x80070005`, it now falls back
+to one exact current-user Startup-folder shortcut. Other task errors do not
+trigger fallback. Neither path requests administrator elevation.
+
+The shortcut target is the recorded `node.exe`, its argument is the quoted
+`official-startup-maintenance.mjs` path, and its working directory and minimized
+window style are fixed. Creation is create-only; an existing conflicting entry,
+a duplicate ready task plus entry, unknown observation, wrong user, helper hash
+mismatch, profile drift, pause/revocation, or an unsafe repair state blocks the
+change. Disable persists `enabled:false` before disabling the exact task or
+removing only the exact app-owned shortcut. It does not revoke device access or
+pause prompt scheduling. If task enable/registration succeeds but the subsequent
+shortcut cleanup fails, the operation reports `unknown`, keeps the prior
+`enabled:false` record, and blocks automatic retry.
+
+The native state now exposes `entry` and `mechanism`, with mechanisms
+`task-scheduler`, `startup-folder`, `none`, `conflict`, and `unknown`. The device
+page shows both fields and applies the same fail-closed eligibility rules.
+Fresh regressions pass: startup/runtime diagnostics 75/75, Device UI 112/112,
+complete device and setup suites, native release 54/54, package 116/116, and
+`npm run check`. The rebuilt payload verifies all 25 files.
+
+A bounded physical-machine rehearsal then confirmed the ACL denial, created the
+exact Startup shortcut, and exposed a real projection bug: the PowerShell
+readback correctly returned four shortcut fields, while the parser also required
+the definition-only `entryName`. The parser now accepts exactly the four observed
+fields and still rejects extras or mismatches. After rebuilding, live status
+reported `enabled`, `entry:ready`, and `mechanism:startup-folder`; explicit disable
+returned `settled`, removed the shortcut, and reported `entry:not-observed` and
+`mechanism:none`. The bounded operation IDs were
+`live-startup-fallback-20261129` and
+`live-startup-fallback-disable-20261129`. The test-created disabled record was
+then removed after exact ownership checks, restoring the prior `not-configured`
+state. No recovery task or Startup entry remains, and the existing official
+tunnel stayed running, ready, and unpaused.
+
+No natural reboot has yet verified either recovery mechanism. That live gate
+remains open; the bounded enable/disable rehearsal does not replace it.
+
+The read-only boot observer now tolerates an omitted MCP audit path and reports
+`McpAuditFile:null` instead of failing. With the explicit audit path supplied,
+the current baseline snapshot passes all ten structural boot-readiness checks,
+including fresh health/audit files and `VerifiedSplit`. This is a current-state
+baseline, not proof that a new reboot or unattended EasyConnect login caused
+those states. Acceptance-evidence regressions pass 30/30.
+
+The ordinary ChatGPT conversation also contains successful read-only
+`research_ssh` hostname calls to `zye-15` and `zye-18`, with call ID prefixes
+`0f351f93` and `1cef205e`. The device-side audit has matching `started` and
+`succeeded` rows for both, and the conversation reports exit code 0. Together
+with the Dot and ordinary ChatGPT Windows-status receipts, this closes the
+six-call real-call evidence set; it does not close the control, reboot,
+unattended-login, or physical-install gates.
+
+The saved six-call bindings and 12-row filtered audit under
+`.artifacts/acceptance-20261129/` were re-parsed with the production acceptance
+parser. All six `verifyCallPair` checks passed, including both Dot and ordinary
+ChatGPT Windows-status calls and both surfaces' read-only SSH calls to `zye-15`
+and `zye-18`. No new device call was issued.
+
+A revocation boundary review then found a partial-mutation reporting defect:
+after `paused:true` was durably written, a missing bound client path still
+returned `not-executed`. That status incorrectly implied no mutation even though
+device access had already been revoked and process termination was unverified.
+The operation and journal now return `unknown`; a zero-exit stop plus a stopped-
+client observation remains the only `settled` path. New regressions for a missing
+client and a nonzero stop command were observed before the fix; the focused
+revocation group passes 5/5 and the complete diagnostics suite passes 49/49
+after rebuilding the 25-file payload. A follow-up review found the same partial-
+mutation defect when the stop process could not start; that case now also
+returns `unknown` and journals `unknown`. Native-release passes 54/54,
+package passes 116/116 with the existing verified combined-release inputs, and
+`npm run check` completes all 175 checks. Acceptance-evidence passes 30/30 and
+support/public documentation passes 77/77.
+
+A per-file native sweep also exposed stale test controllers in `device-server`,
+`device-ssh`, and `windows-admin-owner` that predated the required
+`repairSavedConnection` method. The fixtures now provide the method explicitly;
+production code was unchanged. The server/SSH files pass 29 tests with three
+explicit Unix-only skips, and the administrator-owner file passes 38/38. The
+complete per-file native sweep now covers 27 files and 392 tests: 382 passed,
+10 explicit platform/fixture skips, and zero failures. This keeps the full
+native sweep from masking fixture drift behind the earlier whole-suite timeout.
+
+## Current Windows release rebuild (2026-11-29)
+
+A fresh current-source Windows candidate was built without installing, signing,
+or publishing it. The administrator bundle contains 23,784 files, passes its
+stager Plan check, and has SHA-256
+`cbb473a2a59628255216fbda5539698a2a28d3ed378350371dcace6ceb184912`.
+The combined public setup contains 55 files and has SHA-256
+`4af56241cfdf6480318418c5e3b1c37d6706ffb270c5b756cd37c3f507ad4945`.
+The unsigned x64 graphical installer is 2,230,272 bytes with SHA-256
+`e25ca5969eb8f081c134f5dd56e001a02be7087f5e13a346cac17688697d1d13`.
+Build receipts are under `.artifacts/agent-continue-v3.5.0-current-20261129/`.
+
+Both ZIPs were opened read-only and their `runtime-diagnostics.mjs` members
+were compared byte-for-byte with the current source; both match SHA-256
+`e2a2286c7c4d9cc7e5197ed8ebe52ad325528fb1935bbb685bc48590535f11a7`.
+The first package run correctly rejected stale generated `windows-release`
+metadata. The old ignored generated directory was moved aside intact, the new
+release was staged, and `npm run test:package` then passed 116/116. The
+extension ZIPs were rebuilt against the same release: the GitHub ZIP SHA-256 is
+`abe7734f7dc2407e462709a86ac360f67750138adcc93911367d0f6d227226c0`, and the
+Store ZIP SHA-256 is
+`414df135268d2bdacdd8f97c930004d3e177e6517f3c2c7bc10b3b06d5dbcfe6`.
+Both packaged `setup-entry-release.js` descriptors were read back and match the
+new `install.ps1` and `SHA256SUMS.txt` pins exactly. Python package regressions
+pass 48/48, graphical-installer regressions pass 11/11, and setup-entry release
+and command projections pass 71/71. A read-only Authenticode check reports
+`NotSigned` with no signer certificate, as intended for this candidate. The
+candidate remains unsigned, uninstalled, and unpublished; physical first-install
+and real-call acceptance remain separate gates.
+
+The earlier whole-suite native and ProseMirror runs reached the 600-second
+command limit and were stopped without final summaries. The native suite was
+rerun per file and completed with 392 tests: 382 passed, 10 explicit skips, and
+zero failures. The ProseMirror keyboard suite was rerun in five bounded
+segments (1-40, 41-80, 81-120, 121-160, 161-173); every segment passed and the
+background command exited 0. Raw segment output is retained by the task runner.
+GitHub was rechecked read-only; issue
+[#5](https://github.com/1235357/agent-continue/issues/5) remains the only open
+issue.
+
+## Isolated official-client process acceptance (2026-11-29)
+
+The previously skipped official-client integration cases were run with the
+pinned v0.0.19 `tunnel-client-runtime.exe` whose SHA-256 exactly matches
+`tunnel-pins.json`. All five modes passed against a loopback-only fake control
+plane with synthetic credentials and temporary state: `arguments`,
+`generated-profile`, `owned-lifecycle`, `replayed-write`, and `exact-shell`.
+The complete file passed 7/7 with no skips.
+
+The `owned-lifecycle` mode performed two real official-client starts and a real
+pause cycle, verified the owned core had exited, and observed no further polls
+or restart. The `exact-shell` mode completed the pre-designed harmless
+PowerShell round trip and verified its operation receipt. All modes discovered
+28 upstream tools and completed correlated MCP responses without production
+credentials. Raw output is saved at
+`.artifacts/acceptance-20261129/official-client-loopback.log`.
+
+This is real official-client process and lifecycle evidence, but it is not a
+real OpenAI tunnel, ChatGPT grant, production `official-runtime revoke`, or
+natural-login recovery test. The existing Private Research MCP was not touched;
+a post-run read still reports one running client, ready tunnel, and
+`paused:false`.
+
+## EasyConnect boot failure localization (2026-11-29)
+
+Read-only vendor-log review localized the November 28 boot failure to the
+authenticated-session stage rather than gateway reachability. Windows booted at
+22:05:02 Chicago time and eduroam was ready at 22:05:29. EasyConnect started at
+22:05:51, entered auto-login, initialized the WKU portal and redirected
+successfully at 22:05:57, then received a successful login-status response at
+22:06:01 saying `User not login. Reason: By User Action`. The client logged
+`ecExit` and stopped; the tray wrote its last status at 22:06:07 and Task
+Scheduler reported `0xC000013A`. Scheduler Operational history is disabled, so
+the initiator of the tray exit remains unknown.
+
+The later client started at 22:45:09 with Explorer as its observed parent. Its
+first login-status query at 22:45:18 also said `User not login`; the vendor log
+then recorded a session change and `current login state: online` at 22:45:36.
+The tunnel/profile event arrived at 22:45:35 and the existing route writer
+returned `VerifiedSplit` at 22:46:02. The log does not identify the operator or
+authentication mechanism, so this remains evidence of session recovery, not
+unattended-login acceptance. Schannel 36871/10013 events occurred during both
+attempts, but the successful portal exchange means they are not the primary
+blocker for this incident.
+
+No VPN reconnect, route change, task change, process stop, credential read, or
+new device call was performed. The working Private Research MCP remains
+running, ready, and unpaused. GitHub issue
+[#5](https://github.com/1235357/agent-continue/issues/5) remains the only open
+issue; its latest comment still distinguishes hosted 429 from the official
+client's 409 initialization gate.
+
+A follow-up read-only check identified EasyConnect 7.6.7.201 and found no
+separate CLI executable or bundled automation documentation. The vendor
+community's officially accepted answer for unattended login is to enable the
+client's `Remember me` and `Auto login` options; the same thread records that
+those options can be disabled by policy and may require administrator access.
+No public command-line or API mechanism was found in the installed package.
+Agent Continue can therefore observe login state, guide the user to the
+vendor-supported GUI settings, and fail closed when authentication is absent;
+it must not claim silent unattended authentication or bypass that policy.
+
+The current vendor log confirms `auto login` at both 22:05:54 and 22:45:13, so
+the local Auto login path was already active. The boot failure was therefore
+not a disabled local toggle: the portal returned `User not login. Reason: By
+User Action`, and the later recovery followed a session change. Enabling or
+retaining the vendor setting alone cannot guarantee natural-reboot recovery.
+
+The Devices maintenance prompt now carries this boundary into Dot/ChatGPT
+handoff: use the vendor's `Remember me` and `Auto login` settings, treat
+`User not login / By User Action` as an interactive/vendor session blocker, and
+do not claim unattended recovery without a natural-reboot receipt. The new
+prompt assertions were observed failing before the copy change; Device UI now
+passes 119/119 and `npm run check` passes 164+11.
+
+Fresh focused startup/runtime diagnostics pass 78/78, support/public
+documentation passes 77/77, and `npm run check` passes 164 core tests plus 11
+localization tests. The five ProseMirror segments and the 27-file per-file
+native sweep are complete. `git -c core.whitespace=cr-at-eol diff --check`
+passes; the unqualified check's CRLF warnings are line-ending false positives,
+not trailing spaces.
+
+Current Chrome and Edge profiles do not load the source extension. The existing
+native-host registration and binding still name the historical development
+extension ID, while the current manifest key derives a different stable ID.
+The old installed bridge therefore cannot be used as evidence for the current
+source UI, and no registration, extension load, installer run, startup entry,
+or task was changed to force that acceptance. Production startup enablement
+remains opt-in through a current installed extension and still requires a
+natural sign-in/reboot plus a real approved call and matching local receipt.
+
+## Bounded sign-in recovery retry (2026-11-29)
+
+The login helper previously attempted repair once and exited. A network that
+became ready after that single attempt therefore had no in-process recovery
+opportunity. It now performs at most four repair attempts with a 10-second
+delay between definite `not-executed` outcomes. Before every attempt it
+re-reads the bound profile, pause/revocation state, client process state and
+prior operation journal. `settled` stops immediately; `unknown`, thrown
+errors, malformed receipts, unavailable inspection, pause/revocation, profile
+drift, wrong user/helper and ambiguous or running clients all fail closed.
+Retry operation IDs remain unique and within the existing 64-character bound.
+
+The new failure cases were observed before implementation. Focused login
+maintenance passes 12/12; the complete startup/runtime diagnostics group
+passes 85/85 against the rebuilt 25-file payload. Native release passes 54/54
+and package passes 116/116 with the explicit verified combined-release inputs.
+No task, Startup entry, tunnel process, VPN route or existing runtime was
+changed, and no new real device call was issued. Natural reboot acceptance
+remains open.
+
+## Retry release candidate rebuild (2026-11-29)
+
+A fresh current-source candidate was built under
+`.artifacts/agent-continue-v3.5.0-retry-20261129/`. The administrator bundle
+contains 23,784 files and has SHA-256
+`c10df8ef7272e9c69c7bcc64b6b58d876dd93d1c9cc6d13e9948edb290102e55`.
+The combined setup contains 55 files and has SHA-256
+`a078d3b82e512f7bba0d294e16a04900786784e42fe9e7fdc6afe5717c746e31`.
+The unsigned x64 graphical installer is 2,232,320 bytes with SHA-256
+`3fcaddf54df5d2f9d105724ade4b5a4a82f43205fda57aeb40f5a175de36444a`;
+Authenticode remains `NotSigned` with no signer certificate.
+
+The GitHub extension ZIP SHA-256 is
+`114ef3da2396af8330faaf8c56d6657412af15f82802bb5031ed125d43aafcaa`, and
+the Store ZIP SHA-256 is
+`30bcdeb95bfb12a674a130a214e75ec1383b6e17f5bdee7cf9cd77889f1086a1`.
+Both packaged setup-entry descriptors match the new `install.ps1` and
+`SHA256SUMS.txt` pins. The administrator ZIP, setup ZIP and combined
+administrator ZIP each contain exactly one `official-startup-maintenance.mjs`,
+byte-identical to current source with SHA-256
+`5c438566e9aff33b37b36a5c34d0775ccb14f99aef0a739ad7d348b9adcad701`.
+
+Fresh verification passes: startup/runtime diagnostics 85/85, native release
+54/54, package 116/116, Python package 48/48, graphical installer 11/11,
+Windows signing policy 10/10, acceptance evidence 30/30, and support/public
+documentation 77/77. The previous generated `windows-release` directory was
+moved aside intact before staging the new metadata. The candidate remains
+unsigned, uninstalled and unpublished; physical first-install and natural
+reboot acceptance remain separate gates.
+
+## Visible read-only status polling (2026-11-29)
+
+The Devices page previously refreshed only on initialization, permission changes,
+focus and visibility changes. It now performs a bounded read-only status poll
+every 15 seconds while the document is visible. Hiding the page or leaving it
+stops the timer; returning to the page restarts it. The poll calls only
+`runtime-status` and `official-tunnel-status`, respects the existing permission
+and busy guards, and never enters automatic repair, runtime control, startup
+control or scheduling paths.
+
+The new cases were observed before implementation. Device UI passes 114/114,
+including 15-second polling, hidden-page suppression and proof that polling
+does not invoke automatic repair even when the opt-in preference is enabled.
+The complete device suite passes 297 + 114 + 477 + 79 checks with zero failures,
+and `npm run check` passes 164 core tests plus 11 localization tests.
+
+The GitHub extension ZIP was rebuilt under
+`.artifacts/agent-continue-v3.5.0-retry-20261129/extension-packages-polling/`
+with SHA-256
+`6b5c877fd58f4e2edf2b722f5660eda7deb0b3def2ddb62e79f7738d7ed0eee5`;
+the Store ZIP SHA-256 is
+`7b2e1fbba76627621fb95ed5f14a2278189e00a69b6ee6d356c8b82fc97c4927`.
+Only `devices.js` changed between the prior extension ZIPs and these polling
+ZIPs. Packaged `devices.js` is byte-identical after the packager's documented
+CRLF-to-LF normalization, and both setup-entry descriptors retain the verified
+`install.ps1` and `SHA256SUMS.txt` pins. No administrator, setup, GUI, tunnel,
+VPN, task or existing runtime artifact was changed by this extension-only
+rebuild.
+
+## Live current-user startup recovery enablement (2026-11-29)
+
+Operation `live-startup-enable-20261129` settled after task registration was
+denied by the OS ACL. The exact fallback shortcut
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\AgentContinue Official Runtime.lnk`
+is enabled and points to the current Node executable and source login helper.
+Its readback reports `enabled`, `startup-folder`, `entry: ready`, `helper: valid`,
+`profile: bound` and `user: current`. Only that exact Agent Continue shortcut was
+present in the Startup folder.
+
+A bounded manual execution of the same helper returned
+`not-executed / client-not-stopped` with no operation record. This verifies the
+identity, profile and safety gates without starting a duplicate stdio client.
+The concurrent readback still reports the existing Private Research MCP as
+`configured`, `client: running`, `tunnel: ready` and `paused: false`. Evidence is
+recorded in `.artifacts/live-startup-enable-20261129.json`,
+`.artifacts/live-startup-readback-20261129.json` and
+`.artifacts/live-startup-helper-20261129.json`.
+
+This is a live current-user recovery entry, not an installation of the release
+package. No reboot, reconnect, tunnel restart, VPN change, route change,
+extension registration or publication occurred. Natural reboot recovery,
+post-reboot real calls and EasyConnect unattended login remain unaccepted.
+
+## Official profile health-source boundary recheck (2026-11-29)
+
+A read-only check briefly appeared to show the tunnel down because it fetched
+the legacy direct-launch `private-mcp/state/health.url` on port 51626. That file
+belongs to the November 1 foreground launch, not the current official profile.
+The active `private-research` profile points to its own current-boot health file
+on port 49758; `/healthz` and `/readyz` returned 200 and `/health/mcp` reported
+`discovered`. The current official client remained a single session-1 process.
+No restart, repair, VPN change or device call was performed. Future diagnosis
+must resolve the health file from the bound official profile rather than reuse
+the legacy direct-launch address.
+
+## MCP initialization health gate (2026-11-29)
+
+A read-only production check confirmed that `/readyz` can return 200 while
+`/health/mcp` reports `state: not_observed`. The bounded status was saved as
+`.artifacts/mcp-health-20261129.json`: MCP configured, client running, tunnel
+ready, MCP health idle, pause not observed, chat authorization not observed.
+No process, tunnel, VPN, route or device call was changed.
+
+Official-runtime diagnostics now read `/health/mcp` from the same bound
+loopback health URL and expose a separate `mcpHealth` state:
+`initialized`/`server_discovered`/`discovered` map to `ready`, `not_observed`
+maps to `idle`, and `failed` maps to `failed`. Malformed, oversized,
+non-loopback, stale or unavailable responses fail closed as `unknown`. `idle`
+means no forwarded discovery evidence has been observed; it does not mean that
+no chat session exists, and it is not a successful tool-call receipt.
+
+A real Dot `windows_status` request was then sent through the existing Private
+Research MCP. Dot returned call ID `f15fd0b5-7408-42ba-8380-975e1a93a82a`, and
+the local audit contained matching `started` and `succeeded` records at
+`2026-11-29T20:53:20.891Z` and `2026-11-29T20:53:20.892Z` on MCP child 49664.
+The post-call `/readyz` remained 200, while `/health/mcp` remained
+`not_observed` with `initialize_epoch: 0`. This is expected under the official
+health contract: health reads are historical evidence, never initialize MCP,
+and ordinary `tools/call` success does not itself move `not_observed`. The
+bounded evidence is saved as `.artifacts/mcp-health-real-call-20261129.json`.
+No PowerShell, SSH, reconnect, repair, VPN or configuration change occurred.
+
+Repair no longer treats `/readyz` alone as success. After reconnect it waits
+for tunnel readiness and MCP health that is either ready or idle. A running
+single client is eligible for explicit or opt-in repair only after two
+consecutive unhealthy observations, now including MCP `failed`; idle MCP
+health alone never triggers a restart. Devices displays MCP protocol health
+beside tunnel health, enables repair for MCP failure even when the
+tunnel is ready, and the built-in maintenance prompt tells Dot/ChatGPT to
+inspect `/health/mcp` rather than infer tool availability from `/readyz`.
+
+The MCP-health regression passed 138/138 diagnostics and device-client tests,
+121/121 Device UI checks, 95/95 Setup UI checks, 164 core plus 11 localization
+checks, 125 package tests, 54 native-release tests, 19 public-documentation
+tests, and the CRLF-aware diff check. The 25-file compatibility payload was
+rebuilt; source and packaged `runtime-diagnostics.mjs` both have SHA-256
+`45281463d23ca238913f2c9d53fba892ee26e998eb8efe6e81618cb659b62998`.
+The rebuilt extension ZIPs under
+`.artifacts/agent-continue-v3.5.0-selfheal-20261129/extension-packages-health-20261129/`
+have SHA-256 `66f46330092c09c465c03ac2a56f40efc225ca68b5d730bcdf53e85d6913bb79`
+(GitHub) and
+`80b871991c7bc6354efcce4ae19a52a93817eccba07cb0b3f48cd3efac4ec241`
+(Store); packaged `devices.js` matches current source after documented
+CRLF-to-LF normalization.
+
+## Running-client self-healing and visible maintenance (2026-11-29)
+
+Official-runtime repair previously reconnected only when the client was already
+stopped. A process that remained alive while its health endpoint was unreachable
+or stale could therefore stay stuck. Repair now requires two consecutive
+`unreachable` or `stale` observations for a single running client, invokes the
+official `runtimes stop`, requires a stopped-client readback, and only then
+reconnects with the same bound alias, profile, tunnel and device-side key
+reference. A transient recovery between observations performs no stop. Stop
+failure, an unverified stop, a spawn error or a reconnect that cannot start
+after a verified stop records `unknown` and never starts another reconnect.
+The bound control record is re-read before stop and again before reconnect, so
+a revocation observed during health probing prevents mutation. Ready, unknown,
+ambiguous, paused and revoked states remain non-mutating.
+
+The Devices page keeps its 15-second read-only poll separate from an opt-in
+maintenance cycle. The first maintenance check occurs after 65 seconds and
+subsequent checks occur every minute while the page is visible. It uses the
+existing 60-second repair cooldown and all adoption, permission, pause,
+revocation, storage and unknown-outcome gates. Hiding or leaving the page stops
+both timers. This does not change EasyConnect authentication or routing.
+
+The new failure cases were observed before implementation. Startup/runtime
+diagnostics pass 94/94, Device UI passes 119/119, device client/layout passes
+122/122, `npm run check` passes 164 core plus 11 localization tests, package
+passes 116/116, native release passes 54/54, and support/public documentation
+passes 77/77. The 25-file compatibility payload was rebuilt and byte-verified;
+`runtime-diagnostics.mjs` has SHA-256
+`58e6ef218333effb8ed47e44debb0b32a5cdda1dda7fe49bbfdd163205537a54`.
+The final self-healing extension ZIPs under
+`.artifacts/agent-continue-v3.5.0-selfheal-20261129/extension-packages-final/`
+have SHA-256
+`48f09f994950ddd6bd26e8ad7fb5c6ce6123ac28018959da197bec17a6f1eb25`
+(GitHub) and
+`4ac2fcdf52446622d64456a89b8971c6e0f55da4f571fc8826ed5017ac7053ee`
+(Store); packaged `devices.js` matches current source after documented
+CRLF-to-LF normalization, and both setup descriptors match the final combined
+release pins. The maintenance prompt now separates hosted
+transport/session initialization, local MCP dispatch, remote tool execution
+and downstream process failure. The final administrator ZIP SHA-256 is
+`909b071301910033dd5277583d5e0c24303b5bec7b0996b2b169c574e575133f`,
+the combined setup ZIP SHA-256 is
+`52e6a64a98d7069757b9f9cc44d925e3226eb71b8151fca216ba1f432ec4df55`,
+and the unsigned GUI candidate SHA-256 is
+`8e7ac8b599f70fc209f3e911225c548b3b88c835a8a2cb4c0429fff53bd65a51`.
+The nested setup and administrator payloads both contain the same final
+`runtime-diagnostics.mjs` hash. These are synthetic/package results. No live repair,
+natural reboot, new installation or publication was performed.
+
+## Full regression long-tail receipt (2026-11-29)
+
+The full `npm test` command reached the ProseMirror long-tail suite without an
+assertion failure, but the outer 20-minute command limit stopped it before the
+suite completed. The completed portions passed: core checks 164+11, safety
+106/371/221/3/4, support 77, Devices 297 plus 477 administrator-control and 79
+administrator-browser checks, Device UI 119, Setup 394 plus 13 current-account
+checks and 95 rendered setup checks, adapter 27, Dot adapter 86, Dot keyboard
+12, file import 19, UI v2 88, and MV3 integration 17. This is not a full-command
+exit-0 receipt.
+
+The remaining browser suites were rerun independently. The editor-commit
+browser suite completed 15/15 with exit 0. The first standalone ProseMirror
+run reached case 170 and failed because the test polled the final CDP
+`runningStatus` after `ServiceWorker.stopWorker`; Chrome can emit `stopped`
+and then restart the worker while a pending extension message is still being
+cancelled. The test now records the target version's actual `stopped` event,
+keeps the three-second cancellation-ACK deadline, and retains every subsequent
+Resume, alarm, and no-submission assertion. The focused case and adjacent
+cases 165-175 pass 11/11. The complete standalone ProseMirror rerun then passed
+201/201 scenarios with exit 0, including the previously failing pause/restart
+case and the final stale-model cases. No product code changed between these
+runs.
+
+Fresh final checks on 2026-11-29 also passed: `npm run check` 164+11,
+`test:support` 77/77, `test:acceptance` 37/37, `test:package` 125/125 with the
+verified combined-v3 release inputs, `test:native-release` 54/54, and the
+private MCP non-real-Linux suite 31/31. The production six-file hashes,
+native-host registry value hash, and EasyConnect/tunnel-client/MCP child PIDs
+remained unchanged at 20:16:56Z. GitHub still had only open issue #5, with no
+new comment after 18:24:56Z. These are regression and current-state receipts;
+the production revoke/adopt, natural reboot, unattended EasyConnect login,
+physical new-user installation, and unknown-outcome SSH acceptance gates remain
+open.
+
+## Isolated public-bundle ManagerOnly rehearsal (2026-11-29)
+
+The verified `combined-v3` public setup bundle was exercised against a fresh
+temporary install root with `ManagerOnly`, `Apply`, an explicit setup request,
+and the existing current-user Node executable. `RegisterNative` and
+`PrepareNative` were not used. The command exited 0 after checking 54 payload
+files. The manager receipt reported `status:"prepared"`,
+`providerVersion:"0.3.1"`, `prepared:true`, and explicitly false values for
+`localTunnelConfigured`, `activated`, `authenticationVerified`,
+`nativeRegistrationVerified`, `chatAuthorizationVerified`,
+`protectedInstallationVerified`, and `nativeDependenciesVerified`.
+
+The temporary installation contained the 25 staged payload modules plus
+`device-native-binding.json`. It contained no `native-launcher.exe`, no
+`native-host.json`, no device channel, and no device-operations log. No native
+messaging registration value pointed at the temporary root. The production
+installation's six tracked file hashes, native-host registry value hash, and
+EasyConnect, tunnel-client, and MCP child process IDs were unchanged after the
+rehearsal. No tunnel, VPN, startup, registration, or production installation
+mutation was performed.
+
+Two earlier rehearsal attempts failed closed before installation: one used a
+relative setup-request path from PowerShell's `System32` working directory,
+and one incorrectly added `PrepareNative`. The latter requires a private
+`native-release` snapshot that the public setup ZIP does not carry; it returned
+`native_release_unavailable` and made no production change. The successful
+rehearsal therefore used the public bundle's actual `ManagerOnly` path.
+
+This is an isolated file-installation and receipt check, not physical
+new-user installation acceptance, a live Dot/ChatGPT tool call, or natural
+reboot recovery. The machine-readable local receipt is
+`.artifacts/isolated-manager-setup-20261129/rehearsal-receipt.json`.
+
+## Final prompt-to-artifact audit (2026-11-29)
+
+| Requirement | Concrete evidence | Status |
+|---|---|---|
+| Existing MCP connection is first-class and is not overwritten | `setup-client.js` waiting-state probe, `setup.js` existing-bridge feedback, setup client/UI regressions | Passed |
+| Optional deployment is explicit, versioned, verified and permission-bounded | `setup-entry.js`, Windows installer/bundle receipts, package and native-release regressions | Passed for package/isolated rehearsal; physical new-user acceptance remains open |
+| Official tunnel and MCP state are inspectable and repairable | Official runtime diagnostics/control modules, Devices UI, doctor/health/runtime regressions | Passed synthetically and in isolated official-client acceptance |
+| MCP protocol health is distinct from tunnel readiness | `/health/mcp` bounded parser including `server_discovered`, `mcpHealth` protocol/UI, repair gating tests, `.artifacts/mcp-health-real-call-20261129.json` | Passed synthetically and live; Dot `windows_status` matched a local `started`/`succeeded` receipt while health correctly remained `not_observed` |
+| Dot and ordinary ChatGPT can call Windows and both authorized research hosts | Six saved call bindings and matching filtered audit rows under `.artifacts/acceptance-20261129/` | Passed |
+| GitHub #5 `ENAMETOOLONG` / `Execution busy` root cause is fixed | PowerShell stdin execution, synchronous-failure reservation cleanup, bounded execution state, private MCP 31/31, post-restart Dot receipt | Passed; issue remains open with no new comment |
+| Pause/revocation and reconnection remain separate | Official control snapshots, revoke/adopt isolated cycle, fail-closed startup and adoption tests | Passed in isolation; production revoke/adopt remains open |
+| Current-user reboot recovery exists without default elevation | Task Scheduler preference plus exact Startup-folder fallback, live enable/disable/readback rehearsal | Implemented; natural reboot remains open |
+| EasyConnect login and split routing are layered and observable | Login-state/route diagnostics, boot-readiness verifier, current post-boot baseline | Current state passed; vendor-supported auto-login is the GUI `Remember me` / `Auto login` setting, and unattended-login causality remains open |
+| Unknown-outcome commands are not replayed | Audit sequence `started -> unknown_outcome`, no later same-call `started`, subsequent `windows_status` success | Accepted unknown; remote result remains unknown |
+| Full regression is green | Core 164+11, support 77, acceptance 37, package 125, native-release 54, diagnostics/device-client 138, Device UI 121, Setup UI 95, private MCP 31, editor browser 15, ProseMirror 201/201 | Passed by suite; the earlier monolithic run hit only the outer time limit |
+| Production remains unchanged by verification | Six file hashes, registry value hash and EasyConnect/tunnel-client/MCP child PIDs at 20:18:58Z | Passed |
+
+A read-only production official-control preflight at 20:27Z captured the
+`recovered` phase under `.artifacts/official-control-preflight-20261129-2027/`.
+The control and operation hashes match the earlier baseline, and the settled
+operation remains the same explicit `adopt`. No `revoke`, reconnect, process
+stop, or configuration change was executed.
+
+A follow-up binding comparison confirmed that the control record's
+`private-research` alias and profile hash match the active tunnel profile, the
+control record's client-path hash matches the single running `tunnel-client`,
+and exactly one Private Research MCP node child is present. The production
+`revoke` gate is therefore not isolated: it would stop the tunnel Dot is
+currently using. It requires an explicit maintenance-window authorization and
+a prepared same-binding recovery before execution.
+
+The Devices revoke confirmation now states that production impact before any
+native call: future device access is denied, the active tunnel stops, and Dot
+device calls are interrupted. It separately states that prompt scheduling and
+chat grants are unchanged. The Device UI regression passed 120/120 synthetic
+checks and verified that opening the confirmation does not invoke the native
+host. This is a confirmation-copy safety improvement only; no production
+`revoke` was executed.
+
+The overall goal is not complete. The remaining gates require a production
+same-binding `revoke -> adopt` cycle, a user-initiated natural reboot with
+post-boot real calls, verified unattended EasyConnect authentication, and a
+physical new-user installation from the release package. None may be replaced
+by synthetic tests, package receipts, current-state snapshots or this audit.
+
+## 3.6.1 release-candidate build receipt (2026-11-29)
+
+The extension source and both packaged extension ZIPs report version `3.6.1`.
+The packaged GitHub and Store ZIPs contain `native-bridge-diagnostics.js` and
+`setup-payload-audit.js`; the GitHub ZIP's projected setup entry targets
+`releases/download/v3.6.1/install.ps1` with the matching 3.6.1 checksum pins.
+This closes a packaging defect found during the final audit: both new imported
+modules were missing from the runtime allowlist even though source-checkout
+tests passed. A failing allowlist regression was added before the fix, and the
+full Python package suite then passed 49/49.
+
+A fresh combined Windows release was built from the current source payload and
+a newly rebuilt administrator bundle. The bundle build reported 23,784 files,
+`sourcePayloadSha256` `cbb6dd0d…e350`, provider `0.3.1`, tunnel `v0.0.19`, and
+`activated:false`. The combined build reported `combined-public`,
+`installed:false`, and `published:false`. Its setup ZIP SHA-256 is
+`7c635e7aec1c67ecb7dce99a5d3e792b793df02f74266b40f0b0ded689f62b5c`;
+the administrator ZIP SHA-256 is
+`a1b8c375257e42f642faa0866b1417e455861c1d6751e71b1076dcb757839a54`;
+`install.ps1` is
+`05f3d23f00aa834cacc661c6ef3dae2a5ee40bae24b1b9b4cc2bb99364e667af`;
+and `SHA256SUMS.txt` is
+`ad682c351a94280671be6bddae219da1c28332f29b601e2b77a887bd751855be`.
+The previous staged 3.5.0 release was preserved under
+`.artifacts/staged-windows-release-v3.5.0-backup-20261129-1554/` before the
+generated 3.6.1 stage was created.
+
+`npm pack` validated the staged 3.6.1 closure and produced the CLI tarball with
+25 compatibility payload files. Release assets were assembled under
+`dist/agent-continue-3.6.1-release-assets/`; `SHA256SUMS-ALL.txt` and
+`NPM-SHA256SUMS.txt` both verify. No tag, GitHub release, upload, installation,
+native registration, tunnel change, or live tool call was performed.
+
+Fresh regression receipts: package 126/126, Python package 49/49, native
+release 54/54, Windows signing 10/10, graphical installer 11/11, acceptance
+37/37, rendered Setup UI 95/95, support/public-documentation 86/86, Windows
+browser native startup 10/10, UI v2 88/88, and MV3 integration 17/17. Release
+source checks passed 7 tests (1 platform skip), installer-pin checks passed
+13/13, and the CI Windows-preview package command completed. The Setup UI
+fixture initially failed
+because it did not serve the new diagnostics module and treated
+`ACTIVITY_DIAGNOSTIC` as an unrelated scheduler message; both harness defects
+were fixed without weakening the safety assertions. The UI v2 fixture then
+required the same diagnostics module and an updated schema 6 expectation; its
+standalone rerun passed 88/88. The monolithic run then reached UI v2 and
+exposed the two fixture/expectation defects; after those fixes, the remaining
+browser suites were rerun independently. A final monolithic `npm test` receipt
+is still pending.
+
+The operator reported manually reloading the unpacked extension and reauthorized
+Computer Use, but the next Computer Use initialization was again stopped by the
+physical Escape key. No Chrome UI state, support-panel `native-bridge` row, or
+post-reload live call was independently observed in this run. The production
+revoke/adopt, natural reboot, unattended EasyConnect login, physical new-user
+installation, and ChatGPT plugin reinstall gates remain open.

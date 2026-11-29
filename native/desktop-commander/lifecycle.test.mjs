@@ -169,6 +169,46 @@ check('reconnect starts exactly one fixed hidden official-client launch and reus
   await c.reconnect(); assert.equal(f.launches.length, 1);
 });
 
+check('repair starts a saved running intent without rewriting lifecycle bytes', async t => {
+  const f = await fixture(t), file = path.join(f.root, 'lifecycle.json');
+  const saved = '{"format":"agent-continue-lifecycle","version":1,"paused":false}\n';
+  fs.writeFileSync(file, saved, { mode: 0o600 });
+  const before = fs.statSync(file, { bigint: true });
+  const c = f.open({ deferStartup: true });
+  assert.deepEqual(await c.repairSavedConnection(), expectedStatus(false, 'running', true));
+  const after = fs.statSync(file, { bigint: true });
+  assert.equal(fs.readFileSync(file, 'utf8'), saved);
+  assert.equal(after.ino, before.ino); assert.equal(after.mtimeNs, before.mtimeNs);
+  assert.equal(f.launches.length, 1);
+});
+
+check('repair refuses a saved pause without launching or changing intent', async t => {
+  const f = await fixture(t), file = path.join(f.root, 'lifecycle.json');
+  const saved = '{"format":"agent-continue-lifecycle","version":1,"paused":true}\n';
+  fs.writeFileSync(file, saved, { mode: 0o600 });
+  const before = fs.statSync(file, { bigint: true });
+  const c = f.open({ deferStartup: true });
+  assert.deepEqual(await c.repairSavedConnection(), expectedStatus(true, 'stopped', false));
+  assert.equal(fs.readFileSync(file, 'utf8'), saved);
+  assert.equal(fs.statSync(file, { bigint: true }).mtimeNs, before.mtimeNs);
+  assert.equal(f.launches.length, 0);
+});
+
+check('a pause published during asynchronous repair prevents launch and remains byte-identical', async t => {
+  const f = await fixture(t), file = path.join(f.root, 'lifecycle.json');
+  fs.writeFileSync(file, '{"format":"agent-continue-lifecycle","version":1,"paused":false}\n', { mode: 0o600 });
+  let release;
+  const c = f.open({ deferStartup: true, launch: () => new Promise(resolve => { release = resolve; }) });
+  const repairing = c.repairSavedConnection();
+  const paused = '{"format":"agent-continue-lifecycle","version":1,"paused":true}\n';
+  const temporary = file + '.outside';
+  fs.writeFileSync(temporary, paused); fs.renameSync(temporary, file);
+  release({ configured: true, command: f.executable, args: [] });
+  assert.deepEqual(await repairing, expectedStatus(true, 'stopped', false));
+  assert.equal(fs.readFileSync(file, 'utf8'), paused);
+  assert.equal(f.launches.length, 0);
+});
+
 check('pause persists before signaling and status never clears it', async t => {
   const f = await fixture(t), c = f.open(); await c.reconnect();
   assert.deepEqual(await c.pause(), expectedStatus(true, 'stopped', false));

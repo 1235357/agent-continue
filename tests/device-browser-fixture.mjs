@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 
 const root = new URL('../', import.meta.url);
-const assets = new Set(['devices.html', 'devices.js', 'devices.css', 'device-control.js', 'browser-wake.js', 'admin-browser.js', 'admin-control.js', 'i18n.js',
+const assets = new Set(['devices.html', 'devices.js', 'devices.css', 'device-control.js', 'native-bridge-diagnostics.js', 'browser-wake.js', 'admin-browser.js', 'admin-control.js', 'i18n.js',
   'setup.html', 'setup.js', 'setup-model.js', 'setup.css', 'icons/icon-32.png',
   'native/bootstrap/install-plan.mjs', 'native/bootstrap/registration-status-view.mjs']);
 const fixture = String.raw`

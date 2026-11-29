@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## [3.6.1] - 2026-11-29
+
+- Preserve the last successful device, official-tunnel and sign-in recovery diagnostics when a refresh fails, while disabling mutations based on stale state.
+- Explain outdated or invalid native-bridge responses without exposing paths or raw errors, and keep long diagnostic copy inside narrow layouts.
+- Align privacy and support documentation with activity export schema 6, including environment, retention and native-bridge summaries.
+- Treat the runtime-owned native binding file as an expected installation artifact during payload drift audits.
+- Allow `npm pack` to verify an already staged Windows release while keeping direct prepack invocation fail-closed.
+- Include the native-bridge diagnostics and installed-payload audit modules in packaged extension runtime assets.
+
+## [3.6.0] - 2026-11-29
+
+- Add a developer log panel to the support page with bounded summaries, event/code filtering, refresh, and confirmed local clearing.
+- Record fixed-schema native bridge diagnostics for device and official tunnel calls, including host absence, timeout, transport failure, invalid response, rejection, and observed success without exposing paths or raw errors.
+- Upgrade activity exports to schema 6 with environment metadata, retention limits, and native bridge summaries while preserving content-free diagnostics.
+
 ## [3.5.0] - 2026-11-28
 
 - Ship a plain-language install guide inside the extension's own setup page (`setup.html`, `setup.js`): install from the Chrome Web Store or load the unpacked extension, then create a private ChatGPT plugin or upload an account-specific plugin archive. Adds English translations for every new step while keeping the page free of inputs, textareas and iframes.

@@ -17,6 +17,128 @@ const metadata = Object.freeze({ format: 'agent-continue-windows-setup-entry', v
 const build = (extra = {}) => entry.buildWindowsSetupCommand({ extensionId, setupId,
   scope: 'administrator', shell: 'browserPowerShell', version, entryMetadata: metadata, ...extra });
 
+const installerBytes = Uint8Array.of(49, 50, 51, 52);
+const installerFile = 'agent-continue-windows-x64-setup.exe';
+const installerURL = `https://github.com/1235357/agent-continue/releases/download/v3.0.0/${installerFile}`;
+const installerPlatform = { os: 'win', arch: 'x86-64' };
+const installerMetadata = Object.freeze({ format: 'agent-continue-windows-graphical-installer',
+  version: 1, releaseTag: 'v3.0.0', arch: 'x64', byteLength: installerBytes.length,
+  sha256: createHash('sha256').update(installerBytes).digest('hex'), publisherThumbprint: 'a'.repeat(40) });
+const installerResponse = (bytes, { url = 'https://release-assets.githubusercontent.com/example/signed-file',
+  status = 200, headers } = {}) => Object.defineProperty(new Response(bytes, { status, headers }), 'url', { value: url });
+const acquireGraphicalInstaller = options => entry.acquireWindowsGraphicalInstaller({
+  metadata: installerMetadata, version, platform: installerPlatform, ...options,
+});
+
+test('graphical installer selects a fixed version and Windows architecture without fallback', () => {
+  assert.equal(typeof entry.resolveWindowsGraphicalInstaller, 'function');
+  const resolve = (value = installerMetadata, platform = installerPlatform, current = version) =>
+    entry.resolveWindowsGraphicalInstaller(value, current, platform);
+  assert.equal(resolve()?.url, installerURL);
+  assert.equal(resolve()?.fileName, installerFile);
+  assert.equal(resolve({ ...installerMetadata, arch: 'arm64' }, { os: 'win', arch: 'arm64' })?.fileName,
+    'agent-continue-windows-arm64-setup.exe');
+  for (const invalid of [null, metadata, { ...installerMetadata, url: installerURL },
+    { ...installerMetadata, releaseTag: 'latest' }, { ...installerMetadata, byteLength: 0 },
+    { ...installerMetadata, byteLength: 33 * 1024 * 1024 }, { ...installerMetadata, publisherThumbprint: '' }]) {
+    assert.equal(resolve(invalid), null);
+  }
+  assert.equal(resolve(installerMetadata, installerPlatform, '3.0.1'), null);
+  assert.equal(resolve(installerMetadata, { os: 'linux', arch: 'x86-64' }), null);
+  assert.equal(resolve(installerMetadata, { os: 'win', arch: 'x86-32' }), null);
+  assert.equal(resolve(installerMetadata, { os: 'win', arch: 'arm64' }), null);
+});
+
+test('graphical installer returns only immutable, verified bytes and does not send credentials', async () => {
+  const result = await acquireGraphicalInstaller({ fetchImpl: async (url, options) => {
+    assert.equal(url, installerURL);
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.referrerPolicy, 'no-referrer');
+    assert.equal(options.cache, 'no-store');
+    assert(options.signal instanceof AbortSignal);
+    return installerResponse(installerBytes, { headers: { 'Content-Length': '4' } });
+  } });
+  assert.equal(result.fileName, installerFile);
+  assert(Object.isFrozen(result));
+  assert(result.blob instanceof Blob);
+  assert.deepEqual(new Uint8Array(await result.blob.arrayBuffer()), installerBytes);
+});
+
+test('graphical installer refuses invalid metadata and cancellation before requesting bytes', async () => {
+  const fetchImpl = () => assert.fail('no download should start');
+  await assert.rejects(acquireGraphicalInstaller({ fetchImpl, metadata: null }), /installer_unavailable/);
+  const signal = AbortSignal.abort();
+  await assert.rejects(acquireGraphicalInstaller({ fetchImpl, signal }), { name: 'AbortError' });
+});
+
+test('graphical installer real fetch is disabled unless Chrome has the exact redirect CSP and optional origins', async t => {
+  const readChrome = { runtime: { getManifest: () => currentManifest } };
+  const savedChrome = globalThis.chrome;
+  globalThis.chrome = readChrome;
+  t.after(() => { if (savedChrome === undefined) delete globalThis.chrome; else globalThis.chrome = savedChrome; });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => installerResponse(installerBytes));
+  const origins = ['https://github.com', 'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'];
+  const desired = { optional_host_permissions: origins.map(origin => origin + '/*'),
+    content_security_policy: { extension_pages: `script-src 'self'; connect-src 'self' ${origins.join(' ')}` } };
+  let currentManifest;
+  for (const manifest of [{}, { ...desired, optional_host_permissions: ['<all_urls>'] },
+    { ...desired, content_security_policy: { extension_pages: `connect-src 'self' ${origins.join(' ')} https:` } },
+    { ...desired, content_security_policy: { extension_pages: `connect-src *; connect-src 'self' ${origins.join(' ')}` } },
+    { ...desired, content_security_policy: { extension_pages: "connect-src 'self'" } }]) {
+    currentManifest = manifest;
+    await assert.rejects(acquireGraphicalInstaller(), /installer_network_policy_unavailable/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  currentManifest = desired;
+  assert.equal((await acquireGraphicalInstaller()).blob.size, installerBytes.length);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('graphical installer refuses to return bytes when cancelled during the response body', async () => {
+  const controller = new AbortController();
+  const reading = Promise.withResolvers();
+  const result = acquireGraphicalInstaller({ signal: controller.signal, fetchImpl: async (url, { signal }) =>
+    installerResponse(new ReadableStream({
+      pull(stream) {
+        signal.addEventListener('abort', () => stream.error(signal.reason), { once: true });
+        reading.resolve();
+        return new Promise(() => {});
+      },
+    })) });
+  const rejected = assert.rejects(result, { name: 'AbortError' });
+  await reading.promise;
+  controller.abort();
+  await rejected;
+});
+
+test('graphical installer rejects wrong origin, partial responses, size drift and content tampering', async () => {
+  for (const options of [{ url: 'https://github.com.evil.invalid/example' },
+    { url: 'http://release-assets.githubusercontent.com/example' },
+    { url: 'https://github.com/1235357/agent-continue/releases/latest/download/file.exe' },
+    { url: 'https://release-assets.githubusercontent.com:444/example' }, { status: 206 },
+    { headers: { 'Content-Length': '3' } }]) {
+    await assert.rejects(acquireGraphicalInstaller({ fetchImpl: async () => installerResponse(installerBytes, options) }),
+      /installer_response_invalid/);
+  }
+  for (const bytes of [installerBytes.slice(0, 3), new Uint8Array(5)]) {
+    await assert.rejects(acquireGraphicalInstaller({ fetchImpl: async () => installerResponse(bytes) }), /installer_response_invalid/);
+  }
+  await assert.rejects(acquireGraphicalInstaller({ fetchImpl: async () => installerResponse(new Uint8Array(4)) }),
+    /installer_digest_mismatch/);
+});
+
+test('source manifest declares only the reviewed optional installer download origins', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const origins = ['https://github.com', 'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'];
+  assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'alarms']);
+  assert.deepEqual(manifest.host_permissions, ['https://chatgpt.com/*']);
+  assert.deepEqual(manifest.optional_host_permissions, origins.map(origin => origin + '/*'));
+  const connect = manifest.content_security_policy.extension_pages.split(';')
+    .map(directive => directive.trim().split(/\s+/))
+    .filter(([name]) => name === 'connect-src');
+  assert.deepEqual(connect, [['connect-src', "'self'", ...origins]]);
+});
+
 test('a release command needs an exact validated version-bound entry descriptor', () => {
   assert.equal(typeof entry.buildWindowsSetupCommand, 'function');
   for (const entryMetadata of [null, {}, { ...metadata, extra: true }, { ...metadata, version: 2 },

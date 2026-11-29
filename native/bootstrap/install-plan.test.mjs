@@ -150,10 +150,12 @@ test('installer scripts keep the safety skeleton and never elevate or write the 
   assert.match(cmd, /exit \/b %ERRORLEVEL%/);
 });
 
-test('installer rejects a tampered payload path before writing anything', () => {
+test('installer restricts unverified payload bypass to local read-only inspection', () => {
   const ps1 = fs.readFileSync(path.join(here, 'install.ps1'), 'utf8');
   assert.match(ps1, /payload_path_invalid/);
-  assert.match(ps1, /if \(\(\$script:acReleaseTag -or \(\$Apply -and \$script:acRemote\)\) -and -not \$AllowUnverifiedPayload\)/);
+  assert.match(ps1, /function Test-UnverifiedPayloadInspection/);
+  assert.match(ps1, /if \(\$AllowUnverifiedPayload -and \(\$script:acReleaseTag -or -not \(Test-UnverifiedPayloadInspection\)\)\)/);
+  assert.match(ps1, /if \(-not \$AllowUnverifiedPayload -or \$script:acRemote\)/);
   assert.equal(/-Apply\b/.test(ps1), true);
 });
 

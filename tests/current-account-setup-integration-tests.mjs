@@ -29,6 +29,7 @@ async function fixture(t){
   const locks={request:(_name,fn)=>{const next=locked.then(()=>fn());locked=next.catch(()=>{});return next;}};
   const controller={status:async()=>({paused:true,runtime:'stopped',ready:false}),
     reconnect:async()=>{nativeCalls.push('reconnect');return {paused:false,runtime:'running',ready:true};},
+    repairSavedConnection:()=>assert.fail('setup proof must not alias saved-connection repair'),
     pause:async()=>{nativeCalls.push('pause');return {paused:true,runtime:'stopped',ready:false};}};
   let operations;
   const api={runtime:{id:extensionId,getURL:value=>origin+value,getPlatformInfo:async()=>({os:'win'}),onStartup:event(),

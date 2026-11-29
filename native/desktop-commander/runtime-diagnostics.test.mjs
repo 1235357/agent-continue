@@ -1,0 +1,1163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { prepareState } from './runtime.mjs';
+import { RUNTIME_FILES } from '../bootstrap/payload-layout.mjs';
+import { verifyOfficialControlSnapshots } from '../bootstrap/acceptance-evidence.mjs';
+
+const target = new URL('./runtime-diagnostics.mjs', import.meta.url);
+const api = fs.existsSync(target) ? await import(target) : null;
+const stateKeys = ['installation', 'configuration', 'manager', 'tunnel', 'paused', 'chatAuthorization'];
+const readyState = {
+  installation: 'verified', configuration: 'configured', manager: 'stopped',
+  tunnel: 'ready', paused: true, chatAuthorization: 'not-observed',
+};
+
+test('read-only runtime diagnostics module exists', () => assert.ok(api));
+
+function scratch(t) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agentcontinue-diagnostics-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, 'state');
+  prepareState(root, { consent: 'full-account' });
+  return { base, root };
+}
+
+test('unconfigured installation is reported without starting a manager or tunnel', { skip: !api }, async t => {
+  const { root } = scratch(t);
+  const calls = [];
+  const value = await api.readRuntimeDiagnostics(root, {
+    inspectTunnelProfile: () => ({ configured: false, activation: 'not-observed', authenticationVerified: false }),
+    observeManager: () => { calls.push('manager'); return null; },
+    fetch: () => { calls.push('fetch'); throw new Error('must not fetch'); },
+  });
+  assert.deepEqual(value, { ...readyState, configuration: 'missing', tunnel: 'not-configured', paused: true });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(Object.keys(value), stateKeys);
+  assert.equal(JSON.stringify(value).includes('SYNTHETIC_PRIVATE_KEY'), false);
+});
+
+test('current-boot loopback readyz establishes tunnel readiness without disclosing its address', { skip: !api }, async t => {
+  const { base, root } = scratch(t), now = Date.now();
+  fs.writeFileSync(path.join(root, 'health.url'), 'http://127.0.0.1:32123/\n');
+  const calls = [];
+  const value = await api.readRuntimeDiagnostics(root, {
+    now: () => now, uptimeSeconds: () => 600,
+    inspectTunnelProfile: () => ({ configured: true, activation: 'not-observed', authenticationVerified: false }),
+    fetch: async (url, options) => {
+      calls.push([String(url), options]);
+      return { status: 200, body: { cancel: () => {} } };
+    },
+  });
+  assert.deepEqual(value, readyState);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'http://127.0.0.1:32123/readyz');
+  assert.equal(calls[0][1].redirect, 'error');
+  assert.ok(calls[0][1].signal);
+  assert.equal(JSON.stringify(value).includes('32123'), false);
+});
+
+test('pre-boot health files are stale even when an old endpoint still answers', { skip: !api }, async t => {
+  const { root } = scratch(t), now = Date.now();
+  const health = path.join(root, 'health.url');
+  fs.writeFileSync(health, 'http://127.0.0.1:32123/\n');
+  const old = new Date(now - 700_000);
+  fs.utimesSync(health, old, old);
+  let fetched = false;
+  const value = await api.readRuntimeDiagnostics(root, {
+    now: () => now, uptimeSeconds: () => 600,
+    inspectTunnelProfile: () => ({ configured: true, activation: 'not-observed', authenticationVerified: false }),
+    fetch: async () => { fetched = true; return { status: 200, body: { cancel: () => {} } }; },
+  });
+  assert.deepEqual(value, { ...readyState, tunnel: 'stale' });
+  assert.equal(fetched, true);
+});
+
+test('non-loopback, credential-bearing and oversized health endpoints are never fetched', { skip: !api }, async t => {
+  const { root } = scratch(t);
+  const inspectTunnelProfile = () => ({ configured: true, activation: 'not-observed', authenticationVerified: false });
+  for (const text of ['https://example.invalid/\n', 'http://127.0.0.1:32123/private\n',
+    'http://user:pass@127.0.0.1:32123/\n', 'x'.repeat(3000)]) {
+    fs.writeFileSync(path.join(root, 'health.url'), text);
+    let fetched = false;
+    const value = await api.readRuntimeDiagnostics(root, { inspectTunnelProfile,
+      fetch: async () => { fetched = true; return { status: 200 }; } });
+    assert.equal(value.tunnel, 'unknown');
+    assert.equal(fetched, false);
+  }
+});
+
+test('invalid profile or installation state fails closed without leaking local paths', { skip: !api }, async t => {
+  const { base, root } = scratch(t);
+  const invalidProfile = await api.readRuntimeDiagnostics(root, {
+    inspectTunnelProfile: () => { throw new Error('C:\\private\\runtime.key'); },
+  });
+  assert.deepEqual(invalidProfile, { ...readyState, configuration: 'invalid', tunnel: 'unknown', paused: true });
+  fs.appendFileSync(path.join(root, 'consent.json'), 'changed');
+  const invalidInstall = await api.readRuntimeDiagnostics(path.join(base, 'missing-state'), {
+    inspectTunnelProfile: () => assert.fail('must not inspect a missing installation'),
+  });
+  assert.deepEqual(invalidInstall, { installation: 'invalid', configuration: 'invalid', manager: 'unknown',
+    tunnel: 'unknown', paused: null, chatAuthorization: 'not-observed' });
+  assert.equal(JSON.stringify(invalidInstall).includes(base), false);
+});
+
+test('manager observations preserve pause and never claim chat authorization', { skip: !api }, async t => {
+  const { root } = scratch(t);
+  fs.writeFileSync(path.join(root, 'device-channel.json'), '{}\n');
+  const inspectTunnelProfile = () => ({ configured: false, activation: 'not-observed', authenticationVerified: false });
+  for (const [observation, manager, paused] of [
+    [{ paused: false, connection: 'ready' }, 'ready', false],
+    [{ paused: true, connection: 'disconnected' }, 'stopped', true],
+    [{ paused: null, connection: 'unknown' }, 'unknown', null],
+  ]) {
+    const value = await api.readRuntimeDiagnostics(root, { inspectTunnelProfile,
+      observeManager: () => observation });
+    assert.equal(value.manager, manager);
+    assert.equal(value.paused, paused);
+    assert.equal(value.chatAuthorization, 'not-observed');
+  }
+  const malformed = await api.readRuntimeDiagnostics(root, { inspectTunnelProfile,
+    observeManager: () => ({ paused: false, connection: 'ready', command: 'private' }) });
+  assert.equal(malformed.manager, 'unknown');
+  assert.equal(malformed.paused, true);
+});
+
+function snapshot(root) {
+  return Object.fromEntries(fs.readdirSync(root).sort().map(name => {
+    const file = path.join(root, name);
+    return [name, fs.statSync(file).isDirectory() ? 'directory' : fs.readFileSync(file, 'utf8')];
+  }));
+}
+
+test('diagnostics never mutate configuration, lifecycle, health or manager records', { skip: !api }, async t => {
+  const { root } = scratch(t);
+  for (const [name, bytes] of [['tunnel.yaml', '{}\n'], ['binding.json', '{}\n'],
+    ['lifecycle.json', '{"format":"agent-continue-lifecycle","version":1,"paused":true}\n'],
+    ['health.url', 'http://127.0.0.1:32123/\n'], ['device-channel.json', '{}\n']]) {
+    fs.writeFileSync(path.join(root, name), bytes);
+  }
+  const before = snapshot(root);
+  await api.readRuntimeDiagnostics(root, {
+    inspectTunnelProfile: () => ({ configured: true, activation: 'not-observed', authenticationVerified: false }),
+    fetch: async () => ({ status: 503, body: { cancel: () => {} } }),
+  });
+  const after = snapshot(root);
+  assert.deepEqual(after, before);
+});
+
+function frame(value) {
+  const body = Buffer.from(JSON.stringify(value)), length = Buffer.alloc(4);
+  length.writeUInt32LE(body.length);
+  return Buffer.concat([length, body]);
+}
+
+async function hostFixture(t) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agentcontinue-diagnostic-host-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const app = path.join(base, 'app'), state = path.join(base, 'state');
+  fs.mkdirSync(app);
+  prepareState(state, { consent: 'full-account' });
+  for (const name of ['device-native-host.mjs', 'device-owner.mjs', 'device-operations.mjs', 'runtime.mjs',
+    'runtime-diagnostics.mjs', 'profile.mjs', 'prepared-process.mjs', 'operation-receipts.mjs', 'tunnel-pins.json', 'upstream-pin.json',
+    'official-startup.mjs', 'official-startup-runtime.mjs', 'official-startup-maintenance.mjs']) {
+    fs.copyFileSync(new URL('./' + name, import.meta.url), path.join(app, name));
+  }
+  const extensionId = 'a'.repeat(32);
+  fs.writeFileSync(path.join(app, 'device-native-binding.json'), JSON.stringify({
+    format: 'agent-continue-native-binding', version: 1, extensionId, stateRoot: state,
+  }) + '\n');
+  return { base, app, state, origin: 'chrome-extension://' + extensionId + '/' };
+}
+
+function runHost(fixture, request, origin = fixture.origin, extraArgs = [], env = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(fixture.app, 'device-native-host.mjs'), ...extraArgs, origin],
+      { cwd: fixture.base, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+    const out = [], error = [];
+    const timer = setTimeout(() => { child.kill(); reject(new Error('diagnostic_host_timeout')); }, 10000);
+    child.stdout.on('data', bytes => out.push(bytes));
+    child.stderr.on('data', bytes => error.push(bytes));
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      clearTimeout(timer);
+      resolve({ code, signal, out: Buffer.concat(out), error: Buffer.concat(error).toString('utf8') });
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(frame(request));
+  });
+}
+
+test('native host reports diagnostics without starting an owner or creating runtime state', { skip: !api }, async t => {
+  const fixture = await hostFixture(t);
+  const request = { version: 1, id: 'diagnostic-one', action: 'runtime-status' };
+  const before = snapshot(fixture.state);
+  const result = await runHost(fixture, request);
+  assert.equal(result.code, 0);
+  assert.equal(result.error, '');
+  assert.ok(result.out.length > 4);
+  assert.equal(result.out.readUInt32LE(), result.out.length - 4);
+  const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+  assert.deepEqual(response, { ...request, ok: true, state: { ...readyState,
+    configuration: 'missing', tunnel: 'not-configured' } });
+  assert.deepEqual(snapshot(fixture.state), before);
+  assert.equal(fs.existsSync(path.join(fixture.state, 'device-channel.json')), false);
+  assert.equal(fs.existsSync(path.join(fixture.state, 'lifecycle.json')), false);
+});
+
+test('native host rejects extra diagnostic fields and wrong origins with sanitized failure', { skip: !api }, async t => {
+  const fixture = await hostFixture(t);
+  const malformed = await runHost(fixture, { version: 1, id: 'diagnostic-two', action: 'runtime-status', command: 'private' });
+  assert.equal(malformed.code, 1);
+  assert.equal(malformed.out.length, 0);
+  assert.equal(malformed.error, 'device_bridge_unavailable\n');
+  const wrongOrigin = await runHost(fixture, { version: 1, id: 'diagnostic-three', action: 'runtime-status' },
+    'chrome-extension://' + 'b'.repeat(32) + '/');
+  assert.equal(wrongOrigin.code, 1);
+  assert.equal(wrongOrigin.out.length, 0);
+  assert.equal(wrongOrigin.error, 'device_bridge_unavailable\n');
+});
+
+test('browser-wake host exposes the same diagnostics without waking an owner', { skip: !api || process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t);
+  const request = { version: 1, id: 'browser-diagnostic', action: 'runtime-status' };
+  const before = snapshot(fixture.state);
+  const result = await runHost(fixture, request, fixture.origin, ['--browser-wake']);
+  assert.equal(result.code, 0, result.error);
+  assert.equal(result.error, '');
+  const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+  assert.deepEqual(response, { ...request, ok: true, state: { ...readyState,
+    configuration: 'missing', tunnel: 'not-configured' } });
+  assert.deepEqual(snapshot(fixture.state), before);
+});
+
+function officialHostFixture(fixture) {
+  const appData = path.join(fixture.base, 'official-appdata'), localAppData = path.join(fixture.base, 'official-localappdata');
+  const profiles = path.join(appData, 'tunnel-client'), health = path.join(localAppData, 'state', 'tunnel-client', 'health');
+  fs.mkdirSync(profiles, { recursive: true }); fs.mkdirSync(health, { recursive: true });
+  writeOfficialProfile({ profiles, health });
+  return { APPDATA: appData, LOCALAPPDATA: localAppData };
+}
+
+test('native host reports official tunnel status without starting an owner or creating runtime state', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  const request = { version: 1, id: 'official-native', action: 'official-tunnel-status' };
+  const before = snapshot(fixture.state);
+  const result = await runHost(fixture, request, fixture.origin, [], env);
+  assert.equal(result.code, 0, result.error);
+  assert.equal(result.error, '');
+  const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+  assert.deepEqual(Object.keys(response).sort(), ['action', 'id', 'ok', 'state', 'version']);
+  assert.equal(response.version, 1); assert.equal(response.id, request.id);
+  assert.equal(response.action, request.action); assert.equal(response.ok, true);
+  assert.deepEqual(Object.keys(response.state), officialStateKeys);
+  assert.equal(response.state.mcp, 'configured'); assert.equal(response.state.configuration, 'configured');
+  assert.equal(response.state.tunnel, 'not-observed'); assert.equal(response.state.paused, null);
+  assert.equal(response.state.chatAuthorization, 'not-observed');
+  assert.ok(['running', 'stopped', 'unknown'].includes(response.state.client));
+  assert.deepEqual(snapshot(fixture.state), before);
+  assert.equal(fs.existsSync(path.join(fixture.state, 'device-channel.json')), false);
+  assert.equal(fs.existsSync(path.join(fixture.state, 'lifecycle.json')), false);
+});
+
+test('browser-wake host exposes official tunnel status without waking an owner', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  const request = { version: 1, id: 'browser-official', action: 'official-tunnel-status' };
+  const before = snapshot(fixture.state);
+  const result = await runHost(fixture, request, fixture.origin, ['--browser-wake'], env);
+  assert.equal(result.code, 0, result.error);
+  assert.equal(result.error, '');
+  const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+  assert.equal(response.ok, true); assert.equal(response.action, request.action);
+  assert.equal(response.state.mcp, 'configured'); assert.equal(response.state.tunnel, 'not-observed');
+  assert.deepEqual(snapshot(fixture.state), before);
+});
+
+test('native hosts reject extra official diagnostic fields with sanitized failure', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  const request = { version: 1, id: 'official-invalid', action: 'official-tunnel-status', command: 'private' };
+  for (const args of [[], ['--browser-wake']]) {
+    const result = await runHost(fixture, request, fixture.origin, args, env);
+    assert.equal(result.code, 1); assert.equal(result.out.length, 0);
+    assert.equal(result.error, 'device_bridge_unavailable\n');
+  }
+});
+
+test('native hosts expose bounded official doctor without waking an owner', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  env.AGENT_CONTINUE_TUNNEL_CLIENT = process.execPath;
+  const before = snapshot(fixture.state);
+  for (const args of [[], ['--browser-wake']]) {
+    const request = { version: 1, id: args.length ? 'browser-doctor' : 'native-doctor', action: 'official-tunnel-doctor' };
+    const result = await runHost(fixture, request, fixture.origin, args, env);
+    assert.equal(result.code, 0, result.error);
+    assert.equal(result.error, '');
+    const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+    assert.deepEqual(response, { ...request, ok: true, state: { result: 'unavailable', failedChecks: [], checks: [] } });
+    assert.deepEqual(snapshot(fixture.state), before);
+    assert.equal(fs.existsSync(path.join(fixture.state, 'device-channel.json')), false);
+    assert.equal(fs.existsSync(path.join(fixture.state, 'lifecycle.json')), false);
+  }
+});
+
+test('native hosts reject extra official doctor fields with sanitized failure', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  for (const args of [[], ['--browser-wake']]) {
+    const result = await runHost(fixture, { version: 1, id: 'doctor-invalid', action: 'official-tunnel-doctor', command: 'private' },
+      fixture.origin, args, env);
+    assert.equal(result.code, 1); assert.equal(result.out.length, 0);
+    assert.equal(result.error, 'device_bridge_unavailable\n');
+  }
+});
+
+test('native hosts expose explicit official runtime adoption without starting an owner', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  env.AGENT_CONTINUE_TUNNEL_CLIENT = process.execPath;
+  const before = snapshot(fixture.state);
+  for (const args of [[], ['--browser-wake']]) {
+    const request = { version: 1, id: args.length ? 'browser-adopt' : 'native-adopt', action: 'official-runtime-adopt' };
+    const result = await runHost(fixture, request, fixture.origin, args, env);
+    assert.equal(result.code, 0, result.error);
+    assert.equal(result.error, '');
+    const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+    assert.deepEqual(Object.keys(response).sort(), ['action', 'id', 'ok', 'operation', 'state', 'version']);
+    assert.equal(response.ok, true);
+    assert.deepEqual(response.operation, { id: request.id, action: 'adopt', status: 'settled' });
+    assert.equal(response.state.paused, false);
+    assert.deepEqual(snapshot(fixture.state), before);
+  }
+  assert.equal(fs.existsSync(path.join(env.LOCALAPPDATA, 'AgentContinue', 'official-runtime.json')), true);
+});
+
+test('native hosts expose bounded startup status without creating tasks or runtime state', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  const request = { version: 1, id: 'startup-status', action: 'official-startup-status' };
+  const before = snapshot(fixture.state);
+  for (const args of [[], ['--browser-wake']]) {
+    const result = await runHost(fixture, request, fixture.origin, args, env);
+    assert.equal(result.code, 0, result.error);
+    const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+    assert.deepEqual(response, { ...request, ok: true, state: { enabled: 'not-configured', task: 'not-observed',
+      entry: 'not-observed', mechanism: 'none', helper: 'not-observed', profile: 'not-observed', user: 'not-observed' } });
+    assert.deepEqual(snapshot(fixture.state), before);
+  }
+});
+
+test('native hosts refuse startup enable without an adopted runtime and reject extra fields', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  const request = { version: 1, id: 'startup-enable', action: 'official-startup-enable' };
+  const result = await runHost(fixture, request, fixture.origin, [], env);
+  assert.equal(result.code, 0, result.error);
+  const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+  assert.deepEqual(response.operation, { id: request.id, action: 'enable', status: 'not-executed' });
+  assert.equal(fs.existsSync(path.join(env.LOCALAPPDATA, 'AgentContinue', 'official-runtime-startup.json')), false);
+  const malformed = await runHost(fixture, { ...request, command: 'private' }, fixture.origin, [], env);
+  assert.equal(malformed.code, 1); assert.equal(malformed.out.length, 0);
+  assert.equal(malformed.error, 'device_bridge_unavailable\n');
+});
+
+test('native hosts reject unenrolled official repair and malformed control requests', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  env.AGENT_CONTINUE_TUNNEL_CLIENT = process.execPath;
+  const repair = await runHost(fixture, { version: 1, id: 'unenrolled-repair', action: 'official-runtime-repair' }, fixture.origin, [], env);
+  assert.equal(repair.code, 0, repair.error);
+  const response = JSON.parse(repair.out.subarray(4).toString('utf8'));
+  assert.deepEqual(response.operation, { id: 'unenrolled-repair', action: 'repair', status: 'not-executed' });
+  assert.equal(response.state.paused, null);
+  const malformed = await runHost(fixture, { version: 1, id: 'bad-adopt', action: 'official-runtime-adopt', command: 'private' }, fixture.origin, [], env);
+  assert.equal(malformed.code, 1);
+  assert.equal(malformed.out.length, 0);
+  assert.equal(malformed.error, 'device_bridge_unavailable\n');
+});
+
+const officialStateKeys = ['mcp', 'mcpHealth', 'configuration', 'client', 'tunnel', 'paused', 'chatAuthorization'];
+const missingOfficialState = { mcp: 'missing', mcpHealth: 'not-configured', configuration: 'missing', client: 'stopped',
+  tunnel: 'not-configured', paused: null, chatAuthorization: 'not-observed' };
+
+function officialFixture(t) {
+  const { base } = scratch(t), profiles = path.join(base, 'official-profiles'), health = path.join(base, 'official-health');
+  fs.mkdirSync(profiles); fs.mkdirSync(health);
+  return { base, profiles, health };
+}
+
+function writeOfficialProfile(f, alias = 'private-research', changes = {}) {
+  const healthFile = path.join(f.health, alias + '.url');
+  const profile = {
+    config_version: 1,
+    control_plane: { base_url: 'https://api.openai.com', tunnel_id: 'tunnel_' + 'a'.repeat(32),
+      api_key: 'file:C:/private/runtime.key' },
+    health: { listen_addr: '127.0.0.1:0', url_file: healthFile },
+    mcp: { commands: [{ channel: 'main', command: 'node C:/private/server.cjs' }] },
+    ...changes,
+  };
+  fs.writeFileSync(path.join(f.profiles, alias + '.yaml'), JSON.stringify(profile) + '\n');
+  return healthFile;
+}
+
+test('official client count distinguishes stopped, single and ambiguous instances', { skip: !api }, () => {
+  assert.equal(api.officialClientStateFromCount(0), 'stopped');
+  assert.equal(api.officialClientStateFromCount(1), 'running');
+  assert.equal(api.officialClientStateFromCount(2), 'ambiguous');
+  assert.equal(api.officialClientStateFromCount(-1), 'unknown');
+});
+
+test('missing official tunnel profiles are distinct from an Agent Continue installation', { skip: !api }, async t => {
+  const f = officialFixture(t);
+  const value = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health, inspectClient: () => 'stopped',
+    fetch: () => assert.fail('missing profiles must not fetch') });
+  assert.deepEqual(value, missingOfficialState);
+  assert.deepEqual(Object.keys(value), officialStateKeys);
+});
+
+test('multiple official clients remain visible as ambiguous without changing the state schema', { skip: !api }, async t => {
+  const f = officialFixture(t);
+  const value = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health, inspectClient: () => 'ambiguous',
+    fetch: () => assert.fail('missing profiles must not fetch') });
+  assert.deepEqual(value, { ...missingOfficialState, client: 'ambiguous' });
+  assert.deepEqual(Object.keys(value), officialStateKeys);
+});
+
+test('official profile readiness uses only bounded configuration and current-boot loopback health', { skip: !api }, async t => {
+  const f = officialFixture(t), now = Date.now(), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  const calls = [];
+  const value = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health, now: () => now, uptimeSeconds: () => 600,
+    inspectClient: () => 'running', fetch: async (url, options) => {
+      calls.push([String(url), options]);
+      return String(url).endsWith('/health/mcp') ? mcpHealthResponse('discovered') : { status: 200, body: { cancel: () => {} } };
+    } });
+  assert.deepEqual(value, { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
+    tunnel: 'ready', paused: null, chatAuthorization: 'not-observed' });
+  assert.deepEqual(calls.map(call => call[0]), ['http://127.0.0.1:32123/readyz', 'http://127.0.0.1:32123/health/mcp']);
+  assert.equal(calls[0][1].redirect, 'error');
+  assert.equal(JSON.stringify(value).includes('private-research'), false);
+  assert.equal(JSON.stringify(value).includes('runtime.key'), false);
+  assert.equal(JSON.stringify(value).includes('32123'), false);
+});
+
+test('official status separates tunnel readiness from MCP initialization health', { skip: !api }, async t => {
+  const f = officialFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  for (const [state, expected] of [['failed', 'failed'], ['not_observed', 'idle'], ['initialized', 'ready'], ['server_discovered', 'ready'], ['discovered', 'ready']]) {
+    const value = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health,
+      inspectClient: () => 'running', fetch: async url => String(url).endsWith('/health/mcp')
+        ? mcpHealthResponse(state) : { status: 200, body: { cancel: () => {} } } });
+    assert.equal(value.tunnel, 'ready');
+    assert.equal(value.mcpHealth, expected);
+  }
+});
+
+test('official status fails closed on malformed or oversized MCP health without leaking it', { skip: !api }, async t => {
+  const f = officialFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  for (const [body, expected] of [
+    ['not-json', 'unknown'],
+    [JSON.stringify({ schema_version: 1, component: 'other', state: 'failed' }), 'unknown'],
+    [JSON.stringify({ schema_version: 1, component: 'mcp', state: 'failed', private: 'C:\\private\\secret' }), 'failed'],
+    ['x'.repeat(65537), 'unknown'],
+  ]) {
+    const value = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health,
+      inspectClient: () => 'running', fetch: async url => String(url).endsWith('/health/mcp')
+        ? new Response(body, { status: 200 }) : { status: 200, body: { cancel: () => {} } } });
+    assert.equal(value.tunnel, 'ready');
+    assert.equal(value.mcpHealth, expected);
+    assert.equal(JSON.stringify(value).includes('private'), false);
+  }
+});
+
+test('official profile readiness accepts the user-level XDG state root', { skip: !api }, async t => {
+  const f = officialFixture(t), userRoot = path.join(f.base, 'user-home');
+  const health = path.join(userRoot, '.local', 'state', 'tunnel-client', 'health');
+  fs.mkdirSync(health, { recursive: true });
+  const healthFile = writeOfficialProfile({ profiles: f.profiles, health });
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  const value = await api.readOfficialTunnelStatus({ profiles: f.profiles,
+    health: path.join(f.base, 'unused-health'), env: { USERPROFILE: userRoot }, inspectClient: () => 'running',
+    fetch: async url => String(url).endsWith('/health/mcp') ? mcpHealthResponse('discovered') : { status: 200, body: { cancel: () => {} } } });
+  assert.deepEqual(value, { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
+    tunnel: 'ready', paused: null, chatAuthorization: 'not-observed' });
+});
+
+test('official profile health is stale after boot and unsafe endpoints are never fetched', { skip: !api }, async t => {
+  const f = officialFixture(t), now = Date.now(), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  const old = new Date(now - 700_000); fs.utimesSync(healthFile, old, old);
+  let fetched = 0;
+  const stale = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health, now: () => now, uptimeSeconds: () => 600,
+    inspectClient: () => 'running', fetch: async () => { fetched++; return { status: 200 }; } });
+  assert.equal(stale.tunnel, 'stale'); assert.equal(fetched, 1);
+  for (const text of ['https://example.invalid/\n', 'http://127.0.0.1:32123/private\n',
+    'http://user:pass@127.0.0.1:32123/\n', 'x'.repeat(3000)]) {
+    fs.writeFileSync(healthFile, text);
+    const value = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health, inspectClient: () => 'running',
+      fetch: async () => { fetched++; return { status: 200 }; } });
+    assert.equal(value.tunnel, 'unknown');
+  }
+  assert.equal(fetched, 1);
+});
+
+test('official profile validation fails closed and never follows health paths outside its state root', { skip: !api }, async t => {
+  const f = officialFixture(t);
+  for (const change of [
+    { config_version: 2 },
+    { control_plane: { base_url: 'https://example.invalid', tunnel_id: 'tunnel_' + 'a'.repeat(32), api_key: 'file:key' } },
+    { mcp: { commands: [] } },
+    { health: { listen_addr: '0.0.0.0:0', url_file: path.join(f.health, 'private-research.url') } },
+  ]) {
+    writeOfficialProfile(f, 'private-research', change);
+    const value = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health, inspectClient: () => 'unknown',
+      fetch: () => assert.fail('invalid profile must not fetch') });
+    assert.equal(value.configuration, 'invalid');
+    assert.equal(value.tunnel, 'unknown');
+  }
+  const outside = path.join(f.base, 'outside.url');
+  fs.writeFileSync(outside, 'http://127.0.0.1:32123/\n');
+  writeOfficialProfile(f, 'private-research', { health: { listen_addr: '127.0.0.1:0', url_file: outside } });
+  const value = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health, inspectClient: () => 'unknown',
+    fetch: () => assert.fail('outside health path must not be fetched') });
+  assert.equal(value.configuration, 'invalid');
+});
+
+test('official diagnostics share one bounded health-probe budget across profiles', { skip: !api }, async t => {
+  const f = officialFixture(t);
+  for (let index = 0; index < 4; index++) {
+    const alias = 'profile-' + index, healthFile = writeOfficialProfile(f, alias);
+    fs.writeFileSync(healthFile, 'http://127.0.0.1:' + (32123 + index) + '/\n');
+  }
+  let calls = 0;
+  const started = Date.now();
+  const value = await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health,
+    inspectClient: () => 'stopped', diagnosticTimeoutMs: 100,
+    fetch: (url, options) => new Promise((resolve, reject) => {
+      calls++;
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    }),
+  });
+  assert.ok(Date.now() - started < 1000, 'health probes must finish within the diagnostic budget');
+  assert.ok(calls > 0 && calls <= 4);
+  assert.equal(value.configuration, 'configured');
+  assert.equal(value.client, 'stopped');
+});
+
+test('official tunnel diagnostics do not mutate profiles or health files', { skip: !api }, async t => {
+  const f = officialFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  const beforeProfiles = snapshot(f.profiles), beforeHealth = snapshot(f.health);
+  await api.readOfficialTunnelStatus({ profiles: f.profiles, health: f.health, inspectClient: () => 'running',
+    fetch: async () => ({ status: 503, body: { cancel: () => {} } }) });
+  assert.deepEqual(snapshot(f.profiles), beforeProfiles);
+  assert.deepEqual(snapshot(f.health), beforeHealth);
+});
+
+function officialRepairFixture(t) {
+  const f = officialFixture(t);
+  f.stateRoot = path.join(f.base, 'agent-continue-official');
+  f.repairState = path.join(f.stateRoot, 'official-runtime.json');
+  f.clientPath = path.join(f.base, 'tunnel-client.exe');
+  fs.writeFileSync(f.clientPath, 'SYNTHETIC_CLIENT');
+  return f;
+}
+
+function officialRepairOptions(f, overrides = {}) {
+  return {
+    platform: 'win32', env: {}, profiles: f.profiles, health: f.health,
+    repairState: f.repairState, clientPath: f.clientPath,
+    inspectClient: () => 'running',
+    fetch: async url => String(url).endsWith('/health/mcp')
+      ? new Response(JSON.stringify({ schema_version: 1, component: 'mcp', state: 'discovered' }), { status: 200 })
+      : { status: 200, body: { cancel: () => {} } },
+    now: () => Date.now(), uptimeSeconds: () => 600,
+    spawn: () => assert.fail('unexpected official runtime spawn'),
+    ...overrides,
+  };
+}
+
+function fakeOfficialChild({ onExit, status = 0 } = {}) {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.kill = () => true;
+  queueMicrotask(() => {
+    onExit?.();
+    child.emit('exit', status, null);
+  });
+  return child;
+}
+
+function mcpHealthResponse(state) {
+  return new Response(JSON.stringify({ schema_version: 1, component: 'mcp', state }), { status: 200 });
+}
+
+test('official runtime control exists and adoption binds one profile without starting it', { skip: !api }, async t => {
+  assert.equal(typeof api.controlOfficialRuntime, 'function');
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  let spawns = 0;
+  const result = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, {
+    id: 'adopt-one', spawn: () => { spawns++; },
+  }));
+  assert.deepEqual(result.operation, { id: 'adopt-one', action: 'adopt', status: 'settled' });
+  assert.equal(result.state.paused, false);
+  assert.equal(spawns, 0);
+  const record = fs.readFileSync(f.repairState, 'utf8');
+  assert.equal(record.includes('runtime.key'), false);
+  assert.equal(record.includes('server.cjs'), false);
+  assert.equal(record.includes('tunnel_' + 'a'.repeat(32)), false);
+  const status = await api.readOfficialTunnelStatus({
+    platform: 'win32', env: {}, profiles: f.profiles, health: f.health,
+    repairState: f.repairState, inspectClient: () => 'running',
+    fetch: async () => ({ status: 200, body: { cancel: () => {} } }),
+  });
+  assert.equal(status.paused, false);
+});
+
+test('official runtime revoke and explicit adopt snapshots satisfy acceptance verification', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'acceptance-initial-adopt' }));
+  const revoked = await api.controlOfficialRuntime('revoke', officialRepairOptions(f, {
+    id: 'acceptance-revoke', inspectClient: () => 'stopped', spawn: () => fakeOfficialChild(),
+  }));
+  assert.deepEqual(revoked.operation, { id: 'acceptance-revoke', action: 'revoke', status: 'settled' });
+  const operationFile = path.join(f.stateRoot, 'official-runtime-operation.json');
+  const capture = (phase, control, operation) => JSON.stringify({
+    format: 'agent-continue-official-control-capture', version: 1, phase,
+    observedAt: '2026-11-29T12:00:00.000Z', operationId: JSON.parse(operation).id,
+    controlSha256: createHash('sha256').update(control).digest('hex'),
+    operationSha256: createHash('sha256').update(operation).digest('hex'),
+  }) + '\n';
+  const revokedSnapshot = {
+    control: fs.readFileSync(f.repairState, 'utf8'),
+    operation: fs.readFileSync(operationFile, 'utf8'),
+  };
+  revokedSnapshot.capture = capture('revoked', revokedSnapshot.control, revokedSnapshot.operation);
+  const recovered = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, {
+    id: 'acceptance-recovery-adopt', inspectClient: () => 'stopped', spawn: () => assert.fail('adopt must not spawn'),
+  }));
+  assert.deepEqual(recovered.operation, { id: 'acceptance-recovery-adopt', action: 'adopt', status: 'settled' });
+  const recoveredSnapshot = {
+    control: fs.readFileSync(f.repairState, 'utf8'),
+    operation: fs.readFileSync(operationFile, 'utf8'),
+  };
+  recoveredSnapshot.capture = capture('recovered', recoveredSnapshot.control, recoveredSnapshot.operation);
+  const acceptance = verifyOfficialControlSnapshots({
+    revokeOperationId: 'acceptance-revoke', recoveryOperationId: 'acceptance-recovery-adopt',
+    revoked: revokedSnapshot, recovered: recoveredSnapshot,
+  });
+  assert.equal(acceptance.ok, true, JSON.stringify(acceptance));
+  assert.deepEqual(acceptance.checks.map(check => check.name),
+    ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture']);
+});
+
+test('official runtime adoption rejects missing, multiple or invalid profiles', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  for (const count of [0, 2]) {
+    if (count === 2) {
+      writeOfficialProfile(f, 'first');
+      writeOfficialProfile(f, 'second');
+    }
+    const result = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-' + count }));
+    assert.equal(result.operation.status, 'not-executed');
+    assert.equal(fs.existsSync(f.repairState), false);
+  }
+  writeOfficialProfile(f, 'private-research', { config_version: 2 });
+  const invalid = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-invalid' }));
+  assert.equal(invalid.operation.status, 'not-executed');
+  assert.equal(fs.existsSync(f.repairState), false);
+});
+
+test('official runtime adoption rejects profiles that repair cannot reproduce', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f, 'private-research', { mcp: { commands: [
+    { channel: 'main', command: 'node C:/private/first.cjs' },
+    { channel: 'secondary', command: 'node C:/private/second.cjs' },
+  ] } });
+  const result = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-multi-command' }));
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(fs.existsSync(f.repairState), false);
+});
+
+test('official runtime adoption refuses ambiguous client instances', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  const result = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, {
+    id: 'adopt-ambiguous', inspectClient: () => 'ambiguous', spawn: () => assert.fail('ambiguous adoption must not spawn'),
+  }));
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.state.client, 'ambiguous');
+  assert.equal(fs.existsSync(f.repairState), false);
+});
+
+test('official runtime repair requires explicit adoption and never invents credentials', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  let spawns = 0;
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-unenrolled', spawn: () => { spawns++; },
+  }));
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.state.paused, null);
+  assert.equal(spawns, 0);
+  assert.equal(fs.existsSync(f.repairState), false);
+});
+
+test('official runtime repair reuses the bound profile, tunnel and device-side key reference', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-repair' }));
+  const calls = [];
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-one', inspectClient: () => 'stopped',
+    spawn: (command, args, options) => {
+      calls.push({ command, args, options });
+      fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+      return fakeOfficialChild();
+    },
+  }));
+  assert.deepEqual(result.operation, { id: 'repair-one', action: 'repair', status: 'settled' });
+  assert.equal(result.state.tunnel, 'ready');
+  assert.equal(result.state.paused, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, f.clientPath);
+  assert.equal(calls[0].options.shell, false);
+  assert.equal(calls[0].options.windowsHide, true);
+  assert.equal(Object.hasOwn(calls[0].options.env, 'OPENAI_ADMIN_KEY'), false);
+  assert.equal(Object.hasOwn(calls[0].options.env, 'CONTROL_PLANE_API_KEY'), false);
+  const args = calls[0].args;
+  assert.equal(args[0], 'runtimes');
+  assert.equal(args[1], 'connect');
+  assert.equal(args.at(-1), '--json');
+  assert.equal(args[args.indexOf('--alias') + 1], 'private-research');
+  assert.equal(args[args.indexOf('--profile') + 1], 'private-research');
+  assert.equal(args[args.indexOf('--tunnel-id') + 1], 'tunnel_' + 'a'.repeat(32));
+  assert.equal(args[args.indexOf('--runtime-api-key') + 1], 'file:C:/private/runtime.key');
+  assert.equal(args[args.indexOf('--mcp-command') + 1], 'node C:/private/server.cjs');
+  assert.equal(args.includes('--organization-id'), false);
+  assert.equal(JSON.stringify(result).includes('runtime.key'), false);
+  assert.equal(JSON.stringify(result).includes('server.cjs'), false);
+});
+
+test('official runtime repair does not settle when the tunnel is ready but MCP health failed', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-mcp-failed' }));
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-mcp-failed', inspectClient: () => 'stopped', readyTimeoutMs: 1000, pollIntervalMs: 10,
+    fetch: async url => String(url).endsWith('/health/mcp') ? mcpHealthResponse('failed') : { status: 200, body: { cancel: () => {} } },
+    spawn: (command, args) => { fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n'); return fakeOfficialChild(); },
+  }));
+  assert.deepEqual(result.operation, { id: 'repair-mcp-failed', action: 'repair', status: 'unknown' });
+  const journal = JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'official-runtime-operation.json'), 'utf8'));
+  assert.equal(journal.status, 'unknown');
+});
+
+test('official runtime repair stops a ready-tunnel client only after MCP health fails twice', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-mcp-running-failed' }));
+  let client = 'running', mcp = 'failed';
+  const calls = [];
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-mcp-running-failed', inspectClient: () => client,
+    fetch: async url => String(url).endsWith('/health/mcp') ? mcpHealthResponse(mcp) : { status: 200, body: { cancel: () => {} } },
+    spawn: (command, args) => {
+      calls.push(args);
+      if (args[1] === 'stop') { client = 'stopped'; return fakeOfficialChild(); }
+      client = 'running'; mcp = 'discovered'; return fakeOfficialChild();
+    },
+  }));
+  assert.deepEqual(result.operation, { id: 'repair-mcp-running-failed', action: 'repair', status: 'settled' });
+  assert.deepEqual(calls.map(args => args.slice(0, 2)), [['runtimes', 'stop'], ['runtimes', 'connect']]);
+});
+
+test('official runtime repair leaves an idle MCP session alone', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-mcp-idle' }));
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-mcp-idle', inspectClient: () => 'running',
+    fetch: async url => String(url).endsWith('/health/mcp') ? mcpHealthResponse('not_observed') : { status: 200, body: { cancel: () => {} } },
+    spawn: () => assert.fail('an idle MCP session must not trigger a restart'),
+  }));
+  assert.equal(result.operation.status, 'not-executed');
+});
+
+test('official runtime repair refuses running or ambiguous clients instead of creating another stdio instance', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-repair-guard' }));
+  for (const client of ['running', 'ambiguous', 'unknown']) {
+    const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+      id: 'repair-guard-' + client, inspectClient: () => client,
+      spawn: () => assert.fail('non-stopped client must not spawn'),
+    }));
+    assert.equal(result.operation.status, 'not-executed');
+    assert.equal(result.state.client, client);
+  }
+});
+
+for (const [name, stale] of [['unreachable', false], ['stale', true]]) {
+  test(`official runtime repair stops a single ${name} client before reconnecting`, { skip: !api }, async t => {
+    const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+    fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+    if (stale) {
+      const old = new Date(Date.now() - 700000); fs.utimesSync(healthFile, old, old);
+    }
+    await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-' + name }));
+    let client = 'running', healthy = false;
+    const calls = [];
+    const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+      id: 'repair-' + name, inspectClient: () => client,
+      fetch: async url => String(url).endsWith('/health/mcp')
+        ? healthy ? mcpHealthResponse('discovered') : new Response('', { status: 503 })
+        : { status: healthy ? 200 : 503, body: { cancel: () => {} } },
+      spawn: (command, args) => {
+        calls.push(args);
+        if (args[1] === 'stop') { client = 'stopped'; return fakeOfficialChild(); }
+        healthy = true; client = 'running'; fs.utimesSync(healthFile, new Date(), new Date());
+        return fakeOfficialChild();
+      },
+    }));
+    assert.deepEqual(result.operation, { id: 'repair-' + name, action: 'repair', status: 'settled' });
+    assert.equal(result.state.client, 'running');
+    assert.equal(result.state.tunnel, 'ready');
+    assert.deepEqual(calls.map(args => args.slice(0, 2)), [['runtimes', 'stop'], ['runtimes', 'connect']]);
+    assert.equal(calls[0][2], 'private-research');
+    assert.equal(calls[0].at(-1), '--json');
+  });
+}
+
+test('official runtime repair never stops a ready client or an unknown health state', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-repair-health-guard' }));
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  for (const [name, text, status] of [
+    ['ready', 'http://127.0.0.1:32123/\n', 200],
+    ['unknown', 'https://example.invalid/\n', 200],
+  ]) {
+    fs.writeFileSync(healthFile, text);
+    const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+      id: 'repair-health-' + name, inspectClient: () => 'running',
+      fetch: async () => ({ status, body: { cancel: () => {} } }),
+      spawn: () => assert.fail(name + ' client must not be stopped'),
+    }));
+    assert.equal(result.operation.status, 'not-executed');
+    assert.equal(result.state.tunnel, name);
+  }
+});
+
+test('official runtime repair requires two consecutive unhealthy observations before stopping', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-repair-transient' }));
+  let reads = 0;
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-transient', inspectClient: () => 'running',
+    fetch: async () => ({ status: ++reads === 1 ? 503 : 200, body: { cancel: () => {} } }),
+    spawn: () => assert.fail('a recovered client must not be stopped'),
+  }));
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.state.tunnel, 'ready');
+  assert.ok(reads >= 2);
+});
+
+test('official runtime repair rechecks revocation before stopping an unhealthy client', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-repair-revocation-race' }));
+  let reads = 0;
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-revocation-race', inspectClient: () => 'running',
+    fetch: async () => {
+      if (++reads === 2) {
+        const record = JSON.parse(fs.readFileSync(f.repairState, 'utf8'));
+        record.paused = true;
+        fs.writeFileSync(f.repairState, JSON.stringify(record) + '\n');
+      }
+      return { status: 503, body: { cancel: () => {} } };
+    },
+    spawn: () => assert.fail('revocation observed before stop must prevent mutation'),
+  }));
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.state.paused, true);
+  assert.ok(reads >= 2);
+});
+
+test('official runtime repair remains unknown when reconnect cannot start after a verified stop', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-partial-repair' }));
+  let client = 'running';
+  const calls = [];
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-partial', inspectClient: () => client,
+    fetch: async () => ({ status: 503, body: { cancel: () => {} } }),
+    spawn: (command, args) => {
+      calls.push(args);
+      if (args[1] === 'stop') { client = 'stopped'; return fakeOfficialChild(); }
+      throw new Error('SYNTHETIC_PRIVATE_SPAWN_ERROR');
+    },
+  }));
+  assert.deepEqual(result.operation, { id: 'repair-partial', action: 'repair', status: 'unknown' });
+  assert.deepEqual(calls.map(args => args.slice(0, 2)), [['runtimes', 'stop'], ['runtimes', 'connect']]);
+  const journal = JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'official-runtime-operation.json'), 'utf8'));
+  assert.equal(journal.status, 'unknown');
+});
+
+for (const [name, spawn, inspect] of [
+  ['failed-stop', () => fakeOfficialChild({ status: 1 }), () => 'running'],
+  ['unverified-stop', () => fakeOfficialChild(), () => 'running'],
+  ['spawn-error', () => { throw new Error('SYNTHETIC_PRIVATE_SPAWN_ERROR'); }, () => 'running'],
+]) {
+  test(`official runtime repair remains unknown after ${name} and never reconnects`, { skip: !api }, async t => {
+    const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+    fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+    await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-' + name }));
+    const calls = [];
+    const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+      id: 'repair-' + name, inspectClient: inspect,
+      fetch: async () => ({ status: 503, body: { cancel: () => {} } }),
+      spawn: (command, args) => { calls.push(args); return spawn(); },
+    }));
+    assert.deepEqual(result.operation, { id: 'repair-' + name, action: 'repair', status: 'unknown' });
+    assert.deepEqual(calls.map(args => args.slice(0, 2)), [['runtimes', 'stop']]);
+    const journal = JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'official-runtime-operation.json'), 'utf8'));
+    assert.equal(journal.status, 'unknown');
+  });
+}
+
+test('official runtime revocation persists, blocks repair and requires explicit re-adoption', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-revoke' }));
+  const calls = [];
+  let client = 'running';
+  const revoked = await api.controlOfficialRuntime('revoke', officialRepairOptions(f, {
+    id: 'revoke-one', inspectClient: () => client,
+    spawn: (command, args) => {
+      calls.push({ command, args });
+      client = 'stopped';
+      return fakeOfficialChild();
+    },
+  }));
+  assert.deepEqual(revoked.operation, { id: 'revoke-one', action: 'revoke', status: 'settled' });
+  assert.equal(revoked.state.paused, true);
+  assert.equal(calls[0].args[0], 'runtimes');
+  assert.equal(calls[0].args[1], 'stop');
+  const before = fs.readFileSync(f.repairState, 'utf8');
+  const blocked = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-blocked', spawn: () => assert.fail('revoked runtime must not start'),
+  }));
+  assert.equal(blocked.operation.status, 'not-executed');
+  assert.equal(blocked.state.paused, true);
+  assert.equal(fs.readFileSync(f.repairState, 'utf8'), before);
+  const resumed = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-again' }));
+  assert.equal(resumed.operation.status, 'settled');
+  assert.equal(resumed.state.paused, false);
+});
+
+test('official runtime revocation is unknown when the client still runs after a zero exit', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-revoke-unverified' }));
+  const result = await api.controlOfficialRuntime('revoke', officialRepairOptions(f, {
+    id: 'revoke-unverified', inspectClient: () => 'running',
+    spawn: () => fakeOfficialChild(),
+  }));
+  assert.deepEqual(result.operation, { id: 'revoke-unverified', action: 'revoke', status: 'unknown' });
+  assert.equal(result.state.paused, true);
+  assert.equal(result.state.client, 'running');
+});
+
+test('official runtime revocation remains unknown when the bound client disappears', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-revoke-missing-client' }));
+  fs.unlinkSync(f.clientPath);
+  const result = await api.controlOfficialRuntime('revoke', officialRepairOptions(f, {
+    id: 'revoke-missing-client', inspectClient: () => 'running',
+    spawn: () => assert.fail('missing client must not spawn'),
+  }));
+  assert.deepEqual(result.operation, { id: 'revoke-missing-client', action: 'revoke', status: 'unknown' });
+  assert.equal(result.state.paused, true);
+  assert.equal(result.state.client, 'running');
+  const journal = JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'official-runtime-operation.json'), 'utf8'));
+  assert.equal(journal.status, 'unknown');
+});
+
+test('official runtime revocation remains unknown when the stop command fails', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-revoke-failed-stop' }));
+  const result = await api.controlOfficialRuntime('revoke', officialRepairOptions(f, {
+    id: 'revoke-failed-stop', inspectClient: () => 'running',
+    spawn: () => fakeOfficialChild({ status: 1 }),
+  }));
+  assert.deepEqual(result.operation, { id: 'revoke-failed-stop', action: 'revoke', status: 'unknown' });
+  assert.equal(result.state.paused, true);
+  assert.equal(result.state.client, 'running');
+  const journal = JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'official-runtime-operation.json'), 'utf8'));
+  assert.equal(journal.status, 'unknown');
+});
+
+test('official runtime revocation remains unknown when the stop process cannot start', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-revoke-spawn-error' }));
+  const result = await api.controlOfficialRuntime('revoke', officialRepairOptions(f, {
+    id: 'revoke-spawn-error', inspectClient: () => 'running',
+    spawn: () => { throw new Error('SYNTHETIC_PRIVATE_SPAWN_ERROR'); },
+  }));
+  assert.deepEqual(result.operation, { id: 'revoke-spawn-error', action: 'revoke', status: 'unknown' });
+  assert.equal(result.state.paused, true);
+  assert.equal(result.state.client, 'running');
+  const journal = JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'official-runtime-operation.json'), 'utf8'));
+  assert.equal(journal.status, 'unknown');
+});
+
+test('official runtime profile drift fails closed without spawning', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-drift' }));
+  writeOfficialProfile(f, 'private-research', {
+    mcp: { commands: [{ channel: 'main', command: 'node C:/private/changed.cjs' }] },
+  });
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-drift', spawn: () => assert.fail('changed profile must not start'),
+  }));
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.state.paused, false);
+});
+
+test('official runtime unknown repair is journaled and not automatically replayed', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-unknown' }));
+  let spawns = 0;
+  const options = officialRepairOptions(f, {
+    readyTimeoutMs: 1000, inspectClient: () => 'stopped',
+    fetch: async () => ({ status: 503, body: { cancel: () => {} } }),
+    spawn: () => { spawns++; fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n'); return fakeOfficialChild(); },
+  });
+  const first = await api.controlOfficialRuntime('repair', { ...options, id: 'repair-unknown' });
+  assert.equal(first.operation.status, 'unknown');
+  const second = await api.controlOfficialRuntime('repair', { ...options, id: 'repair-unknown-again' });
+  assert.equal(second.operation.status, 'unknown');
+  assert.equal(spawns, 1);
+  const journal = fs.readFileSync(path.join(f.stateRoot, 'official-runtime-operation.json'), 'utf8');
+  assert.equal(journal.includes('runtime.key'), false);
+  assert.equal(journal.includes('server.cjs'), false);
+});
+
+test('official runtime interrupted repair is unknown and cannot be replayed', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-interrupted' }));
+  fs.writeFileSync(path.join(f.stateRoot, 'official-runtime-operation.json'), JSON.stringify({
+    format: 'agent-continue-official-operation', version: 1, id: 'repair-interrupted',
+    action: 'repair', status: 'in-progress',
+  }) + '\n');
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-after-interruption', inspectClient: () => 'stopped',
+    spawn: () => assert.fail('interrupted repair must not be replayed'),
+  }));
+  assert.deepEqual(result.operation, { id: 'repair-after-interruption', action: 'repair', status: 'unknown' });
+});
+
+test('official runtime control rejects invalid IDs, actions and state without leaking details', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await assert.rejects(api.controlOfficialRuntime('repair', officialRepairOptions(f, { id: '../private' })), /invalid_official_control_request/);
+  await assert.rejects(api.controlOfficialRuntime('run', officialRepairOptions(f, { id: 'valid-id' })), /invalid_official_control_request/);
+  fs.mkdirSync(f.stateRoot, { recursive: true });
+  fs.writeFileSync(f.repairState, '{"private":"SYNTHETIC_PRIVATE_PATH"}\n');
+  const result = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'invalid-state' }));
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.state.paused, null);
+  assert.equal(JSON.stringify(result).includes('SYNTHETIC_PRIVATE_PATH'), false);
+});
+
+test('official doctor returns bounded check states without private summaries', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  const calls = [];
+  const state = await api.readOfficialDoctor({ platform: 'win32', env: {}, profiles: f.profiles,
+    health: f.health, repairState: f.repairState, clientPath: f.clientPath,
+    run: (command, args, options) => {
+      calls.push({ command, args, options });
+      return { status: 0, stdout: JSON.stringify({ result: 'ok', next: 'private next step', checks: [
+        { id: 'profile_load', status: 'PASS', summary: 'C:\\private\\profile.yaml', next: ['private next'] },
+        { id: 'mcp_server_reachable', status: 'SKIP', summary: 'stdio targets are not probed',
+          why: 'private why', evidence: ['private evidence'], next: ['private next'] },
+        { id: 'transport', status: 'SKIP', summary: 'private transport summary' },
+      ] }) };
+    },
+  });
+  assert.deepEqual(state, { result: 'ok', failedChecks: [],
+    checks: [{ id: 'profile_load', status: 'PASS' }, { id: 'mcp_server_reachable', status: 'SKIP' }, { id: 'transport', status: 'SKIP' }] });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, f.clientPath);
+  assert.deepEqual(calls[0].args.slice(0, 3), ['doctor', '--profile-dir', f.profiles]);
+  assert.equal(calls[0].args[3], '--profile');
+  assert.equal(calls[0].args[4], 'private-research');
+  assert.equal(calls[0].options.shell, false);
+  assert.equal(JSON.stringify(state).includes('private'), false);
+});
+
+test('official doctor preserves bounded failures and rejects unsafe output', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  const failed = await api.readOfficialDoctor({ platform: 'win32', env: {}, profiles: f.profiles,
+    health: f.health, repairState: f.repairState, clientPath: f.clientPath,
+    run: () => ({ status: 2, stdout: JSON.stringify({ result: 'fail', next: 'private next step', checks: [
+      { id: 'profile_load', status: 'FAIL', summary: 'private path', why: 'private why', evidence: ['private'], next: ['private next'] },
+    ] }) }),
+  });
+  assert.deepEqual(failed, { result: 'fail', failedChecks: ['profile_load'],
+    checks: [{ id: 'profile_load', status: 'FAIL' }] });
+  for (const output of [
+    { result: 'ok', next: 'x', checks: [{ id: 'profile_load', status: 'PASS', summary: 'x', private: 'x' }] },
+    { result: 'fail', next: 'x', checks: [{ id: 'profile_load', status: 'PASS', summary: 'x' }] },
+    { result: 'ok', next: 'x', checks: [{ id: '../private', status: 'PASS', summary: 'x' }] },
+    { result: 'ok', next: 'x', checks: [{ id: 'profile_load', status: 'PASS', summary: 'x', next: 'private' }] },
+    { result: 'ok', next: 1, checks: [{ id: 'profile_load', status: 'PASS', summary: 'x' }] },
+  ]) {
+    const state = await api.readOfficialDoctor({ platform: 'win32', env: {}, profiles: f.profiles,
+      health: f.health, repairState: f.repairState, clientPath: f.clientPath,
+      run: () => ({ status: output.result === 'ok' ? 0 : 2, stdout: JSON.stringify(output) }),
+    });
+    assert.deepEqual(state, { result: 'unavailable', failedChecks: [], checks: [] });
+  }
+});
+
+test('official doctor refuses ambiguous profiles and missing clients without running', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  let runs = 0;
+  const run = () => { runs++; throw new Error('must not run'); };
+  const missing = await api.readOfficialDoctor({ platform: 'win32', env: {}, profiles: f.profiles,
+    health: f.health, repairState: f.repairState, clientPath: null, discoverClient: () => null, run });
+  assert.deepEqual(missing, { result: 'unavailable', failedChecks: [], checks: [] });
+  writeOfficialProfile(f, 'second');
+  const ambiguous = await api.readOfficialDoctor({ platform: 'win32', env: {}, profiles: f.profiles,
+    health: f.health, repairState: f.repairState, clientPath: f.clientPath, run });
+  assert.deepEqual(ambiguous, { result: 'unavailable', failedChecks: [], checks: [] });
+  assert.equal(runs, 0);
+});
+
+test('packaged native payload includes byte-identical diagnostics, startup and host sources', () => {
+  for (const name of ['runtime-diagnostics.mjs', 'official-startup.mjs', 'official-startup-runtime.mjs',
+    'official-startup-maintenance.mjs', 'device-native-host.mjs']) assert.ok(RUNTIME_FILES.includes(name), name);
+  const manifest = JSON.parse(fs.readFileSync(new URL('../bootstrap/payload-manifest.json', import.meta.url), 'utf8'));
+  for (const name of ['runtime-diagnostics.mjs', 'official-startup.mjs', 'official-startup-runtime.mjs',
+    'official-startup-maintenance.mjs', 'device-native-host.mjs']) {
+    const source = fs.readFileSync(new URL('./' + name, import.meta.url));
+    const packed = fs.readFileSync(new URL('../bootstrap/payload/' + name, import.meta.url));
+    assert.deepEqual(packed, source, name);
+    const row = manifest.files.find(value => value.path === name);
+    assert.equal(row.bytes, source.length);
+    assert.equal(row.sha256, createHash('sha256').update(source).digest('hex'));
+  }
+});

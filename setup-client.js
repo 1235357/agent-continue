@@ -5,6 +5,8 @@ const TYPES = Object.freeze(Object.fromEntries(['BEGIN', 'OBSERVE', 'CONNECT', '
   .map(name => [name, `WINDOWS_INSTALLATION_${name}_V1`])));
 const validId = value => typeof value === 'string' && value.length === 32 && /^[a-f0-9]{32}$/.test(value);
 const validExtension = value => typeof value === 'string' && value.length === 32 && /^[a-p]{32}$/.test(value);
+const exactKeys = (value, required, optional = []) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+  required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
 const eligible = value => value?.os === 'windows' && value.consent === true && validExtension(value.extensionId) &&
   (value.scope === 'administrator' || value.scope === 'current-account' && value.connectionConsent === true);
 const UNKNOWN = Symbol('unconfirmed');
@@ -24,9 +26,10 @@ export function createSetupClient({ api = globalThis.chrome, getContext, permiss
   buildCommand = buildWindowsSetupCommand,
   clipboard = globalThis.navigator?.clipboard, crypto = globalThis.crypto, page = globalThis,
   timers = globalThis, now = () => performance.now(), maxMs = 900000, callTimeoutMs = 5000,
-  connectTimeoutMs = 120000,
+  connectTimeoutMs = 120000, probeExisting = async () => null,
   onChange = () => {} } = {}) {
   if (typeof getContext !== 'function' || typeof buildCommand !== 'function' ||
+      typeof probeExisting !== 'function' ||
       !Number.isFinite(maxMs) || maxMs < 1000 || maxMs > 900000 ||
       !Number.isFinite(callTimeoutMs) || callTimeoutMs < 1 || callTimeoutMs > 10000 ||
       !Number.isFinite(connectTimeoutMs) || connectTimeoutMs < 1 || connectTimeoutMs > 120000) throw new Error('invalid_setup_client');
@@ -89,6 +92,12 @@ export function createSetupClient({ api = globalThis.chrome, getContext, permiss
   const matching = value => value && value !== UNKNOWN && value.setupId === attempt.setupId &&
     (attempt.context.scope === 'current-account' ? value.scope === 'current-account' :
       value.scope === undefined || value.scope === 'administrator');
+  const existingBridge = value => {
+    if (!exactKeys(value, ['kind','paused','connection'], ['operation']) || value.kind !== 'observed' ||
+        !['ready','disconnected','unknown'].includes(value.connection) ||
+        value.paused !== null && typeof value.paused !== 'boolean') return null;
+    return Object.freeze({connection:value.connection, paused:value.paused});
+  };
   async function permitted() {
     const granted = await bounded(() => api.permissions.contains({ permissions: ['nativeMessaging'] }));
     if (!current()) return false;
@@ -102,6 +111,9 @@ export function createSetupClient({ api = globalThis.chrome, getContext, permiss
     if (!matching(value)) { finish('unconfirmed'); return; }
     if (value.state === 'cancelled' || value.state === 'expired') { finish('cancelled'); return; }
     if (value.state === 'waiting') {
+      const observed = existingBridge(await bounded(() => probeExisting(), callTimeoutMs));
+      if (!current()) return;
+      if (observed) { finish('existing', true, {existingBridge:observed}); return; }
       const delay = [1000, 2500, 5000, 10000, 20000][Math.min(attempt.reads++, 4)];
       attempt.poll = timers.setTimeout(() => { void observe(); }, Math.min(delay, attempt.deadline - now()));
       return;

@@ -40,6 +40,7 @@ check('pinned device channel cannot follow a replacement owner under the same bi
     status: async () => ({ paused: true, runtime: 'stopped', ready: false }),
     pause: async () => { throw new Error('stale request reached new owner'); },
     dispose: async () => {}, reconnect: async () => { throw new Error('stale request reached new owner'); },
+    repairSavedConnection: async () => { throw new Error('stale request reached new owner'); },
   };
   const first = await startDeviceOwner(f.bindingFile, { controller });
   t.after(() => first.close());
@@ -51,6 +52,29 @@ check('pinned device channel cannot follow a replacement owner under the same bi
     await assert.rejects(sendDeviceRequest(pinned, request(crypto.randomUUID(), 'reconnect')), /device_channel_changed/);
     assert.equal((await sendDeviceRequest(readNativeBinding(f.bindingFile), request(crypto.randomUUID()))).ok, true);
   } finally { await second.close(); }
+});
+
+check('native owner routes saved-connection repair once without aliasing reconnect', async t => {
+  const f = await fixture(t, { start: false });
+  const { readNativeBinding, sendDeviceRequest, startDeviceOwner } = await import(ownerSource.href);
+  let repairs = 0;
+  const controller = {
+    async status() { return { paused: false, runtime: repairs ? 'running' : 'stopped', ready: repairs > 0 }; },
+    async reconnect() { throw new Error('repair must not alias reconnect'); },
+    async repairSavedConnection() { repairs++; return { paused: false, runtime: 'running', ready: true }; },
+    async pause() { throw new Error('unexpected pause'); },
+    async dispose() {},
+  };
+  const owner = await startDeviceOwner(f.bindingFile, { controller });
+  try {
+    const binding = readNativeBinding(f.bindingFile);
+    const first = await sendDeviceRequest(binding, request('native-repair', 'repair-saved-connection'));
+    assert.deepEqual(first.state.operation, { id: 'native-repair', action: 'repair-saved-connection', status: 'settled' });
+    assert.equal(first.state.connection, 'ready');
+    const repeated = await sendDeviceRequest(binding, request('native-repair', 'repair-saved-connection'));
+    assert.deepEqual(repeated.state.operation, first.state.operation);
+    assert.equal(repairs, 1);
+  } finally { await owner.close(); }
 });
 
 async function message(child, predicate = () => true) {
@@ -116,6 +140,7 @@ check('browser port loss after admission drains the original mutation before rel
       return { paused: false, runtime: 'running', ready: true };
     },
     async pause() { throw new Error('unexpected pause'); },
+    async repairSavedConnection() { throw new Error('unexpected repair'); },
     async dispose() {},
   };
   const serving = serveBrowserWake({ input, output, origin, args: [origin],
@@ -163,6 +188,7 @@ const calls=[];
 const controller={
  async status(){return {...current};},
  async reconnect(){calls.push('reconnect');process.send({effect:'reconnect'});${hold ? 'await new Promise(resolve=>{release=resolve;});' : ''}current={paused:false,runtime:'running',ready:true};return {...current};},
+ async repairSavedConnection(){calls.push('repair');process.send({effect:'repair'});current={paused:false,runtime:'running',ready:true};return {...current};},
  async pause(){calls.push('pause');current={paused:true,runtime:'stopped',ready:false};return {...current};},
  async dispose(){current={paused:true,runtime:'stopped',ready:false};}
 };
@@ -593,6 +619,7 @@ check('an unfinished journal blocks legacy login recovery and preserves the exis
   const state = { paused: true, runtime: 'stopped', ready: false };
   const controller = { async status() { return { ...state }; },
     async reconnect() { reconnects++; return { ...state, paused: false }; },
+    async repairSavedConnection() { throw new Error('unexpected repair'); },
     async pause() { return { ...state }; }, async dispose() {} };
   const owner = await startDeviceOwner(f.bindingFile, { controller, resumeOnLogin: true });
   try {
@@ -613,6 +640,7 @@ check('only explicit login startup reconnects; normal owner startup preserves pa
     const state = { paused: true, runtime: 'stopped', ready: false };
     const controller = { async status() { return { ...state }; },
       async reconnect() { reconnects++; return { ...state, paused: false }; },
+      async repairSavedConnection() { throw new Error('unexpected repair'); },
       async pause() { return { ...state }; }, async dispose() { disposed++; } };
     const owner = await startDeviceOwner(f.bindingFile, { controller,
       ...(mode === undefined ? {} : { resumeOnLogin: mode }) });
@@ -629,6 +657,7 @@ check('legacy login startup cannot bypass a temporary pause generation', async t
   const controller = {
     async status() { return { paused: true, pauseMode: 'until-next-login', runtime: 'stopped', ready: false }; },
     async reconnect() { reconnects++; },
+    async repairSavedConnection() { throw new Error('unexpected repair'); },
     async pause() { throw new Error('unexpected mutation'); },
     async dispose() {},
   };
@@ -646,6 +675,7 @@ check('login recovery finishes before the IPC endpoint accepts connections', asy
   let resumed = false;
   const controller = {async status(){if (!resumed) {reached();await gate;} return {paused:!resumed,runtime:resumed?'running':'stopped',ready:resumed};},
     async reconnect(){resumed=true;return {paused:false,runtime:'running',ready:true};},
+    async repairSavedConnection(){throw new Error('unexpected repair');},
     async pause(){return {paused:true};},async dispose(){} };
   const starting = startDeviceOwner(f.bindingFile,{controller,resumeOnLogin:true});
   t.after(async () => {release();try {const owner = await starting;await owner.close();} catch {}});
@@ -671,6 +701,7 @@ check('login startup does not reconnect an already-resuming controller', async t
   let reconnects = 0;
   const controller = {async status(){return {paused:false,runtime:'starting',ready:false};},
     async reconnect(){reconnects++;throw new Error('operation_busy');},
+    async repairSavedConnection(){throw new Error('unexpected repair');},
     async pause(){return {paused:true};},async dispose(){} };
   const owner = await startDeviceOwner(f.bindingFile,{controller,resumeOnLogin:true});
   try {assert.equal(reconnects,0);} finally {await owner.close();}
@@ -682,6 +713,7 @@ check('failed explicit login reconnect releases the owner and permits manual rec
   let disposed = 0;
   const controller = { async status() { return { paused: true, runtime: 'stopped', ready: false }; },
     async reconnect() { throw new Error('fixture_login_failure'); },
+    async repairSavedConnection() { throw new Error('unexpected repair'); },
     async pause() { return { paused: true }; }, async dispose() { disposed++; } };
   await assert.rejects(startDeviceOwner(f.bindingFile, { controller, resumeOnLogin: true }), /device_owner_unavailable/);
   assert.equal(disposed, 1);
@@ -698,6 +730,7 @@ check('channel replacement cannot skip stopping the owned controller and must re
   let disposed = 0;
   const state = { paused: false, runtime: 'running', ready: true };
   const controller = { async status() { return { ...state }; }, async reconnect() { return { ...state }; },
+    async repairSavedConnection() { return { ...state }; },
     async pause() { return { ...state, paused: true, runtime: 'stopped', ready: false }; },
     async dispose() { disposed++; } };
   const owner = await startDeviceOwner(f.bindingFile, { controller });

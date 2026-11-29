@@ -1,4 +1,5 @@
 import { BROWSER_DEVICE_MESSAGE } from './browser-wake.js';
+import { sanitizeNativeBridgeDiagnostic } from './native-bridge-diagnostics.js';
 
 export const HOST = 'com.agentcontinue.device_control';
 export const PENDING_KEY = 'deviceControlPendingV1';
@@ -7,11 +8,60 @@ export const REVISION_KEY = 'deviceControlRevisionV1';
 const LOCK = 'agent-continue-device-control-v1';
 const browserScope = ':browser-managed';
 const validTarget = value => value === null || typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-const actions = new Set(['status', 'disconnect-and-pause', 'reconnect']);
-const mutations = new Set(['disconnect-and-pause', 'reconnect']);
+const actions = new Set(['status', 'disconnect-and-pause', 'reconnect', 'repair-saved-connection']);
+const mutations = new Set(['disconnect-and-pause', 'reconnect', 'repair-saved-connection']);
+const officialControlActions = Object.freeze({
+  adopt: 'official-runtime-adopt',
+  repair: 'official-runtime-repair',
+  revoke: 'official-runtime-revoke',
+});
+const officialStartupControlActions = Object.freeze({
+  enable: 'official-startup-enable',
+  disable: 'official-startup-disable',
+});
 const validID = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value);
+const bridgeHostKind = host => host === 'com.agentcontinue.device_wake' ? 'device-wake' : 'device-control';
+const bridgeFailureReason = error => error?.message === 'Specified native messaging host not found.' ? 'host-absent' :
+  error?.message === 'timeout' ? 'timeout' : 'transport';
+function reportBridgeDiagnostic(runtime, action, host, startedAt, outcome, reason) {
+  if (typeof runtime?.sendMessage !== 'function') return;
+  const diagnostic = sanitizeNativeBridgeDiagnostic({ code: 'native-bridge', action, host: bridgeHostKind(host),
+    outcome, reason, durationMs: Math.max(0, Date.now() - startedAt) });
+  if (!diagnostic) return;
+  try { void Promise.resolve(runtime.sendMessage({ type: 'ACTIVITY_DIAGNOSTIC', diagnostic })).catch(() => {}); }
+  catch { /* Diagnostics never change device-control behavior. */ }
+}
+const bridgeUnavailable = (runtime, action, host, startedAt, reason) => {
+  reportBridgeDiagnostic(runtime, action, host, startedAt, 'unavailable', reason);
+  return { kind: 'unavailable', reason };
+};
 const exactKeys = (value, required, optional = []) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
+const validOfficialState = value => exactKeys(value, ['mcp', 'mcpHealth', 'configuration', 'client', 'tunnel', 'paused', 'chatAuthorization']) &&
+  ['configured', 'missing', 'invalid'].includes(value.mcp) &&
+  ['ready', 'idle', 'failed', 'unknown', 'not-configured'].includes(value.mcpHealth) &&
+  ['configured', 'missing', 'invalid'].includes(value.configuration) &&
+  ['running', 'stopped', 'ambiguous', 'unknown'].includes(value.client) &&
+  ['ready', 'stale', 'unreachable', 'not-observed', 'not-configured', 'unknown'].includes(value.tunnel) &&
+  (value.paused === null || typeof value.paused === 'boolean') && value.chatAuthorization === 'not-observed';
+const validOfficialDoctorState = value => exactKeys(value, ['result', 'failedChecks', 'checks']) &&
+  ['ok', 'fail'].includes(value.result) && Array.isArray(value.failedChecks) && value.failedChecks.length <= 64 &&
+  Array.isArray(value.checks) && value.checks.length > 0 && value.checks.length <= 64 &&
+  value.checks.every(check => exactKeys(check, ['id', 'status']) &&
+    typeof check.id === 'string' && /^[a-z0-9_-]{1,64}$/.test(check.id) && ['PASS', 'FAIL', 'SKIP'].includes(check.status)) &&
+  new Set(value.checks.map(check => check.id)).size === value.checks.length &&
+  value.failedChecks.every(id => typeof id === 'string' && value.checks.some(check => check.id === id && check.status === 'FAIL')) &&
+  new Set(value.failedChecks).size === value.failedChecks.length &&
+  value.failedChecks.length === value.checks.filter(check => check.status === 'FAIL').length &&
+  (value.result === 'fail' || value.failedChecks.length === 0);
+const validOfficialStartupState = value => exactKeys(value, ['enabled', 'task', 'entry', 'mechanism', 'helper', 'profile', 'user']) &&
+  ['enabled', 'disabled', 'not-configured', 'invalid'].includes(value.enabled) &&
+  ['ready', 'disabled', 'not-observed', 'conflict', 'unknown'].includes(value.task) &&
+  ['ready', 'not-observed', 'conflict', 'unknown'].includes(value.entry) &&
+  ['task-scheduler', 'startup-folder', 'none', 'conflict', 'unknown'].includes(value.mechanism) &&
+  ['valid', 'invalid', 'missing', 'not-observed'].includes(value.helper) &&
+  ['bound', 'not-adopted', 'revoked', 'drift', 'not-observed', 'unknown'].includes(value.profile) &&
+  ['current', 'mismatch', 'unknown', 'not-observed'].includes(value.user);
 const validPending = (value, browserManaged) => exactKeys(value, ['version', 'id', 'action'], browserManaged ? ['ownerId'] : []) &&
   value.version === 1 && validID(value.id) && mutations.has(value.action) &&
   (!Object.hasOwn(value, 'ownerId') || validID(value.ownerId));
@@ -42,19 +92,188 @@ export function decodeResponse(value, id, action, target = null) {
 export async function controlDevice(runtime, action, id = crypto.randomUUID(), timeoutMs = 15000, target = null) {
   if (!actions.has(action)) throw new Error('invalid_action');
   if (!validTarget(target) || !validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw new Error('invalid_request');
+  const startedAt = Date.now();
   let timer;
   try {
     const response = await Promise.race([
       Promise.resolve().then(() => runtime.sendNativeMessage(HOST, target ? { version: 2, target, id, action } : { version: 1, id, action })),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
     ]);
-    try { return decodeResponse(response, id, action, target); }
-    catch { return { kind: 'unavailable', reason: 'invalid-response' }; }
+    let result;
+    try { result = decodeResponse(response, id, action, target); }
+    catch { return bridgeUnavailable(runtime, action, HOST, startedAt, 'invalid-response'); }
+    reportBridgeDiagnostic(runtime, action, HOST, startedAt, result.kind === 'rejected' ? 'rejected' : 'observed',
+      result.kind === 'rejected' ? 'rejected' : 'observed');
+    return result;
   } catch (error) {
-    // Native errors can contain local paths. Return only these bounded codes.
-    const reason = error?.message === 'Specified native messaging host not found.' ? 'host-absent' :
-      error?.message === 'timeout' ? 'timeout' : 'transport';
-    return { kind: 'unavailable', reason };
+    return bridgeUnavailable(runtime, action, HOST, startedAt, bridgeFailureReason(error));
+  } finally { clearTimeout(timer); }
+}
+
+export async function readRuntimeStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST) {
+  if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+  const request = Object.freeze({ version: 1, id, action: 'runtime-status' });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    const s = response?.state;
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
+        response.version !== 1 || response.id !== id || response.action !== 'runtime-status' || response.ok !== true ||
+        !exactKeys(s, ['installation', 'configuration', 'manager', 'tunnel', 'paused', 'chatAuthorization']) ||
+        !['verified', 'invalid'].includes(s.installation) ||
+        !['configured', 'missing', 'invalid'].includes(s.configuration) ||
+        !['ready', 'stopped', 'unknown'].includes(s.manager) ||
+        !['ready', 'stale', 'unreachable', 'not-observed', 'not-configured', 'unknown'].includes(s.tunnel) ||
+        s.paused !== null && typeof s.paused !== 'boolean' || s.chatAuthorization !== 'not-observed') {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response');
+    }
+    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed');
+    return { kind: 'observed', state: Object.freeze({ ...s }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error));
+  } finally { clearTimeout(timer); }
+}
+
+export async function readOfficialTunnelStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST) {
+  if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+  const request = Object.freeze({ version: 1, id, action: 'official-tunnel-status' });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    const s = response?.state;
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
+        response.version !== 1 || response.id !== id || response.action !== 'official-tunnel-status' || response.ok !== true ||
+        !validOfficialState(s)) {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response');
+    }
+    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed');
+    return { kind: 'observed', state: Object.freeze({ ...s }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error));
+  } finally { clearTimeout(timer); }
+}
+
+export async function readOfficialTunnelDoctor(runtime, id = crypto.randomUUID(), timeoutMs = 10000, host = HOST) {
+  if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+  const request = Object.freeze({ version: 1, id, action: 'official-tunnel-doctor' });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    const s = response?.state;
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
+        response.version !== 1 || response.id !== id || response.action !== request.action || response.ok !== true ||
+        !validOfficialDoctorState(s)) {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response');
+    }
+    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed');
+    return { kind: 'observed', state: Object.freeze({ result: s.result, failedChecks: Object.freeze([...s.failedChecks]),
+      checks: Object.freeze(s.checks.map(check => Object.freeze({ id: check.id, status: check.status }))) }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error));
+  } finally { clearTimeout(timer); }
+}
+
+export async function controlOfficialRuntime(runtime, action, id = crypto.randomUUID(), timeoutMs = 45000, host = HOST) {
+  const bridgeAction = officialControlActions[action];
+  if (!bridgeAction || !validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) {
+    throw new Error(!bridgeAction ? 'invalid_official_action' : 'invalid_request');
+  }
+  const request = Object.freeze({ version: 1, id, action: bridgeAction });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state', 'operation']) ||
+        response.version !== 1 || response.id !== id || response.action !== bridgeAction ||
+        typeof response.ok !== 'boolean') return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response');
+    if (!response.ok) {
+      reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'rejected', 'rejected');
+      return { kind: 'rejected' };
+    }
+    const s = response.state, op = response.operation;
+    if (!validOfficialState(s) || !exactKeys(op, ['id', 'action', 'status']) ||
+        op.id !== id || op.action !== action ||
+        !['in-progress', 'settled', 'not-executed', 'unknown'].includes(op.status)) {
+      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response');
+    }
+    reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'observed', 'observed');
+    return { kind: 'observed', state: Object.freeze({ ...s }), operation: Object.freeze({ ...op }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, bridgeAction, host, startedAt, bridgeFailureReason(error));
+  } finally { clearTimeout(timer); }
+}
+
+export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST) {
+  if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+  const request = Object.freeze({ version: 1, id, action: 'official-startup-status' });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    const s = response?.state;
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
+        response.version !== 1 || response.id !== id || response.action !== request.action || response.ok !== true ||
+        !validOfficialStartupState(s)) return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response');
+    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed');
+    return { kind: 'observed', state: Object.freeze({ ...s }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error));
+  } finally { clearTimeout(timer); }
+}
+
+export async function controlOfficialStartup(runtime, action, id = crypto.randomUUID(), timeoutMs = 45000, host = HOST) {
+  const bridgeAction = officialStartupControlActions[action];
+  if (!bridgeAction || !validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) {
+    throw new Error(!bridgeAction ? 'invalid_official_startup_action' : 'invalid_request');
+  }
+  const request = Object.freeze({ version: 1, id, action: bridgeAction });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state', 'operation']) ||
+        response.version !== 1 || response.id !== id || response.action !== bridgeAction ||
+        typeof response.ok !== 'boolean') return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response');
+    if (!response.ok) {
+      reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'rejected', 'rejected');
+      return { kind: 'rejected' };
+    }
+    const s = response.state, op = response.operation;
+    if (!validOfficialStartupState(s) || !exactKeys(op, ['id', 'action', 'status']) ||
+        op.id !== id || op.action !== action || !['settled', 'not-executed', 'unknown'].includes(op.status)) {
+      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response');
+    }
+    reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'observed', 'observed');
+    return { kind: 'observed', state: Object.freeze({ ...s }), operation: Object.freeze({ ...op }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, bridgeAction, host, startedAt, bridgeFailureReason(error));
   } finally { clearTimeout(timer); }
 }
 
@@ -107,8 +326,10 @@ export function createDeviceController({ runtime, permissions, storage, locks, t
   const pauseEligible = () => browserManaged && state.initialized && state.permission === 'granted' &&
     state.journalHealthy && validID(state.ownerId) && Boolean(locks?.request) &&
     !state.priorityPause && state.pending?.action !== 'disconnect-and-pause';
+  const repairEligible = () => eligible() && state.observation?.paused === false;
   const getState = () => structuredClone({ ...state,
     canMutate: eligible() && !state.statusBusy && !state.mutationBusy && !state.pauseBusy && !state.requestingPermission,
+    canRepair: repairEligible() && !state.statusBusy && !state.mutationBusy && !state.pauseBusy && !state.requestingPermission,
     canPause: browserManaged ? pauseEligible() && !state.pauseBusy && !state.requestingPermission :
       eligible() && !state.statusBusy && !state.mutationBusy && !state.requestingPermission,
   });
@@ -286,7 +507,7 @@ export function createDeviceController({ runtime, permissions, storage, locks, t
     const mutation = action !== 'status';
     const priorityAction = browserManaged && action === 'disconnect-and-pause';
     if (!state.initialized || state.requestingPermission || (mutation ?
-      !(priorityAction ? getState().canPause : getState().canMutate) : state.statusBusy)) return;
+      !(priorityAction ? getState().canPause : action === 'repair-saved-connection' ? getState().canRepair : getState().canMutate) : state.statusBusy)) return;
     const busyKey = priorityAction ? 'pauseBusy' : mutation ? 'mutationBusy' : 'statusBusy';
     state[busyKey] = true;
     state.feedback = mutation ? 'requesting-mutation' : 'checking';
@@ -304,7 +525,7 @@ export function createDeviceController({ runtime, permissions, storage, locks, t
           if (!await readPermission()) { state.feedback = 'permission-required'; return; }
           requestPermissionEpoch = permissionEpoch;
           if (mutation) {
-            if (!(priorityAction ? pauseEligible() : eligible())) { state.feedback = state.pending ? 'unconfirmed' : 'not-checked'; return; }
+            if (!(priorityAction ? pauseEligible() : action === 'repair-saved-connection' ? repairEligible() : eligible())) { state.feedback = state.pending ? 'unconfirmed' : 'not-checked'; return; }
             if (browserManaged) ownerId = state.ownerId;
             // Transport is reached only after both admission writes succeed.
             await writePending({ version: 1, id, action, ...(browserManaged ? { ownerId } : {}) }, true,

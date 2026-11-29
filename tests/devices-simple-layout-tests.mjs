@@ -80,15 +80,20 @@ test('existing IDs and unique authored controls survive the layout change', () =
   }
 });
 
-test('advanced setup and diagnostics use one native details disclosure closed by default', () => {
+test('advanced setup and existing MCP disclosures use native details closed by default', () => {
   const details = elements.filter(element => element.tag === 'details');
-  assert.equal(details.length, 1);
-  assert.equal(details[0], byId('device-advanced'));
-  assert.equal(Object.hasOwn(details[0].attrs, 'open'), false);
-  assert.equal(Object.hasOwn(details[0].attrs, 'hidden'), false);
+  assert.equal(details.length, 5);
+  const advanced = byId('device-advanced');
+  assert.ok(details.includes(advanced));
+  assert.equal(details.filter(element => element.attrs.class === 'official-doctor').length, 1);
+  assert.equal(details.filter(element => element.attrs.class === 'official-runtime-controls').length, 1);
+  assert.equal(details.filter(element => element.attrs.class === 'startup-recovery').length, 1);
+  assert.equal(details.filter(element => element.attrs.class === 'maintenance-handoff').length, 1);
+  for (const detail of details) assert.equal(Object.hasOwn(detail.attrs, 'open'), false);
+  assert.equal(Object.hasOwn(advanced.attrs, 'hidden'), false);
   const summary = elements.find(element => element.tag === 'summary' && inside(element, 'device-advanced'));
   assert.ok(summary, 'native disclosure has its own visible summary');
-  assert.equal(summary.parents.at(-1), details[0]);
+  assert.equal(summary.parents.at(-1), advanced);
   assert.match(html, /<summary[^>]*>Advanced setup and diagnostics<\/summary>/);
 });
 

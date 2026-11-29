@@ -33,12 +33,27 @@ test('support export contains version and bounded typed event metadata, not raw 
   const value = await build([{ at: now - 1000, event: 'unconfirmed', message: secret,
     diagnostic: { code: 'execution-exception', durationMs: 123, stack: secret }, prompt: secret, url: secret }]);
   assert.deepEqual(value, {
-    format: 'agent-continue-activity', version: 5, extensionVersion: '2.1.0',
+    format: 'agent-continue-activity', version: 6, extensionVersion: '2.1.0',
     timestampMode: 'relative-ms', excludedEntries: 0,
+    retention: { logs: 200, deliveries: 20, incidentLogs: 200, incidentDeliveries: 20 },
     logs: [{ elapsedMs: 0, event: 'unconfirmed', diagnostic: { code: 'execution-exception', durationMs: 123 } }],
     deliveries: [], coverage: { logs: { retained: 1, omitted: 0 }, deliveries: { retained: 0, omitted: 0, activeSnapshots: 0 } },
     diagnosticsHealth: { writeFailures: 0, persistence: 'unknown' },
   });
+  assert.equal(JSON.stringify(value).includes(secret), false);
+});
+
+test('native bridge diagnostics and bounded environment metadata survive export', async () => {
+  const value = await build([{ at: now, event: 'error', message: secret,
+    diagnostic: { code: 'native-bridge', action: 'official-tunnel-status', host: 'device-control',
+      outcome: 'unavailable', reason: 'transport', durationMs: 17, path: secret } }], {
+    environment: { platform: 'win32', browser: 'Chrome 131', language: 'zh_CN', url: secret },
+  });
+  assert.deepEqual(value.environment, { platform: 'win32', browser: 'Chrome 131', language: 'zh_CN' });
+  assert.deepEqual(value.logs[0].diagnostic, { code: 'native-bridge', action: 'official-tunnel-status',
+    host: 'device-control', outcome: 'unavailable', reason: 'transport', durationMs: 17 });
+  assert.deepEqual(value.nativeBridge, { total: 1, countsByAction: { 'official-tunnel-status': 1 },
+    countsByReason: { transport: 1 }, countsByOutcome: { unavailable: 1 } });
   assert.equal(JSON.stringify(value).includes(secret), false);
 });
 
@@ -178,13 +193,15 @@ test('support page stays local until an explicit fixed external link or manual e
   const html = fs.readFileSync(htmlPath, 'utf8');
   assert.match(html, /zhentongye2028@u\.northwestern\.edu/);
   assert.match(html, /lang="en"/);
-  for (const id of ['developer-email', 'project-link', 'issue-link', 'linkedin-link', 'export-diagnostics', 'language']) {
+  for (const id of ['developer-email', 'project-link', 'issue-link', 'linkedin-link', 'export-diagnostics', 'language',
+    'developer-logs', 'log-filter', 'refresh-logs', 'clear-logs', 'developer-log-summary', 'developer-log-preview']) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
   const js = fs.readFileSync(new URL('../support.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(js, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|sendNativeMessage|requestKeepAwake|\.tabs\.|clipboard|runtime\.sendMessage/);
+  assert.doesNotMatch(js, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|sendNativeMessage|requestKeepAwake|\.tabs\.|clipboard/);
   assert.match(js, /local\.get\(\[[^\]]*'logs'[^\]]*\]\)/);
   assert.match(js, /buildActivityExport/);
+  assert.match(js, /runtime\.sendMessage\(\{\s*type:\s*'CLEAR_LOGS'\s*\}\)/);
   assert.doesNotMatch(html, /<form|<iframe|https?:\/\/[^" ]+\.(?:js|css)/);
 });
 
@@ -242,11 +259,11 @@ async function supportPage() {
   const nodes = new Map();
   const handlers = new Map();
   const state = { logs: [{ at: now, event: 'sent' }], deliveryDiagnostics: [], diagnosticsHealth: undefined,
-    sessionHealth: undefined, failRead: false, failWrite: false, failDownload: false,
-    downloads: 0, languageWrites: [], languageBarrier: null };
+    sessionHealth: undefined, failRead: false, failWrite: false, failDownload: false, failClear: false,
+    downloads: 0, languageWrites: [], languageBarrier: null, messages: [], confirm: true, storageHandlers: [] };
   const node = id => {
     if (!nodes.has(id)) nodes.set(id, {
-      textContent: '', value: '', checked: false, hidden: id === 'export-preview' || id === 'language-status', open: false,
+      textContent: '', value: '', checked: false, disabled: false, hidden: id === 'export-preview' || id === 'language-status', open: false,
       addEventListener(name, handler) { handlers.set(id + ':' + name, handler); },
       click() { if (state.failDownload) throw new Error('Synthetic download failure'); state.downloads += 1; },
       remove() {},
@@ -273,7 +290,14 @@ async function supportPage() {
     },
     document: { getElementById: node, querySelectorAll: () => [], documentElement: {},
       createElement: () => node('download'), body: { append() {} } },
-    chrome: { runtime: { getManifest: () => ({ version: '2.1.0' }) }, storage: {
+    chrome: { runtime: { getManifest: () => ({ version: '2.1.0' }),
+      getPlatformInfo: async () => ({ os: 'win32' }),
+      sendMessage: async message => {
+        state.messages.push(message);
+        if (state.failClear) throw new Error('Synthetic clear failure');
+        return { ok: true };
+      } }, storage: {
+      onChanged: { addListener: handler => state.storageHandlers.push(handler) },
       local: { get: async keys => {
         if (state.failRead) throw new Error('Synthetic storage failure');
         const values = { logs: state.logs, deliveryDiagnostics: state.deliveryDiagnostics, diagnosticsHealth: state.diagnosticsHealth };
@@ -282,10 +306,53 @@ async function supportPage() {
       session: { get: async key => ({ [key]: state.sessionHealth }) },
     } },
     URL: { createObjectURL: () => 'blob:synthetic', revokeObjectURL() {} }, Blob,
+    navigator: { userAgent: 'Mozilla/5.0 Chrome/131.0.0.0' },
+    confirm: () => state.confirm,
     setTimeout: callback => callback(),
   });
   return { state, node, emit: (id, name, event = {}) => handlers.get(id + ':' + name)(event) };
 }
+
+test('developer log panel loads a bounded summary and filters fixed diagnostic fields', async () => {
+  const page = await supportPage();
+  assert.match(page.node('developer-log-summary').textContent, /"retention"/);
+  assert.match(page.node('developer-log-summary').textContent, /"logs": 200/);
+  assert.match(page.node('developer-log-preview').textContent, /"event": "sent"/);
+  page.state.logs = [
+    { at: now, event: 'sent' },
+    { at: now + 1, event: 'error', diagnostic: { code: 'native-bridge', action: 'status',
+      host: 'device-control', outcome: 'unavailable', reason: 'transport', durationMs: 3 } },
+  ];
+  await page.emit('refresh-logs', 'click');
+  page.node('log-filter').value = 'native-bridge';
+  await page.emit('log-filter', 'input');
+  const filtered = JSON.parse(page.node('developer-log-preview').textContent);
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].diagnostic.reason, 'transport');
+});
+
+test('clearing developer logs uses the existing background clear operation and confirms first', async () => {
+  const page = await supportPage();
+  page.state.confirm = false;
+  await page.emit('clear-logs', 'click');
+  assert.deepEqual(page.state.messages, []);
+  page.state.confirm = true;
+  await page.emit('clear-logs', 'click');
+  assert.equal(page.state.messages.length, 1);
+  assert.equal(page.state.messages[0].type, 'CLEAR_LOGS');
+  assert.equal(page.node('developer-log-summary').textContent, '');
+  assert.equal(page.node('developer-log-preview').textContent, '');
+  assert.match(page.node('developer-log-status').textContent, /cleared/i);
+});
+
+test('failed developer log clear preserves the current preview', async () => {
+  const page = await supportPage();
+  const before = page.node('developer-log-preview').textContent;
+  page.state.failClear = true;
+  await page.emit('clear-logs', 'click');
+  assert.equal(page.node('developer-log-preview').textContent, before);
+  assert.match(page.node('developer-log-status').textContent, /could not be cleared/i);
+});
 
 test('failed re-export hides and clears the previous diagnostic preview', async () => {
   const page = await supportPage();

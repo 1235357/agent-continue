@@ -19,6 +19,70 @@
     </div>
   </header>
   <main>
+    <section class="existing-mcp" aria-labelledby="existing-mcp-title">
+      <h2 id="existing-mcp-title" data-i18n="使用已有 MCP 连接">Use an existing MCP connection</h2>
+      <p><a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer" data-i18n="打开 ChatGPT 插件">Open ChatGPT Plugins</a> · <span data-i18n="在 ChatGPT 或 Dot 中选择已配置的插件。">Select your plugin in ChatGPT or Dot.</span></p>
+      <p class="muted"><a href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer" data-i18n="OpenAI 隧道管理">OpenAI tunnel management</a> · <a href="https://platform.openai.com/settings/organization/api-keys" target="_blank" rel="noopener noreferrer" data-i18n="OpenAI API 密钥">OpenAI API keys</a> · <a href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener noreferrer" data-i18n="ChatGPT 连接器设置">ChatGPT connector settings</a></p>
+      <p class="muted" data-i18n="只读识别当前用户已有的官方 MCP 配置与隧道健康；不安装、不重连、不修改现有连接。">Read-only detection of the current user's official MCP configuration and tunnel health. It does not install, reconnect or modify an existing connection.</p>
+      <dl class="status-grid">
+        <dt data-i18n="MCP 配置">MCP configuration</dt><dd id="officialMcp" data-i18n="未验证">Not verified</dd>
+        <dt data-i18n="MCP 初始化健康">MCP initialization health</dt><dd id="officialMcpHealth" data-i18n="未验证">Not verified</dd>
+        <dt data-i18n="官方隧道配置">Official tunnel configuration</dt><dd id="officialConfiguration" data-i18n="未验证">Not verified</dd>
+        <dt data-i18n="隧道客户端">Tunnel client</dt><dd id="officialClient" data-i18n="未验证">Not verified</dd>
+        <dt data-i18n="官方隧道健康">Official tunnel health</dt><dd id="officialTunnel" data-i18n="未验证">Not verified</dd>
+        <dt data-i18n="设备访问">Device access</dt><dd id="officialPause" data-i18n="未验证">Not verified</dd>
+        <dt data-i18n="对话授权">Chat authorization</dt><dd id="officialChat" data-i18n="未观测">Not observed</dd>
+      </dl>
+      <p id="officialFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未检查现有 MCP 与官方隧道。">Existing MCP and official tunnel have not been checked.</p>
+      <div class="actions"><button type="button" id="checkOfficialTunnelStatus" data-i18n="检查现有 MCP 与官方隧道" disabled>Check existing MCP and official tunnel</button></div>
+      <details class="official-doctor">
+        <summary data-i18n="官方 CLI 诊断">Official CLI diagnostics</summary>
+        <p class="muted" data-i18n="仅手动运行官方 tunnel-client doctor --json；只显示检查 ID 与 PASS/FAIL/SKIP，不显示原始描述、路径或隧道标识。">Runs the official tunnel-client doctor --json only on demand. It shows only check IDs and PASS/FAIL/SKIP, never raw descriptions, paths or tunnel identifiers.</p>
+        <div class="actions"><button type="button" id="runOfficialDoctor" data-i18n="运行官方 doctor" disabled>Run official doctor</button></div>
+        <p id="officialDoctorFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未运行官方 doctor。">Official doctor has not been run.</p>
+        <ul id="officialDoctorChecks" aria-live="polite"></ul>
+      </details>
+      <details class="official-runtime-controls">
+        <summary data-i18n="官方运行时控制">Official runtime controls</summary>
+        <p class="muted" data-i18n="仅复用当前用户已有的官方 profile、隧道编号、MCP 命令和设备端密钥引用；不创建隧道、不要求管理员提权、不更改提示词调度。">Reuses only the current user's existing official profile, tunnel ID, MCP command, and device-side key reference. It does not create a tunnel, request administrator elevation, or change prompt scheduling.</p>
+        <label class="consent" for="officialRuntimeAutoRepair"><input id="officialRuntimeAutoRepair" type="checkbox" disabled><span data-i18n="自动修复官方运行时">Automatically repair official runtime</span></label>
+        <p class="muted" data-i18n="默认关闭。仅在已启用、配置有效、未撤销且隧道未就绪或 MCP 初始化失败时尝试修复；结果未知时不会自动重试。">Off by default. Repairs only an adopted, configured, unpaused runtime whose tunnel is not ready or whose MCP initialization failed. An unknown outcome is never retried automatically.</p>
+        <div class="actions">
+          <button type="button" id="officialRuntimeAdopt" aria-haspopup="dialog" data-i18n="启用现有官方运行时" disabled>Adopt existing official runtime</button>
+          <button type="button" id="officialRuntimeRepair" aria-haspopup="dialog" data-i18n="修复官方运行时" disabled>Repair official runtime</button>
+          <button type="button" id="officialRuntimeRevoke" aria-haspopup="dialog" data-i18n="撤销官方运行时设备访问" disabled>Revoke official runtime device access</button>
+        </div>
+        <p id="officialRuntimeFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未更改官方运行时。">The official runtime has not been changed.</p>
+      </details>
+      <details class="startup-recovery">
+        <summary data-i18n="登录后自动恢复">Recover after sign-in</summary>
+        <p class="muted" data-i18n="仅当前用户、Interactive、Limited、AtLogon；复用已绑定 profile。未启用、暂停/撤销、profile 漂移、未知修复或任务冲突均不会启动。">Current user only, Interactive, Limited, AtLogon, reusing the bound profile. It does not start when disabled, paused/revoked, drifted, unknown, or conflicting.</p>
+        <p class="muted" data-i18n="优先使用 AtLogon 计划任务；若 Windows 拒绝非提权用户创建任务，则回退到当前用户 Startup 文件夹中的精确快捷方式。两种方式都不会请求管理员提权。">AtLogon Task Scheduler is preferred. If Windows denies task creation for the non-elevated user, recovery falls back to an exact shortcut in the current user's Startup folder. Neither method requests administrator elevation.</p>
+        <dl class="status-grid">
+          <dt data-i18n="恢复设置">Recovery setting</dt><dd id="startupEnabled" data-i18n="未验证">Not verified</dd>
+          <dt data-i18n="计划任务">Scheduled task</dt><dd id="startupTask" data-i18n="未验证">Not verified</dd>
+          <dt data-i18n="启动项">Startup entry</dt><dd id="startupEntry" data-i18n="未验证">Not verified</dd>
+          <dt data-i18n="恢复方式">Recovery mechanism</dt><dd id="startupMechanism" data-i18n="未验证">Not verified</dd>
+          <dt data-i18n="登录助手">Sign-in helper</dt><dd id="startupHelper" data-i18n="未验证">Not verified</dd>
+          <dt data-i18n="绑定 profile">Bound profile</dt><dd id="startupProfile" data-i18n="未验证">Not verified</dd>
+          <dt data-i18n="当前用户">Current user</dt><dd id="startupUser" data-i18n="未验证">Not verified</dd>
+        </dl>
+        <div class="actions">
+          <button type="button" id="checkOfficialStartup" data-i18n="检查登录恢复" disabled>Check sign-in recovery</button>
+          <button type="button" id="officialStartupEnable" aria-haspopup="dialog" data-i18n="启用登录恢复" disabled>Enable sign-in recovery</button>
+          <button type="button" id="officialStartupDisable" aria-haspopup="dialog" data-i18n="停用登录恢复" disabled>Disable sign-in recovery</button>
+        </div>
+        <p id="startupFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未检查登录恢复。">Sign-in recovery has not been checked.</p>
+      </details>
+      <details class="maintenance-handoff">
+        <summary data-i18n="交给 Dot 或 ChatGPT 维护">Hand off maintenance to Dot or ChatGPT</summary>
+        <p data-i18n="复制内置提示词，让对话端使用官方 CLI 检查、修复并维护现有隧道；不要粘贴密钥或私人审计内容。">Copy the built-in prompt so the chat can inspect, repair and maintain the existing tunnel with the official CLI. Do not paste keys or private audit contents.</p>
+        <label for="officialMaintenancePrompt" data-i18n="维护提示词">Maintenance prompt</label>
+        <textarea id="officialMaintenancePrompt" readonly rows="12" spellcheck="false"></textarea>
+        <div class="actions"><button type="button" id="copyOfficialMaintenancePrompt" data-i18n="复制维护提示词">Copy maintenance prompt</button></div>
+        <p id="officialMaintenanceFeedback" class="feedback" role="status" aria-live="polite"></p>
+      </details>
+    </section>
     <section class="connection-surface" aria-labelledby="local-title">
       <div class="section-heading"><h2 id="local-title" tabindex="-1" data-i18n="本机">This device</h2><a id="setup-entry" href="setup.html" data-i18n="安装指南">Installation guide</a></div>
       <nav class="mode-links" aria-label="Local device mode">
@@ -57,6 +121,21 @@
           <button type="button" data-action="status" data-i18n="检查状态" disabled>Check status</button>
           <button type="button" data-action="disconnect-and-pause" data-i18n="断开并暂停" disabled>Disconnect and pause</button>
           <button type="button" data-action="reconnect" data-i18n="重新连接" disabled>Reconnect</button>
+        </div>
+        <div id="runtimeDiagnostics" class="runtime-diagnostics" aria-labelledby="runtime-diagnostics-title">
+          <h3 id="runtime-diagnostics-title" data-i18n="Agent Continue 运行时诊断">Agent Continue runtime diagnostics</h3>
+          <p data-i18n="只读检查此安装的配置与健康状态；不会启动、修复或更改暂停。">Read-only checks for this installation's configuration and health. It does not start, repair or change pause.</p>
+          <dl class="status-grid">
+            <dt data-i18n="本机安装">Local installation</dt><dd id="runtimeInstallation" data-i18n="未验证">Not verified</dd>
+            <dt data-i18n="隧道配置">Tunnel configuration</dt><dd id="runtimeConfiguration" data-i18n="未验证">Not verified</dd>
+            <dt data-i18n="隧道健康">Tunnel health</dt><dd id="runtimeTunnel" data-i18n="未验证">Not verified</dd>
+            <dt data-i18n="对话授权">Chat authorization</dt><dd id="runtimeChat" data-i18n="未验证">Not verified</dd>
+          </dl>
+          <p id="runtimeFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未检查 MCP 与隧道。">MCP and tunnel have not been checked.</p>
+          <p class="muted" data-i18n="托管网关 429 与 409 初始化门控都不同于本机桥接故障；本机就绪不代表对话传输、授权或远端执行成功。">Hosted gateway 429 and the 409 initialization gate are both separate from local bridge failures; local readiness does not prove chat transport, authorization, or remote execution.</p>
+          <label class="consent" for="autoRepairSavedConnection"><input id="autoRepairSavedConnection" type="checkbox" disabled><span data-i18n="自动修复已保存连接">Automatically repair saved connection</span></label>
+          <p class="muted" data-i18n="仅在本机安装与配置有效、连接已停止且未暂停时尝试恢复；不会解除暂停或撤销。">Only tries recovery when installation and configuration are valid, the connection is stopped, and pause is off. It cannot clear pause or revocation.</p>
+          <div class="actions"><button type="button" id="checkRuntimeStatus" data-i18n="检查 MCP 与隧道" disabled>Check MCP and tunnel</button><button type="button" id="repairSavedConnection" data-action="repair-saved-connection" data-i18n="修复已保存连接" aria-haspopup="dialog" disabled>Repair saved connection</button></div>
         </div>
       </div>
     </section>

@@ -75,6 +75,7 @@ const USAGE = [
   'agent-continue start-manager --install-dir <path> --consent accept-install [--connect true] (one install reconnect)',
   'agent-continue manager-status --install-dir <path> (read-only reconnect observation)',
   'agent-continue browser-install-status --install-dir <path> (read-only browser bridge inspection; no start or retry)',
+  'agent-continue payload-audit --install-dir <path> (read-only installed payload drift audit; no upgrade or repair)',
   'agent-continue install-local --setup-request <file> --consent accept-install [--install-dir <path>] [--tunnel-id <id> --runtime-key-file <file>] (Windows, existing Node, no native registration)',
   'agent-continue manager-control --install-dir <path> --action status [--id <request UUID>]',
   'agent-continue manager-control --install-dir <path> --action disconnect-and-pause|reconnect --consent accept-control',
@@ -166,7 +167,7 @@ export async function run(argv) {
         '--runtime-key-file', path.resolve(parsed.get('--runtime-key-file'))] : []),
       ...(parsed.has('--tunnel-archive') ? ['--tunnel-archive', path.resolve(parsed.get('--tunnel-archive'))] : [])]);
   }
-  if (['status', 'verify', 'install-plan', 'uninstall', 'version', 'setup-manager', 'start-manager', 'manager-status', 'browser-install-status', 'manager-control', 'manager-browser', 'register', 'enroll-ssh', 'ssh-preflight'].includes(first)) return main([first, ...rest]);
+  if (['status', 'verify', 'install-plan', 'uninstall', 'version', 'setup-manager', 'start-manager', 'manager-status', 'browser-install-status', 'payload-audit', 'manager-control', 'manager-browser', 'register', 'enroll-ssh', 'ssh-preflight'].includes(first)) return main([first, ...rest]);
   throw new Error('invalid_arguments');
 }
 

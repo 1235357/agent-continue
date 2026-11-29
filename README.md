@@ -4,7 +4,7 @@ English | [简体中文](https://github.com/1235357/agent-continue/blob/main/REA
 
 Schedule your own prompts in one existing ChatGPT or Your dot conversation. The Windows-enabled version also offers separately installed, explicitly authorized file, shell and process tools.
 
-**3.5.0 Windows-enabled documentation and setup-guide release. Manifest V3. Free and MIT-licensed.**
+**3.6.1 developer diagnostics and native-bridge logging release. Manifest V3. Free and MIT-licensed.**
 
 [Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga) · [GitHub Releases](https://github.com/1235357/agent-continue/releases) · [Source](https://github.com/1235357/agent-continue) · [Changelog](https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md) · [Privacy](https://github.com/1235357/agent-continue/blob/main/PRIVACY.md)
 
@@ -45,7 +45,9 @@ Historical checkpoint97 records a different, r11 installation's actual full-app 
 
 ## Private Plugin Archive
 
-ChatGPT can import a private plugin archive for one account. Build it from this checkout:
+ChatGPT can import a private plugin archive for one account. If the plugin is already installed and usable in ChatGPT, you do not need a new archive.
+
+For `--chatgpt-app-id`, use the registered app ID in the target plugin's official ZIP export (`.app.json` → `apps` → app entry → `id`). A checked export uses `asdk_app_…` in the manifest while the ChatGPT page URL for the same app uses `plugin_asdk_app_…`, the format shown in the [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins#create-and-test-a-plugin-locally-with-an-mcp-server). Pass the manifest value, not the page URL, tunnel ID, or an API key. Build it from this checkout:
 
 ```
 python scripts/package.py --chatgpt-app-id <asdk_app_...> --output-dir <existing directory outside the checkout>
@@ -57,7 +59,7 @@ Import it in ChatGPT: open **Plugins** → **Add** → **Upload plugin archive**
 
 ## Developer and Support
 
-The candidate's Activity panel includes per-delivery diagnostics: current phase/reason, model/DOM write counts, readiness and authorization retries, actual extension dispatch attempts, manual handoff, receipt observation, and elapsed/synchronous-write timings. It retains the latest 20 deliveries and 64 stage changes each (plus up to 200 non-routine incident logs, 20 incident delivery traces, and aggregated event counters so earlier pauses and exceptions remain inspectable after 20+ later sends), with truncation and persistence-health metadata. Export schema 5 includes these snapshots and structured lifecycle/exception categories (`targetKind`, `runKind`, `trigger`, `surface`, `optionKind`, allowlisted classifier `evidence` flags, bounded counters, and linked `sequence`), not prompts, chat text, paths, keys or raw exceptions. A manual Send of the prepared prompt stops further injection while its matching receipt is checked; manual and extension deliveries have separate counters. This source-candidate behavior is not proof that an older installed release has been updated.
+The candidate's Activity panel includes per-delivery diagnostics: current phase/reason, model/DOM write counts, readiness and authorization retries, actual extension dispatch attempts, manual handoff, receipt observation, and elapsed/synchronous-write timings. It retains the latest 20 deliveries and 64 stage changes each (plus up to 200 non-routine incident logs, 20 incident delivery traces, and aggregated event counters so earlier pauses and exceptions remain inspectable after 20+ later sends), with truncation and persistence-health metadata. Export schema 6 includes these snapshots and structured lifecycle/exception categories (`targetKind`, `runKind`, `trigger`, `surface`, `optionKind`, allowlisted classifier `evidence` flags, bounded counters, and linked `sequence`), not prompts, chat text, paths, keys or raw exceptions. A manual Send of the prepared prompt stops further injection while its matching receipt is checked; manual and extension deliveries have separate counters. This source-candidate behavior is not proof that an older installed release has been updated.
 
 - **Developer:** Zhentong Ye
 - **Email:** [zhentongye2028@u.northwestern.edu](mailto:zhentongye2028@u.northwestern.edu)
@@ -67,7 +69,7 @@ The candidate's Activity panel includes per-delivery diagnostics: current phase/
 
 Open **Developer & support** from the support link in Settings or Activity to view these contacts and the installed extension version. The page defaults to English and offers Simplified Chinese. For a bug report, manually provide the extension version, browser version, operating system, and steps to reproduce with synthetic prompts. Describe the expected and actual behavior, and select ordinary ChatGPT, Your dot, or **Not applicable / extension interface** for an interface, settings, or import problem. The separate **Suggestion** form does not require a conversation target or logs.
 
-If diagnostics would help, manually export them from Activity or the support page and review the JSON file before sharing it. Both use schema 5, include the installed extension version, and omit stored free-text messages and unknown fields. You may attach a sanitized copy in the GitHub issue's optional diagnostics field. **GitHub issues and their attachments are public.** Remove identifying data, private prompts, conversation URLs, credentials, cookies, and documents from all report text and attachments. Do not attach configuration backups, runtime keys, raw tool history, prepared commands or native state directories. Logs can reveal task timing and status; an export is not guaranteed to be anonymous. Exporting logs does not upload them or contact support automatically.
+If diagnostics would help, manually export them from Activity or the support page and review the JSON file before sharing it. Both use schema 6, include the installed extension version, and omit stored free-text messages and unknown fields. You may attach a sanitized copy in the GitHub issue's optional diagnostics field. **GitHub issues and their attachments are public.** Remove identifying data, private prompts, conversation URLs, credentials, cookies, and documents from all report text and attachments. Do not attach configuration backups, runtime keys, raw tool history, prepared commands or native state directories. Logs can reveal task timing and status; an export is not guaranteed to be anonymous. Exporting logs does not upload them or contact support automatically.
 
 Logs are timestamped locally, but diagnostic exports use relative millisecond timings by default, without exact timestamps or the export time. Only the support page offers **Include exact timestamps**, off by default; the Activity export has no exact-timestamp option. Relative timings can also identify activity patterns. A `timing-probe` diagnostic can retain `kind`, `status`, numeric `durationMs`/`firstMs` bounded to 0–Number.MAX_SAFE_INTEGER ms, and actual boolean `hidden`, `ok` and `allowed` values. These locally collected fields reveal page visibility and probe/authorization outcomes when present; omitting message text is not a claim of no data collection. See [diagnostic export details and privacy limits](https://github.com/1235357/agent-continue/blob/main/PRIVACY.md#diagnostic-log-export).
 
@@ -111,7 +113,7 @@ The uninstalled source candidate also offers **Prompts → Use a TXT attachment 
 | Background operation | Does not activate the target tab or use the system clipboard |
 | Local interface | English and Simplified Chinese; system, light, and dark themes; prompt text hidden until explicitly shown |
 | Records | Up to 200 locally timestamped activity entries; diagnostic JSON exports default to relative timings and omit stored free-text messages |
-| Support | Developer contacts, installed version, and schema 5 diagnostics; exact-timestamp export requires support-page opt-in |
+| Support | Developer contacts, installed version, and schema 6 diagnostics; exact-timestamp export requires support-page opt-in |
 | Recovery | Saved task recovery when the original target is uniquely identified; no automatic opening of a missing target |
 
 ### One Submission Mechanism per Attempt

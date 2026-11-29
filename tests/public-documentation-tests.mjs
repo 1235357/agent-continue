@@ -33,9 +33,9 @@ test('the Store review source and both readmes point to the same current listing
 });
 
 for (const name of disclosureFiles) {
-  test(`${name} describes schema 5 without rewriting historical schema 3`, () => {
+  test(`${name} describes schema 6 without rewriting historical schema 3`, () => {
     const text = read(name);
-    assert.ok(/schema 5/i.test(text), `${name} must describe the current schema 5`);
+    assert.ok(/schema 6/i.test(text), `${name} must describe the current schema 6`);
     for (const line of text.split(/\r?\n/)) {
       if (/schema 3|version: 3/i.test(line)) {
         assert.match(line, /v2\.2\.[01]|historical/i, 'Schema 3 must be explicitly historical');
@@ -49,7 +49,7 @@ test('privacy disclosure names the actual default and opt-in report fields', () 
   for (const includeTimestamps of [false, true]) {
     const report = buildActivityExport({ logs: [{ at: 100, event: 'sent' }],
       extensionVersion: '3.0.0', now: 200, includeTimestamps });
-    assert.equal(report.version, 5);
+    assert.equal(report.version, 6);
     for (const key of [...Object.keys(report), ...Object.keys(report.logs[0])]) {
       assert.ok(policy.includes('`' + key + '`') || policy.includes('`logs[].' + key + '`'),
         `Undisclosed report field: ${key}`);
@@ -132,6 +132,19 @@ test('Windows disclosure distinguishes the local argument audit from tool result
   const listing = read('docs/STORE-LISTING.en.md');
   assert.match(listing, /local argument audit log.*unredacted tool arguments/i);
   assert.match(listing, /Telemetry opt-out does not disable these local records/i);
+});
+
+test('optional installer download disclosure names every origin and the manual execution boundary', () => {
+  for (const name of ['PRIVACY.md', 'docs/STORE-LISTING.en.md']) {
+    const text = read(name);
+    for (const origin of ['https://github.com', 'https://release-assets.githubusercontent.com',
+      'https://objects.githubusercontent.com']) assert.ok(text.includes(origin), `${name} misses ${origin}`);
+    assert.match(text, /optional.*(?:host|origin).*permission/i);
+    assert.match(text, /(?:explicit|trusted).*click|click.*(?:request|permission)/i);
+    assert.match(text, /SHA-256/i);
+    assert.match(text, /(?:does not|never).*(?:run|execute).*installer|run.*installer.*yourself/i);
+    assert.match(text, /Windows.*(?:confirmation|approval)|manual.*(?:run|execution)/i);
+  }
 });
 
 const contexts = [

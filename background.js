@@ -7,6 +7,7 @@ import { DEFAULT_CONFIG, DELIVERY_BEHAVIOR_VERSION, normalizeUrl, validateTarget
 import { pageAction, pageInvocationState, translatePageResult } from './adapter.js';
 import { editorCommit } from './editor-commit.js';
 import { createDeliveryTrace, updateDeliveryTrace, sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
+import { sanitizeNativeBridgeDiagnostic } from './native-bridge-diagnostics.js';
 import { BUNDLED_PROMPT } from './preset.js';
 import { bindBrowserWake, BROWSER_DEVICE_MESSAGE } from './browser-wake.js';
 import { bindAdministratorBrowser, ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_RECONCILE,
@@ -101,6 +102,7 @@ let activityClearBarrier = Promise.resolve();
 let activityStorageWrite = Promise.resolve();
 let activityDiscardPrevious = false;
 const activityEvents = [];
+const nativeBridgeDiagnosticTimes = new Map();
 const invalidation = () => {
   let invalidated = false;
   const listeners = new Set();
@@ -485,7 +487,7 @@ async function logEvent(event, message, diagnostic = null, epoch = activityEpoch
   const stored = result.value.logs;
   const logs = !activityDiscardPrevious && Array.isArray(stored) ? stored.filter(entry => entry && typeof entry === 'object' && !Array.isArray(entry)
     && Number.isFinite(entry.at) && typeof entry.event === 'string' && entry.event.length > 0 && typeof entry.message === 'string') : [];
-  const codes = ['adapter-result', 'execution-exception', 'execution-timeout', 'no-valid-result', 'existing-draft', 'composer-changed', 'composer-unstable', 'composer-slow-write', 'chunk-unconfirmed', 'chunk-attachment', 'chunk-mismatch', 'timing-probe', 'send-not-ready', 'commit-not-dispatched', 'paste-unconfirmed', 'paste-attachment-unconfirmed', 'receipt-ambiguous', 'receipt-mismatch', 'document-replaced', 'unconfirmed-retry', 'auto-allowed-prompt', 'approval-required', 'oauth-required', 'captcha-required', 'takeover-needed', 'takeover-replied', 'pre-dispatch-storage', 'agent-paused', 'agent-busy', 'composer-unavailable', 'manual-pause', 'command-pause', 'user-clear-data', 'limit-reached', 'queue-complete', 'marker-reached', 'target-replaced', 'session-expired', 'activation-interrupted', 'pause-restored', 'alarm-unavailable', 'pause-unconfirmed', 'target-closed', 'target-changed', 'task-started', 'task-resumed', 'browser-session-restored', 'rebound-tab', 'worker-interrupted', 'reply-check-complete', 'unknown-modal', 'oauth-popup'];
+  const codes = ['adapter-result', 'execution-exception', 'execution-timeout', 'no-valid-result', 'existing-draft', 'composer-changed', 'composer-unstable', 'composer-slow-write', 'chunk-unconfirmed', 'chunk-attachment', 'chunk-mismatch', 'timing-probe', 'send-not-ready', 'commit-not-dispatched', 'paste-unconfirmed', 'paste-attachment-unconfirmed', 'receipt-ambiguous', 'receipt-mismatch', 'document-replaced', 'unconfirmed-retry', 'auto-allowed-prompt', 'approval-required', 'oauth-required', 'captcha-required', 'takeover-needed', 'takeover-replied', 'pre-dispatch-storage', 'agent-paused', 'agent-busy', 'composer-unavailable', 'manual-pause', 'command-pause', 'user-clear-data', 'limit-reached', 'queue-complete', 'marker-reached', 'target-replaced', 'session-expired', 'activation-interrupted', 'pause-restored', 'alarm-unavailable', 'pause-unconfirmed', 'target-closed', 'target-changed', 'task-started', 'task-resumed', 'browser-session-restored', 'rebound-tab', 'worker-interrupted', 'reply-check-complete', 'unknown-modal', 'oauth-popup', 'native-bridge'];
   const targetKinds = ['dot', 'chatgpt'];
   const runKinds = ['send', 'takeover-reply', 'reply-check', 'approval-check', 'check'];
   const triggers = ['user', 'command', 'alarm', 'startup', 'rebind', 'observer', 'round', 'initialize', 'tab-removed', 'tab-updated', 'clear-data', 'manual-send'];
@@ -496,6 +498,7 @@ async function logEvent(event, message, diagnostic = null, epoch = activityEpoch
     ? { diagnostic: { code: diagnostic.code, ...(Number.isFinite(diagnostic.durationMs)
       ? { durationMs: Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, diagnostic.durationMs)) } : {}) } } : {};
   if (detail.diagnostic) {
+    if (diagnostic.code === 'native-bridge') Object.assign(detail.diagnostic, sanitizeNativeBridgeDiagnostic(diagnostic) ?? {});
     if (['page', 'prepare', 'readiness', 'authorization', 'dispatch', 'receipt'].includes(diagnostic.stage)) detail.diagnostic.stage = diagnostic.stage;
     if (['none', 'execute-script', 'extension-message', 'page-readback'].includes(diagnostic.resultChannel)) detail.diagnostic.resultChannel = diagnostic.resultChannel;
     if (Number.isSafeInteger(diagnostic.leaseRenewals) && diagnostic.leaseRenewals >= 0) detail.diagnostic.leaseRenewals = Math.min(1000000, diagnostic.leaseRenewals);
@@ -640,6 +643,7 @@ function clearActivityLog() {
   const epoch = activityEpoch;
   activityDiscardPrevious = true;
   exceptionDedupMap?.clear();
+  nativeBridgeDiagnosticTimes.clear();
   for (const entry of activityEvents.splice(0)) entry.resolve();
   const priorWrite = activityStorageWrite;
   activityClearBarrier = Promise.all([activityClearBarrier.catch(() => undefined), priorWrite.catch(() => undefined)])
@@ -2647,6 +2651,23 @@ async function dispatch(message, sender, version) {
   if (!message || typeof message.type !== 'string') throw fail(t('无效请求。'));
   const ownExtensionPage = chrome.runtime.id && sender.id === chrome.runtime.id && typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
   if (['PREPARE_START', 'CANCEL_START', 'START', 'PAUSE', 'RESUME', 'CLEAR_DATA', 'SAVE_DRAFT', 'SAVE_TEMPLATES'].includes(message.type) && !ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
+  if (message.type === 'ACTIVITY_DIAGNOSTIC') {
+    if (!ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
+    const diagnostic = sanitizeNativeBridgeDiagnostic(message.diagnostic);
+    if (!diagnostic) throw fail(t('无效诊断。'));
+    const now = Date.now();
+    const key = [diagnostic.action, diagnostic.host, diagnostic.outcome, diagnostic.reason].join(':');
+    const previous = nativeBridgeDiagnosticTimes.get(key) ?? 0;
+    if (now - previous < 300000) return { ok: true, deduped: true };
+    nativeBridgeDiagnosticTimes.set(key, now);
+    if (nativeBridgeDiagnosticTimes.size > 128) {
+      for (const [entry, at] of nativeBridgeDiagnosticTimes) if (now - at >= 300000) nativeBridgeDiagnosticTimes.delete(entry);
+    }
+    const observed = diagnostic.outcome === 'observed';
+    await recordActivityEvent(observed ? 'ready' : 'error',
+      observed ? t('本机控制桥调用完成。') : t('本机控制桥调用失败。'), diagnostic);
+    return { ok: true };
+  }
   if (!['CHECK_RUN', 'WAIT_RUN', 'COMMIT_RUN', 'PAGE_RESULT', 'MANUAL_SUBMISSION', 'DIALOG_EXCEPTION', 'ROUTINE_APPROVAL_OBSERVED', 'TAKEOVER_PROMPT_OBSERVED'].includes(message.type) && sender.tab && !ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
   if (['PREPARE_START', 'START', 'RESUME'].includes(message.type) && (draftClearPending || draftClearFailed))
     throw fail(t('配置暂时无法读取；暂停仍可使用，重试前不会覆盖本地配置。'));

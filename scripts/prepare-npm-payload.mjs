@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { metadataFromBuildReceipt, stageWindowsRelease, setupEntryMetadata } from '../native/bootstrap/windows-release.mjs';
+import { metadataFromBuildReceipt, stageWindowsRelease, setupEntryMetadata, windowsGraphicalInstallerMetadata, validateWindowsRelease } from '../native/bootstrap/windows-release.mjs';
 import { buildPackage } from '../native/bootstrap/build-package.mjs';
 import { RUNTIME_FILES } from '../native/bootstrap/payload-layout.mjs';
 import { verifyPayload } from '../native/bootstrap/bootstrap.mjs';
@@ -123,7 +123,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const flags = new Map(), args = process.argv.slice(2);
     for (let index = 0; index < args.length; index++) {
       const flag = args[index];
-      if (flag === '--setup-entry-json') {
+      if (flag === '--setup-entry-json' || flag === '--setup-release-json') {
         if (flags.has(flag)) throw new Error('invalid_arguments');
         flags.set(flag, true);
         continue;
@@ -134,22 +134,37 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       flags.set(flag, value);
     }
     const setupEntryJson = flags.has('--setup-entry-json');
-    if (setupEntryJson && (!flags.has('--combined-release-dir') || !flags.has('--combined-release-receipt'))) {
+    const setupReleaseJson = flags.has('--setup-release-json');
+    if ((setupEntryJson && setupReleaseJson) ||
+        ((setupEntryJson || setupReleaseJson) && (!flags.has('--combined-release-dir') || !flags.has('--combined-release-receipt')))) {
       throw new Error('invalid_arguments');
     }
     const releaseDirectory = flags.get('--combined-release-dir') ?? process.env.AGENT_CONTINUE_WINDOWS_RELEASE_DIR;
-    if (!releaseDirectory) throw new Error('combined_release_directory_required');
     const receiptFile = flags.get('--combined-release-receipt') ?? process.env.AGENT_CONTINUE_WINDOWS_RELEASE_RECEIPT;
-    if (!receiptFile) throw new Error('combined_release_receipt_required');
-    directory(path.dirname(receiptFile), 'invalid_combined_release_receipt');
-    const info = regular(receiptFile, 'invalid_combined_release_receipt');
-    if (info.size <= 0n || info.size > 65536n) throw new Error('invalid_combined_release_receipt');
-    const buildReceipt = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
-    if (setupEntryJson) {
+    const npmPrepack = process.env.npm_lifecycle_event === 'prepack';
+    if ((setupEntryJson || setupReleaseJson) && (!releaseDirectory || !receiptFile)) {
+      throw new Error(releaseDirectory ? 'combined_release_receipt_required' : 'combined_release_directory_required');
+    }
+    if (releaseDirectory && !receiptFile) throw new Error('combined_release_receipt_required');
+    if (!releaseDirectory && !npmPrepack) throw new Error('combined_release_directory_required');
+    if (!releaseDirectory && receiptFile) throw new Error('combined_release_directory_required');
+    if (releaseDirectory) {
+      directory(path.dirname(receiptFile), 'invalid_combined_release_receipt');
+      const info = regular(receiptFile, 'invalid_combined_release_receipt');
+      if (info.size <= 0n || info.size > 65536n) throw new Error('invalid_combined_release_receipt');
+    }
+    const buildReceipt = receiptFile ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : null;
+    if (setupReleaseJson) {
+      const releaseVersion = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8')).version;
+      const setupEntry = setupEntryMetadata(releaseDirectory, buildReceipt, releaseVersion);
+      const graphicalInstaller = windowsGraphicalInstallerMetadata(releaseDirectory, buildReceipt, releaseVersion);
+      console.log(JSON.stringify({ setupEntry, graphicalInstaller }));
+    } else if (setupEntryJson) {
       const releaseVersion = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8')).version;
       console.log(JSON.stringify(setupEntryMetadata(releaseDirectory, buildReceipt, releaseVersion)));
     } else {
-      const prepared = prepareNpmPayload({ releaseDirectory, buildReceipt });
+      const prepared = releaseDirectory ? prepareNpmPayload({ releaseDirectory, buildReceipt }) :
+        validateWindowsRelease(path.join(target, 'windows-release'));
       const compatibilityPayload = prepareCompatibilityPayload();
       console.log(JSON.stringify({ ...prepared, compatibilityPayloadFiles: compatibilityPayload.files }));
     }

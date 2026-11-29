@@ -199,7 +199,7 @@ export function responseValid(response, request) {
       state.paused !== null && typeof state.paused !== 'boolean' || !['ready', 'disconnected', 'unknown'].includes(state.connection)) return false;
   if (Object.hasOwn(state, 'operation')) {
     const op = state.operation;
-    if (!exact(op, ['id', 'action', 'status']) || op.id !== request.id || !['reconnect', 'disconnect-and-pause'].includes(op.action) ||
+    if (!exact(op, ['id', 'action', 'status']) || op.id !== request.id || !['reconnect', 'repair-saved-connection', 'disconnect-and-pause'].includes(op.action) ||
         request.action !== 'status' && op.action !== request.action || !['in-progress', 'unknown-running', 'settled', 'not-executed', 'unknown'].includes(op.status)) return false;
   } else if (request.action !== 'status') return false;
   return true;
@@ -224,7 +224,7 @@ export async function sendDeviceRequest(binding, value, options = {}) {
 
 export async function sendExistingBrowserControl(binding, ownerId, value, options = {}) {
   const request = validateDeviceRequest(value);
-  if (!ownerIdOK(ownerId) || !['status', 'disconnect-and-pause'].includes(request.action)) fail('invalid_browser_control');
+  if (!ownerIdOK(ownerId) || !['status', 'repair-saved-connection', 'disconnect-and-pause'].includes(request.action)) fail('invalid_browser_control');
   return sendPinnedRequest(binding, request, options, ownerId);
 }
 

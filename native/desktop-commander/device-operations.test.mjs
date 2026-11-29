@@ -23,6 +23,7 @@ async function fixture(t, overrides = {}) {
   const controller = {
     async status() { calls.push('status'); return { ...current }; },
     async reconnect() { calls.push('reconnect'); current = { ...current, paused: false, runtime: 'running', ready: true }; return { ...current }; },
+    async repairSavedConnection() { calls.push('repair'); current = { ...current, paused: false, runtime: 'running', ready: true }; return { ...current }; },
     async pause() { calls.push('pause'); current = { ...current, paused: true, runtime: 'stopped', ready: false }; return { ...current }; },
     ...overrides,
   };
@@ -194,6 +195,24 @@ check('a mutation is durably admitted before its effect and duplicates do not re
   assert.equal(first.state.connection, 'ready');
   assert.equal(Object.hasOwn(first.state, 'chatAuthorization'), false);
   assert.equal(Object.hasOwn(first, 'path'), false);
+});
+
+check('saved-connection repair is journaled once and never aliases explicit reconnect', async t => {
+  let f;
+  f = await fixture(t, { async repairSavedConnection() {
+    const rows = fs.readFileSync(f.journal, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(rows.at(-1), record('repair-one', 'repair-saved-connection', 'in-progress'));
+    f.calls.push('repair');
+    f.setState({ paused: false, runtime: 'running', ready: true });
+    return f.controller.status();
+  } });
+  const owner = f.open(), intent = request('repair-one', 'repair-saved-connection');
+  const first = await owner.handle(intent), repeated = await owner.handle(intent);
+  assert.deepEqual(first.state.operation, record('repair-one', 'repair-saved-connection', 'settled'));
+  assert.deepEqual(repeated.state.operation, first.state.operation);
+  assert.equal(first.state.connection, 'ready');
+  assert.equal(f.calls.filter(value => value === 'repair').length, 1);
+  assert.equal(f.calls.includes('reconnect'), false);
 });
 
 check('reused mutation ID with changed intent is rejected before another effect', async t => {

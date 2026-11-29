@@ -1,15 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 export const WINDOWS_RELEASE_ASSETS = Object.freeze(['agent-continue-setup.zip', 'install.ps1',
   'install-administrator.ps1', 'Stage-WindowsAdministratorBundle.ps1',
   'agent-continue-windows-administrator-x64.zip', 'SHA256SUMS.txt']);
+export const WINDOWS_GRAPHICAL_INSTALLER_ASSETS = Object.freeze([
+  'agent-continue-windows-x64-setup.exe', 'agent-continue-windows-arm64-setup.exe']);
 const metadataFile = 'release.json';
 const format = 'agent-continue-windows-npm-release';
 const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const hashPattern = /^[a-f0-9]{64}$/;
-const fail = code => { throw new Error(code); };
+const publisherPattern = /^[0-9a-f]{40}$/;
+const publisherInputPattern = /^[0-9a-fA-F]{40}$/;
+const publisherPolicySha256 = '436a531b201c7dc4efb26591417d6f59a81d7d2303239d2b9ae363b8b17d76a8';
+const fail = code => { const error = new Error(code); error.code = code; throw error; };
 const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).sort().join('\n') === [...keys].sort().join('\n');
 
@@ -56,7 +63,8 @@ function sameFile(a, b) {
 }
 
 function asset(file, { retain = false, destination } = {}) {
-  const before = regular(file), limit = file.endsWith('.zip') ? 768 * 1024 * 1024 : 4 * 1024 * 1024;
+  const before = regular(file), limit = file.endsWith('.zip') ? 768 * 1024 * 1024 :
+    WINDOWS_GRAPHICAL_INSTALLER_ASSETS.includes(path.basename(file)) ? 32 * 1024 * 1024 : 4 * 1024 * 1024;
   if (before.size <= 0n || before.size > BigInt(limit)) fail('windows_release_size');
   const input = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   let output;
@@ -139,20 +147,26 @@ function checksums(bytes, pins) {
         /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part) ||
         /^(\.env(?:\..*)?|\.npmrc|runtime\.key|tunnel\.yaml|binding\.json)$/i.test(part) || /\.(pem|key|pfx|p12)$/i.test(part)) ||
         name === 'SHA256SUMS.txt' || seen.has(name.toLowerCase()) ||
-        (/\.(exe|msi|zip)$/i.test(name) && !WINDOWS_RELEASE_ASSETS.slice(0, -1).includes(name))) fail('windows_release_checksums');
+        (/\.(exe|msi|zip)$/i.test(name) && !WINDOWS_RELEASE_ASSETS.slice(0, -1).includes(name) &&
+          !WINDOWS_GRAPHICAL_INSTALLER_ASSETS.includes(name))) fail('windows_release_checksums');
     entries.set(name, pin); seen.add(name.toLowerCase());
   }
   for (const name of WINDOWS_RELEASE_ASSETS.filter(name => name !== 'SHA256SUMS.txt')) {
     if (entries.get(name) !== pins[name]) fail('windows_release_checksums');
   }
+  for (const name of WINDOWS_GRAPHICAL_INSTALLER_ASSETS) {
+    if (Object.hasOwn(pins, name) && entries.get(name) !== pins[name]) fail('windows_release_checksums');
+  }
   if (!entries.has('bin.mjs') || !entries.has('payload-manifest.json')) fail('windows_release_checksums');
+  return entries;
 }
 
 export function validateWindowsRelease(releaseRoot, expectedMetadata) {
   releaseRoot = directory(releaseRoot);
   const entries = fs.readdirSync(releaseRoot).sort();
   const packaged = entries.includes(metadataFile);
-  if (entries.join('\n') !== [...WINDOWS_RELEASE_ASSETS, ...(packaged ? [metadataFile] : [])].sort().join('\n')) {
+  const graphicalAssets = entries.filter(name => WINDOWS_GRAPHICAL_INSTALLER_ASSETS.includes(name));
+  if (entries.join('\n') !== [...WINDOWS_RELEASE_ASSETS, ...graphicalAssets, ...(packaged ? [metadataFile] : [])].sort().join('\n')) {
     fail('windows_release_inventory');
   }
   const metadata = expectedMetadata ? checkedMetadata(expectedMetadata) :
@@ -161,12 +175,14 @@ export function validateWindowsRelease(releaseRoot, expectedMetadata) {
     const saved = parseMetadata(asset(path.join(releaseRoot, metadataFile), { retain: true }).bytes);
     if (JSON.stringify(saved) !== JSON.stringify(metadata)) fail('windows_release_metadata');
   }
-  const sources = {};
+  const sources = {}, pins = { ...metadata.assets };
   // ZIPs remain opaque here: their exact pins must come from the completed
   // setup builder's source/inventory verification, not a new local attestation.
-  for (const name of WINDOWS_RELEASE_ASSETS) {
-    const snapshot = asset(path.join(releaseRoot, name), { retain: !name.endsWith('.zip') });
-    if (snapshot.sha256 !== metadata.assets[name]) fail('windows_release_digest');
+  for (const name of [...WINDOWS_RELEASE_ASSETS, ...graphicalAssets]) {
+    const snapshot = asset(path.join(releaseRoot, name), {
+      retain: !name.endsWith('.zip') && !WINDOWS_GRAPHICAL_INSTALLER_ASSETS.includes(name) });
+    if (WINDOWS_RELEASE_ASSETS.includes(name) && snapshot.sha256 !== metadata.assets[name]) fail('windows_release_digest');
+    pins[name] = snapshot.sha256;
     if (snapshot.bytes) sources[name] = snapshot.bytes;
   }
   checkPin(sources['install.ps1'].toString('utf8'), 'acReleaseTag', metadata.releaseTag);
@@ -174,7 +190,7 @@ export function validateWindowsRelease(releaseRoot, expectedMetadata) {
   checkPin(sources['install.ps1'].toString('utf8'), 'acAdministratorInstallerSha256', metadata.assets['install-administrator.ps1']);
   checkPin(sources['install-administrator.ps1'].toString('utf8'), 'acAdministratorBundleSha256', metadata.assets['agent-continue-windows-administrator-x64.zip']);
   checkPin(sources['install-administrator.ps1'].toString('utf8'), 'acAdministratorStagerSha256', metadata.assets['Stage-WindowsAdministratorBundle.ps1']);
-  checksums(sources['SHA256SUMS.txt'], metadata.assets);
+  checksums(sources['SHA256SUMS.txt'], pins);
   return metadata;
 }
 
@@ -184,6 +200,182 @@ export function setupEntryMetadata(releaseDirectory, buildReceipt, releaseVersio
     releaseTag: metadata.releaseTag,
     entryUrl: `https://github.com/1235357/agent-continue/releases/download/${metadata.releaseTag}/install.ps1`,
     entrySha256: metadata.assets['install.ps1'], sumsSha256: metadata.assets['SHA256SUMS.txt'] });
+}
+
+function publisherList(value, allowEmpty = false) {
+  if (!Array.isArray(value) || value.length > 16 || (!allowEmpty && !value.length) ||
+      value.some(item => typeof item !== 'string' || !publisherInputPattern.test(item))) {
+    fail('windows_graphical_publisher_policy');
+  }
+  const normalized = value.map(item => item.toLowerCase());
+  if (new Set(normalized).size !== normalized.length) fail('windows_graphical_publisher_policy');
+  return Object.freeze(normalized);
+}
+
+function readPublisherPolicy() {
+  let bytes;
+  try { bytes = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'native-publishers.json')); }
+  catch { fail('windows_graphical_publisher_policy'); }
+  if (crypto.createHash('sha256').update(bytes).digest('hex') !== publisherPolicySha256) {
+    fail('windows_graphical_publisher_policy');
+  }
+  let value;
+  try { value = JSON.parse(bytes.toString('utf8')); }
+  catch { fail('windows_graphical_publisher_policy'); }
+  if (!exactKeys(value, ['format', 'version', 'thumbprints']) ||
+      value.format !== 'agent-continue-windows-native-publishers' || value.version !== 1 ||
+      bytes.toString('utf8') !== JSON.stringify(value) + '\n') fail('windows_graphical_publisher_policy');
+  return publisherList(value.thumbprints, true);
+}
+
+function graphicalMachineArchitecture(file) {
+  const before = regular(file);
+  if (before.size < 512n) fail('windows_graphical_architecture');
+  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  try {
+    if (!sameFile(before, fs.fstatSync(descriptor, { bigint: true }))) fail('windows_graphical_changed');
+    const dos = Buffer.alloc(64), header = Buffer.alloc(26);
+    if (fs.readSync(descriptor, dos, 0, dos.length, 0) !== dos.length ||
+        dos.toString('ascii', 0, 2) !== 'MZ') fail('windows_graphical_architecture');
+    const offset = dos.readUInt32LE(0x3c);
+    if (offset < 64 || offset > Number(before.size) - header.length ||
+        fs.readSync(descriptor, header, 0, header.length, offset) !== header.length ||
+        header.toString('ascii', 0, 4) !== 'PE\0\0' || header.readUInt16LE(24) !== 0x20b) {
+      fail('windows_graphical_architecture');
+    }
+    const machine = header.readUInt16LE(4);
+    const arch = machine === 0x8664 ? 'x64' : machine === 0xaa64 ? 'arm64' : null;
+    if (!arch || !sameFile(before, fs.fstatSync(descriptor, { bigint: true })) ||
+        !sameFile(before, regular(file))) fail('windows_graphical_architecture');
+    return arch;
+  } finally { fs.closeSync(descriptor); }
+}
+
+function verifyWindowsGraphicalSignature(file, expectedThumbprint) {
+  if (process.platform !== 'win32') fail('windows_signature_platform');
+  const script = "$ErrorActionPreference = 'Stop'; " +
+    "$signature = Get-AuthenticodeSignature -LiteralPath $env:AGENT_CONTINUE_SIGNATURE_PATH; " +
+    "if ($null -eq $signature.SignerCertificate) { throw 'missing_signer' }; " +
+    "[pscustomobject]@{ status = $signature.Status.ToString(); " +
+    "signerThumbprint = $signature.SignerCertificate.Thumbprint.ToLowerInvariant(); " +
+    "timestamped = ($null -ne $signature.TimeStamperCertificate) } | ConvertTo-Json -Compress";
+  const result = spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+    env: { ...process.env, AGENT_CONTINUE_SIGNATURE_PATH: file }, encoding: 'utf8', timeout: 20000,
+    windowsHide: true, shell: false, maxBuffer: 4096,
+  });
+  if (result.error || result.status !== 0 || result.stderr || typeof result.stdout !== 'string' ||
+      result.stdout.length > 4096) fail('windows_signature_verification');
+  let value;
+  try { value = JSON.parse(result.stdout); }
+  catch { fail('windows_signature_verification'); }
+  if (!exactKeys(value, ['status', 'signerThumbprint', 'timestamped']) ||
+      typeof value.status !== 'string' || typeof value.signerThumbprint !== 'string' ||
+      !publisherPattern.test(value.signerThumbprint) || typeof value.timestamped !== 'boolean' ||
+      value.signerThumbprint !== expectedThumbprint) fail('windows_signature_verification');
+  return Object.freeze({ status: value.status, signerThumbprint: value.signerThumbprint, timestamped: value.timestamped });
+}
+
+export function windowsGraphicalInstallerMetadata(releaseDirectory, buildReceipt, releaseVersion, options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options) ||
+      Object.keys(options).some(key => !['trustedPublishers', 'verifySignature'].includes(key))) {
+    fail('windows_graphical_projection_options');
+  }
+  const metadata = validateWindowsRelease(releaseDirectory, metadataFromBuildReceipt(buildReceipt, releaseVersion));
+  const releaseRoot = directory(releaseDirectory);
+  const graphicalAssets = fs.readdirSync(releaseRoot).filter(name => WINDOWS_GRAPHICAL_INSTALLER_ASSETS.includes(name));
+  const claimPresent = Object.hasOwn(buildReceipt, 'graphicalInstaller') || Object.hasOwn(buildReceipt, 'graphicalInstallerVerified');
+  if (!graphicalAssets.length && !claimPresent) return null;
+  const claim = buildReceipt.graphicalInstaller;
+  if (buildReceipt.graphicalInstallerVerified !== true ||
+      !exactKeys(claim, ['arch', 'fileName', 'byteLength', 'sha256', 'publisherThumbprint']) ||
+      !['x64', 'arm64'].includes(claim.arch) ||
+      claim.fileName !== `agent-continue-windows-${claim.arch}-setup.exe` ||
+      !Number.isSafeInteger(claim.byteLength) || claim.byteLength <= 0 || claim.byteLength > 32 * 1024 * 1024 ||
+      typeof claim.sha256 !== 'string' || !hashPattern.test(claim.sha256) ||
+      typeof claim.publisherThumbprint !== 'string' || !publisherPattern.test(claim.publisherThumbprint) ||
+      graphicalAssets.length !== 1 || graphicalAssets[0] !== claim.fileName) fail('windows_graphical_receipt');
+  const trustedPublishers = Object.hasOwn(options, 'trustedPublishers') ?
+    publisherList(options.trustedPublishers) : readPublisherPolicy();
+  if (!trustedPublishers.length) fail('windows_graphical_publisher_policy');
+  if (!trustedPublishers.includes(claim.publisherThumbprint)) fail('windows_graphical_publisher');
+  const verifySignature = Object.hasOwn(options, 'verifySignature') ? options.verifySignature : verifyWindowsGraphicalSignature;
+  if (typeof verifySignature !== 'function') fail('windows_graphical_projection_options');
+  const file = path.join(releaseRoot, claim.fileName);
+  if (regular(file).size !== BigInt(claim.byteLength)) fail('windows_graphical_size');
+  if (graphicalMachineArchitecture(file) !== claim.arch) fail('windows_graphical_architecture');
+  if (asset(file).sha256 !== claim.sha256) fail('windows_graphical_digest');
+  let signature;
+  try { signature = verifySignature(file, claim.publisherThumbprint); }
+  catch { fail('windows_graphical_signature'); }
+  if (!exactKeys(signature, ['status', 'signerThumbprint', 'timestamped']) ||
+      signature.status !== 'Valid' || signature.signerThumbprint !== claim.publisherThumbprint ||
+      signature.timestamped !== true) fail('windows_graphical_signature');
+  if (regular(file).size !== BigInt(claim.byteLength) || asset(file).sha256 !== claim.sha256) {
+    fail('windows_graphical_changed');
+  }
+  return Object.freeze({ format: 'agent-continue-windows-graphical-installer', version: 1,
+    releaseTag: metadata.releaseTag, arch: claim.arch, byteLength: claim.byteLength,
+    sha256: claim.sha256, publisherThumbprint: claim.publisherThumbprint });
+}
+
+export function prepareWindowsGraphicalRelease(releaseDirectory, buildReceipt, releaseVersion, installerFile,
+  publisherThumbprint, outputDirectory, options = {}) {
+  const sourceRoot = directory(releaseDirectory);
+  const metadata = validateWindowsRelease(sourceRoot, metadataFromBuildReceipt(buildReceipt, releaseVersion));
+  if (fs.readdirSync(sourceRoot).some(name => WINDOWS_GRAPHICAL_INSTALLER_ASSETS.includes(name)) ||
+      Object.hasOwn(buildReceipt, 'graphicalInstaller') || Object.hasOwn(buildReceipt, 'graphicalInstallerVerified')) {
+    fail('windows_graphical_receipt');
+  }
+  const fileName = path.basename(installerFile);
+  const arch = fileName === 'agent-continue-windows-x64-setup.exe' ? 'x64' :
+    fileName === 'agent-continue-windows-arm64-setup.exe' ? 'arm64' : null;
+  if (!arch || typeof publisherThumbprint !== 'string' || !publisherPattern.test(publisherThumbprint)) {
+    fail('windows_graphical_receipt');
+  }
+  const output = localPath(outputDirectory);
+  directory(path.dirname(output));
+  const receiptFile = localPath(path.join(path.dirname(output), `${path.basename(output)}-receipt.json`));
+  for (const target of [output, receiptFile]) {
+    try { fs.lstatSync(target); fail('windows_graphical_output_exists'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const installer = asset(installerFile);
+  const claim = { arch, fileName, byteLength: Number(regular(installerFile).size),
+    sha256: installer.sha256, publisherThumbprint };
+  let created = false, receiptCreated = false;
+  try {
+    fs.mkdirSync(output, { mode: 0o700 });
+    created = true;
+    for (const name of WINDOWS_RELEASE_ASSETS) {
+      asset(path.join(sourceRoot, name), { destination: path.join(output, name) });
+    }
+    const packagedMetadata = fs.existsSync(path.join(sourceRoot, metadataFile));
+    if (packagedMetadata) asset(path.join(sourceRoot, metadataFile), { destination: path.join(output, metadataFile) });
+    const copied = asset(installerFile, { destination: path.join(output, fileName) });
+    if (copied.sha256 !== claim.sha256) fail('windows_graphical_changed');
+    const sumsFile = path.join(output, 'SHA256SUMS.txt');
+    const sums = asset(sumsFile, { retain: true }).bytes;
+    if (new RegExp(`  ${fileName}$`, 'mi').test(sums.toString('ascii'))) fail('windows_graphical_receipt');
+    const updatedSums = Buffer.concat([sums, Buffer.from(`${claim.sha256}  ${fileName}\n`, 'ascii')]);
+    fs.writeFileSync(sumsFile, updatedSums);
+    const sumsSha256 = crypto.createHash('sha256').update(updatedSums).digest('hex');
+    const augmented = { ...buildReceipt, graphicalInstallerVerified: true, graphicalInstaller: claim,
+      assets: { ...buildReceipt.assets, 'SHA256SUMS.txt': sumsSha256 } };
+    if (packagedMetadata) {
+      const updated = { ...metadata, assets: { ...metadata.assets, 'SHA256SUMS.txt': sumsSha256 } };
+      fs.writeFileSync(path.join(output, metadataFile), JSON.stringify(updated) + '\n');
+    }
+    const graphicalInstaller = windowsGraphicalInstallerMetadata(output, augmented, releaseVersion, options);
+    fs.writeFileSync(receiptFile, JSON.stringify(augmented) + '\n', { flag: 'wx' });
+    receiptCreated = true;
+    return Object.freeze({ releaseDirectory: output, receiptFile, graphicalInstaller });
+  } catch (error) {
+    if (receiptCreated) {
+      try { fs.unlinkSync(receiptFile); } catch {}
+    }
+    if (created) fs.rmSync(output, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 export function stageWindowsRelease(releaseDirectory, bootstrapRoot, metadata) {

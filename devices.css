@@ -10,13 +10,32 @@ h1, h2, p { margin: 0; }
 h1 { font-size: 24px; line-height: 1.3; margin-top: 4px; }
 h2 { font-size: 18px; line-height: 1.4; }
 p, ol { margin-top: 12px; }
+p, li, summary { overflow-wrap: anywhere; }
 li + li { margin-top: 10px; }
 ol { padding-left: 22px; }
 main { padding-top: 0; padding-bottom: 48px; }
 section { padding: 24px 0; border-bottom: 1px solid #cfd5da; }
 section:last-child { border-bottom: 0; }
+.existing-mcp { padding-block: 12px; }
+.existing-mcp p { margin-top: 4px; }
+.existing-mcp .status-grid { margin-top: 12px; }
+.maintenance-handoff { margin-top: 16px; }
+.official-runtime-controls, .startup-recovery { margin-top: 16px; }
+.official-runtime-controls > summary, .startup-recovery > summary { cursor: pointer; font-weight: 600; }
+.official-runtime-controls .consent { margin-bottom: 8px; }
+.official-runtime-controls .actions, .startup-recovery .actions { margin-top: 12px; }
+.startup-recovery .status-grid { margin-top: 12px; }
+#officialRuntimeRevoke { border-color: #9c4545; color: #8a342d; }
+#officialRuntimeRevoke:disabled { color: #646d75; border-color: #c5ccd2; }
+.maintenance-handoff summary { cursor: pointer; font-weight: 600; }
+.maintenance-handoff label { display: block; margin-top: 12px; font-weight: 600; }
+.maintenance-handoff textarea { box-sizing: border-box; width: 100%; min-height: 180px; margin-top: 8px; padding: 10px; resize: vertical; font: 12px/1.5 ui-monospace, Consolas, monospace; }
 .connection-surface .status-grid { margin-top: 16px; gap: 6px 24px; }
 .connection-surface .feedback { min-height: 1.6em; }
+.runtime-diagnostics { margin-top: 20px; padding-top: 16px; border-top: 1px solid #cfd5da; }
+.runtime-diagnostics h3 { margin: 0; font-size: 1rem; }
+.runtime-diagnostics p { margin-block: 8px; }
+.runtime-diagnostics .status-grid { margin-top: 12px; }
 .advanced { border-top: 1px solid #cfd5da; margin-top: 8px; }
 .advanced > summary { padding: 16px 0; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
 .advanced[open] > summary { border-bottom: 1px solid #cfd5da; }
@@ -116,7 +135,9 @@ dialog .actions { justify-content: flex-end; }
   button:disabled { background: #272c30; color: #a0aab2; border-color: #59636a; }
   #administrator-guided-connect:disabled { background: #272c30; color: #a0aab2; border-color: #59636a; }
   #administrator-revoke { color: #ffb7a9; border-color: #e98b7b; }
+  #officialRuntimeRevoke { color: #ffb7a9; border-color: #e98b7b; }
   #administrator-revoke:disabled { color: #a0aab2; border-color: #59636a; }
+  #officialRuntimeRevoke:disabled { color: #a0aab2; border-color: #59636a; }
   .feedback { color: #c5d0d8; }
   .notice { background: #392c2b; color: #ffb7a9; border-color: #e98b7b; }
   .release-state { color: #ffb7a9; }
