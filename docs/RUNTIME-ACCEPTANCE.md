@@ -8885,15 +8885,15 @@ with exit 0, including 201/201 official ProseMirror MV3 scenarios, 15/15 local
 official ProseMirror candidate scenarios, and the editor-commit browser suite.
 
 The operator reported manually reloading the unpacked extension and reauthorized
-Computer Use, but the next Computer Use initialization was again stopped by the
-physical Escape key. No Chrome UI state or support-panel `native-bridge` row was
-independently observed through Computer Use. A later Browser Use run on the
-existing Dot and ordinary ChatGPT tabs did independently observe fresh
-`windows_status` success after reload; each visible result matched a live local
-`started` / `succeeded` audit pair. This supersedes the earlier statement that
-no post-reload call was observed. The production revoke/adopt, natural reboot,
-unattended EasyConnect login, physical new-user installation, and ChatGPT
-plugin reinstall gates remain open.
+Computer Use. The first retry was stopped by the physical Escape key, but a later
+Computer Use session successfully opened the extension's `support.html` page and
+observed version `3.6.1`. A later Browser Use run on the existing Dot and ordinary
+ChatGPT tabs also independently observed fresh `windows_status` success after
+reload; each visible result matched a live local `started` / `succeeded` audit
+pair. These observations supersede the earlier statements that no post-reload
+call or support-panel state was observed. The production revoke/adopt, natural
+reboot, unattended EasyConnect login, physical new-user installation, and
+ChatGPT plugin reinstall gates remain open.
 
 ## Post-reload live call and native fixture closure (2026-11-29)
 
@@ -8901,9 +8901,16 @@ The post-reload Browser Use checks were read-only `windows_status` calls. They
 requested no PowerShell, SSH, reconnect, file change, or configuration mutation.
 The matching audit pairs remained device-side; no raw status payload, identifier,
 endpoint, tunnel ID, private path, or credential was copied into this document.
-The support-page `native-bridge` row remains unobserved because Browser Use does
-not expose `chrome-extension://` pages and Computer Use was stopped by the
-physical Escape key.
+
+The later Computer Use session opened `support.html`, expanded developer logs,
+and filtered the live preview to `native-bridge`. The page reported five retained
+structured diagnostics: two `official-tunnel-status`, two `runtime-status`, and
+one `official-tunnel-doctor`; two were `observed` and three were historical
+`transport` / `unavailable` results. The filtered preview rendered the fixed
+`code`, `action`, `host`, `outcome`, `reason`, and `durationMs` fields without
+prompt, path, URL, credential, or raw exception content. This is live support-page
+evidence, not a new device call or proof that the three earlier transport failures
+were repaired.
 
 The Ubuntu bootstrap failure was traced to four test lifecycle controllers that
 predated the required `repairSavedConnection` method. The production owner
