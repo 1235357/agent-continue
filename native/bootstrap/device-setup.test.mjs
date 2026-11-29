@@ -477,6 +477,7 @@ managerCheck('explicit connection returns readiness through real owner IPC witho
     return { dispose: () => result.dispose(),
       status: async () => ({paused:!connected, runtime:connected?'running':'stopped', ready:connected}),
       reconnect: async () => { connected=true; return {paused:false, runtime:'running', ready:true}; },
+      repairSavedConnection: async () => { connected=true; return {paused:false, runtime:'running', ready:true}; },
       pause: async () => { connected=false; } };
   `);
   await api.setupManager(managerOptions(f), managerTrusted(f));
@@ -513,6 +514,7 @@ managerCheck('lost reconnect reply is recovered by a separate CLI process with t
     const observed = () => ({paused:!connected, runtime:connected?'running':'stopped', ready:connected});
     return { dispose: () => result.dispose(), status: async () => observed(),
       reconnect: async () => { connected=true; return observed(); },
+      repairSavedConnection: async () => { connected=true; return observed(); },
       pause: async () => { connected=false; return observed(); } };
   `);
   const owner = fs.readFileSync(path.join(f.packageRoot,'payload','device-owner.mjs'),'utf8');
@@ -616,7 +618,8 @@ managerCheck('unknown pause observation is not reported as unpaused startup succ
   const f = fixture(t);
   changeExport(f, 'lifecycle.mjs', 'openController', `
     return { dispose: () => result.dispose(), status: async () => { throw new Error('fixture_unobservable'); },
-      reconnect: async () => { throw new Error('must_not_connect'); }, pause: () => result.pause() };
+      reconnect: async () => { throw new Error('must_not_connect'); },
+      repairSavedConnection: async () => { throw new Error('must_not_repair'); }, pause: () => result.pause() };
   `);
   await api.setupManager(managerOptions(f), managerTrusted(f));
   const children=[];
@@ -1118,7 +1121,9 @@ check('configured local package reaches an explicitly started fixture owner thro
   let calls = 0;
   const observed = { paused: true, runtime: 'stopped', ready: false };
   const controller = { async status() { return { ...observed }; },
-    async reconnect() { calls++; return { ...observed }; }, async pause() { calls++; return { ...observed }; }, async dispose() {} };
+    async reconnect() { calls++; return { ...observed }; },
+    async repairSavedConnection() { calls++; return { ...observed }; },
+    async pause() { calls++; return { ...observed }; }, async dispose() {} };
   const owner = await startDeviceOwner(binding, { controller });
   t.after(() => owner.close());
   const child = spawn(process.execPath, [path.join(app, 'device-native-host.mjs'), 'chrome-extension://' + f.request.extensionId + '/'],
