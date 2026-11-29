@@ -180,3 +180,52 @@ acceptance sequencing in #37 depends on a capability R3.11 deliberately does
 not provide, which must be handled by an explicit fresh-install step or a
 successor revision, not by hand on this machine. No change to `install.ps1`,
 `bootstrap.mjs`, `bin.mjs` or the installed tree was made or is proposed here.
+
+## Follow-up: the existing-install result never reaches the extension UI
+
+The installer distinguishes four existing-install outcomes and tells the caller
+what to do next. `existingResult()` at
+[native/bootstrap/browser-wake-registration.mjs:314](../../native/bootstrap/browser-wake-registration.mjs)
+sets `next = 'open-devices'` only for `existing-matched`, and
+`next = 'review-existing-installation'` for every other status —
+`existing-partial`, `existing-incompatible`, `existing-denied`,
+`existing-unconfirmed` — with the discriminating detail carried in `status`
+and `reason`.
+
+That vocabulary exists only on the installer side. A repo-wide search for
+`review-existing-installation`, `existing-unconfirmed`, `existing-incompatible`,
+`existing-partial`, `existing-denied`, `mutationPerformed` and
+`browser-install-status` matches `native/bootstrap/` (`install.ps1`,
+`install-administrator.ps1`, `browser-wake-registration.mjs`, `bin.mjs`,
+`packed.test.mjs`), `cli.mjs`, `tests/`, and prose in `docs/` — and nothing in
+the extension's own 37 root-level `.js`/`.html` files. `cli.mjs` is not a
+counterexample: it only lists `browser-install-status` in help text (`:77`) and
+dispatches it to `bin.mjs` (`:169`); it is the npm `npx agent-continue`
+executable, not a page.
+
+The UI's own vocabulary collapses every one of those states to a generic line.
+`unconfirmed` maps to a single string in `ADMINISTRATOR_SETUP_FEEDBACK`
+([setup.js:281](../../setup.js)), selected purely by client state at
+`:553` — `ADMINISTRATOR_SETUP_FEEDBACK[setupState?.state]`. Two further generic
+renderings exist for the same state with different wording: `:552` shows
+"Connection result unconfirmed; no retry." when the install receipt was already
+verified, and `:574` shows "Request finished; unverified" in the tunnel-status
+field. So the UI has three generic phrasings for `unconfirmed` and no field that
+can carry `status`, `reason` or `next` at all.
+
+The mechanism is why. The browser-managed path does not run the installer in
+process; `prepare()` copies the command to the clipboard for the user to paste
+([setup-client.js:152](../../setup-client.js)), and the UI then polls a
+separate setup session over `WINDOWS_INSTALLATION_OBSERVE_V1`, accepting only
+`state === 'installed'` with a valid receipt ([setup-client.js:112](../../setup-client.js)).
+The installer's structured `status`/`reason`/`next` goes to the user's
+terminal, not back to the page.
+
+Consequence for 「一键授权，全自动安装、链接」: on a machine carrying a stale
+or partial install, the one-click UI has no branch that can distinguish
+"this install is incompatible" from "the result is simply unconfirmed", and no
+branch that can act on `review-existing-installation`. A returning user sees
+the generic unconfirmed line. Recorded as a design gap in the product surface.
+It is **not** offered as the cause of the `activated=false` consent or the
+header-only witness above — those are separate observations, and nothing here
+was executed against the installed tree.
