@@ -17,7 +17,7 @@ const payloadFiles = [
   'tunnel-pins.json', 'upstream-pin.json', 'windows-child.mjs', 'windows-process-query.cs',
 ];
 const packageFiles = [
-  'bin.mjs', 'bootstrap.mjs', 'browser-control.mjs', 'browser-wake-registration.mjs', 'client-acquisition.mjs', 'device-enrollment.mjs', 'device-setup.mjs', 'payload-layout.mjs', 'package.json',
+  'bin.mjs', 'bootstrap.mjs', 'browser-control.mjs', 'browser-wake-registration.mjs', 'client-acquisition.mjs', 'device-enrollment.mjs', 'device-setup.mjs', 'payload-layout.mjs', 'payload-audit.mjs', 'package.json',
   'install-plan.mjs', 'registration-guidance.mjs', 'registration-plan.mjs', 'registration-render.mjs',
   'registration-status.mjs', 'registration-status-view.mjs', 'registration-execution.mjs', 'registration-writer.mjs', 'registry-win.mjs', 'runtime-precheck.mjs', 'ssh-preflight.mjs',
   'README.md', 'LICENSE', 'payload-manifest.json', 'Prepare-ReleaseNative.ps1', 'native-publishers.json', 'install.ps1', 'install.cmd',
@@ -349,7 +349,7 @@ test('actual local npm tarball has exact closure and installed help/version/refu
     const destination = path.join(f.root, 'must not be created \u6d4b\u8bd5');
     const before = inventory(f.root);
     await command(f, ['help'], { ok: true, commands: ['help', 'version', 'stage', 'acquire', 'setup', 'setup-server', 'setup-manager', 'install-local',
-      'start-manager', 'manager-status', 'browser-install-status', 'manager-control', 'manager-browser', 'enroll-ssh', 'ssh-preflight', 'install-plan', 'uninstall', 'register',
+      'start-manager', 'manager-status', 'browser-install-status', 'payload-audit', 'manager-control', 'manager-browser', 'enroll-ssh', 'ssh-preflight', 'install-plan', 'uninstall', 'register',
       'register-browser-wake', 'status', 'verify'] });
     await command(f, ['version'], { ok: true, version: '0.3.0' });
     const setupArgs = ['setup', '--install-dir', destination, '--consent', 'no',
