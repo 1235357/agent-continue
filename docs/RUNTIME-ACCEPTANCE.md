@@ -8880,14 +8880,34 @@ because it did not serve the new diagnostics module and treated
 `ACTIVITY_DIAGNOSTIC` as an unrelated scheduler message; both harness defects
 were fixed without weakening the safety assertions. The UI v2 fixture then
 required the same diagnostics module and an updated schema 6 expectation; its
-standalone rerun passed 88/88. The monolithic run then reached UI v2 and
-exposed the two fixture/expectation defects; after those fixes, the remaining
-browser suites were rerun independently. A final monolithic `npm test` receipt
-is still pending.
+standalone rerun passed 88/88. The final monolithic `npm test` then completed
+with exit 0, including 201/201 official ProseMirror MV3 scenarios, 15/15 local
+official ProseMirror candidate scenarios, and the editor-commit browser suite.
 
 The operator reported manually reloading the unpacked extension and reauthorized
 Computer Use, but the next Computer Use initialization was again stopped by the
-physical Escape key. No Chrome UI state, support-panel `native-bridge` row, or
-post-reload live call was independently observed in this run. The production
-revoke/adopt, natural reboot, unattended EasyConnect login, physical new-user
-installation, and ChatGPT plugin reinstall gates remain open.
+physical Escape key. No Chrome UI state or support-panel `native-bridge` row was
+independently observed through Computer Use. A later Browser Use run on the
+existing Dot and ordinary ChatGPT tabs did independently observe fresh
+`windows_status` success after reload; each visible result matched a live local
+`started` / `succeeded` audit pair. This supersedes the earlier statement that
+no post-reload call was observed. The production revoke/adopt, natural reboot,
+unattended EasyConnect login, physical new-user installation, and ChatGPT
+plugin reinstall gates remain open.
+
+## Post-reload live call and native fixture closure (2026-11-29)
+
+The post-reload Browser Use checks were read-only `windows_status` calls. They
+requested no PowerShell, SSH, reconnect, file change, or configuration mutation.
+The matching audit pairs remained device-side; no raw status payload, identifier,
+endpoint, tunnel ID, private path, or credential was copied into this document.
+The support-page `native-bridge` row remains unobserved because Browser Use does
+not expose `chrome-extension://` pages and Computer Use was stopped by the
+physical Escape key.
+
+The Ubuntu bootstrap failure was traced to four test lifecycle controllers that
+predated the required `repairSavedConnection` method. The production owner
+contract was already correct. Commit `02c9d9b` completed those fixtures without
+changing production behavior. The four targeted owner-startup regressions passed
+4/4, and the complete `device-setup.test.mjs` suite passed 58 tests with two
+explicit Linux-only skips and zero failures.
