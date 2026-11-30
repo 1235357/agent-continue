@@ -23,7 +23,8 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
   query = '', adminObservation = null, standardBrowser = false, lastPause, account = 'administrator',
   officialState = null, officialDoctorState = null, officialControlMode = 'settled', officialAutoRepair = false, officialBlockedOperation = null,
   startupState = null, startupControlMode = 'settled', clock = false,
-  officialStatusMode = 'ready', runtimeStatusMode = 'ready', startupStatusMode = 'ready' } = {}) {
+  officialStatusMode = 'ready', runtimeStatusMode = 'ready', startupStatusMode = 'ready',
+  payloadManifest = null, payloadState = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 820 }, locale: 'zh-CN' });
   const network = [], errors = [];
   await context.route('**/*', async route => {
@@ -36,7 +37,7 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
     return route.fulfill({ status: 200, contentType: name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css' : 'application/javascript',
       body: await fs.readFile(path.join(root, name)) });
   });
-  await context.addInitScript(({ granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode }) => {
+  await context.addInitScript(({ granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode, payloadManifest, payloadState }) => {
     const data = JSON.parse(localStorage.getItem('fixture-data') ||
       JSON.stringify({ uiLanguage, [pauseKey]: lastPause, officialRuntimeAutoRepairV1: officialAutoRepair, officialRuntimeRepairBlockedV1: officialBlockedOperation }));
     const mock = { data, granted, mode, paused, connection, adminObservation, listeners: [], calls: [], diagnosticCalls: [], diagnosticCompletions: [], officialCalls: [], officialCompletions: [], doctorCalls: [], doctorCompletions: [], officialControlCalls: [], officialControlCompletions: [], startupCalls: [], startupCompletions: [], startupControlCalls: [], startupControlCompletions: [], schedulerCalls: [], adminCalls: [],
@@ -70,6 +71,8 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
     mock.officialStatusMode = officialStatusMode;
     mock.runtimeStatusMode = runtimeStatusMode;
     mock.startupStatusMode = startupStatusMode;
+    mock.payloadManifest = payloadManifest;
+    mock.payloadState = payloadState;
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       async writeText(text) { mock.clipboard.push(text); },
     } });
@@ -98,6 +101,11 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
         onAdded: { addListener(listener) { permissionAddedListeners.push(listener); } },
       },
       runtime: {
+        getURL: value => 'chrome-extension://fixture/' + value,
+        async fetch(value) {
+          if (value !== 'chrome-extension://fixture/native/bootstrap/payload-manifest.json' || !mock.payloadManifest) return { ok: false };
+          return { ok: true, json: async () => mock.payloadManifest };
+        },
         async sendMessage(...args) {
           if (args[0]?.type === 'WINDOWS_ADMINISTRATOR_STATUS_V1') {
             mock.adminCalls.push(args[0]); return mock.adminObservation;
@@ -230,7 +238,8 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
               if (mock.runtimeStatusMode === 'transport') throw Error('C:\\private\\secret');
               if (mock.runtimeStatusMode === 'invalid') return { ...request, ok: true, state: {} };
               return { ...request, ok: true, state: mock.diagnosticState ?? { installation: 'verified', configuration: 'configured',
-                manager: 'stopped', tunnel: 'ready', paused: true, chatAuthorization: 'not-observed' } };
+                manager: 'stopped', tunnel: 'ready', paused: true, chatAuthorization: 'not-observed' },
+                ...(request.payloadManifest && mock.payloadState ? { payload: mock.payloadState } : {}) };
             } finally { mock.diagnosticCompletions.push(request); }
           }
           mock.calls.push({ host, request });
@@ -263,7 +272,7 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
         },
       },
     };
-  }, { granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode });
+  }, { granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode, payloadManifest, payloadState });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   if (clock) await page.clock.install();
@@ -646,26 +655,56 @@ try {
     const fixture = await createPage({ granted: true, uiLanguage: 'en', clock: true });
     const { page } = fixture;
     try {
-      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1 && __deviceMock.diagnosticCalls.length === 1);
       await page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
         document.dispatchEvent(new Event('visibilitychange'));
       });
       await page.clock.fastForward(30000);
       assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 1);
+      assert.equal(await page.evaluate(() => __deviceMock.diagnosticCalls.length), 1);
       await page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
         document.dispatchEvent(new Event('visibilitychange'));
       });
-      await page.waitForFunction(() => __deviceMock.officialCalls.length === 2);
-      await page.clock.fastForward(14999);
-      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 2);
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 2 && __deviceMock.diagnosticCalls.length === 2);
       await page.clock.fastForward(1);
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 2, 'visibility refresh must settle before focus');
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.clock.fastForward(1);
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 2);
+      const runtimeReadsAfterFocus = await page.evaluate(() => __deviceMock.diagnosticCalls.length);
+      await page.clock.fastForward(15000);
+      await page.waitForFunction(count => __deviceMock.diagnosticCalls.length > count, runtimeReadsAfterFocus);
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 2);
+      await page.clock.fastForward(45000);
       await page.waitForFunction(() => __deviceMock.officialCalls.length === 3);
       assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
       assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
       assert.deepEqual(fixture.errors, []);
-      pass('visible device diagnostics poll every 15 seconds and stop while hidden');
+      pass('visible runtime diagnostics poll lightly every 15 seconds and official status at most every 60 seconds');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const payloadManifest = { format: 'agent-continue-payload', version: 1,
+      provider: { name: '@wonderwhy-er/desktop-commander', version: '0.3.1' },
+      files: [{ path: 'runtime-diagnostics.mjs', bytes: 10, sha256: 'a'.repeat(64) }] };
+    const payloadState = { status: 'current', expectedFiles: 1, installedFiles: 1, manifestMatches: true,
+      expectedManifestSha256: 'b'.repeat(64), installedManifestSha256: 'b'.repeat(64),
+      drifted: [], missing: [], extra: [] };
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', clock: true, payloadManifest, payloadState });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 1);
+      assert.equal(await page.evaluate(() => Object.hasOwn(__deviceMock.diagnosticCalls[0].request, 'payloadManifest')), true);
+      await page.clock.fastForward(15000);
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 2);
+      assert.equal(await page.evaluate(() => Object.hasOwn(__deviceMock.diagnosticCalls[1].request, 'payloadManifest')), false);
+      await page.locator('#checkRuntimeStatus').click();
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 3);
+      assert.equal(await page.evaluate(() => Object.hasOwn(__deviceMock.diagnosticCalls[2].request, 'payloadManifest')), true);
+      assert.deepEqual(fixture.errors, []);
+      pass('payload integrity is audited on load and manual check, not on lightweight polling');
     } finally { await fixture.context.close(); }
   }
   {
@@ -678,7 +717,7 @@ try {
           client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' };
       });
       await page.clock.fastForward(15000);
-      await page.waitForFunction(() => __deviceMock.officialCalls.length === 2);
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 1);
       assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
       assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
       assert.deepEqual(fixture.errors, []);

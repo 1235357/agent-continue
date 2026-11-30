@@ -83,10 +83,26 @@ class ReleaseSourceTests(unittest.TestCase):
         for command in ("gh release upload", "gh release edit", "--clobber"):
             self.assertNotIn(command, workflow)
 
-    def test_extension_check_workflow_generates_payload_before_packaging(self):
+    def test_extension_check_workflow_generates_payload_before_package_tests(self):
         workflow = (CHECK.parents[1] / ".github/workflows/test.yml").read_text(encoding="utf-8")
         prepare = "prepareCompatibilityPayload()"
+        package_test = "python3 -m unittest discover -s tests -p test_package.py"
         package = "python3 scripts/package.py --windows-preview"
+        self.assertIn(prepare, workflow)
+        self.assertLess(workflow.index(prepare), workflow.index(package_test))
+        self.assertLess(workflow.index(prepare), workflow.index(package))
+
+    def test_native_runtime_workflow_generates_payload_before_preview_kit_tests(self):
+        workflow = (CHECK.parents[1] / ".github/workflows/native-runtime-tests.yml").read_text(encoding="utf-8")
+        prepare = "prepareCompatibilityPayload()"
+        preview_test = "python -m unittest discover -s tests -p test_windows_preview_kit.py"
+        self.assertIn(prepare, workflow)
+        self.assertLess(workflow.index(prepare), workflow.index(preview_test))
+
+    def test_release_workflow_generates_payload_before_extension_packaging(self):
+        workflow = (CHECK.parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        prepare = "prepareCompatibilityPayload()"
+        package = "python3 scripts/package.py --windows-release"
         self.assertIn(prepare, workflow)
         self.assertLess(workflow.index(prepare), workflow.index(package))
 

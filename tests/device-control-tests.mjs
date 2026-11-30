@@ -99,6 +99,24 @@ test('runtime diagnostics forward the bundled payload manifest and export bounde
   assert.deepEqual(diagnostics[0].payloadState, payload);
 });
 
+test('lightweight runtime diagnostics skip payload manifest reads and transmission', async () => {
+  const state = { installation: 'verified', configuration: 'configured', manager: 'stopped',
+    tunnel: 'ready', paused: true, chatAuthorization: 'not-observed' };
+  const requests = [];
+  let manifestReads = 0;
+  const runtime = {
+    getURL() { manifestReads++; return 'chrome-extension://fixture/native/bootstrap/payload-manifest.json'; },
+    async fetch() { manifestReads++; return { ok: true, json: async () => ({ format: 'agent-continue-payload' }) }; },
+    async sendNativeMessage(host, request) { requests.push(request); return { ...request, ok: true, state }; },
+    async sendMessage() { return { ok: true }; },
+  };
+  assert.deepEqual(await readRuntimeStatus(runtime, 'lightweight-fixture', 1000, HOST, { auditPayload: false }),
+    { kind: 'observed', state });
+  assert.equal(manifestReads, 0);
+  assert.deepEqual(requests, [{ version: 1, id: 'lightweight-fixture', action: 'runtime-status' }]);
+  await assert.rejects(readRuntimeStatus(runtime, 'invalid-options', 1000, HOST, { auditPayload: 'yes' }), /invalid_request/);
+});
+
 test('runtime diagnostics reject unbounded or path-bearing payload audit receipts', async () => {
   const state = { installation: 'verified', configuration: 'missing', manager: 'stopped',
     tunnel: 'not-configured', paused: true, chatAuthorization: 'not-observed' };

@@ -9,6 +9,16 @@ does not include unversioned source fixes on main or prove current-build
 Windows tool/Pause/Revoke/reopen acceptance. See the current checklist in
 [Windows recovery checkpoint](WINDOWS-RECOVERY-20261117.md).
 
+## 3.6.3 lightweight diagnostics polling (2026-11-30)
+
+- A performance investigation found that the 15-second Devices poll requested a full installed-payload audit, re-reading and hashing every native payload file, while the official tunnel poll also started a PowerShell process scan on the same cadence. The checkout additionally contained 14.2 GB of ignored `.artifacts` and 2.6 GB of ignored `dist` output.
+- Runtime status polling now skips the payload manifest and integrity audit. Full payload audits still run on page load, manual checks and post-repair refreshes; a lightweight poll retains the last audited payload state without pretending it was re-checked.
+- Official tunnel status polling is limited to once per 60 seconds. User focus, visibility restoration and explicit checks still refresh immediately, while simultaneous visibility/focus events coalesce into one official probe.
+- Editor file-watch exclusions now cover generated artifacts, build output, dependencies and test reports.
+- Extension, native-runtime and release workflows now generate the ignored compatibility payload before package/preview-kit tests, fixing clean-checkout CI failures caused by a missing `native/bootstrap/payload-manifest.json`.
+- Regression evidence: 78 device-client tests, 125 synthetic Device UI checks, the complete `npm run test:devices` suite, 90 support/diagnostic tests and `npm run check` passed.
+- Live acceptance: the unpacked extension was reloaded to 3.6.3 and the Devices page remained open during a 90-second resource sample. Disk 0 was idle or 0–5% busy in the sampled intervals, no sustained high-CPU process was observed, and free physical memory was 12.0 GB at the final check. This does not replace the separate natural-reboot, unattended EasyConnect, physical new-user installation or release-publication gates.
+
 ## 3.6.2 native payload diagnostics and same-binding recovery (2026-11-29)
 
 - The first production revoke succeeded, but same-binding adopt returned `not-executed`. The profile, alias, profile hash, client path, MCP command count and zero-client state were all valid.

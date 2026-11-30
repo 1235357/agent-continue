@@ -146,10 +146,12 @@ export async function controlDevice(runtime, action, id = crypto.randomUUID(), t
   } finally { clearTimeout(timer); }
 }
 
-export async function readRuntimeStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST) {
+export async function readRuntimeStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST, options = { auditPayload: true }) {
   if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
-      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
-  const payloadManifest = await expectedPayloadManifest(runtime);
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host) ||
+      !options || typeof options !== 'object' || Array.isArray(options) ||
+      Object.keys(options).some(key => key !== 'auditPayload') || typeof options.auditPayload !== 'boolean') throw new Error('invalid_request');
+  const payloadManifest = options.auditPayload ? await expectedPayloadManifest(runtime) : null;
   const request = Object.freeze({ version: 1, id, action: 'runtime-status',
     ...(payloadManifest ? { payloadManifest } : {}) });
   const startedAt = Date.now();

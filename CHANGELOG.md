@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## [3.6.3] - 2026-11-30
+
+- Keep Devices runtime polling lightweight: payload integrity is audited on page load, manual checks and post-repair refreshes, not every 15-second poll.
+- Throttle official tunnel status polling to 60 seconds while preserving immediate refresh on user focus and explicit checks.
+- Coalesce simultaneous visibility/focus refreshes so one user action cannot start duplicate official status probes.
+- Generate the ignored compatibility payload before package and preview-kit tests in extension, native-runtime and release workflows.
+- Exclude generated artifacts, build output and dependency directories from editor file watching to reduce repository scan I/O.
+
 ## [3.6.2] - 2026-11-29
 
 - Reuse the validated, already-bound official tunnel client when explicitly re-adopting a revoked runtime, so a stopped client process no longer makes recovery fail closed.

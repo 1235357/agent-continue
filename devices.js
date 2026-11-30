@@ -480,7 +480,7 @@ const validOfficialRepairBlock = value => value !== null && typeof value === 'ob
   value.action === 'repair' && value.status === 'unknown';
 let officialAutoRepairEnabled = false, officialAutoRepairLoaded = false, officialAutoRepairPreferenceFailed = false;
 let officialControlBusy = false, officialControlSequence = 0, officialOperation = null, officialOperationStorageReady = false, officialOperationSaveFailed = false;
-let officialLastRepairAt = 0, officialControlFeedback = '尚未更改官方运行时。';
+let officialLastRepairAt = 0, officialLastPollAt = 0, officialControlFeedback = '尚未更改官方运行时。';
 const officialActionLabels = { adopt: '启用现有官方运行时', repair: '修复官方运行时', revoke: '撤销官方运行时设备访问' };
 const officialActionRisk = {
   adopt: '启用会绑定当前用户已有的官方 profile，并明确恢复设备访问；不会创建隧道或授予对话权限。是否继续？',
@@ -1515,6 +1515,7 @@ async function executeOfficialControl(action, automatic = false) {
     }
   } finally {
     if (action === 'repair') officialLastRepairAt = Date.now();
+    officialLastPollAt = 0;
     officialControlBusy = false;
     render();
   }
@@ -1572,7 +1573,7 @@ function renderRuntimeDiagnostics(state = controller.getState()) {
   $('autoRepairSavedConnection').disabled = !state.initialized || runtimeRepairBusy;
 }
 
-async function checkRuntimeStatus() {
+async function checkRuntimeStatus({ auditPayload = false } = {}) {
   const state = controller.getState();
   if (!runtimeDiagnosticEligible(state) || runtimeDiagnosticBusy) return;
   const revision = ++runtimeDiagnosticSequence;
@@ -1581,10 +1582,11 @@ async function checkRuntimeStatus() {
   render();
   try {
     const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
-    const result = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, host);
+    const result = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, host, { auditPayload });
     if (revision !== runtimeDiagnosticSequence || !runtimeDiagnosticEligible()) return;
     if (result.kind === 'observed') {
-      runtimeDiagnostic = result;
+      const retainedPayload = runtimeDiagnostic?.payload;
+      runtimeDiagnostic = !auditPayload && !result.payload && retainedPayload ? { ...result, payload: retainedPayload } : result;
       runtimeDiagnosticStale = false;
       runtimeDiagnosticFeedback = '只读诊断已完成；不代表对话授权或远端调用成功。';
     } else {
@@ -1608,6 +1610,7 @@ async function checkRuntimeStatus() {
 async function checkOfficialTunnelStatus() {
   const state = controller.getState();
   if (!runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy) return;
+  officialLastPollAt = Date.now();
   const revision = ++officialTunnelDiagnosticSequence;
   officialTunnelDiagnosticBusy = true;
   officialTunnelDiagnosticFeedback = '正在只读检查现有 MCP 与官方隧道。';
@@ -1659,9 +1662,12 @@ async function runOfficialDoctor() {
   }
 }
 
-async function refreshRuntimeDiagnostics() {
+async function refreshRuntimeDiagnostics({ auditPayload = false, official = true } = {}) {
   if (runtimeDiagnosticEligible()) {
-    await Promise.all([checkRuntimeStatus(), checkOfficialTunnelStatus()]);
+    await Promise.all([
+      checkRuntimeStatus({ auditPayload }),
+      ...(official ? [checkOfficialTunnelStatus()] : []),
+    ]);
     await maybeAutoRepair();
     await maybeAutoRepairOfficialRuntime();
   }
@@ -1681,7 +1687,7 @@ async function maybeAutoRepair() {
   } finally {
     runtimeLastRepairAt = Date.now();
     runtimeRepairBusy = false;
-    await refreshRuntimeDiagnostics();
+    await refreshRuntimeDiagnostics({ auditPayload: true });
   }
 }
 
@@ -1695,6 +1701,7 @@ async function loadRuntimeRepairPreference() {
 }
 
 function invalidateRuntimeDiagnostics(feedback = '尚未检查 MCP 与隧道。') {
+  officialLastPollAt = 0;
   runtimeDiagnosticSequence++;
   runtimeDiagnostic = null;
   runtimeDiagnosticBusy = false;
@@ -2092,7 +2099,7 @@ $('confirmOperation').addEventListener('click', () => {
     else if (official) void executeOfficialControl(action);
     else if (action === 'repair-saved-connection') {
       runtimeLastRepairAt = Date.now();
-      void controller.run(action).finally(() => refreshRuntimeDiagnostics());
+      void controller.run(action).finally(() => refreshRuntimeDiagnostics({ auditPayload: true }));
     } else void controller.run(action);
   }
 });
@@ -2104,7 +2111,7 @@ $('riskConsent').addEventListener('change', () => {
   render();
 });
 $('grantPermission').addEventListener('click', () => { void controller.requestPermission($('riskConsent').checked); });
-$('checkRuntimeStatus').addEventListener('click', () => { void checkRuntimeStatus(); });
+$('checkRuntimeStatus').addEventListener('click', () => { void checkRuntimeStatus({ auditPayload: true }); });
 $('checkOfficialTunnelStatus').addEventListener('click', () => { void checkOfficialTunnelStatus(); });
 $('runOfficialDoctor').addEventListener('click', () => { void runOfficialDoctor(); });
 $('checkOfficialStartup').addEventListener('click', () => { void checkOfficialStartupStatus(); });
@@ -2178,7 +2185,7 @@ for (const account of ['current', 'administrator']) $('account-' + account).addE
   accountSelectionMade = true;
   renderAccountSurface();
   invalidateRuntimeDiagnostics();
-  if (account === 'current') void refreshRuntimeDiagnostics();
+  if (account === 'current') void refreshRuntimeDiagnostics({ auditPayload: true });
 });
 globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
   if (browserManaged && area === 'local' && Object.hasOwn(changes, ADMIN_BROWSER_RESTORE)) {
@@ -2251,7 +2258,7 @@ async function refreshBrowserPermission(preserveRevoke = false) {
 }
 globalThis.chrome?.permissions?.onAdded?.addListener(change => {
   if (!change?.permissions?.includes('nativeMessaging')) return;
-  void refreshBrowserPermission().then(() => refreshRuntimeDiagnostics());
+  void refreshBrowserPermission().then(() => refreshRuntimeDiagnostics({ auditPayload: true }));
 });
 globalThis.chrome?.permissions?.onRemoved?.addListener(change => {
   if (!change?.permissions?.includes('nativeMessaging')) return;
@@ -2262,12 +2269,17 @@ for (const event of ['pagehide', 'beforeunload', 'popstate', 'hashchange']) {
   globalThis.addEventListener?.(event, () => { invalidateRuntimeDiagnostics(); stopRuntimePolling(); });
 }
 const RUNTIME_POLL_INTERVAL_MS = 15000;
+const OFFICIAL_POLL_INTERVAL_MS = 60000;
 const RUNTIME_MAINTENANCE_INTERVAL_MS = 60000;
 const RUNTIME_MAINTENANCE_INITIAL_DELAY_MS = 65000;
 let runtimePollTimer = null, runtimeMaintenanceTimer = null;
+function officialPollDue() {
+  return Date.now() - officialLastPollAt >= OFFICIAL_POLL_INTERVAL_MS;
+}
 function pollVisibleRuntimeDiagnostics() {
   if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible()) return;
-  void Promise.all([checkRuntimeStatus(), checkOfficialTunnelStatus()]);
+  void checkRuntimeStatus();
+  if (officialPollDue()) void checkOfficialTunnelStatus();
 }
 async function maintainVisibleRuntimeDiagnostics() {
   if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible() ||
@@ -2298,9 +2310,10 @@ function updateRuntimePolling() {
 }
 function refreshVisibleRuntimeDiagnostics() {
   if (document.visibilityState === 'visible') {
-    void refreshRuntimeDiagnostics();
+    void refreshRuntimeDiagnostics({ official: officialTunnelDiagnostic === null || officialPollDue() });
     updateRuntimePolling();
   } else {
+    officialLastPollAt = 0;
     stopRuntimePolling();
   }
 }
@@ -2328,5 +2341,5 @@ if (browserManaged && !accountHint && !accountSelectionMade && (adminRestore ===
 }
 if (adminPauseRoute()) await loadAdministratorPauseRecord();
 if (adminPauseRoute()) await loadAdministratorControlJournal();
-void refreshRuntimeDiagnostics();
+void refreshRuntimeDiagnostics({ auditPayload: true });
 updateRuntimePolling();
