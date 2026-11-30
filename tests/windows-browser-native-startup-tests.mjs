@@ -22,6 +22,8 @@ const encode = value => JSON.stringify(value) + '\n';
 const exec = promisify(execFile);
 const workerDependencies = ['background.js', 'config.js', 'adapter.js', 'editor-commit.js', 'delivery-diagnostics.js',
   'preset.js', 'i18n-runtime.js', 'current-account-setup.js', 'setup-handoff.js', 'admin-installation-pause.js', 'setup-controller.js'];
+const devicePageAssets = ['browser-wake.js', 'admin-browser.js', 'admin-control.js', 'devices.html', 'devices.css', 'devices.js', 'device-control.js', 'native-bridge-diagnostics.js', 'i18n.js',
+  'setup-payload-audit.js'];
 
 async function publishStartupReport(io, report, value) {
   const pending = report + '.' + process.pid + '.pending';
@@ -304,6 +306,15 @@ test('Windows startup fixture includes the real background dependencies', async 
   }
 });
 
+test('Windows startup fixture copies every module the devices page imports', async () => {
+  const source = await fs.readFile(new URL('../devices.js', import.meta.url), 'utf8');
+  const imports = [...source.matchAll(/^import\b[^;]*?from ['"]\.\/([^'"]+)['"];/gm)].map(match => match[1]);
+  assert.ok(imports.length > 0, 'devices.js imports were not parsed');
+  for (const name of imports) {
+    assert.ok(devicePageAssets.includes(name), 'devices.js imports ./' + name + ' but the fixture does not stage it');
+  }
+});
+
 test('Windows startup fixture isolates native host names', async () => {
   const source = await fs.readFile(new URL('../setup-handoff.js', import.meta.url), 'utf8');
   const device = 'com.agentcontinue.fixture_device_' + 'a'.repeat(24);
@@ -463,7 +474,7 @@ try {
         background: { service_worker: workerName, type: 'module' },
         ...(productWorker ? { action: {}, commands: { 'toggle-running': { description: 'Toggle task' } } } : {}),
       }));
-      for (const name of ['browser-wake.js', 'admin-browser.js', 'admin-control.js', 'devices.html', 'devices.css', 'devices.js', 'device-control.js', 'native-bridge-diagnostics.js', 'i18n.js',
+      for (const name of [...devicePageAssets,
         ...(productWorker ? workerDependencies : [])]) {
         const source = hosted ? path.join(path.dirname(process.env.AC_HOSTED_SETUP), 'AgentContinue', name) : new URL(name, project);
         await fs.copyFile(source, path.join(extension, name));
