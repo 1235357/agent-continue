@@ -7,6 +7,7 @@ import * as adminBrowser from '../admin-browser.js';
 import * as adminControl from '../admin-control.js';
 import * as deviceControl from '../device-control.js';
 import * as browserWake from '../browser-wake.js';
+import { renderRuntimePayloadState } from '../setup-payload-audit.js';
 
 // Run the authored page and event handlers without a browser, native host or OS changes.
 const source = await fs.readFile(new URL('../devices.js', import.meta.url), 'utf8');
@@ -56,7 +57,7 @@ async function fixture({ lastPause = record(), language = 'en' } = {}) {
     for (const listener of storageListeners) listener({ [key]: { newValue: value } }, 'local');
     await tick();
   };
-  const context = vm.createContext({
+  const context = vm.createContext({ renderRuntimePayloadState,
     ...adminBrowser, ...adminControl, ...deviceControl, ...browserWake,
     URL, console, location: new URL('chrome-extension://' + 'c'.repeat(32) + '/devices.html?mode=browser-managed'),
     Date: class extends Date { static now() { return now; } },

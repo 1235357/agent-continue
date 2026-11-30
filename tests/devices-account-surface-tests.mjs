@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 import * as admin from '../admin-control.js';
 import * as browser from '../admin-browser.js';
+import { renderRuntimePayloadState } from '../setup-payload-audit.js';
 
 // Synthetic page/worker contract: no browser, native host, network or installed files.
 const source = (await fs.readFile(new URL('../devices.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
@@ -54,7 +55,7 @@ async function fixture({ query = '?mode=browser-managed', restore, granted = tru
   const location = new URL('chrome-extension://' + 'a'.repeat(32) + '/devices.html' + query);
   const state = { initialized: true, permission: granted ? 'granted' : 'absent', registration: 'unchecked', observation: null,
     observedAt: null, pending: null, journalHealthy: true, feedback: 'not-checked', canMutate: true };
-  const context = vm.createContext({ ...admin, ...browser, URL, location, console,
+  const context = vm.createContext({ ...admin, ...browser, renderRuntimePayloadState, URL, location, console,
     history: { state: null, replaceState(_state, _unused, url) {
       effects.push(['history', url]); if (historyFails) throw Error('history unavailable'); location.href = new URL(url, location).href;
     } },

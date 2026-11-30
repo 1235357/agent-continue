@@ -52,6 +52,23 @@ function listText(names, limit = 8) {
   return shown + (names.length > limit ? ` (+${names.length - limit} more)` : '');
 }
 
+// The Devices status table gets one bounded line: counts only, never the
+// host-supplied filenames, so a drift row cannot inject content into the page.
+export function renderRuntimePayloadState(payload, language = 'en') {
+  const zh = language === 'zh_CN' || language === 'zh-CN';
+  if (!payload || typeof payload !== 'object') return zh ? '未验证' : 'Not verified';
+  if (payload.status === 'current') return zh ? '当前' : 'Current';
+  if (payload.status === 'invalid') return zh ? '无效' : 'Invalid';
+  if (payload.status !== 'upgrade-required') return zh ? '未观测' : 'Not observed';
+  const counts = zh
+    ? `缺失 ${payload.missing.length}；漂移 ${payload.drifted.length}；额外 ${payload.extra.length}；` +
+      (payload.manifestMatches ? '清单一致' : '清单不一致')
+    : `missing ${payload.missing.length}; drifted ${payload.drifted.length}; extra ${payload.extra.length}; ` +
+      (payload.manifestMatches ? 'manifest matched' : 'manifest mismatch');
+  return (zh ? `需要升级：${payload.installedFiles}/${payload.expectedFiles} 个文件；` :
+    `Upgrade required: ${payload.installedFiles}/${payload.expectedFiles} files; `) + counts;
+}
+
 export function renderPayloadAuditResult(value, language = 'en') {
   const zh = language === 'zh_CN' || language === 'zh-CN';
   if (value.kind === 'invalid') {

@@ -8,7 +8,7 @@ assert.ok(await fs.stat(path.join(root, 'devices.html')).catch(() => null), 'dev
 const playwright = process.env.PLAYWRIGHT_MODULE_PATH
   ? await import(pathToFileURL(path.resolve(process.env.PLAYWRIGHT_MODULE_PATH)).href) : await import('playwright');
 const browser = await playwright.chromium.launch({ headless: true, executablePath: process.env.TEST_CHROMIUM_PATH || undefined });
-const resources = new Set(['devices.html', 'devices.css', 'devices.js', 'device-control.js', 'native-bridge-diagnostics.js', 'browser-wake.js', 'admin-browser.js', 'admin-control.js', 'i18n.js']);
+const resources = new Set(['devices.html', 'devices.css', 'devices.js', 'device-control.js', 'native-bridge-diagnostics.js', 'browser-wake.js', 'admin-browser.js', 'admin-control.js', 'i18n.js', 'setup-payload-audit.js']);
 const screenshots = process.env.DEVICE_SCREENSHOT_DIR;
 const pauseKey = 'windowsAdministratorPauseLastV1';
 const pauseRequest = { type: 'WINDOWS_ADMINISTRATOR_PAUSE_V1' };
@@ -237,7 +237,9 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
               if (mock.holdDiagnostic) await new Promise(resolve => { mock.releaseDiagnostic = resolve; });
               if (mock.runtimeStatusMode === 'transport') throw Error('C:\\private\\secret');
               if (mock.runtimeStatusMode === 'invalid') return { ...request, ok: true, state: {} };
-              return { ...request, ok: true, state: mock.diagnosticState ?? { installation: 'verified', configuration: 'configured',
+              // The real host echoes only version, id and action; the audited manifest is a request field.
+              const { payloadManifest: _echoed, ...echo } = request;
+              return { ...echo, ok: true, state: mock.diagnosticState ?? { installation: 'verified', configuration: 'configured',
                 manager: 'stopped', tunnel: 'ready', paused: true, chatAuthorization: 'not-observed' },
                 ...(request.payloadManifest && mock.payloadState ? { payload: mock.payloadState } : {}) };
             } finally { mock.diagnosticCompletions.push(request); }
@@ -705,6 +707,35 @@ try {
       assert.equal(await page.evaluate(() => Object.hasOwn(__deviceMock.diagnosticCalls[2].request, 'payloadManifest')), true);
       assert.deepEqual(fixture.errors, []);
       pass('payload integrity is audited on load and manual check, not on lightweight polling');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const payloadManifest = { format: 'agent-continue-payload', version: 1,
+      provider: { name: '@wonderwhy-er/desktop-commander', version: '0.3.1' },
+      files: [{ path: 'runtime-diagnostics.mjs', bytes: 10, sha256: 'a'.repeat(64) }] };
+    const payloadState = { status: 'upgrade-required', expectedFiles: 25, installedFiles: 17, manifestMatches: false,
+      expectedManifestSha256: 'b'.repeat(64), installedManifestSha256: 'c'.repeat(64),
+      drifted: ['host.mjs'], missing: ['runtime-diagnostics.mjs', 'host.mjs', 'extra-a.mjs'], extra: [] };
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', clock: true, payloadManifest, payloadState });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 1);
+      await page.waitForFunction(() => document.getElementById('runtimePayload').textContent.includes('Upgrade required'));
+      const en = await page.locator('#runtimePayload').textContent();
+      assert.match(en, /17\/25/);
+      assert.match(en, /missing 3/i);
+      assert.match(en, /manifest mismatch/i);
+      assert.ok(en.length <= 220, 'the installed payload row stays a bounded status, not a dump');
+      await page.evaluate(() => {
+        __deviceMock.data.uiLanguage = 'zh_CN';
+        for (const listener of __deviceMock.listeners) listener({ uiLanguage: { newValue: 'zh_CN' } }, 'local');
+      });
+      await page.waitForFunction(() => document.getElementById('runtimePayload').textContent.includes('需要升级'));
+      const zh = await page.locator('#runtimePayload').textContent();
+      assert.match(zh, /缺失 3/);
+      assert.doesNotMatch(zh, /已修复|已升级|已安装|已替换/, 'the drift row never claims an action');
+      assert.deepEqual(fixture.errors, []);
+      pass('the runtime diagnostics table shows the installed payload drift in both languages');
     } finally { await fixture.context.close(); }
   }
   {
@@ -2444,7 +2475,7 @@ try {
   assert.equal(await page.locator('#language').inputValue(), 'zh_CN');
   const dynamicIDs = new Set(['permission', 'registration', 'connection', 'pause', 'operation', 'operation-id', 'observed', 'feedback',
     'officialMcp', 'officialConfiguration', 'officialClient', 'officialTunnel', 'officialPause', 'officialChat', 'officialFeedback', 'officialRuntimeFeedback',
-    'runtimeInstallation', 'runtimeConfiguration', 'runtimeTunnel', 'runtimeChat', 'runtimeFeedback']);
+    'runtimeInstallation', 'runtimeConfiguration', 'runtimeTunnel', 'runtimeChat', 'runtimePayload', 'runtimeFeedback']);
   const untranslated = await page.locator('[data-i18n]').evaluateAll((elements, excluded) => elements
     .filter(element => !excluded.includes(element.id) && element.textContent !== element.dataset.i18n).map(element => element.dataset.i18n), [...dynamicIDs]);
   assert.deepEqual(untranslated, []);

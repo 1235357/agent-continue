@@ -9005,3 +9005,35 @@ separate adopt/revoke attempts from being incorrectly deduplicated. The export
 still omits command text, paths, keys, raw errors and tool results. The native
 doctor's closed `unavailable` result is now accepted as an observed diagnostic
 instead of being mislabeled as an invalid bridge response.
+
+## Devices payload drift row and CDP stop-flake hardening (2026-11-30)
+
+The Devices runtime diagnostics table now renders one bounded install-payload
+row (`#runtimePayload`) from the native host's audited payload state: counts
+only, never host-supplied filenames, so a drift row cannot inject content into
+the page. The renderer `renderRuntimePayloadState` lives in
+`setup-payload-audit.js` and labels `current`, `invalid`, `not-observed`, and
+the unexpected-status degradation in both languages; the `upgrade-required`
+line reports installed/expected files plus missing/drifted/extra counts and
+manifest agreement, and never claims a repair, upgrade, install, or replace
+happened. RED was observed first (missing export, then the Playwright row
+never updating). The Device UI mock had been echoing the request-only
+`payloadManifest` key, which the strict `readRuntimeStatus` key validation
+correctly rejects; the real host (`device-native-host.mjs` `writeFrame`) only
+echoes `version`, `id`, and `action`, so the mock was corrected to match the
+host rather than loosening production validation. Device UI 126/126, devices
+suites 79/79, setup suites, and `npm run check` are green with the change.
+
+The first full `npm test` with the row reached the ProseMirror long tail and
+failed the CDP stop assertion in the filename-reservation case: the test
+polled the latest `runningStatus` in the versions map, and Chrome can emit
+`stopped` and immediately restart the worker while a pending extension
+message is cancelled, so the map's newest value was `starting`/`running`
+again at the 5-second check. The same receipt class was recorded on
+2026-11-29 for the pause/restart case. An unmodified rerun passed that case,
+confirming the flake. Both remaining map-polling stop sites (the reserved
+Start restart case and the filename-reservation case) now record the target
+version's actual `stopped` event, matching the hardened pattern already used
+by the clear-restart and cancellation-ACK cases. `TEST_PM_CASE_NAME="real MV3
+worker"` passes 2/2 with the change. These are synthetic browser receipts;
+no installed extension, native host, tunnel, or chat was exercised.

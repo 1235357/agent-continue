@@ -3,6 +3,7 @@ import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
+import { renderRuntimePayloadState } from './setup-payload-audit.js';
 
 const officialMaintenancePrompt = `You are maintaining an existing OpenAI Secure MCP Tunnel on this Windows device.
 Use only the official tunnel-client CLI and the existing profile, alias, tunnel ID, MCP command, and device-side key reference.
@@ -145,6 +146,7 @@ const catalog = {
   '隧道健康': 'Tunnel health',
   '本机安装': 'Local installation',
   '对话授权': 'Chat authorization',
+  '安装载荷': 'Install payload',
   '检查 MCP 与隧道': 'Check MCP and tunnel',
   '修复已保存连接': 'Repair saved connection',
   '自动修复已保存连接': 'Automatically repair saved connection',
@@ -1567,6 +1569,7 @@ function renderRuntimeDiagnostics(state = controller.getState()) {
     text(id, t(value ? runtimeLabelKeys[value[key]] : '未验证'));
   }
   text('runtimeChat', t('未验证'));
+  text('runtimePayload', renderRuntimePayloadState(runtimeDiagnostic?.payload, getLanguage()));
   text('runtimeFeedback', t(runtimeRepairPreferenceFailed ? '自动修复设置保存失败；已恢复原设置。' : runtimeDiagnosticFeedback));
   $('checkRuntimeStatus').disabled = !runtimeDiagnosticEligible(state) || runtimeDiagnosticBusy;
   $('autoRepairSavedConnection').checked = runtimeAutoRepairEnabled;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parsePayloadAuditResult, renderPayloadAuditResult } from '../setup-payload-audit.js';
+import { parsePayloadAuditResult, renderPayloadAuditResult, renderRuntimePayloadState } from '../setup-payload-audit.js';
 
 const current = {
   ok: true,
@@ -67,6 +67,52 @@ test('payload audit renderer reports counts and bounded filenames without claimi
   assert.match(text, /device-native-binding\.json/);
   assert.match(text, /not changed|no repair|without/i);
   assert.ok(text.length <= 4096);
+});
+
+const runtimePayload = (over = {}) => ({
+  status: 'current', expectedFiles: 25, installedFiles: 25, manifestMatches: true,
+  expectedManifestSha256: 'b'.repeat(64), installedManifestSha256: 'b'.repeat(64),
+  drifted: [], missing: [], extra: [], ...over,
+});
+
+test('runtime payload renderer labels each native payload status in both languages', () => {
+  assert.equal(renderRuntimePayloadState(null, 'en'), 'Not verified');
+  assert.equal(renderRuntimePayloadState(null, 'zh_CN'), '未验证');
+  assert.equal(renderRuntimePayloadState(runtimePayload(), 'en'), 'Current');
+  assert.equal(renderRuntimePayloadState(runtimePayload(), 'zh_CN'), '当前');
+  assert.equal(renderRuntimePayloadState(runtimePayload({ status: 'invalid' }), 'en'), 'Invalid');
+  assert.equal(renderRuntimePayloadState(runtimePayload({ status: 'invalid' }), 'zh_CN'), '无效');
+  assert.equal(renderRuntimePayloadState(runtimePayload({ status: 'not-observed' }), 'en'), 'Not observed');
+  assert.equal(renderRuntimePayloadState(runtimePayload({ status: 'not-observed' }), 'zh_CN'), '未观测');
+  assert.equal(renderRuntimePayloadState({ status: 'nonsense' }, 'en'), 'Not observed',
+    'an unexpected status degrades to Not observed instead of rendering a guess');
+});
+
+test('runtime payload renderer reports the upgrade-required drift as a bounded one-line summary', () => {
+  const drift = { status: 'upgrade-required', installedFiles: 17, manifestMatches: false,
+    missing: ['runtime-diagnostics.mjs', 'host.mjs', 'extra-a.mjs'], drifted: ['host.mjs'], extra: [] };
+  const en = renderRuntimePayloadState(runtimePayload(drift), 'en');
+  assert.match(en, /Upgrade required/i);
+  assert.match(en, /17\/25/);
+  assert.match(en, /missing 3/i);
+  assert.match(en, /drifted 1/i);
+  assert.match(en, /extra 0/i);
+  assert.match(en, /manifest mismatch/i);
+  const zh = renderRuntimePayloadState(runtimePayload(drift), 'zh_CN');
+  assert.match(zh, /需要升级/);
+  assert.match(zh, /17\/25/);
+  assert.match(zh, /缺失 3/);
+  assert.match(zh, /漂移 1/);
+  assert.match(zh, /额外 0/);
+  assert.match(zh, /清单不一致/);
+  assert.doesNotMatch(zh, /已修复|已升级|已安装|已替换/, 'a status label never claims an action');
+  assert.doesNotMatch(en, /repaired|upgraded|installed the|replaced/i);
+  for (const text of [en, zh]) {
+    assert.ok(text.length <= 220, `the status cell stays bounded: ${text.length}`);
+    assert.ok(!text.includes('\n'), 'one line');
+  }
+  const matched = renderRuntimePayloadState(runtimePayload({ ...drift, manifestMatches: true }), 'en');
+  assert.match(matched, /manifest matched/i);
 });
 
 test('upgrade-required renderer offers the confirmed replace-install remedy in both languages', () => {

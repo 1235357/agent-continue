@@ -6,6 +6,7 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { BROWSER_WAKE_HOST, validPreparedReference } from '../browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_RESTORE, adminBrowserObservation } from '../admin-browser.js';
 import { deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY } from '../device-control.js';
+import { renderRuntimePayloadState } from '../setup-payload-audit.js';
 
 const source = await fs.readFile(new URL('../devices.js', import.meta.url), 'utf8');
 const executable = source.replace(/^import .*;\r?\n/gm, '');
@@ -49,7 +50,7 @@ async function fixture({ browserManaged = false, controlPrepared } = {}) {
     pending: null, journalHealthy: true, statusBusy: false, mutationBusy: false,
     requestingPermission: false, feedback: 'observed', canMutate: true,
   };
-  const context = vm.createContext({
+  const context = vm.createContext({ renderRuntimePayloadState,
     URL, location: { href: 'chrome-extension://jpioilmpbolfokedaefmbfbjeaahfdkl/devices.html' +
       (browserManaged ? '?mode=browser-managed' : '') },
     document: {

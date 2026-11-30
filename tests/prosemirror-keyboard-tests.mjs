@@ -2998,8 +2998,15 @@ try {
       await control.waitForFunction(() => typeof globalThis.releaseRestartSave === 'function');
       const session = await context.newCDPSession(control);
       const versions = new Map();
+      let targetVersionId = null;
+      let stoppedAt = null;
       session.on('ServiceWorker.workerVersionUpdated', event => {
-        for (const version of event.versions) versions.set(version.versionId, version);
+        for (const version of event.versions) {
+          versions.set(version.versionId, version);
+          // A pending extension message can restart the worker right after the stop event,
+          // so record the stopped transition instead of polling the map's latest value.
+          if (version.versionId === targetVersionId && version.runningStatus === 'stopped') stoppedAt = Date.now();
+        }
       });
       await session.send('ServiceWorker.enable');
       await control.waitForFunction(() => document.readyState === 'complete');
@@ -3008,11 +3015,12 @@ try {
           && Date.now() - started < 5000) await new Promise(resolve => setTimeout(resolve, 50));
       const running = [...versions.values()].find(version => version.scriptURL === worker.url() && version.runningStatus === 'running');
       assert.ok(running, 'The isolated running worker version must be observed before stopping');
+      targetVersionId = running.versionId;
       await session.send('ServiceWorker.stopWorker', { versionId: running.versionId });
-      const stoppedAt = Date.now();
-      while (versions.get(running.versionId)?.runningStatus !== 'stopped' && Date.now() - stoppedAt < 5000)
+      const stopRequestedAt = Date.now();
+      while (stoppedAt === null && Date.now() - stopRequestedAt < 5000)
         await new Promise(resolve => setTimeout(resolve, 50));
-      assert.equal(versions.get(running.versionId)?.runningStatus, 'stopped');
+      assert.ok(stoppedAt !== null, 'The actual worker must stop, even if a subsequent message already restarted it');
       await control.evaluate(() => globalThis.releaseRestartSave());
       await control.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const state = await call({ type: 'GET_STATE' });
@@ -3100,8 +3108,15 @@ try {
     assert.deepEqual((await worker.evaluate(async () => (await chrome.storage.local.get('resumeJob')).resumeJob)).promptDelivery, reservation);
     const session = await context.newCDPSession(control);
     const versions = new Map();
+    let targetVersionId = null;
+    let stoppedAt = null;
     session.on('ServiceWorker.workerVersionUpdated', event => {
-      for (const version of event.versions) versions.set(version.versionId, version);
+      for (const version of event.versions) {
+        versions.set(version.versionId, version);
+        // A pending extension message can restart the worker right after the stop event,
+        // so record the stopped transition instead of polling the map's latest value.
+        if (version.versionId === targetVersionId && version.runningStatus === 'stopped') stoppedAt = Date.now();
+      }
     });
     await session.send('ServiceWorker.enable');
     const discoveredAt = Date.now();
@@ -3109,11 +3124,12 @@ try {
         && Date.now() - discoveredAt < 5000) await new Promise(resolve => setTimeout(resolve, 50));
     const running = [...versions.values()].find(version => version.scriptURL === worker.url() && version.runningStatus === 'running');
     assert.ok(running);
+    targetVersionId = running.versionId;
     await session.send('ServiceWorker.stopWorker', { versionId: running.versionId });
-    const stoppedAt = Date.now();
-    while (versions.get(running.versionId)?.runningStatus !== 'stopped' && Date.now() - stoppedAt < 5000)
+    const stopRequestedAt = Date.now();
+    while (stoppedAt === null && Date.now() - stopRequestedAt < 5000)
       await new Promise(resolve => setTimeout(resolve, 50));
-    assert.equal(versions.get(running.versionId)?.runningStatus, 'stopped');
+    assert.ok(stoppedAt !== null, 'The actual worker must stop, even if a subsequent message already restarted it');
     await sending;
     const restored = await call({ type: 'GET_STATE' });
     worker = context.serviceWorkers().find(item => item.url().endsWith('/background.js'))
