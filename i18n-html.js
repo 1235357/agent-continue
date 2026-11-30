@@ -11,6 +11,8 @@ export default {
   '设备': 'Devices',
   'Windows 设备': 'Windows device',
   '设置 Windows': 'Set up Windows',
+  '未观测': 'Not observed',
+  '检查 MCP 与隧道': 'Check MCP and tunnel',
   '打开设备控制': 'Open device controls',
   '日志': 'Logs',
   '仅在你的浏览器内处理': 'Processed only in your browser',

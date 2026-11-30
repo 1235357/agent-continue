@@ -1,4 +1,5 @@
 import { createTranslator, initializeLanguage, setLanguage, getLanguage, subscribeLanguage } from './i18n.js';
+import { renderDeviceStatusLine, readDeviceTunnelState } from './popup-device-status.js';
 import catalog from './i18n-popup.js';
 
 const translate = createTranslator(catalog);
@@ -858,6 +859,32 @@ async function openExtensionPage(url) {
   catch { /* Same-tab navigation is available when a new tab is not. */ }
   location.assign(url);
 }
+let deviceTunnelView = null;
+function renderDeviceMcpState() {
+  $('deviceMcpState').textContent = renderDeviceStatusLine(deviceTunnelView, getLanguage());
+}
+$('checkDeviceMcp').addEventListener('click', async event => {
+  if (!event.isTrusted) return;
+  const button = $('checkDeviceMcp');
+  if (button.getAttribute('aria-disabled') === 'true') return;
+  button.setAttribute('aria-disabled', 'true');
+  deviceTunnelView = { status: 'checking' };
+  renderDeviceMcpState();
+  try {
+    let view = await readDeviceTunnelState(globalThis.chrome?.runtime);
+    if (view.status === 'notPermitted' && typeof globalThis.chrome?.permissions?.request === 'function') {
+      let granted = false;
+      try { granted = await chrome.permissions.request({ permissions: ['nativeMessaging'] }); } catch { granted = false; }
+      if (granted === true) view = await readDeviceTunnelState(globalThis.chrome?.runtime);
+    }
+    deviceTunnelView = view;
+  } catch {
+    deviceTunnelView = { status: 'unavailable', reason: 'bridge' };
+  } finally {
+    button.removeAttribute('aria-disabled');
+    renderDeviceMcpState();
+  }
+});
 for (const [id, resource] of [['setupWindows', 'setup.html'], ['manageDevices', 'devices.html?mode=browser-managed']]) {
   $(id).addEventListener('click', async () => {
     try {
@@ -1084,7 +1111,7 @@ subscribeLanguage(() => {
   if ($('language')) $('language').value = getLanguage();
   hidePrompt();
   queueSignature = ''; targetSignature = '';
-  paint(latestJob); renderTemplates(); renderLogs();
+  paint(latestJob); renderTemplates(); renderLogs(); renderDeviceMcpState();
   for (const [id, render] of messageRecipes) $(id).textContent = render();
   lastTranslation = null;
 });
