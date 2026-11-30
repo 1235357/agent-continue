@@ -15,7 +15,7 @@ const pauseOperation = 'a'.repeat(32);
 const target = generation + ':' + pauseOperation;
 const idleTarget = generation + ':idle';
 const workerDependencies = ['background.js', 'i18n.js', 'i18n-runtime.js', 'config.js', 'adapter.js',
-  'editor-commit.js', 'delivery-diagnostics.js', 'current-account-setup.js', 'setup-handoff.js',
+  'editor-commit.js', 'delivery-diagnostics.js', 'native-bridge-diagnostics.js', 'current-account-setup.js', 'setup-handoff.js',
   'admin-control.js', 'admin-installation-pause.js', 'setup-controller.js'];
 function remapSetupHandoff(source, device, admin) {
   for (const [original, replacement, pattern] of [
@@ -35,9 +35,12 @@ function remapWake(source, device) {
   return source.replace(original, device);
 }
 
-test('administrator Chromium fixture includes the real background dependencies', async () => {
-  for (const name of ['editor-commit.js', 'delivery-diagnostics.js']) {
-    assert.ok(workerDependencies.includes(name), 'missing background dependency: ' + name);
+test('administrator Chromium fixture includes every real background import', async () => {
+  const source = await fs.readFile(new URL('../background.js', import.meta.url), 'utf8');
+  const generated = new Set(['admin-browser.js', 'browser-wake.js', 'preset.js']);
+  const imports = [...source.matchAll(/from\s+['"](\.\/[^'"]+)['"]/g)].map(match => match[1].slice(2));
+  for (const name of imports) {
+    assert.ok(workerDependencies.includes(name) || generated.has(name), 'missing background dependency: ' + name);
   }
 });
 
