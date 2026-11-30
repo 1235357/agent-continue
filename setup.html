@@ -248,7 +248,7 @@ node .\bin.mjs manager-control --install-dir "$env:LOCALAPPDATA\AgentContinue" -
       <details>
         <summary data-i18n="找不到隧道或工具？">Tunnel or tools missing?</summary>
         <p data-i18n="隧道未列出：核对目标 ChatGPT 工作区是否已关联，以及创建者是否具有 Tunnels Read + Use 权限。">Tunnel not listed: check the target ChatGPT workspace association and the plugin creator's Tunnels Read + Use permissions.</p>
-        <p data-i18n="插件已创建但没有工具：先确认设备端隧道仍在线，再核对当前对话是否能选用该插件。若 Dot 没有显示插件，Dot 仍未验证；无需为此重装设备端。">Plugin created but tools missing: confirm the device tunnel is still online and check whether this chat offers the plugin. If Dot does not offer the plugin, Dot remains unverified; do not reinstall the device for this reason.</p>
+        <p data-i18n="插件已创建但没有工具：先确认设备端隧道仍在线，再核对当前对话是否能选用该插件。工具清单更新后，重启本机 MCP 宿主，在 ChatGPT 插件页选中现有连接并选择“刷新”，再在新对话中重跑受影响的操作；无需重新注册或另加重复的自定义 MCP 服务器。若 Dot 没有显示插件，Dot 仍未验证；无需为此重装设备端。">Plugin created but tools missing: confirm the device tunnel is still online and check whether this chat offers the plugin. After the tool list changes, restart the local MCP host, select the existing connection on the ChatGPT Plugins page and choose Refresh, then rerun the affected steps in a new conversation; do not re-register or add a duplicate custom MCP server. If Dot does not offer the plugin, Dot remains unverified; do not reinstall the device for this reason.</p>
         <p><a href="https://developers.openai.com/api/docs/guides/secure-mcp-tunnels" target="_blank" rel="noopener noreferrer" data-i18n="OpenAI 官方隧道设置指南">Official OpenAI tunnel setup guide</a></p>
       </details>
     </section>

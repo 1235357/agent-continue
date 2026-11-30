@@ -2305,6 +2305,18 @@ try {
     pass('shared bilingual preference and live language changes preserve the open review payload, consent boundary and unverified status');
   });
 
+  await withFixture({}, async fixture => {
+    const { page } = fixture;
+    const faq = page.locator('[data-i18n^="插件已创建但没有工具"]');
+    assert.equal(await faq.count(), 1, 'the missing-tools answer stays one translatable element');
+    const text = await faq.textContent();
+    assert.match(text, /do not reinstall the device/i, 'the answer still forbids reinstalling for this reason');
+    assert.match(text, /Refresh/i, 'the answer must surface the official in-place Refresh step');
+    assert.match(text, /do not (?:add|re-?register).{0,40}duplicate|duplicate custom MCP server/i,
+      'the answer must forbid adding a duplicate connector for a metadata update');
+    pass('missing-tools answer points at the official Refresh step instead of a reinstall or duplicate connector');
+  });
+
   await withFixture({ uiLanguage: 'zh_CN', granted: true }, async fixture => {
     const { page } = fixture;
     await page.waitForFunction(() => document.getElementById('browser-permission').textContent === '已授权');
