@@ -70,6 +70,7 @@ on:
       - 'tests/portable-node-acceptance.ps1'
       - 'tests/installer-failure-tests.ps1'
       - 'tests/windows-installer-integrity-tests.ps1'
+      - 'tests/windows-installer-replace-tests.ps1'
       - 'tests/windows-signing-tests.mjs'
       - 'tests/windows-json-reader-tests.ps1'
       - 'tests/windows-release-cleanup-tests.ps1'
@@ -150,6 +151,7 @@ on:
       - 'tests/portable-node-acceptance.ps1'
       - 'tests/installer-failure-tests.ps1'
       - 'tests/windows-installer-integrity-tests.ps1'
+      - 'tests/windows-installer-replace-tests.ps1'
       - 'tests/windows-signing-tests.mjs'
       - 'tests/windows-json-reader-tests.ps1'
       - 'tests/windows-release-cleanup-tests.ps1'
@@ -355,6 +357,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell 5.1 installer integrity failed' }
           & (Join-Path $PSHOME 'pwsh.exe') -NoLogo -NoProfile -NonInteractive -File ./tests/windows-installer-integrity-tests.ps1
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell 7 installer integrity failed' }
+      - name: Keep confirmed reinstalls rename-aside and never destructive in PowerShell 5.1 and 7
+        if: runner.os == 'Windows'
+        working-directory: .
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          powershell.exe -NoLogo -NoProfile -NonInteractive -File ./tests/windows-installer-replace-tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'PowerShell 5.1 installer replace boundary failed' }
+          & (Join-Path $PSHOME 'pwsh.exe') -NoLogo -NoProfile -NonInteractive -File ./tests/windows-installer-replace-tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'PowerShell 7 installer replace boundary failed' }
       - name: Verify read-only control projections, durable IDs and native-to-PowerShell contract
         if: runner.os == 'Windows'
         working-directory: .

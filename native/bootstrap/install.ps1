@@ -45,6 +45,7 @@ param(
     [string]$OperationId = '',
     [string]$PayloadBase = '',
     [string]$ExpectedSumsSha256 = '',
+    [string]$ReplaceExisting = '',
     [switch]$Apply,
     [switch]$InstallLocal,
     [switch]$Administrator,
@@ -65,6 +66,7 @@ $script:acPayloadRoot = ''
 $script:acRemote = $false
 $script:acKeepTemp = $false
 $script:acExistingBrowserInstall = $false
+$script:acReplacePending = $false
 $script:acModulesInitialized = $false
 # Stamped in release artifacts; a source checkout deliberately stays unpinned.
 $script:acReleaseTag = ''
@@ -171,7 +173,7 @@ function Assert-SetupChecksumList([string]$File) {
 function Test-UnverifiedPayloadInspection {
     return -not $script:acReleaseTag -and
         -not ($Apply -or $InstallLocal -or $Administrator -or $BrowserManaged -or $PromptForConnection -or
-            $ManagerOnly -or $PrepareNative -or $RegisterNative -or $OperationId) -and
+            $ManagerOnly -or $PrepareNative -or $RegisterNative -or $OperationId -or $ReplaceExisting) -and
         $DeviceAction -cin @('', 'status', 'installer-status', 'browser-installer-status')
 }
 
@@ -187,7 +189,8 @@ function Get-InstallFailureCode([string]$Message) {
         'native_builder_missing', 'native_build_failed', 'native_registration_failed', 'manager_start_unconfirmed', 'manager_profile_mismatch', 'manager_operation_receipt_invalid',
         'browser_wake_invalid_install', 'browser_wake_owner_present', 'browser_wake_registry_conflict',
         'browser_wake_registry_unconfirmed', 'browser_wake_bundle_conflict', 'manager_operation_not_recorded',
-        'destination_exists', 'payload_invalid', 'dependency_acquisition_failed', 'acquisition_exit_unconfirmed',
+        'destination_exists', 'existing_install_quarantine_failed', 'existing_install_reparse_point',
+        'payload_invalid', 'dependency_acquisition_failed', 'acquisition_exit_unconfirmed',
         'provider_verification_failed', 'provider_stage_invalid', 'setup_configuration_failed',
         'setup_receipt_failed', 'setup_cancelled', 'receipt_write_failed', 'client_acquisition_failed',
         'client_verification_failed', 'client_archive_invalid', 'client_receipt_failed', 'npm_unavailable',
@@ -392,6 +395,44 @@ function Expand-VerifiedSetupArchive([string]$Archive, [string]$Sums, [string]$D
     Copy-Item -LiteralPath $Sums -Destination (Join-Path $Destination 'SHA256SUMS.txt') -Force
 }
 
+function Test-ReplaceExistingConsent([string]$Value) {
+    return $Value -ceq 'retain-previous-installation'
+}
+
+function Get-ExistingInstallQuarantinePath([string]$Root) {
+    $trimmed = $Root.TrimEnd('\', '/')
+    $parent = [IO.Path]::GetDirectoryName($trimmed)
+    $leaf = [IO.Path]::GetFileName($trimmed)
+    if (-not $parent -or -not $leaf) { throw 'existing_install_quarantine_failed' }
+    return [IO.Path]::Combine($parent, ($leaf + '.previous-' + [guid]::NewGuid().ToString('N')))
+}
+
+# The only supported way onto a machine that was installed before. The previous
+# tree is renamed aside in the same parent and kept for explicit verification:
+# nothing here deletes, overwrites, or reaches outside the install parent.
+function Invoke-ExistingInstallQuarantine([string]$Root, [string]$Confirmation) {
+    if (-not (Test-ReplaceExistingConsent $Confirmation)) { throw 'destination_exists' }
+    $attributes = [IO.FileAttributes]::0
+    try {
+        if (-not [IO.Directory]::Exists($Root)) { throw 'install_root_missing' }
+        $parent = [IO.Path]::GetDirectoryName($Root.TrimEnd('\', '/'))
+        if (-not $parent -or -not [IO.Directory]::Exists($parent)) { throw 'install_parent_missing' }
+        $attributes = [IO.File]::GetAttributes($Root)
+    } catch {
+        if ($_.Exception.GetBaseException() -is [UnauthorizedAccessException]) { throw 'existing_install_reparse_point' }
+        throw 'existing_install_quarantine_failed'
+    }
+    if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'existing_install_reparse_point' }
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        $candidate = Get-ExistingInstallQuarantinePath $Root
+        if ([IO.Directory]::Exists($candidate)) { continue }
+        try { [IO.Directory]::Move($Root, $candidate) } catch { throw 'existing_install_quarantine_failed' }
+        if ([IO.Directory]::Exists($Root) -or -not [IO.Directory]::Exists($candidate)) { throw 'existing_install_quarantine_failed' }
+        return $candidate
+    }
+    throw 'existing_install_quarantine_failed'
+}
+
 function Test-ExistingBrowserInstall([string]$Root) {
     try { $null = [IO.File]::GetAttributes($Root); return $true }
     catch {
@@ -543,7 +584,7 @@ try {
         if (-not $Apply -or $Consent -cne 'accept-administrator-browser-installation') { throw 'consent_required' }
         if ($InstallLocal -or $BrowserManaged -or $InstallDir -or $Arch -or $SetupRequest -or $NodePath -or
             $DeviceAction -or $OperationId -or $ManagerOnly -or $PrepareNative -or $RegisterNative -or
-            $Verify -or $Uninstall -or $AllowUnverifiedPayload) { throw 'invalid_manager_arguments' }
+            $Verify -or $Uninstall -or $AllowUnverifiedPayload -or $ReplaceExisting) { throw 'invalid_manager_arguments' }
         if ($ExtensionId -cnotmatch '\A[a-p]{32}\z') { throw 'invalid_extension_id' }
         if ($PromptForConnection -and ($TunnelId -or $RuntimeKeyFile)) { throw 'invalid_manager_arguments' }
     } else {
@@ -554,10 +595,18 @@ try {
     if ($InstallLocal) {
         if ($Consent -cne 'accept-install') { throw 'consent_required' }
         if ($Verify -or $Uninstall -or $ManagerOnly -or $PrepareNative -or $RegisterNative) { throw 'invalid_manager_arguments' }
+        # Published before the read-only existing route is chosen, so an
+        # explicit confirmation always selects rename-then-write.
+        $script:acReplacePending = Test-ReplaceExistingConsent $ReplaceExisting
         if ($BrowserManaged) {
             if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'AgentContinue' }
             if ($InstallDir -cnotmatch '\A[A-Za-z]:\\[^\\]' -or -not [IO.Path]::IsPathRooted($InstallDir)) { throw 'invalid_install_root' }
             $script:acExistingBrowserInstall = Test-ExistingBrowserInstall $InstallDir
+            if ($script:acExistingBrowserInstall -and $script:acReplacePending) {
+                # A confirmed replacement takes the write path (rename, then
+                # fresh wx install) instead of the read-only existing report.
+                $script:acExistingBrowserInstall = $false
+            }
             if (-not $script:acExistingBrowserInstall) { Assert-BrowserWakeInstallPath $InstallDir }
         }
         if ($PromptForConnection) {
@@ -571,7 +620,8 @@ try {
                 -not ($script:acReleaseTag -and $ExpectedSumsSha256)) { throw 'payload_incomplete' }
             if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'AgentContinue' }
             if ($InstallDir -cnotmatch '\A[A-Za-z]:\\[^\\]' -or -not [IO.Path]::IsPathRooted($InstallDir)) { throw 'invalid_install_root' }
-            if (Test-Path -LiteralPath $InstallDir) { throw 'destination_exists' }
+            # An explicit confirmation defers to the rename-then-write boundary.
+            if ((Test-Path -LiteralPath $InstallDir) -and -not $script:acReplacePending) { throw 'destination_exists' }
             if ($BrowserManaged) { Assert-BrowserWakeRegistryAvailable }
             Write-Host "Chrome extension ID: $ExtensionId"
             Write-Host 'Check that this ID matches the Agent Continue setup page before continuing.'
@@ -994,7 +1044,9 @@ try {
     }
 
     if ($env:OS -ne 'Windows_NT') { throw 'unsupported_os' }
-    if ($InstallLocal -and $BrowserManaged -and $script:acExistingBrowserInstall) {
+    # A confirmed replacement renames the previous tree aside and writes fresh;
+    # only an unconfirmed run takes the read-only existing-install route.
+    if ($InstallLocal -and $BrowserManaged -and $script:acExistingBrowserInstall -and -not $script:acReplacePending) {
         $existing = Invoke-ExistingBrowserInstallation $InstallDir $ExtensionId $PSScriptRoot
         Write-Result $existing
         if (-not $existing.ok) { exit 1 }
@@ -1119,7 +1171,12 @@ try {
     if (-not [IO.Path]::IsPathRooted($InstallDir)) { throw 'invalid_install_root' }
     # Reject a repeated install before Node download or dependency acquisition.
     # Retain partial installations for explicit verification, never overwrite them.
-    if ($Apply -and (Test-Path -LiteralPath $InstallDir)) { throw 'destination_exists' }
+    # An explicit confirmation renames the previous tree aside instead; without
+    # it, this stays the fail-closed destination_exists boundary.
+    if ($Apply -and (Test-Path -LiteralPath $InstallDir)) {
+        if (-not $script:acReplacePending) { throw 'destination_exists' }
+        $null = Invoke-ExistingInstallQuarantine $InstallDir $ReplaceExisting
+    }
     $script:acArch = Get-Arch
     $script:acNativePlan = $null
     if ($InstallLocal -or $PrepareNative) {
