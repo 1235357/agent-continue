@@ -375,8 +375,11 @@ export function verifyBootReadiness(value) {
   add('mcp-autostart', ['Ready', 'Running', 'Queued'].includes(taskState('Private Research MCP Admin')) &&
     ['Ready', 'Running', 'Queued'].includes(taskState('Private Research MCP Login Resume')),
   'acceptance_boot_autostart');
+  const splitTimestamp = value.LatestReconcileReceipt.At;
+  const splitAt = validOffsetTime(splitTimestamp) ? Date.parse(splitTimestamp) : NaN;
   add('split-verified', value.LatestReconcileReceipt.State === 'VerifiedSplit' &&
-    value.LatestReconcileReceipt.RolledBack === false, 'acceptance_boot_split');
+    value.LatestReconcileReceipt.RolledBack === false && splitAt > boot && splitAt <= observed,
+    'acceptance_boot_split');
   const health = Date.parse(value.TunnelHealthFile.LastWriteTime);
   const audit = Date.parse(value.McpAuditFile.LastWriteTime);
   add('health-fresh', health > boot && health <= observed, 'acceptance_boot_health');

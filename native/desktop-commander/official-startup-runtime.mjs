@@ -151,8 +151,11 @@ export async function readOfficialStartupStatus(options = {}) {
     Promise.resolve().then(() => io.readBinding(io.repairState)).catch(() => 'unknown'),
     Promise.resolve().then(() => io.readTunnel(io.repairState)).catch(() => 'unknown'),
   ]);
-  const helperHash = hashFile(io.helperPath);
-  const helper = helperHash === null ? 'missing' : helperHash === record.helperSha256 ? 'valid' : 'invalid';
+  let helper = 'invalid';
+  if (io.helperPath === record.helperPath) {
+    const helperHash = hashFile(io.helperPath);
+    helper = helperHash === null ? 'missing' : helperHash === record.helperSha256 ? 'valid' : 'invalid';
+  }
   const user = sid === null ? 'unknown' : sid === record.userSid ? 'current' : 'mismatch';
   const profile = binding === 'unknown' || tunnel === 'unknown' ? 'unknown' : !binding ? 'not-adopted' :
     binding.paused === true || tunnel?.paused === true ? 'revoked' :

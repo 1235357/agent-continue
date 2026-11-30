@@ -280,7 +280,9 @@ test('PowerShell bootstrap forwards a redacted operation failure and exits nonze
   });
 
 test('actual root npm tarball contains verified payload and a runnable CLI', { timeout: 60000 }, async () => {
-  const originalReceipt = JSON.parse(fs.readFileSync(path.join(repo, 'native', 'bootstrap', 'windows-release', 'release.json'), 'utf8'));
+  const receiptFile = process.env.AGENT_CONTINUE_WINDOWS_RELEASE_RECEIPT ||
+    path.join(repo, 'native', 'bootstrap', 'windows-release', 'release.json');
+  const originalReceipt = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-root-package-'));
   try {
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';

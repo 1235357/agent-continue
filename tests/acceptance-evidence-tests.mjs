@@ -97,7 +97,7 @@ const bootReadiness = () => ({
     { TaskName: 'Private Research MCP Login Resume', State: 'Ready' },
   ],
   NetworkProfileEvents: [],
-  LatestReconcileReceipt: { State: 'VerifiedSplit', RolledBack: false },
+  LatestReconcileReceipt: { State: 'VerifiedSplit', RolledBack: false, At: '2026-11-29T00:59:15.0000000-06:00' },
   ActionsTaken: [],
 });
 const requirements = [
@@ -319,6 +319,24 @@ test('boot readiness rejects disabled autostart, missing tunnel, stale evidence 
     assert.equal(result.checks.some(check => check.reason === reason), true, name);
   }
 });
+
+for (const [label, at] of [
+  ['previous boot', '2026-11-28T22:05:02.4990000-06:00'],
+  ['after observation', '2026-11-29T07:00:00.001Z'],
+  ['missing clock offset', '2026-11-29T06:59:15.000'],
+  ['missing timestamp', undefined],
+]) {
+  test(`boot readiness rejects a VerifiedSplit receipt with ${label}`, () => {
+    const snapshot = bootReadiness();
+    if (at === undefined) delete snapshot.LatestReconcileReceipt.At;
+    else snapshot.LatestReconcileReceipt.At = at;
+    const result = verifyBootReadiness(snapshot);
+    assert.deepEqual(result.checks.find(check => check.name === 'split-verified'), {
+      name: 'split-verified', ok: false, reason: 'acceptance_boot_split',
+    });
+    assert.equal(result.ok, false);
+  });
+}
 
 test('boot readiness rejects extra schema fields, old schema and malformed timestamps', () => {
   const extra = bootReadiness();
@@ -663,6 +681,44 @@ test('acceptance CLI is read-only and reports missing evidence without leaking f
   assert.equal(missing.stderr, '');
   assert.equal(JSON.parse(missing.stdout).ok, false);
   assert.deepEqual(fs.readdirSync(root).sort(), before);
+});
+
+test('boot readiness observer reads run information separately from task registration', { skip: process.platform !== 'win32' }, () => {
+  const env = { ...process.env, AC_TEST_BOOT_OBSERVER: path.join(repo, 'scripts/observe-wku-boot-readiness.ps1') };
+  delete env.AGENT_CONTINUE_MCP_AUDIT_PATH;
+  const powershell = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = `
+    function Get-ScheduledTask {
+      [CmdletBinding()] param()
+      [pscustomobject]@{ TaskName = 'Private Research MCP Admin'; State = 'Ready' }
+      [pscustomobject]@{ TaskName = 'Private Research MCP Login Resume'; State = 'Ready' }
+      [pscustomobject]@{ TaskName = 'AgentContinue Official Runtime'; State = 'Running' }
+      [pscustomobject]@{ TaskName = 'Unrelated Startup Task'; State = 'Ready' }
+    }
+    function Get-ScheduledTaskInfo {
+      [CmdletBinding()] param([Parameter(Mandatory)] $InputObject)
+      switch ($InputObject.TaskName) {
+        'Private Research MCP Admin' {
+          [pscustomobject]@{ LastRunTime = [datetime]::new(2026, 11, 29, 8, 16, 6, [DateTimeKind]::Utc); LastTaskResult = 0 }
+        }
+        'Private Research MCP Login Resume' { throw 'runtime information unavailable' }
+        'AgentContinue Official Runtime' {
+          [pscustomobject]@{ LastRunTime = [datetime]::new(2026, 11, 29, 8, 16, 7, [DateTimeKind]::Utc); LastTaskResult = 1 }
+        }
+        default { throw 'unexpected task' }
+      }
+    }
+    & $env:AC_TEST_BOOT_OBSERVER`;
+  const result = spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+    { env, encoding: 'utf8', timeout: 20000, windowsHide: true, shell: false });
+  assert.equal(result.status, 0, result.stderr);
+  const value = JSON.parse(result.stdout);
+  assert.deepEqual(value.ScheduledTasks, [
+    { TaskName: 'Private Research MCP Admin', State: 'Ready', LastRunTime: '2026-11-29T08:16:06.0000000Z', LastTaskResult: 0 },
+    { TaskName: 'Private Research MCP Login Resume', State: 'Ready', LastRunTime: null, LastTaskResult: null },
+    { TaskName: 'AgentContinue Official Runtime', State: 'Running', LastRunTime: '2026-11-29T08:16:07.0000000Z', LastTaskResult: 1 },
+  ]);
+  assert.deepEqual(value.ActionsTaken, []);
 });
 
 test('boot readiness observer allows an omitted MCP audit path', { skip: process.platform !== 'win32' }, () => {

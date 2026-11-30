@@ -131,8 +131,18 @@ $auditInfo = if ($auditFile -and (Test-Path -LiteralPath $auditFile -PathType Le
 $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
     $_.TaskName -in @('WKU-EasyConnect-Route-Reconcile', 'WKU-EasyConnect-Transport-Observation',
         'WKU-EasyConnect-User-Tray', 'WKU-Kean-VPN-Tray', 'Private Research MCP Admin',
-        'Private Research MCP Login Resume')
-} | Select-Object TaskName, @{Name='State';Expression={[string]$_.State}}, LastRunTime, LastTaskResult)
+        'Private Research MCP Login Resume', 'AgentContinue Official Runtime')
+} | ForEach-Object {
+    $task = $_
+    $runInfo = $null
+    try { $runInfo = Get-ScheduledTaskInfo -InputObject $task -ErrorAction Stop } catch { }
+    [pscustomobject]@{
+        TaskName = $task.TaskName
+        State = [string]$task.State
+        LastRunTime = if ($runInfo.LastRunTime -is [datetime]) { $runInfo.LastRunTime.ToUniversalTime().ToString('o') } else { $null }
+        LastTaskResult = $runInfo.LastTaskResult
+    }
+})
 $networkEvents = @(Get-WinEvent -FilterHashtable @{
     LogName = 'Microsoft-Windows-NetworkProfile/Operational'
     StartTime = $os.LastBootUpTime

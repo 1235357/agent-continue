@@ -81,6 +81,20 @@ test('startup status validates helper, user, profile and exact task definition',
   assert.equal(revoked.profile, 'revoked');
 });
 
+test('startup status rejects identical helper bytes at a different path', async t => {
+  const f = fixture(t);
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  const otherRoot = fs.mkdtempSync(path.join(f.root, 'other-host-'));
+  const otherHelper = path.join(otherRoot, path.basename(f.helperPath));
+  fs.copyFileSync(f.helperPath, otherHelper);
+
+  const state = await readOfficialStartupStatus(options(f, { helperPath: otherHelper }));
+
+  assert.equal(state.helper, 'invalid');
+  assert.equal(state.task, 'ready');
+  assert.equal(JSON.stringify(state).includes(otherHelper), false);
+});
+
 test('enable registers only an exact current-user limited logon task and persists enabled state', async t => {
   const f = fixture(t), calls = [];
   let taskValue = null;

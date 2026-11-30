@@ -1,2 +1,5 @@
 # Trusted publisher policy is byte-pinned in independent verifier code.
 native/bootstrap/native-publishers.json text eol=lf
+
+# Windows login recovery pins this helper by raw SHA-256.
+native/desktop-commander/official-startup-maintenance.mjs text eol=lf
