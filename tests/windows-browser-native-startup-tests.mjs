@@ -306,13 +306,25 @@ test('Windows startup fixture includes the real background dependencies', async 
   }
 });
 
-test('Windows startup fixture copies every module the devices page imports', async () => {
-  const source = await fs.readFile(new URL('../devices.js', import.meta.url), 'utf8');
-  const imports = [...source.matchAll(/^import\b[^;]*?from ['"]\.\/([^'"]+)['"];/gm)].map(match => match[1]);
-  assert.ok(imports.length > 0, 'devices.js imports were not parsed');
-  for (const name of imports) {
-    assert.ok(devicePageAssets.includes(name), 'devices.js imports ./' + name + ' but the fixture does not stage it');
+test('Windows startup fixture stages the whole extension module graph', async () => {
+  const staged = new Set([...devicePageAssets, ...workerDependencies]);
+  const missing = [];
+  const seen = new Set();
+  const queue = [...staged];
+  for (const name of queue) {
+    if (seen.has(name) || /\.(?:html|css)$/.test(name)) continue;
+    seen.add(name);
+    const source = await fs.readFile(new URL('../' + name, import.meta.url), 'utf8');
+    for (const match of source.matchAll(/^import\b[^;]*?from ['"]\.\/([^'"]+)['"];/gm)) {
+      const dependency = match[1];
+      if (!staged.has(dependency)) {
+        missing.push(name + ' imports ./' + dependency + ' but the fixture does not stage it');
+        continue;
+      }
+      queue.push(dependency);
+    }
   }
+  assert.deepEqual(missing, []);
 });
 
 test('Windows startup fixture isolates native host names', async () => {
