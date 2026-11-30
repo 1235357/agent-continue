@@ -90,6 +90,28 @@ function Get-EasyConnectLoginObservation {
     } catch { return $unknown }
 }
 
+function Get-StartupRepairReceipt {
+    $path = Join-Path (Join-Path $env:LOCALAPPDATA 'AgentContinue') 'official-runtime-operation.json'
+    try {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+        $item = Get-Item -LiteralPath $path
+        if ($item.Length -gt 1024) { return $null }
+        $row = (Get-Content -LiteralPath $path -Raw -ErrorAction Stop) | ConvertFrom-Json -ErrorAction Stop
+        $keys = @($row.PSObject.Properties.Name)
+        if ($keys.Count -ne 5) { return $null }
+        foreach ($name in @('format', 'version', 'id', 'action', 'status')) {
+            if ($keys -notcontains $name) { return $null }
+        }
+        if ($row.format -ne 'agent-continue-official-operation' -or $row.version -ne 1) { return $null }
+        return [pscustomobject]@{
+            Id = $row.id
+            Action = $row.action
+            Status = $row.status
+            LastWriteTime = $item.LastWriteTime.ToString('o')
+        }
+    } catch { return $null }
+}
+
 $os = Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime, LocalDateTime
 $physical = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object {
     $_.InterfaceDescription -match 'Wi-Fi|Wireless|Ethernet' -and $_.Status -eq 'Up'
@@ -149,6 +171,7 @@ $networkEvents = @(Get-WinEvent -FilterHashtable @{
 } -ErrorAction SilentlyContinue | Where-Object { $_.Id -in @(10000, 10001) } |
     Select-Object -First 12 TimeCreated, Id, LevelDisplayName, Message)
 $receipt = Get-LatestReconcileReceipt
+$startupRepair = Get-StartupRepairReceipt
 $easyConnectLogin = Get-EasyConnectLoginObservation
 $autoLoginObservedAt = $easyConnectLogin.AutoLoginObservedAt
 if ($autoLoginObservedAt) {
@@ -158,7 +181,7 @@ if ($autoLoginObservedAt) {
 
 [pscustomobject]@{
     Format = 'agent-continue-wku-boot-readiness'
-    Version = 4
+    Version = 5
     ObservedAt = [DateTimeOffset]::Now.ToString('o')
     LastBootUpTime = $os.LastBootUpTime.ToString('o')
     PhysicalAdaptersUp = $physical
@@ -173,6 +196,7 @@ if ($autoLoginObservedAt) {
     TunnelClientProcesses = $tunnelClients
     TunnelHealthFile = $healthInfo
     McpAuditFile = $auditInfo
+    StartupRepairReceipt = $startupRepair
     ScheduledTasks = $tasks
     NetworkProfileEvents = $networkEvents
     LatestReconcileReceipt = $receipt

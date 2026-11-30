@@ -325,7 +325,7 @@ const bootKeys = ['Format', 'Version', 'ObservedAt', 'LastBootUpTime', 'Physical
   'PhysicalIPv4', 'PhysicalDefaultGateways', 'EasyConnectAdapters', 'EasyConnectIPv4',
   'EasyConnectProcesses', 'EasyConnectLoginState', 'EasyConnectLoginObservedAt',
   'EasyConnectAutoLoginObservedAt', 'TunnelClientProcesses', 'TunnelHealthFile', 'McpAuditFile',
-  'ScheduledTasks', 'NetworkProfileEvents', 'LatestReconcileReceipt', 'ActionsTaken'];
+  'StartupRepairReceipt', 'ScheduledTasks', 'NetworkProfileEvents', 'LatestReconcileReceipt', 'ActionsTaken'];
 const bootLoginStates = new Set(['Online', 'LoginRequired', 'Starting', 'Unknown']);
 const validOffsetTime = value => typeof value === 'string' &&
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
@@ -337,7 +337,7 @@ export function verifyBootReadiness(value) {
   const add = (name, ok, reason, extra = {}) =>
     checks.push({ name, ok: ok === true, ...(ok === true ? extra : { reason }) });
   const schemaOK = exactKeys(value, bootKeys) && value.Format === 'agent-continue-wku-boot-readiness' &&
-    Number.isInteger(value.Version) && value.Version === 4 && validOffsetTime(value.ObservedAt) &&
+    Number.isInteger(value.Version) && value.Version === 5 && validOffsetTime(value.ObservedAt) &&
     validOffsetTime(value.LastBootUpTime) && nonemptyArray(value.PhysicalAdaptersUp) &&
     nonemptyArray(value.PhysicalIPv4) && nonemptyArray(value.PhysicalDefaultGateways) &&
     Array.isArray(value.EasyConnectAdapters) && Array.isArray(value.EasyConnectIPv4) &&
@@ -350,6 +350,8 @@ export function verifyBootReadiness(value) {
     validOffsetTime(value.TunnelHealthFile.LastWriteTime) &&
     value.McpAuditFile && typeof value.McpAuditFile === 'object' && !Array.isArray(value.McpAuditFile) &&
     validOffsetTime(value.McpAuditFile.LastWriteTime) && Array.isArray(value.ScheduledTasks) &&
+    (value.StartupRepairReceipt === null || (typeof value.StartupRepairReceipt === 'object' &&
+      !Array.isArray(value.StartupRepairReceipt))) &&
     Array.isArray(value.NetworkProfileEvents) && value.LatestReconcileReceipt &&
     typeof value.LatestReconcileReceipt === 'object' && !Array.isArray(value.LatestReconcileReceipt) &&
     Array.isArray(value.ActionsTaken);
@@ -384,6 +386,11 @@ export function verifyBootReadiness(value) {
   const audit = Date.parse(value.McpAuditFile.LastWriteTime);
   add('health-fresh', health > boot && health <= observed, 'acceptance_boot_health');
   add('audit-fresh', audit > boot && audit <= observed, 'acceptance_boot_audit');
+  const receipt = value.StartupRepairReceipt;
+  const repairWritten = receipt ? Date.parse(receipt.LastWriteTime) : NaN;
+  add('startup-repair', receipt !== null && receipt.Action === 'repair' && receipt.Status === 'settled' &&
+    /^startup-[0-9a-f]{32}$/.test(receipt.Id) && Number.isFinite(repairWritten) &&
+    repairWritten > boot && repairWritten <= observed, 'acceptance_boot_startup_repair');
   add('read-only', value.ActionsTaken.length === 0, 'acceptance_boot_actions');
   return { ok: checks.every(check => check.ok), checks,
     limitations: ['Boot readiness snapshots are caller-supplied observations, not proof of packet reachability or sustained operation.',

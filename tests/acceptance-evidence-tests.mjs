@@ -83,7 +83,7 @@ const officialControlSnapshots = () => ({
     officialOperationBytes('official-adopt', 'adopt', 'settled')),
 });
 const bootReadiness = () => ({
-  Format: 'agent-continue-wku-boot-readiness', Version: 4,
+  Format: 'agent-continue-wku-boot-readiness', Version: 5,
   ObservedAt: '2026-11-29T07:00:00.000Z', LastBootUpTime: '2026-11-28T22:05:02.5000000-06:00',
   PhysicalAdaptersUp: [{ Status: 'Up' }], PhysicalIPv4: [{}], PhysicalDefaultGateways: [{}],
   EasyConnectAdapters: [{ Status: 'Up' }], EasyConnectIPv4: [{}], EasyConnectProcesses: [{}],
@@ -92,6 +92,10 @@ const bootReadiness = () => ({
   TunnelClientProcesses: [{}],
   TunnelHealthFile: { LastWriteTime: '2026-11-29T06:59:00.000Z' },
   McpAuditFile: { LastWriteTime: '2026-11-29T06:59:30.000Z' },
+  StartupRepairReceipt: {
+    Id: 'startup-0123456789abcdef0123456789abcdef', Action: 'repair', Status: 'settled',
+    LastWriteTime: '2026-11-29T06:57:30.000Z',
+  },
   ScheduledTasks: [
     { TaskName: 'Private Research MCP Admin', State: 'Running' },
     { TaskName: 'Private Research MCP Login Resume', State: 'Ready' },
@@ -290,7 +294,8 @@ test('boot readiness requires a post-boot tunnel, enabled MCP tasks and verified
   assert.equal(result.ok, true);
   assert.deepEqual(result.checks.map(check => check.name), [
     'boot-schema', 'observed-after-boot', 'physical-network', 'vpn-adapter', 'vpn-authenticated',
-    'vpn-auto-login', 'tunnel-process', 'mcp-autostart', 'split-verified', 'health-fresh', 'audit-fresh', 'read-only',
+    'vpn-auto-login', 'tunnel-process', 'mcp-autostart', 'split-verified', 'health-fresh', 'audit-fresh',
+    'startup-repair', 'read-only',
   ]);
   assert.equal(JSON.stringify(result).includes('Private Research MCP Admin'), false);
 });
@@ -338,6 +343,33 @@ for (const [label, at] of [
   });
 }
 
+for (const [label, change, reason] of [
+  ['null receipt', value => { value.StartupRepairReceipt = null; }, 'acceptance_boot_startup_repair'],
+  ['stale receipt', value => { value.StartupRepairReceipt.LastWriteTime = '2026-11-28T22:00:00.000Z'; }, 'acceptance_boot_startup_repair'],
+  ['future receipt', value => { value.StartupRepairReceipt.LastWriteTime = '2026-11-29T07:00:01.000Z'; }, 'acceptance_boot_startup_repair'],
+  ['extension repair, not login helper', value => { value.StartupRepairReceipt.Id = 'f9d2e52c-17b3-40b0-8bc2-2c5bdb040e7d'; }, 'acceptance_boot_startup_repair'],
+  ['wrong action', value => { value.StartupRepairReceipt.Action = 'adopt'; }, 'acceptance_boot_startup_repair'],
+  ['unsettled status', value => { value.StartupRepairReceipt.Status = 'unknown'; }, 'acceptance_boot_startup_repair'],
+]) {
+  test(`boot readiness rejects a login helper repair receipt that is ${label}`, () => {
+    const snapshot = bootReadiness();
+    change(snapshot);
+    const result = verifyBootReadiness(snapshot);
+    assert.deepEqual(result.checks.find(check => check.name === 'startup-repair'), {
+      name: 'startup-repair', ok: false, reason,
+    });
+    assert.equal(result.ok, false);
+  });
+}
+
+test('boot readiness accepts a login helper repair receipt written during this boot', () => {
+  const result = verifyBootReadiness(bootReadiness());
+  assert.deepEqual(result.checks.find(check => check.name === 'startup-repair'), {
+    name: 'startup-repair', ok: true,
+  });
+  assert.equal(result.ok, true);
+});
+
 test('boot readiness rejects extra schema fields, old schema and malformed timestamps', () => {
   const extra = bootReadiness();
   extra.secret = 'must-not-be-accepted';
@@ -345,6 +377,9 @@ test('boot readiness rejects extra schema fields, old schema and malformed times
   const oldSchema = bootReadiness();
   oldSchema.Version = 2;
   assert.equal(verifyBootReadiness(oldSchema).ok, false);
+  const previousSchema = bootReadiness();
+  previousSchema.Version = 4;
+  assert.equal(verifyBootReadiness(previousSchema).ok, false);
   const missingLogin = bootReadiness();
   delete missingLogin.EasyConnectLoginState;
   assert.equal(verifyBootReadiness(missingLogin).ok, false);
@@ -721,8 +756,10 @@ test('boot readiness observer reads run information separately from task registr
   assert.deepEqual(value.ActionsTaken, []);
 });
 
-test('boot readiness observer allows an omitted MCP audit path', { skip: process.platform !== 'win32' }, () => {
-  const env = { ...process.env };
+test('boot readiness observer allows an omitted MCP audit path', { skip: process.platform !== 'win32' }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-boot-observer-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = { ...process.env, LOCALAPPDATA: root };
   delete env.AGENT_CONTINUE_MCP_AUDIT_PATH;
   const powershell = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const result = spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File',
@@ -731,10 +768,62 @@ test('boot readiness observer allows an omitted MCP audit path', { skip: process
   assert.equal(result.status, 0, result.stderr);
   const value = JSON.parse(result.stdout);
   assert.equal(value.Format, 'agent-continue-wku-boot-readiness');
-  assert.equal(value.Version, 4);
+  assert.equal(value.Version, 5);
+  assert.equal(value.StartupRepairReceipt, null);
   assert.equal(['Online', 'LoginRequired', 'Starting', 'Unknown'].includes(value.EasyConnectLoginState), true);
   assert.equal(Number.isFinite(Date.parse(value.EasyConnectLoginObservedAt)), true);
   assert.equal(value.EasyConnectAutoLoginObservedAt === null || Number.isFinite(Date.parse(value.EasyConnectAutoLoginObservedAt)), true);
   assert.equal(value.McpAuditFile, null);
   assert.deepEqual(value.ActionsTaken, []);
 });
+
+const runBootObserver = (t, envExtra, prepare = null) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-boot-observer-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  if (prepare) prepare(root);
+  const env = { ...process.env, LOCALAPPDATA: root, ...envExtra };
+  delete env.AGENT_CONTINUE_MCP_AUDIT_PATH;
+  const powershell = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const result = spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File',
+    path.join(repo, 'scripts/observe-wku-boot-readiness.ps1')],
+  { env, encoding: 'utf8', timeout: 20000, windowsHide: true, shell: false });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+};
+
+test('boot readiness observer projects the login helper repair receipt and drops malformed ones',
+  { skip: process.platform !== 'win32' }, t => {
+    const receipt = {
+      format: 'agent-continue-official-operation', version: 1,
+      id: 'startup-0123456789abcdef0123456789abcdef', action: 'repair', status: 'settled',
+    };
+    const before = runBootObserver(t);
+    assert.equal(before.StartupRepairReceipt, null);
+
+    const withRoot = runBootObserver(t, {}, directory => {
+      const sub = path.join(directory, 'AgentContinue');
+      fs.mkdirSync(sub, { recursive: true });
+      fs.writeFileSync(path.join(sub, 'official-runtime-operation.json'), JSON.stringify(receipt) + '\n');
+    });
+    assert.deepEqual(Object.keys(withRoot.StartupRepairReceipt).sort(),
+      ['Action', 'Id', 'LastWriteTime', 'Status']);
+    assert.equal(withRoot.StartupRepairReceipt.Id, receipt.id);
+    assert.equal(withRoot.StartupRepairReceipt.Action, 'repair');
+    assert.equal(withRoot.StartupRepairReceipt.Status, 'settled');
+    assert.equal(Number.isFinite(Date.parse(withRoot.StartupRepairReceipt.LastWriteTime)), true);
+    assert.deepEqual(withRoot.ActionsTaken, []);
+
+    for (const [name, bytes] of [
+      ['wrong format', JSON.stringify({ ...receipt, format: 'other' })],
+      ['extra field', JSON.stringify({ ...receipt, extra: 1 })],
+      ['not json', 'not json at all'],
+      ['too large', JSON.stringify({ ...receipt, padding: 'x'.repeat(2048) })],
+    ]) {
+      const broken = runBootObserver(t, {}, directory => {
+        const sub = path.join(directory, 'AgentContinue');
+        fs.mkdirSync(sub, { recursive: true });
+        fs.writeFileSync(path.join(sub, 'official-runtime-operation.json'), bytes);
+      });
+      assert.equal(broken.StartupRepairReceipt, null, name);
+    }
+  });

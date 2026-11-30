@@ -4771,17 +4771,17 @@ same-binding `adopt` cycle has been captured.
 
 Treat the resulting snapshot as private audit evidence: it contains local paths,
 adapter details and process metadata, and must not be published as a release asset.
-The current snapshot schema is version 4 and must show a post-boot physical network, an
+The current snapshot schema is version 5 and must show a post-boot physical network, an
 up EasyConnect adapter and client, `EasyConnectLoginState: Online`, an
 `EasyConnectLoginObservedAt` later than `LastBootUpTime` and no later than the
 snapshot observation time, and an `EasyConnectAutoLoginObservedAt` after boot and
 no later than the online marker. `LoginRequired`, `Starting`, `Unknown`, a
 missing or malformed login/auto-login timestamp, a stale or future marker, or a
-version 1/2/3 snapshot fails closed. The verifier returns bounded reason codes and
+version 1/2/3/4 snapshot fails closed. The verifier returns bounded reason codes and
 does not echo task names, paths, process IDs or call IDs. The earlier real
 version 3 snapshot correctly failed `acceptance_boot_tunnel`,
 `acceptance_boot_autostart`, `acceptance_boot_health` and `acceptance_boot_audit`;
-a green synthetic fixture does not change that. Acceptance tests pass 37/37.
+a green synthetic fixture does not change that.
 
 A fresh read-only version 3 state snapshot at 2026-11-29 11:18 Chicago passed all
 eleven `verifyBootReadiness` checks, including `EasyConnectLoginState: Online`
@@ -4802,6 +4802,40 @@ The private snapshot is `.artifacts/acceptance-20261129/boot-readiness-v4.json`.
 This strengthens the evidence chain but still does not prove that no interactive
 session change occurred; natural-reboot causality and real post-boot calls
 remain separate gates.
+
+## Login helper on-disk proof (November 30, Chicago)
+
+The version 4 snapshot could show that the runtime was healthy after a boot but
+not that the current-user login recovery ever executed during that boot. From the
+Startup-folder fallback the helper's stdout goes nowhere, so its only on-disk
+trace is the repair receipt `controlOfficialRuntime` writes to
+`official-runtime-operation.json`. That file is shared with the extension UI,
+whose own repair uses a plain UUID operation ID, whereas the login helper uses
+`'startup-' + randomUUID().replaceAll('-', '')`. The operation ID is therefore the
+discriminator between "the login helper ran this boot" and "someone pressed repair
+in the Devices page at some point".
+
+`scripts/observe-wku-boot-readiness.ps1` now projects that receipt as a new
+`StartupRepairReceipt` field (`Id`, `Action`, `Status`, `LastWriteTime`), reading
+only a regular file of at most 1024 bytes and returning `null` for a missing,
+oversize, unparseable, wrong-format or wrong-key-count record so the observer stays
+read-only and never fails the snapshot. `verifyBootReadiness` bumps to schema
+version 5 and adds a thirteenth check, `startup-repair`
+(`acceptance_boot_startup_repair`), which requires a non-null receipt with
+`Action: repair`, `Status: settled`, an ID matching `^startup-[0-9a-f]{32}$`, and a
+`LastWriteTime` inside the boot window `(LastBootUpTime, ObservedAt]`. A null,
+stale, future, extension-UI, non-repair or unsettled receipt fails closed, and a
+version 4 snapshot now fails `acceptance_boot_schema`. A boot where the helper ran
+but `officialStartupRepairDecision` denied the repair (client already running,
+paused, revoked, profile drift) writes no receipt at all and therefore also fails
+this check; that is intended, because such a boot carries no evidence that the
+login recovery path brought the runtime up.
+
+This closes the "the log says nothing ran" gap in evidence *form* only. On the
+current running Windows the on-disk operation record still carries the extension
+UI's plain-UUID repair ID, so a snapshot taken now correctly fails
+`acceptance_boot_startup_repair`. The gate stays open until a real reboot produces
+a `startup-…` receipt inside the boot window.
 
 ## Azure Artifact Signing integration (November 29, Chicago)
 
