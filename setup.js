@@ -253,6 +253,8 @@ const catalog = {
   '勾选同意后可复制命令。': 'Agree to the statement to enable copying.',
   '已复制安装命令。': 'Install command copied.',
   '无法自动复制，请选择命令文本手动复制。': 'Automatic copy failed; select the command text and copy it manually.',
+  '复制替换安装命令': 'Copy replace-install command',
+  '已复制替换安装命令。': 'Replace-install command copied.',
   '无法保存同意状态。': 'The consent state could not be saved.',
   '我理解：授权后的 MCP 可按所选系统账户的权限操作文件、终端和进程。': 'I understand that authorized MCP tools can access files, the terminal and processes as the selected OS account.',
   '安装后检查': 'Post-install check',
@@ -325,6 +327,9 @@ const WINDOWS_GUIDED_ENTRIES = Object.freeze({
 });
 let installOs = 'windows';
 let windowsAccessScope = 'current-account';
+let payloadAuditResult = null;
+let payloadAuditRemedy = null;
+let payloadAuditRemedyAttempt = null;
 let installConsent = false;
 let installConsentEpoch = 0;
 let installFeedbackKey = null;
@@ -682,6 +687,8 @@ function renderInstall(releaseEntryAvailable = hasWindowsReleaseEntry()) {
     detection === 'host-missing' ? '未检测到 host' : '未知');
   $('managementHost').textContent = t(hostStartable ? '可启动' : '未知');
   $('managementConnection').textContent = t({ unknown: '未知', ready: '就绪（本机运行时）', disconnected: '已断开' }[connection]);
+  renderPayloadAuditPanel();
+  renderPayloadAuditRemedy();
   renderInstaller();
 }
 
@@ -708,6 +715,34 @@ function installPlan(os) {
     return buildInstallPlan({ os, arch: detectArch(os), installRoot: INSTALL_ROOTS[os], extensionId: id,
       nodeVersion: PLANNED_NODE }, { defaultWindowsEntry: os === 'windows' });
   } catch { return null; }
+}
+
+// The read-only drift audit ends with a bounded verdict; when it reports an old
+// payload, the only supported remedy is the installer's own quarantine route, so
+// the page hands over that one pinned command instead of leaving the user stuck.
+function payloadAuditReplaceCommand() {
+  const plan = installPlan(installOs);
+  if (!plan || windowsAccessScope !== 'current-account') return '';
+  return buildWindowsSetupCommand({ extensionId: plan.extensionId, scope: 'current-account',
+    shell: 'browserCmd', version: globalThis.chrome?.runtime?.getManifest?.()?.version,
+    mode: 'local', replaceExisting: true });
+}
+
+function renderPayloadAuditPanel() {
+  const output = $('windowsPayloadAuditResult');
+  if (payloadAuditResult === 'invalid') output.textContent = t('审计 JSON 无效；未修改任何文件或连接。');
+  else if (payloadAuditResult) output.textContent = renderPayloadAuditResult(payloadAuditResult, getLanguage());
+}
+
+function renderPayloadAuditRemedy() {
+  const button = $('copyWindowsPayloadAuditRemedy');
+  const feedback = $('windowsPayloadAuditRemedyFeedback');
+  const available = payloadAuditRemedy?.status === 'upgrade-required' && installOs === 'windows';
+  const command = available ? payloadAuditReplaceCommand() : '';
+  button.hidden = !available || !command;
+  button.disabled = !command || !installConsent;
+  feedback.textContent = command && payloadAuditRemedyAttempt?.command === command
+    ? t(payloadAuditRemedyAttempt.feedbackKey) : '';
 }
 
 function windowsGuidedCommand(plan, shell) {
@@ -984,13 +1019,20 @@ for (const [shell, [, button]] of Object.entries(WINDOWS_GUIDED_ENTRIES)) {
 $('detectInstall').addEventListener('click', () => { void detectInstallation(); });
 $('checkWindowsPayloadAudit').addEventListener('click', event => {
   if (!event.isTrusted) return;
-  const output = $('windowsPayloadAuditResult');
   try {
-    const value = parsePayloadAuditResult($('windowsPayloadAuditJson').value);
-    output.textContent = renderPayloadAuditResult(value, getLanguage());
+    payloadAuditResult = parsePayloadAuditResult($('windowsPayloadAuditJson').value);
+    payloadAuditRemedy = payloadAuditResult;
+    payloadAuditRemedyAttempt = null;
   } catch {
-    output.textContent = t('审计 JSON 无效；未修改任何文件或连接。');
+    payloadAuditResult = 'invalid';
+    payloadAuditRemedy = null;
+    payloadAuditRemedyAttempt = null;
   }
+  renderPayloadAuditPanel();
+  renderPayloadAuditRemedy();
+});
+$('copyWindowsPayloadAuditRemedy').addEventListener('click', event => {
+  void copyPayloadAuditRemedy(event);
 });
 $('checkExistingMcp').addEventListener('click', event => {
   if (!event.isTrusted || $('checkExistingMcp').getAttribute('aria-disabled') === 'true') {
@@ -1169,6 +1211,27 @@ async function copyWindowsGuidedCommand(event, shell) {
     if (windowsCopyAttempt === attempt && shell === 'browserPowerShell') $('windowsCommandDetails').open = true;
   }
   if (windowsCopyAttempt === attempt) renderInstall();
+}
+
+async function copyPayloadAuditRemedy(event) {
+  if (!event.isTrusted || installOs !== 'windows' || !installConsent) return;
+  if (payloadAuditRemedy?.status !== 'upgrade-required') return;
+  const command = payloadAuditReplaceCommand();
+  if (!command) {
+    payloadAuditRemedyAttempt = null;
+    renderPayloadAuditRemedy();
+    return;
+  }
+  const attempt = { command, feedbackKey: '' };
+  payloadAuditRemedyAttempt = attempt;
+  $('windowsPayloadAuditRemedyFeedback').textContent = '';
+  try {
+    await navigator.clipboard.writeText(command);
+    attempt.feedbackKey = '已复制替换安装命令。';
+  } catch {
+    attempt.feedbackKey = '无法自动复制，请选择命令文本手动复制。';
+  }
+  if (payloadAuditRemedyAttempt === attempt) renderPayloadAuditRemedy();
 }
 
 function resetDetection() {

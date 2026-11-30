@@ -1,4 +1,7 @@
 import { SETUP_ENTRY_RELEASE } from './setup-entry-release.js';
+import { REPLACE_EXISTING_CONFIRMATION } from './native/bootstrap/install-plan.mjs';
+
+export { REPLACE_EXISTING_CONFIRMATION };
 
 const keys = ['format', 'version', 'releaseTag', 'entryUrl', 'entrySha256', 'sumsSha256'];
 const id = value => typeof value === 'string' && /^[a-p]{32}$/.test(value) && value.length === 32;
@@ -106,24 +109,31 @@ export async function acquireWindowsGraphicalInstaller({ metadata, version, plat
   return Object.freeze({ fileName: installer.fileName, blob: new Blob([bytes], { type: 'application/octet-stream' }) });
 }
 
-function localCommand(extensionId, shell, setupId, scope) {
+function localCommand(extensionId, shell, setupId, scope, replaceExisting) {
   const suffix = setupId === undefined ? '' : ` -BrowserSetupId ${setupId}`;
+  // install.ps1 refuses -ReplaceExisting beside -Administrator, so only the
+  // current-account route can carry the confirmation at all.
+  if (replaceExisting && scope !== 'administrator' && shell === 'browserCmd') {
+    return `install.cmd guided-browser-replace ${extensionId}` + (setupId === undefined ? '' : ` ${setupId}`);
+  }
+  const replace = replaceExisting ? ` -ReplaceExisting ${ps(REPLACE_EXISTING_CONFIRMATION)}` : '';
   if (shell === 'browserPowerShell') return scope === 'administrator'
     ? `.\\install.ps1 -Administrator -Apply -Consent accept-administrator-browser-installation -PromptForConnection -ExtensionId '${extensionId}'${suffix}`
-    : `.\\install.ps1 -InstallLocal -BrowserManaged -Consent accept-install -PromptForConnection -ExtensionId '${extensionId}'${suffix}`;
+    : `.\\install.ps1 -InstallLocal -BrowserManaged -Consent accept-install${replace} -PromptForConnection -ExtensionId '${extensionId}'${suffix}`;
   return `install.cmd guided-${scope === 'administrator' ? 'administrator' : 'browser'} ${extensionId}` +
     (setupId === undefined ? '' : ` ${setupId}`);
 }
 
 // This is the fixed acquisition program, not remotely supplied PowerShell.
 // The downloaded entry executes only as a separate OS PowerShell -File child.
-export function windowsEntryBootstrapSource({ extensionId, setupId, scope, metadata }) {
+export function windowsEntryBootstrapSource({ extensionId, setupId, scope, metadata, replaceExisting }) {
   if (!id(extensionId) || (setupId !== undefined && !operation(setupId)) ||
       !['current-account', 'administrator'].includes(scope) ||
       !validSetupEntryMetadata(metadata, metadata?.releaseTag?.slice(1))) return '';
   const args = scope === 'administrator'
     ? '-Administrator -Apply -Consent accept-administrator-browser-installation'
-    : '-InstallLocal -BrowserManaged -Consent accept-install';
+    : `-InstallLocal -BrowserManaged -Consent accept-install${
+      replaceExisting ? ` -ReplaceExisting ${ps(REPLACE_EXISTING_CONFIRMATION)}` : ''}`;
   return String.raw`
 $ErrorActionPreference='Stop';$code=1;$held=$null;$file=$null;$dir=$null;
 $watch=[Diagnostics.Stopwatch]::StartNew();
@@ -186,13 +196,17 @@ if($file -and $dir -and [IO.Path]::GetDirectoryName($file) -ceq $dir -and [IO.Pa
 }
 
 export function buildWindowsSetupCommand({ extensionId, shell, setupId, scope, version,
-  entryMetadata = SETUP_ENTRY_RELEASE, mode = 'release' } = {}) {
+  entryMetadata = SETUP_ENTRY_RELEASE, mode = 'release', replaceExisting = false } = {}) {
   if (!id(extensionId) || (setupId !== undefined && !operation(setupId)) ||
       !['current-account', 'administrator'].includes(scope) ||
       !['browserPowerShell', 'browserCmd'].includes(shell)) return '';
-  if (mode === 'local') return localCommand(extensionId, shell, setupId, scope);
+  // Only the boolean opts in, and only the current account: install.ps1 fails
+  // -ReplaceExisting closed together with -Administrator.
+  if (replaceExisting !== true && replaceExisting !== false) return '';
+  if (replaceExisting === true && scope === 'administrator') return '';
+  if (mode === 'local') return localCommand(extensionId, shell, setupId, scope, replaceExisting);
   if (mode !== 'release' || !validSetupEntryMetadata(entryMetadata, version)) return '';
-  const source = windowsEntryBootstrapSource({ extensionId, setupId, scope, metadata: entryMetadata });
+  const source = windowsEntryBootstrapSource({ extensionId, setupId, scope, metadata: entryMetadata, replaceExisting });
   if (!source || /["%!\r\n]/.test(source)) return '';
   const command = shell === 'browserPowerShell'
     ? `& ${osPowerShell} -NoLogo -NoProfile -Command ${ps(source)}`

@@ -4,6 +4,10 @@
 export const INSTALL_PLAN_FORMAT = 'agent-continue-install-plan';
 export const UNINSTALL_PLAN_FORMAT = 'agent-continue-uninstall-plan';
 export const HOST_NAME = 'com.agentcontinue.device_control';
+// install.ps1 accepts -ReplaceExisting only beside this exact string, renaming
+// the previous tree aside instead of overwriting it. Command builders embed the
+// constant itself; callers can opt in, never choose a different value.
+export const REPLACE_EXISTING_CONFIRMATION = 'retain-previous-installation';
 export const KEY_ROOT = '\\Software\\Google\\Chrome\\NativeMessagingHosts\\';
 export const SUPPORTED_OS = Object.freeze(['windows', 'macos', 'linux']);
 export const MIN_NODE = Object.freeze({ major: 22, minor: 13 });

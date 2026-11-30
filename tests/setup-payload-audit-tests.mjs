@@ -68,3 +68,17 @@ test('payload audit renderer reports counts and bounded filenames without claimi
   assert.match(text, /not changed|no repair|without/i);
   assert.ok(text.length <= 4096);
 });
+
+test('upgrade-required renderer offers the confirmed replace-install remedy in both languages', () => {
+  const en = renderPayloadAuditResult(parsePayloadAuditResult(JSON.stringify(upgrade)), 'en');
+  assert.match(en, /Copy the replacement command below/i);
+  assert.match(en, /install\.cmd guided-browser-replace/);
+  assert.doesNotMatch(en, /install\.ps1|powershell\.exe|-ReplaceExisting/, 'the remedy is the pinned CMD route only');
+  const zh = renderPayloadAuditResult(parsePayloadAuditResult(JSON.stringify(upgrade)), 'zh_CN');
+  assert.match(zh, /复制下方替换安装命令/);
+  assert.match(zh, /install\.cmd guided-browser-replace/);
+  assert.doesNotMatch(zh, /已修复|已升级|已安装/, 'the remedy is an instruction, never a claimed action');
+  for (const text of [en, zh]) assert.ok(text.length <= 4096);
+  const currentText = renderPayloadAuditResult(parsePayloadAuditResult(JSON.stringify(current)), 'en');
+  assert.doesNotMatch(currentText, /guided-browser-replace/, 'a current payload offers no replace remedy');
+});

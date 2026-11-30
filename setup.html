@@ -167,6 +167,8 @@ node .\bin.mjs manager-control --install-dir "$env:LOCALAPPDATA\AgentContinue" -
         <textarea id="windowsPayloadAuditJson" rows="6" spellcheck="false" aria-describedby="windowsPayloadAuditResult"></textarea>
         <div class="actions"><button id="checkWindowsPayloadAudit" type="button" data-i18n="查看审计结果">Check audit result</button></div>
         <pre id="windowsPayloadAuditResult" class="feedback" role="status" aria-live="polite"></pre>
+        <div class="actions"><button id="copyWindowsPayloadAuditRemedy" type="button" hidden disabled data-i18n="复制替换安装命令">Copy replace-install command</button></div>
+        <p id="windowsPayloadAuditRemedyFeedback" class="feedback" role="status" aria-live="polite"></p>
       </details>
     </section>
     <details id="setupAdvanced" class="advanced">

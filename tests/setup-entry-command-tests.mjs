@@ -177,6 +177,52 @@ test('local fallback is explicit and never silently replaces release acquisition
   assert.match(build({ mode: 'local', shell: 'browserCmd', entryMetadata: null }), /^install\.cmd guided-administrator/);
 });
 
+const replaceFlag = "-ReplaceExisting 'retain-previous-installation'";
+
+test('confirmed replace is an explicit opt-in bound to the installer constant', () => {
+  assert.equal(entry.REPLACE_EXISTING_CONFIRMATION, 'retain-previous-installation');
+  for (const value of [undefined, false]) {
+    const plain = build({ mode: 'local', scope: 'current-account', entryMetadata: null, replaceExisting: value });
+    assert.ok(!plain.includes('-ReplaceExisting'), String(value));
+  }
+  // Only the boolean is a confirmation: free text must never reach the vector.
+  for (const value of ['retain-previous-installation', '', 'CONNECT', 1, {}, [], () => true]) {
+    assert.equal(build({ mode: 'local', scope: 'current-account', entryMetadata: null, replaceExisting: value }), '');
+  }
+});
+
+test('both local shells carry the confirmed replace for the current account only', () => {
+  const ps = build({ mode: 'local', scope: 'current-account', shell: 'browserPowerShell', entryMetadata: null, replaceExisting: true });
+  assert.match(ps, /^\.\\install\.ps1 -InstallLocal -BrowserManaged/);
+  assert.ok(ps.includes(replaceFlag), ps);
+  assert.ok(ps.includes(`-ExtensionId '${extensionId}'`));
+  assert.ok(ps.includes(`-BrowserSetupId ${setupId}`));
+  assert.ok(ps.indexOf(replaceFlag) < ps.indexOf('-PromptForConnection'));
+
+  const cmd = build({ mode: 'local', scope: 'current-account', shell: 'browserCmd', entryMetadata: null, replaceExisting: true });
+  assert.equal(cmd, `install.cmd guided-browser-replace ${extensionId} ${setupId}`);
+  assert.equal(build({ mode: 'local', scope: 'current-account', shell: 'browserCmd', setupId: undefined,
+    entryMetadata: null, replaceExisting: true }), `install.cmd guided-browser-replace ${extensionId}`);
+
+  // install.ps1 rejects -ReplaceExisting together with -Administrator, so the
+  // command layer must not offer a vector the installer would refuse.
+  assert.equal(build({ mode: 'local', replaceExisting: true, entryMetadata: null }), '');
+});
+
+test('release bootstrap carries the confirmed replace without breaking the CMD transport limit', () => {
+  for (const scope of ['current-account']) {
+    for (const shell of ['browserPowerShell', 'browserCmd']) {
+      const command = build({ scope, shell, replaceExisting: true });
+      assert.ok(command.includes('retain-previous-installation'), `${shell}: ${command}`);
+      assert.ok(command.includes(metadata.entrySha256));
+      assert.ok(command.includes('-ExpectedSumsSha256'));
+      assert.ok(command.length < 8191, `${shell}: ${command.length}`);
+      assert.doesNotMatch(command, /EncodedCommand|Invoke-Expression|\biex\b/);
+    }
+  }
+  assert.equal(build({ scope: 'administrator', replaceExisting: true }), '');
+});
+
 test('local guided CMD preserves paired and unpaired PowerShell argument vectors',
   { skip: process.platform !== 'win32' }, t => {
     const parent = fs.realpathSync(os.tmpdir());
@@ -204,6 +250,43 @@ exit 23
       assert.equal(result.status, 23, result.stdout + result.stderr);
       assert.deepEqual(JSON.parse(result.stdout), { extensionId, setupId: id ?? '', paired: Boolean(id) });
     }
+    const extra = run(build(args) + ' unexpected');
+    assert.equal(extra.status, 2, extra.stdout + extra.stderr);
+    assert.equal(extra.stdout.trim(), '');
+  });
+
+test('guided-browser-replace CMD route passes the installer confirmation verbatim',
+  { skip: process.platform !== 'win32' }, t => {
+    const parent = fs.realpathSync(os.tmpdir());
+    const dir = fs.mkdtempSync(path.join(parent, 'ac setup cmd replace '));
+    t.after(() => {
+      assert.equal(path.dirname(dir), parent);
+      assert.equal(fs.realpathSync(dir), dir);
+      fs.rmSync(dir, { recursive: true });
+    });
+    fs.copyFileSync(new URL('../native/bootstrap/install.cmd', import.meta.url), path.join(dir, 'install.cmd'));
+    fs.writeFileSync(path.join(dir, 'install.ps1'), `param([switch]$InstallLocal,[switch]$BrowserManaged,[switch]$PromptForConnection,[string]$Consent,[string]$ExtensionId,[string]$BrowserSetupId,[string]$ReplaceExisting)
+if(-not ($InstallLocal -and $BrowserManaged -and $PromptForConnection) -or $Consent -cne 'accept-install'){exit 99}
+if($ReplaceExisting -cne 'retain-previous-installation'){exit 98}
+[ordered]@{extensionId=$ExtensionId;setupId=$BrowserSetupId;replace=$ReplaceExisting;unpaired=$PSBoundParameters.ContainsKey('BrowserSetupId')}|ConvertTo-Json -Compress
+exit 23
+`);
+    const run = command => {
+      const result = spawnSync(path.join(process.env.SystemRoot, 'System32', 'cmd.exe'),
+        ['/d', '/c', command], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 15000 });
+      assert.ifError(result.error);
+      return result;
+    };
+    const args = { mode: 'local', scope: 'current-account', shell: 'browserCmd', entryMetadata: null, replaceExisting: true };
+    for (const id of [setupId, undefined]) {
+      const result = run(build({ ...args, setupId: id }));
+      assert.equal(result.status, 23, result.stdout + result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), { extensionId, setupId: id ?? '',
+        replace: 'retain-previous-installation', unpaired: Boolean(id) });
+    }
+    // A replace route with no confirmation would be an unconfirmed overwrite.
+    const legacy = run(`install.cmd guided-browser ${extensionId} ${setupId}`);
+    assert.equal(legacy.status, 98, legacy.stdout + legacy.stderr);
     const extra = run(build(args) + ' unexpected');
     assert.equal(extra.status, 2, extra.stdout + extra.stderr);
     assert.equal(extra.stdout.trim(), '');

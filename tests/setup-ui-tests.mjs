@@ -1919,6 +1919,60 @@ try {
   await withFixture({ clipboardMode: 'allowed' }, async fixture => {
     const { page } = fixture;
     await chooseTarget(fixture, 'windows');
+    await page.locator('#windowsPayloadAudit > summary').click();
+    const remedy = page.locator('#copyWindowsPayloadAuditRemedy');
+    const feedback = page.locator('#windowsPayloadAuditRemedyFeedback');
+    const output = page.locator('#windowsPayloadAuditResult');
+    assert.equal(await remedy.isVisible(), false, 'no remedy before an audit result');
+    await page.locator('#windowsPayloadAuditJson').fill(JSON.stringify({
+      ok:true,status:'current',currentFiles:25,installedFiles:25,installedProviderVersion:'0.3.1',
+      missing:[],drifted:[],extra:[],manifestDrift:[],manifestMatches:true,
+    }));
+    await page.locator('#checkWindowsPayloadAudit').click();
+    assert.match(await output.innerText(), /Payload current/i);
+    assert.equal(await remedy.isVisible(), false, 'a current payload never offers a replace command');
+    await page.locator('#windowsPayloadAuditJson').fill(JSON.stringify({
+      ok:true,status:'upgrade-required',currentFiles:25,installedFiles:17,installedProviderVersion:'0.3.1',
+      missing:['runtime-diagnostics.mjs'],drifted:['host.mjs'],extra:['device-native-binding.json'],
+      manifestDrift:['host.mjs'],manifestMatches:false,
+    }));
+    await page.locator('#checkWindowsPayloadAudit').click();
+    assert.match(await output.innerText(), /Copy the replacement command below/i);
+    assert.equal(await remedy.isVisible(), true);
+    assert.equal(await remedy.isDisabled(), true, 'unconfirmed consent cannot copy the replacement command');
+    await page.locator('#installConsent').check();
+    assert.equal(await remedy.isDisabled(), false);
+    await remedy.evaluate(button => button.click());
+    assert.deepEqual(await clipboardWrites(page), [], 'untrusted clicks cannot copy the replacement command');
+    await remedy.click();
+    await page.waitForFunction(() => __setupMock.clipboardWrites.length === 1);
+    assert.deepEqual(await clipboardWrites(page), [{ text: 'install.cmd guided-browser-replace ' + extensionId, active: true }]);
+    assert.notEqual((await feedback.textContent()).trim(), '', 'the copy feedback is honest');
+    await page.locator('#language').selectOption('zh_CN');
+    assert.equal(await remedy.innerText(), '复制替换安装命令');
+    assert.notEqual((await output.innerText()).indexOf('需要升级'), -1, 'the last valid result survives a language change');
+    await remedy.click();
+    await page.waitForFunction(() => __setupMock.clipboardWrites.length === 2);
+    assert.deepEqual((await clipboardWrites(page)).at(-1), { text: 'install.cmd guided-browser-replace ' + extensionId, active: true });
+    await page.evaluate(() => chrome.runtime.id = 'ponmlkjihgfedcbaponmlkjihgfedcba');
+    await remedy.click();
+    await page.waitForFunction(() => __setupMock.clipboardWrites.length === 3);
+    assert.deepEqual((await clipboardWrites(page)).at(-1), { text: 'install.cmd guided-browser-replace ponmlkjihgfedcbaponmlkjihgfedcba', active: true },
+      'the copy rebuilds from the fresh runtime identity instead of a stale pin');
+    await page.locator('#installConsent').uncheck();
+    assert.equal(await remedy.isDisabled(), true, 'revoking consent re-locks the remedy');
+    await page.locator('#language').selectOption('en');
+    await page.locator('#windowsPayloadAuditJson').fill('not json');
+    await page.locator('#checkWindowsPayloadAudit').click();
+    assert.match(await output.innerText(), /invalid/i);
+    assert.equal(await remedy.isVisible(), false, 'an invalid paste hides the remedy');
+    assert.deepEqual(await page.evaluate(() => __setupMock.nativeCalls), [], 'the remedy never invokes the native bridge');
+    pass('upgrade-required audit offers one consent-gated copy of the confirmed replace-install command');
+  });
+
+  await withFixture({ clipboardMode: 'allowed' }, async fixture => {
+    const { page } = fixture;
+    await chooseTarget(fixture, 'windows');
     const copy = page.locator('#copyWindowsGuidedCmdCommand');
     const preview = page.locator('#windowsGuidedCmdCommand');
     const feedback = page.locator('#windowsCmdCopyFeedback');

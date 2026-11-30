@@ -396,7 +396,9 @@ export function stageWindowsRelease(releaseDirectory, bootstrapRoot, metadata) {
 }
 
 export function buildWindowsCommandPlan(input) {
-  const keys = ['releaseRoot', 'account', 'extensionId', 'consent', ...(Object.hasOwn(input || {}, 'setupId') ? ['setupId'] : [])];
+  const keys = ['releaseRoot', 'account', 'extensionId', 'consent',
+    ...(Object.hasOwn(input || {}, 'replaceExisting') ? ['replaceExisting'] : []),
+    ...(Object.hasOwn(input || {}, 'setupId') ? ['setupId'] : [])];
   if (!exactKeys(input, keys) || !['current', 'administrator'].includes(input.account) ||
       typeof input.extensionId !== 'string' || !/^[a-p]{32}$/.test(input.extensionId) ||
       (Object.hasOwn(input, 'setupId') && (input.account !== 'administrator' || typeof input.setupId !== 'string' || !/^[a-f0-9]{32}$/.test(input.setupId)))) {
@@ -404,11 +406,18 @@ export function buildWindowsCommandPlan(input) {
   }
   const administrator = input.account === 'administrator';
   if (input.consent !== (administrator ? 'accept-administrator-browser-installation' : 'accept-install')) fail('windows_release_consent');
+  // install.ps1 fails -ReplaceExisting beside -Administrator closed, so only a
+  // current-account plan may carry it; the value itself is the fixed constant.
+  if (Object.hasOwn(input, 'replaceExisting') && (administrator || input.replaceExisting !== true)) {
+    fail('windows_release_arguments');
+  }
   validateWindowsRelease(input.releaseRoot);
   const releaseRoot = directory(input.releaseRoot);
   const args = ['-NoLogo', '-NoProfile', '-File', path.join(releaseRoot, 'install.ps1'),
     ...(administrator ? ['-Administrator', '-Apply'] : ['-InstallLocal', '-BrowserManaged']),
-    '-Consent', input.consent, '-PromptForConnection', '-ExtensionId', input.extensionId,
+    '-Consent', input.consent,
+    ...(input.replaceExisting === true ? ['-ReplaceExisting', 'retain-previous-installation'] : []),
+    '-PromptForConnection', '-ExtensionId', input.extensionId,
     ...(input.setupId ? ['-BrowserSetupId', input.setupId] : [])];
   return { file: powershell, args, options: { cwd: releaseRoot, shell: false, stdio: 'inherit', windowsHide: false } };
 }

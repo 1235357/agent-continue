@@ -236,6 +236,26 @@ test('administrator guided command binds optional setup ID without request/tunne
   assert.ok(!buildWindowsCommandPlan(input).args.includes('-BrowserSetupId'));
 });
 
+test('confirmed replace extends only the current-account vector with the installer constant', t => {
+  const f = fixture(t); f.prepare();
+  const plan = buildWindowsCommandPlan({ releaseRoot: f.generated, account: 'current',
+    extensionId: 'a'.repeat(32), consent: 'accept-install', replaceExisting: true });
+  const index = plan.args.indexOf('-ReplaceExisting');
+  assert.ok(index >= 0, plan.args.join(' '));
+  assert.equal(plan.args[index + 1], 'retain-previous-installation');
+  assert.ok(plan.args.indexOf('-InstallLocal') < index, 'confirmation must follow the write-mode switch');
+
+  // install.ps1 fails -Administrator plus -ReplaceExisting closed; so does the plan.
+  assert.throws(() => buildWindowsCommandPlan({ releaseRoot: f.generated, account: 'administrator',
+    extensionId: 'a'.repeat(32), setupId: 'b'.repeat(32),
+    consent: 'accept-administrator-browser-installation', replaceExisting: true }), /windows_release_/);
+  // Only the boolean opts in; the plan never forwards caller-supplied text.
+  for (const value of ['retain-previous-installation', 'true', 1, {}]) {
+    assert.throws(() => buildWindowsCommandPlan({ releaseRoot: f.generated, account: 'current',
+      extensionId: 'a'.repeat(32), consent: 'accept-install', replaceExisting: value }), /windows_release_/);
+  }
+});
+
 for (const change of [{ account: 'root' }, { account: 'Administrator' }, { extensionId: 'z'.repeat(32) },
   { consent: '' }, { consent: 'accept-administrator-browser-installation' }, { setupId: 'a'.repeat(32) },
   { setupRequest: 'anything.json' }, { runtimeKey: 'must-not-accept' }, { tunnelId: 'tunnel_any' },

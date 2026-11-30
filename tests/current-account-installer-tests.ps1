@@ -54,7 +54,7 @@ foreach($change in @(@{scope='administrator'},@{setupId=('d'*32)},@{extensionId=
  $script:proofChange=$change;Refuse {Publish-CurrentAccountBrowserSetup $json} 'reject_mismatched_publication_projection'
 }
 $raw=[IO.File]::ReadAllText($entry)
-$existing=$raw.IndexOf('if ($InstallLocal -and $BrowserManaged -and $script:acExistingBrowserInstall)')
+$existing=$raw.IndexOf('if ($InstallLocal -and $BrowserManaged -and $script:acExistingBrowserInstall -and -not $script:acReplacePending)')
 $publish=$raw.LastIndexOf('$null = Publish-CurrentAccountBrowserSetup $output')
 Check ($existing -ge 0 -and $publish -ge 0 -and $existing -lt $publish) 'existing_install_returns_before_publication'
 [pscustomobject]@{ok=$true;checks=$checks;scope='parser-pure-input-and-mocked-publisher';actualInstall=$false;actualRegistry=$false}|ConvertTo-Json -Compress
