@@ -90,6 +90,11 @@ class PackageTests(unittest.TestCase):
         for name in names:
             destination = self.root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
+            if name == "native/bootstrap/payload-manifest.json" and not (ROOT / name).exists():
+                # CI's package-only job does not run the generated npm prepack stage.
+                destination.write_text(json.dumps({"format": "agent-continue-payload", "version": 1,
+                    "provider": {"name": "fixture", "version": "0.0.0"}, "files": []}) + "\n", encoding="utf-8")
+                continue
             destination.write_bytes(package.read_public(ROOT, name, cache))
         for folder in ("tests", "scripts", ".github"):
             (self.root / folder).mkdir(exist_ok=True)
@@ -103,6 +108,39 @@ class PackageTests(unittest.TestCase):
         verifier_root = patch.object(package, "ROOT", self.root)
         verifier_root.start()
         self.addCleanup(verifier_root.stop)
+
+    def test_runtime_allowlist_contains_imported_device_and_setup_modules(self):
+        for name in ("native-bridge-diagnostics.js", "setup-payload-audit.js",
+                     "native/bootstrap/payload-manifest.json"):
+            self.assertIn(name, package.RUNTIME_FILES)
+
+    def test_source_archive_includes_graphical_build_and_acceptance_tools(self):
+        maintenance_files = (
+            "native/bootstrap/native-publishers.json",
+            "scripts/build-windows-graphical-installer.py",
+            "scripts/prepare-windows-graphical-release.mjs",
+            "scripts/Sign-WindowsRelease.ps1",
+            "scripts/verify-acceptance.mjs",
+            "scripts/observe-wku-boot-readiness.ps1",
+            "tests/windows-graphical-installer-tests.py",
+            "tests/acceptance-evidence-tests.mjs",
+        )
+        with zipfile.ZipFile(package.package_release(self.root, include_source=True)) as archive:
+            names = set(archive.namelist())
+            for name in maintenance_files:
+                self.assertIn("AgentContinue/" + name, names)
+        with zipfile.ZipFile(package.package_release(self.root)) as archive:
+            names = set(archive.namelist())
+            for name in maintenance_files:
+                self.assertNotIn("AgentContinue/" + name, names)
+
+    def test_boot_readiness_observer_is_read_only(self):
+        source = (self.root / "scripts/observe-wku-boot-readiness.ps1").read_text(encoding="utf-8")
+        for marker in ("Get-CimInstance", "Get-NetAdapter", "Get-ScheduledTask", "ActionsTaken = @()"):
+            self.assertIn(marker, source)
+        for forbidden in ("Start-Process", "Stop-Process", "Enable-ScheduledTask", "Disable-ScheduledTask",
+                          "Start-ScheduledTask", "Stop-ScheduledTask", "Restart-NetAdapter", "Invoke-Expression"):
+            self.assertNotIn(forbidden, source)
 
     def test_archive_layouts_and_manifest_resources(self):
         for source in (False, True):
@@ -527,17 +565,50 @@ class PackageTests(unittest.TestCase):
                       "sumsSha256": receipt["assets"]["SHA256SUMS.txt"]}
         with patch.object(package.subprocess, "run", wraps=package.subprocess.run) as run:
             github = package.package_release(self.root, windows_release=True, **self.setup_inputs)
-        self.assertIn("--setup-entry-json", run.call_args.args[0])
+        self.assertIn("--setup-release-json", run.call_args.args[0])
         self.assertEqual(run.call_args.kwargs["timeout"], 45)
         run.assert_called_once()
+        expected = ("export const SETUP_ENTRY_RELEASE = Object.freeze(" +
+                    json.dumps(descriptor, separators=(",", ":"), ensure_ascii=True) + ");\n" +
+                    "export const WINDOWS_GRAPHICAL_INSTALLER_RELEASE = Object.freeze(null);\n").encode("ascii")
         with zipfile.ZipFile(github) as archive, zipfile.ZipFile(github.with_name("agent-continue-3.0.0-store.zip")) as store:
             projected = archive.read("AgentContinue/setup-entry-release.js")
             self.assertEqual(projected, store.read("setup-entry-release.js"))
-            self.assertTrue(projected.startswith(b"export const SETUP_ENTRY_RELEASE = Object.freeze("))
-            self.assertEqual(json.loads(projected.split(b"Object.freeze(", 1)[1].removesuffix(b");\n")), descriptor)
+            self.assertEqual(projected, expected)
             for name, field in (("install.ps1", "entrySha256"), ("SHA256SUMS.txt", "sumsSha256")):
                 self.assertEqual(descriptor[field], hashlib.sha256((self.setup_inputs["setup_release_dir"] / name).read_bytes()).hexdigest())
         self.assertEqual((self.root / "setup-entry-release.js").read_bytes(), original)
+
+    def test_setup_projection_validates_and_emits_the_graphical_descriptor(self):
+        self.prepare_windows_release()
+        receipt = json.loads(self.setup_inputs["setup_release_receipt"].read_bytes())
+        setup_entry = {"format": "agent-continue-windows-setup-entry", "version": 1,
+                       "releaseTag": "v3.0.0",
+                       "entryUrl": package.SOURCE_REPOSITORY + "/releases/download/v3.0.0/install.ps1",
+                       "entrySha256": receipt["assets"]["install.ps1"],
+                       "sumsSha256": receipt["assets"]["SHA256SUMS.txt"]}
+        graphical = {"format": "agent-continue-windows-graphical-installer", "version": 1,
+                     "releaseTag": "v3.0.0", "arch": "x64", "byteLength": 512,
+                     "sha256": "a" * 64, "publisherThumbprint": "b" * 40}
+        output = json.dumps({"setupEntry": setup_entry, "graphicalInstaller": graphical}).encode()
+        result = type("Result", (), {"returncode": 0, "stderr": b"", "stdout": output})()
+        with patch.object(package.shutil, "which", return_value="node"), \
+                patch.object(package.subprocess, "run", return_value=result):
+            projected = package.project_setup_entry(self.root, self.root / "receipt.json", "3.0.0")
+        self.assertEqual(projected, ("export const SETUP_ENTRY_RELEASE = Object.freeze(" +
+                                    json.dumps(setup_entry, separators=(",", ":")) + ");\n" +
+                                    "export const WINDOWS_GRAPHICAL_INSTALLER_RELEASE = Object.freeze(" +
+                                    json.dumps(graphical, separators=(",", ":")) + ");\n").encode("ascii"))
+        for change in ({"format": "wrong"}, {"version": True}, {"releaseTag": "v0.0.0"},
+                       {"arch": "x86"}, {"byteLength": True}, {"byteLength": 0},
+                       {"byteLength": 32 * 1024 * 1024 + 1}, {"sha256": "A" * 64},
+                       {"publisherThumbprint": "b" * 39}, {"fileName": "extra.exe"}):
+            invalid = dict(graphical, **change)
+            output = json.dumps({"setupEntry": setup_entry, "graphicalInstaller": invalid}).encode()
+            result = type("Result", (), {"returncode": 0, "stderr": b"", "stdout": output})()
+            with self.subTest(change=change), patch.object(package.shutil, "which", return_value="node"), \
+                    patch.object(package.subprocess, "run", return_value=result), self.assertRaises(package.PackageError):
+                package.project_setup_entry(self.root, self.root / "receipt.json", "3.0.0")
 
     def test_setup_entry_projection_refuses_invalid_child_results_and_incomplete_options(self):
         for kwargs in ({"setup_release_dir": self.root}, {"setup_release_receipt": self.root / "receipt.json"}):
@@ -700,6 +771,38 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(package.PackageError, "non-file"):
             package.package_release(self.root, windows_release=True, output_directory=output_dir, **self.setup_inputs)
         self.assertEqual(github.read_bytes(), b"previous local build")
+
+    def test_windows_release_accepts_only_the_closed_installer_download_policy(self):
+        manifest = self.prepare_windows_release()
+        origins = [
+            "https://github.com",
+            "https://release-assets.githubusercontent.com",
+            "https://objects.githubusercontent.com",
+        ]
+        desired = dict(manifest)
+        desired["optional_host_permissions"] = [origin + "/*" for origin in origins]
+        desired["content_security_policy"] = dict(manifest["content_security_policy"])
+        desired["content_security_policy"]["extension_pages"] = (
+            "script-src 'self'; object-src 'self'; worker-src 'self'; "
+            f"connect-src 'self' {' '.join(origins)}; frame-src 'self' http://127.0.0.1:*"
+        )
+        package.validate_windows_release(desired, "3.0.0")
+        invalid = (
+            {"optional_host_permissions": []},
+            {"optional_host_permissions": ["<all_urls>"]},
+            {"optional_host_permissions": [origin + "/*" for origin in origins] + ["https://example.com/*"]},
+            {"optional_host_permissions": ["https://github.com/releases/*"] + [origin + "/*" for origin in origins[1:]]},
+            {"host_permissions": manifest["host_permissions"] + ["https://github.com/*"]},
+            {"content_security_policy": {"extension_pages": "connect-src 'self' https:"}},
+            {"content_security_policy": {"extension_pages": "connect-src *"}},
+            {"content_security_policy": {"extension_pages": "connect-src 'self' " + " ".join(origins[:-1])}},
+            {"content_security_policy": {"extension_pages": (
+                "connect-src 'self' " + " ".join(origins) + "; connect-src 'self'")}},
+        )
+        for change in invalid:
+            candidate = dict(desired, **change)
+            with self.subTest(change=change), self.assertRaisesRegex(package.PackageError, "CSP|host scope"):
+                package.validate_windows_release(candidate, "3.0.0")
 
     def test_windows_release_rejects_unsafe_permission_and_label_shapes(self):
         manifest = self.prepare_windows_release()

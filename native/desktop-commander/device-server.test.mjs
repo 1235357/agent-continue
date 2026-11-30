@@ -80,6 +80,7 @@ function controller() {
   return { calls,
     async status() { return { ...state }; },
     async reconnect() { calls.push('reconnect'); state = { paused: false, runtime: 'running', ready: true }; return { ...state }; },
+    async repairSavedConnection() { throw new Error('unexpected repair'); },
     async pause() { calls.push('pause'); state = { paused: true, runtime: 'stopped', ready: false }; return { ...state }; },
     async dispose() { calls.push('dispose'); },
   };
@@ -319,7 +320,7 @@ check('a stop signal during asynchronous owner startup prevents listening and di
 await new Promise(resolve=>{const receive=value=>{if(value==='continue'){process.off('message',receive);resolve();}};process.on('message',receive);process.send({opening:true});});
 export function openController(){return {
  async status(){return {paused:true,runtime:'stopped',ready:false};},
- async reconnect(){throw Error('fixture_no_runtime');},async pause(){return {paused:true,runtime:'stopped',ready:false};},
+ async reconnect(){throw Error('fixture_no_runtime');},async repairSavedConnection(){throw Error('fixture_no_runtime');},async pause(){return {paused:true,runtime:'stopped',ready:false};},
  async dispose(){fs.writeFileSync(${JSON.stringify(disposed)},'disposed');}
 };}\n`);
   fs.writeFileSync(wrapper, `process.argv[1]=${JSON.stringify(f.entry)};

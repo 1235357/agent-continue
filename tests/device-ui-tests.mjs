@@ -8,7 +8,7 @@ assert.ok(await fs.stat(path.join(root, 'devices.html')).catch(() => null), 'dev
 const playwright = process.env.PLAYWRIGHT_MODULE_PATH
   ? await import(pathToFileURL(path.resolve(process.env.PLAYWRIGHT_MODULE_PATH)).href) : await import('playwright');
 const browser = await playwright.chromium.launch({ headless: true, executablePath: process.env.TEST_CHROMIUM_PATH || undefined });
-const resources = new Set(['devices.html', 'devices.css', 'devices.js', 'device-control.js', 'browser-wake.js', 'admin-browser.js', 'admin-control.js', 'i18n.js']);
+const resources = new Set(['devices.html', 'devices.css', 'devices.js', 'device-control.js', 'native-bridge-diagnostics.js', 'browser-wake.js', 'admin-browser.js', 'admin-control.js', 'i18n.js']);
 const screenshots = process.env.DEVICE_SCREENSHOT_DIR;
 const pauseKey = 'windowsAdministratorPauseLastV1';
 const pauseRequest = { type: 'WINDOWS_ADMINISTRATOR_PAUSE_V1' };
@@ -20,7 +20,11 @@ let checks = 0;
 const pass = name => { checks++; console.log('PASS ' + name); };
 
 async function createPage({ granted = false, uiLanguage, mode = 'ready', width = 1100, paused = false, connection = 'ready',
-  query = '', adminObservation = null, standardBrowser = false, lastPause, account = 'administrator' } = {}) {
+  query = '', adminObservation = null, standardBrowser = false, lastPause, account = 'administrator',
+  officialState = null, officialDoctorState = null, officialControlMode = 'settled', officialAutoRepair = false, officialBlockedOperation = null,
+  startupState = null, startupControlMode = 'settled', clock = false,
+  officialStatusMode = 'ready', runtimeStatusMode = 'ready', startupStatusMode = 'ready',
+  payloadManifest = null, payloadState = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 820 }, locale: 'zh-CN' });
   const network = [], errors = [];
   await context.route('**/*', async route => {
@@ -33,12 +37,13 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
     return route.fulfill({ status: 200, contentType: name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css' : 'application/javascript',
       body: await fs.readFile(path.join(root, name)) });
   });
-  await context.addInitScript(({ granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause }) => {
+  await context.addInitScript(({ granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode, payloadManifest, payloadState }) => {
     const data = JSON.parse(localStorage.getItem('fixture-data') ||
-      JSON.stringify({ uiLanguage, [pauseKey]: lastPause }));
-    const mock = { data, granted, mode, paused, connection, adminObservation, listeners: [], calls: [], schedulerCalls: [], adminCalls: [],
+      JSON.stringify({ uiLanguage, [pauseKey]: lastPause, officialRuntimeAutoRepairV1: officialAutoRepair, officialRuntimeRepairBlockedV1: officialBlockedOperation }));
+    const mock = { data, granted, mode, paused, connection, adminObservation, listeners: [], calls: [], diagnosticCalls: [], diagnosticCompletions: [], officialCalls: [], officialCompletions: [], doctorCalls: [], doctorCompletions: [], officialControlCalls: [], officialControlCompletions: [], startupCalls: [], startupCompletions: [], startupControlCalls: [], startupControlCompletions: [], schedulerCalls: [], adminCalls: [],
+      diagnosticMessages: [],
       pauseReceiptCalls: [], pauseReceiptCompletions: [], pauseReceipt: null, pauseCalls: [], pauseCompletions: [],
-      reconcileCalls: [], standardBrowserCalls: [],
+      reconcileCalls: [], standardBrowserCalls: [], clipboard: [],
       permissionRequests: [], writes: [], reads: [], accept: true };
     mock.save = async values => {
       const changes = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { oldValue: data[key], newValue: value }]));
@@ -46,12 +51,31 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
       localStorage.setItem('fixture-data', JSON.stringify(data));
       for (const listener of mock.listeners) listener(changes, 'local');
     };
-    const permissionListeners = [];
+    const permissionListeners = [], permissionAddedListeners = [];
+    mock.grantPermission = () => {
+      mock.granted = true;
+      for (const listener of permissionAddedListeners) listener({ permissions: ['nativeMessaging'] });
+    };
     mock.removePermission = () => {
       mock.granted = false;
       for (const listener of permissionListeners) listener({ permissions: ['nativeMessaging'] });
     };
     globalThis.__deviceMock = mock;
+    mock.officialState = officialState;
+    mock.officialDoctorState = officialDoctorState;
+    mock.officialControlMode = officialControlMode;
+    mock.startupState = startupState ? { entry: 'not-observed',
+      mechanism: startupState.task === 'ready' ? 'task-scheduler' : startupState.task === 'conflict' ? 'conflict' : 'none',
+      ...startupState } : null;
+    mock.startupControlMode = startupControlMode;
+    mock.officialStatusMode = officialStatusMode;
+    mock.runtimeStatusMode = runtimeStatusMode;
+    mock.startupStatusMode = startupStatusMode;
+    mock.payloadManifest = payloadManifest;
+    mock.payloadState = payloadState;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      async writeText(text) { mock.clipboard.push(text); },
+    } });
     globalThis.chrome = {
       storage: {
         onChanged: { addListener(listener) { mock.listeners.push(listener); } },
@@ -74,8 +98,14 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
         },
         request(options) { mock.permissionRequests.push(options); mock.granted = mock.accept; return Promise.resolve(mock.accept); },
         onRemoved: { addListener(listener) { permissionListeners.push(listener); } },
+        onAdded: { addListener(listener) { permissionAddedListeners.push(listener); } },
       },
       runtime: {
+        getURL: value => 'chrome-extension://fixture/' + value,
+        async fetch(value) {
+          if (value !== 'chrome-extension://fixture/native/bootstrap/payload-manifest.json' || !mock.payloadManifest) return { ok: false };
+          return { ok: true, json: async () => mock.payloadManifest };
+        },
         async sendMessage(...args) {
           if (args[0]?.type === 'WINDOWS_ADMINISTRATOR_STATUS_V1') {
             mock.adminCalls.push(args[0]); return mock.adminObservation;
@@ -113,14 +143,110 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
               mock.paused = true;
               mock.connection = 'disconnected';
             }
+            if (request.action === 'repair-saved-connection') {
+              mock.diagnosticState = { installation: 'verified', configuration: 'configured',
+                manager: 'ready', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' };
+            }
             const state = { paused: mock.paused, connection: mock.connection };
             if (request.action !== 'status') state.operation = { id: request.id, action: request.action, status: 'settled' };
             return { ownerId: owner, response: { ...request, ok: true, state } };
           }
+          if (args[0]?.type === 'ACTIVITY_DIAGNOSTIC') {
+            mock.diagnosticMessages.push(args[0]);
+            return { ok: true };
+          }
           mock.schedulerCalls.push(args); throw Error('Scheduling must not be touched');
         },
         async sendNativeMessage(host, request) {
+          if (request.action === 'official-startup-status') {
+            mock.startupCalls.push({ host, request });
+            if (mock.startupStatusMode === 'transport') throw Error('C:\\private\\secret');
+            if (mock.startupStatusMode === 'invalid') return { ...request, ok: true, state: {} };
+            return { ...request, ok: true, state: mock.startupState ?? { enabled: 'not-configured', task: 'not-observed',
+              entry: 'not-observed', mechanism: 'none', helper: 'not-observed', profile: 'not-observed', user: 'not-observed' } };
+          }
+          if (['official-startup-enable', 'official-startup-disable'].includes(request.action)) {
+            mock.startupControlCalls.push({ host, request });
+            if (mock.startupControlMode === 'transport') throw Error('C:\\private\\secret');
+            if (mock.startupControlMode === 'reject') return { ...request, ok: false };
+            if (mock.startupControlMode === 'invalid') return { ...request, ok: true, state: {}, operation: { id: request.id, action: 'enable', status: 'settled', output: 'C:\\private\\secret' } };
+            const action = request.action.slice('official-startup-'.length);
+            const state = structuredClone(mock.startupState ?? { enabled: 'not-configured', task: 'not-observed',
+              entry: 'not-observed', mechanism: 'none', helper: 'not-observed', profile: 'not-observed', user: 'not-observed' });
+            state.enabled = action === 'enable' ? 'enabled' : 'disabled';
+            if (mock.startupControlMode === 'startup-fallback' && action === 'enable') {
+              state.task = 'not-observed'; state.entry = 'ready'; state.mechanism = 'startup-folder';
+            } else {
+              state.task = action === 'enable' ? 'ready' : 'disabled';
+              state.entry = 'not-observed';
+              state.mechanism = state.task === 'ready' ? 'task-scheduler' : 'none';
+            }
+            mock.startupState = state;
+            return { ...request, ok: true, state, operation: { id: request.id, action,
+              status: mock.startupControlMode === 'unknown' ? 'unknown' : mock.startupControlMode === 'not-executed' ? 'not-executed' : 'settled' } };
+          }
+          if (request.action === 'official-tunnel-doctor') {
+            mock.doctorCalls.push({ host, request });
+            try {
+              if (mock.mode === 'absent') throw Error('Specified native messaging host not found.');
+              return { ...request, ok: true, state: mock.officialDoctorState ?? { result: 'ok', failedChecks: [], checks: [
+                { id: 'profile_load', status: 'PASS' }, { id: 'transport', status: 'SKIP' },
+              ] } };
+            } finally { mock.doctorCompletions.push(request); }
+          }
+          if (request.action === 'official-tunnel-status') {
+            mock.officialCalls.push({ host, request });
+            try {
+              if (mock.holdOfficial) await new Promise(resolve => { mock.releaseOfficial = resolve; });
+              if (mock.officialStatusMode === 'transport') throw Error('C:\\private\\secret');
+              if (mock.officialStatusMode === 'invalid') return { ...request, ok: true, state: {} };
+              return { ...request, ok: true, state: mock.officialState ?? { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+                client: 'running', tunnel: 'ready', paused: null, chatAuthorization: 'not-observed' } };
+            } finally { mock.officialCompletions.push(request); }
+          }
+          if (['official-runtime-adopt', 'official-runtime-repair', 'official-runtime-revoke'].includes(request.action)) {
+            mock.officialControlCalls.push({ host, request });
+            try {
+              if (mock.holdOfficialControl) await new Promise(resolve => { mock.releaseOfficialControl = resolve; });
+              if (mock.officialControlMode === 'transport') throw Error('C:\\private\\secret');
+              if (mock.officialControlMode === 'defer') return new Promise(() => {});
+              if (mock.officialControlMode === 'reject') return { ...request, ok: false };
+              if (mock.officialControlMode === 'invalid') return { ...request, ok: true, state: {}, operation: { id: request.id, action: 'repair', status: 'settled', output: 'C:\\private\\secret' } };
+              const action = request.action.slice('official-runtime-'.length);
+              const state = structuredClone(mock.officialState ?? { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+                client: 'running', tunnel: 'ready', paused: null, chatAuthorization: 'not-observed' });
+              if (action === 'adopt') state.paused = false;
+              if (action === 'repair' && mock.officialControlMode !== 'not-executed') {
+                state.client = 'running';
+                state.tunnel = 'ready';
+                state.mcpHealth = 'ready';
+              }
+              if (action === 'revoke') {
+                state.paused = true;
+                state.client = 'stopped';
+                state.tunnel = 'not-observed';
+              }
+              mock.officialState = state;
+              return { ...request, ok: true, state, operation: { id: request.id, action,
+                status: mock.officialControlMode === 'unknown' ? 'unknown' : mock.officialControlMode === 'not-executed' ? 'not-executed' : 'settled' } };
+            } finally { mock.officialControlCompletions.push(request); }
+          }
+          if (request.action === 'runtime-status') {
+            mock.diagnosticCalls.push({ host, request });
+            try {
+              if (mock.holdDiagnostic) await new Promise(resolve => { mock.releaseDiagnostic = resolve; });
+              if (mock.runtimeStatusMode === 'transport') throw Error('C:\\private\\secret');
+              if (mock.runtimeStatusMode === 'invalid') return { ...request, ok: true, state: {} };
+              return { ...request, ok: true, state: mock.diagnosticState ?? { installation: 'verified', configuration: 'configured',
+                manager: 'stopped', tunnel: 'ready', paused: true, chatAuthorization: 'not-observed' },
+                ...(request.payloadManifest && mock.payloadState ? { payload: mock.payloadState } : {}) };
+            } finally { mock.diagnosticCompletions.push(request); }
+          }
           mock.calls.push({ host, request });
+          if (request.action === 'repair-saved-connection') {
+            mock.diagnosticState = { installation: 'verified', configuration: 'configured',
+              manager: 'ready', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' };
+          }
           if (mock.mode === 'absent') throw Error('Specified native messaging host not found.');
           if (mock.mode === 'transport') throw Error('C:\\private\\secret');
           if (mock.mode === 'timeout') return new Promise(() => {});
@@ -146,9 +272,10 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
         },
       },
     };
-  }, { granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause });
+  }, { granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode, payloadManifest, payloadState });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
+  if (clock) await page.clock.install();
   await page.goto('https://device-fixture.invalid/devices.html' + query);
   await page.waitForFunction(() => !document.querySelector('#language')?.disabled);
   // Existing browser-managed cases exercise administrator controls. Choose
@@ -197,6 +324,1008 @@ async function capture(page, name) {
 }
 
 try {
+  for (const uiLanguage of ['en', 'zh_CN']) {
+    const pluginsUrl = 'https://chatgpt.com/plugins';
+    const { page, context, network, errors } = await createPage({ uiLanguage, width: 320 });
+    try {
+      await page.setViewportSize({ width: 320, height: 600 });
+      const shortcut = page.getByRole('region', { name: uiLanguage === 'en'
+        ? 'Use an existing MCP connection' : '使用已有 MCP 连接' });
+      assert.equal(await shortcut.count(), 1, `${uiLanguage}: Devices has one existing MCP shortcut`);
+      assert.equal(await shortcut.evaluate(element => element === document.querySelector('main').firstElementChild), true);
+      const link = shortcut.getByRole('link', { name: uiLanguage === 'en' ? /ChatGPT Plugins/ : /ChatGPT 插件/ });
+      assert.equal(await link.count(), 1, `${uiLanguage}: shortcut names its ChatGPT Plugins destination`);
+      assert.equal(await link.getAttribute('href'), pluginsUrl);
+      assert.equal(await link.getAttribute('target'), '_blank');
+      assert.deepEqual((await link.getAttribute('rel')).split(/\s+/).sort(), ['noopener', 'noreferrer']);
+      const bounds = await link.boundingBox();
+      assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 600 && bounds.x >= 0 && bounds.x + bounds.width <= 320);
+      const operations = () => page.evaluate(() => {
+        const { calls, schedulerCalls, adminCalls, standardBrowserCalls, permissionRequests, writes, data } = __deviceMock;
+        return { calls, schedulerCalls, adminCalls, standardBrowserCalls, permissionRequests, writes, data };
+      });
+      const before = await operations();
+      const requests = [];
+      await context.route(pluginsUrl, async route => {
+        requests.push([route.request().method(), route.request().isNavigationRequest()]);
+        await route.fulfill({ contentType: 'text/html', body: '<title>Synthetic Plugins</title>' });
+      });
+      const focused = () => link.evaluate(element => element === document.activeElement);
+      for (let i = 0; i < 12 && !(await focused()); i++) await page.keyboard.press('Tab');
+      assert.equal(await focused(), true, `${uiLanguage}: shortcut is reachable by keyboard`);
+      assert.equal(await link.evaluate(element => element.matches(':focus-visible')), true);
+      const [plugins] = await Promise.all([context.waitForEvent('page'), page.keyboard.press('Enter')]);
+      await plugins.waitForURL(pluginsUrl);
+      assert.deepEqual(requests, [['GET', true]]);
+      assert.equal(context.pages().length, 2);
+      assert.deepEqual(await operations(), before);
+      assert.deepEqual([network.length, errors.length], [0, 0]);
+      assert.equal(await page.locator('#device-advanced').getAttribute('open'), null);
+      pass(`${uiLanguage}: Devices opens the ChatGPT Plugins fixture via Enter without local permission or scheduler effects`);
+    } finally { await context.close(); }
+  }
+  for (const granted of [false, true]) {
+    const fixture = await createPage({ granted, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      assert.equal(await page.locator('#checkRuntimeStatus').isDisabled(), !granted);
+      if (granted) {
+        await page.waitForFunction(() => document.querySelector('#runtimeTunnel').textContent === 'Ready');
+        assert.equal(await page.locator('#runtimeInstallation').textContent(), 'Verified');
+        assert.equal(await page.locator('#runtimeConfiguration').textContent(), 'Configured');
+        assert.equal(await page.locator('#runtimeChat').textContent(), 'Not verified');
+        let calls = await page.evaluate(() => __deviceMock.diagnosticCalls);
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].host, 'com.agentcontinue.device_control');
+        const transportBoundary = page.locator('#runtimeDiagnostics p.muted').filter({ hasText: '429' });
+        assert.match(await transportBoundary.textContent(), /429.*409|409.*429/);
+        assert.match(await transportBoundary.textContent(), /remote execution/);
+        await page.locator('#checkRuntimeStatus').click();
+        await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 2);
+        calls = await page.evaluate(() => __deviceMock.diagnosticCalls);
+        assert.equal(calls.length, 2);
+      } else {
+        assert.equal(await page.evaluate(() => __deviceMock.diagnosticCalls.length), 0);
+      }
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass(`runtime diagnostics are read-only and permission-gated (granted=${granted})`);
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: false, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      assert.equal(await page.evaluate(() => __deviceMock.diagnosticCalls.length), 0);
+      await page.evaluate(() => __deviceMock.grantPermission());
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 1 &&
+        document.querySelector('#runtimeTunnel').textContent === 'Ready');
+      await page.evaluate(() => __deviceMock.removePermission());
+      await page.waitForFunction(() => document.querySelector('#runtimeTunnel').textContent === 'Not verified' &&
+        document.querySelector('#checkRuntimeStatus').disabled);
+      assert.equal(await page.locator('#runtimeFeedback').textContent(),
+        'Local bridge permission is not granted; diagnostics were not requested.');
+      assert.equal(await page.evaluate(() => __deviceMock.diagnosticCalls.length), 1);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('runtime diagnostics refresh after permission grant and invalidate after removal');
+    } finally { await fixture.context.close(); }
+  }
+  for (const granted of [false, true]) {
+    const fixture = await createPage({ granted, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      assert.equal(await page.locator('#checkOfficialTunnelStatus').isDisabled(), !granted);
+      if (granted) {
+        await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
+        assert.equal(await page.locator('#officialMcp').textContent(), 'Configured');
+        assert.equal(await page.locator('#officialMcpHealth').textContent(), 'Ready');
+        assert.equal(await page.locator('#officialConfiguration').textContent(), 'Configured');
+        assert.equal(await page.locator('#officialClient').textContent(), 'Running');
+        assert.equal(await page.locator('#officialChat').textContent(), 'Not observed');
+        let calls = await page.evaluate(() => __deviceMock.officialCalls);
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].host, 'com.agentcontinue.device_control');
+        assert.equal(calls[0].request.action, 'official-tunnel-status');
+        await page.locator('#checkOfficialTunnelStatus').click();
+        await page.waitForFunction(() => __deviceMock.officialCalls.length === 2);
+        calls = await page.evaluate(() => __deviceMock.officialCalls);
+        assert.equal(calls.length, 2);
+      } else {
+        assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 0);
+        assert.equal(await page.locator('#officialMcp').textContent(), 'Not verified');
+      }
+      assert.deepEqual(await page.evaluate(() => __deviceMock.calls), []);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass(`existing official MCP diagnostics are read-only and permission-gated (granted=${granted})`);
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialState: {
+      mcp: 'configured', mcpHealth: 'failed', configuration: 'configured', client: 'running',
+      tunnel: 'ready', paused: false, chatAuthorization: 'not-observed',
+    } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialMcpHealth').textContent === 'Failed');
+      assert.equal(await page.locator('#officialTunnel').textContent(), 'Ready');
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), false);
+      await page.locator('.official-runtime-controls summary').click();
+      await page.locator('#officialRuntimeRepair').click();
+      assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), true);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1 &&
+        document.querySelector('#officialMcpHealth').textContent === 'Ready');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls.map(call => call.request.action)),
+        ['official-runtime-repair']);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('MCP initialization failure remains visible beside tunnel readiness and enables explicit repair');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: false, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      await page.evaluate(() => __deviceMock.grantPermission());
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1 &&
+        document.querySelector('#officialTunnel').textContent === 'Ready');
+      await page.evaluate(() => __deviceMock.removePermission());
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Not verified' &&
+        document.querySelector('#checkOfficialTunnelStatus').disabled);
+      assert.equal(await page.locator('#officialFeedback').textContent(),
+        'Local bridge permission is not granted; diagnostics were not requested.');
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 1);
+      assert.deepEqual(fixture.errors, []);
+      pass('existing official MCP diagnostics refresh after permission grant and invalidate after removal');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialState: {
+      mcp: 'configured', mcpHealth: 'failed', configuration: 'configured', client: 'stopped',
+      tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed',
+    } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.locator('.official-runtime-controls summary').click();
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), false);
+      await page.evaluate(() => { __deviceMock.officialStatusMode = 'transport'; });
+      await page.locator('#checkOfficialTunnelStatus').click();
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 2 &&
+        /last successful state/i.test(document.querySelector('#officialFeedback').textContent));
+      assert.equal(await page.locator('#officialTunnel').textContent(), 'Unreachable');
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      await page.evaluate(() => { __deviceMock.officialStatusMode = 'invalid'; });
+      await page.locator('#checkOfficialTunnelStatus').click();
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 3 &&
+        /bridge.*(?:outdated|invalid)/i.test(document.querySelector('#officialFeedback').textContent));
+      assert.equal(await page.locator('#officialTunnel').textContent(), 'Unreachable');
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.doesNotMatch(await page.locator('body').innerText(), /C:\\private/);
+      await page.evaluate(() => { __deviceMock.officialStatusMode = 'ready'; });
+      await page.locator('#checkOfficialTunnelStatus').click();
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 4 &&
+        document.querySelector('#officialRuntimeRepair').disabled === false);
+      assert.deepEqual(fixture.errors, []);
+      pass('official diagnostics retain last good state on refresh failure and block stale repairs');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      await page.evaluate(() => { __deviceMock.diagnosticState = { installation: 'verified', configuration: 'configured',
+        manager: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' }; });
+      await page.locator('#checkRuntimeStatus').click();
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 2 &&
+        document.querySelector('#runtimeTunnel').textContent === 'Unreachable');
+      await page.evaluate(() => { __deviceMock.runtimeStatusMode = 'transport'; });
+      await page.locator('#checkRuntimeStatus').click();
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 3 &&
+        /last successful state/i.test(document.querySelector('#runtimeFeedback').textContent));
+      assert.equal(await page.locator('#runtimeTunnel').textContent(), 'Unreachable');
+      await page.evaluate(() => { __deviceMock.runtimeStatusMode = 'invalid'; });
+      await page.locator('#checkRuntimeStatus').click();
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 4 &&
+        /bridge.*(?:outdated|invalid)/i.test(document.querySelector('#runtimeFeedback').textContent));
+      assert.equal(await page.locator('#runtimeTunnel').textContent(), 'Unreachable');
+      assert.doesNotMatch(await page.locator('body').innerText(), /C:\\private/);
+      assert.deepEqual(fixture.errors, []);
+      pass('runtime diagnostics retain last good state and explain invalid bridge responses');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', startupState: {
+      enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current',
+    } });
+    const { page } = fixture;
+    try {
+      await page.locator('.startup-recovery summary').click();
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 &&
+        document.querySelector('#startupEnabled').textContent === 'Disabled');
+      assert.equal(await page.locator('#officialStartupEnable').isDisabled(), false);
+      await page.evaluate(() => { __deviceMock.startupStatusMode = 'transport'; });
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 2 &&
+        /last successful state/i.test(document.querySelector('#startupFeedback').textContent));
+      assert.equal(await page.locator('#startupEnabled').textContent(), 'Disabled');
+      assert.equal(await page.locator('#officialStartupEnable').isDisabled(), true);
+      await page.evaluate(() => { __deviceMock.startupStatusMode = 'ready'; });
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 3 &&
+        document.querySelector('#officialStartupEnable').disabled === false);
+      assert.deepEqual(fixture.errors, []);
+      pass('startup diagnostics retain last good state and block stale changes');
+    } finally { await fixture.context.close(); }
+  }
+  for (const granted of [false, true]) {
+    const fixture = await createPage({ granted, uiLanguage: 'en', officialDoctorState: { result: 'fail', failedChecks: ['profile_load'], checks: [
+      { id: 'profile_load', status: 'FAIL' }, { id: 'transport', status: 'PASS' }, { id: 'stdio_probe', status: 'SKIP' },
+    ] } });
+    const { page } = fixture;
+    try {
+      assert.equal(await page.locator('#runOfficialDoctor').isDisabled(), !granted);
+      assert.equal(await page.evaluate(() => __deviceMock.doctorCalls.length), 0);
+      if (granted) {
+        await page.locator('.official-doctor summary').click();
+        await page.locator('#runOfficialDoctor').click();
+        await page.waitForFunction(() => __deviceMock.doctorCompletions.length === 1);
+        assert.deepEqual(await page.locator('#officialDoctorChecks li').allTextContents(),
+          ['profile_load: FAIL', 'transport: PASS', 'stdio_probe: SKIP']);
+        assert.equal(await page.locator('#officialDoctorFeedback').textContent(),
+          'Official doctor completed: 1 PASS, 1 FAIL, 1 SKIP. Raw descriptions were discarded.');
+        assert.equal(await page.evaluate(() => __deviceMock.doctorCalls[0].host), 'com.agentcontinue.device_control');
+        assert.equal(await page.evaluate(() => __deviceMock.doctorCalls[0].request.action), 'official-tunnel-doctor');
+        await page.evaluate(() => { __deviceMock.officialDoctorState = { result: 'ok', failedChecks: [], checks: [
+          { id: 'profile_load', status: 'PASS', summary: 'C:\\private\\secret' },
+        ] }; });
+        await page.locator('#runOfficialDoctor').click();
+        await page.waitForFunction(() => __deviceMock.doctorCompletions.length === 2);
+        assert.equal(await page.locator('#officialDoctorChecks li').count(), 0);
+        assert.equal(await page.locator('#officialDoctorFeedback').textContent(),
+          'Official doctor returned no valid bounded result; nothing was repaired.');
+        assert.equal((await page.locator('#officialDoctorFeedback').textContent() +
+          await page.locator('#officialDoctorChecks').textContent()).includes('private'), false);
+      }
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass(`official doctor is manual, read-only and bounded (granted=${granted})`);
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current' });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
+      await page.locator('.official-doctor summary').click();
+      await page.locator('#runOfficialDoctor').click();
+      await page.waitForFunction(() => __deviceMock.doctorCompletions.length === 1);
+      assert.equal(await page.evaluate(() => __deviceMock.doctorCalls[0].host), 'com.agentcontinue.device_wake');
+      await page.evaluate(() => __deviceMock.removePermission());
+      await page.waitForFunction(() => document.querySelector('#runOfficialDoctor').disabled &&
+        document.querySelector('#officialDoctorChecks').children.length === 0);
+      assert.equal(await page.evaluate(() => __deviceMock.doctorCalls.length), 1);
+      assert.deepEqual(fixture.errors, []);
+      pass('official doctor uses the current-account bridge and invalidates after permission removal');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current' });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1 &&
+        document.querySelector('#officialTunnel').textContent === 'Ready');
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls[0].host), 'com.agentcontinue.device_wake');
+      await page.locator('#account-administrator').check();
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Not verified');
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 1);
+      await page.locator('#account-current').check();
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 2 &&
+        document.querySelector('#officialTunnel').textContent === 'Ready');
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('pagehide')));
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Not verified');
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 3 &&
+        document.querySelector('#officialTunnel').textContent === 'Ready');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('existing official MCP diagnostics use the current-account bridge and invalidate off-surface');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: false, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      await page.evaluate(() => { __deviceMock.holdOfficial = true; __deviceMock.grantPermission(); });
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('pagehide')));
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Not verified');
+      await page.evaluate(() => { __deviceMock.holdOfficial = false; __deviceMock.releaseOfficial(); });
+      await page.waitForFunction(() => __deviceMock.officialCompletions.length === 1);
+      assert.equal(await page.locator('#officialTunnel').textContent(), 'Not verified');
+      assert.equal(await page.locator('#officialFeedback').textContent(), 'Existing MCP and official tunnel have not been checked.');
+      assert.deepEqual(fixture.errors, []);
+      pass('pagehide invalidates official diagnostics and ignores a late native response');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', clock: true });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1 && __deviceMock.diagnosticCalls.length === 1);
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await page.clock.fastForward(30000);
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 1);
+      assert.equal(await page.evaluate(() => __deviceMock.diagnosticCalls.length), 1);
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 2 && __deviceMock.diagnosticCalls.length === 2);
+      await page.clock.fastForward(1);
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 2, 'visibility refresh must settle before focus');
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.clock.fastForward(1);
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 2);
+      const runtimeReadsAfterFocus = await page.evaluate(() => __deviceMock.diagnosticCalls.length);
+      await page.clock.fastForward(15000);
+      await page.waitForFunction(count => __deviceMock.diagnosticCalls.length > count, runtimeReadsAfterFocus);
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 2);
+      await page.clock.fastForward(45000);
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 3);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('visible runtime diagnostics poll lightly every 15 seconds and official status at most every 60 seconds');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const payloadManifest = { format: 'agent-continue-payload', version: 1,
+      provider: { name: '@wonderwhy-er/desktop-commander', version: '0.3.1' },
+      files: [{ path: 'runtime-diagnostics.mjs', bytes: 10, sha256: 'a'.repeat(64) }] };
+    const payloadState = { status: 'current', expectedFiles: 1, installedFiles: 1, manifestMatches: true,
+      expectedManifestSha256: 'b'.repeat(64), installedManifestSha256: 'b'.repeat(64),
+      drifted: [], missing: [], extra: [] };
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', clock: true, payloadManifest, payloadState });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 1);
+      assert.equal(await page.evaluate(() => Object.hasOwn(__deviceMock.diagnosticCalls[0].request, 'payloadManifest')), true);
+      await page.clock.fastForward(15000);
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 2);
+      assert.equal(await page.evaluate(() => Object.hasOwn(__deviceMock.diagnosticCalls[1].request, 'payloadManifest')), false);
+      await page.locator('#checkRuntimeStatus').click();
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 3);
+      assert.equal(await page.evaluate(() => Object.hasOwn(__deviceMock.diagnosticCalls[2].request, 'payloadManifest')), true);
+      assert.deepEqual(fixture.errors, []);
+      pass('payload integrity is audited on load and manual check, not on lightweight polling');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true, clock: true });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
+      await page.evaluate(() => {
+        __deviceMock.officialState = { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+          client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' };
+      });
+      await page.clock.fastForward(15000);
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.length), 1);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('visible status polling never invokes automatic repair');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true,
+      officialControlMode: 'not-executed', clock: true,
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1);
+      await page.clock.fastForward(60000);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 1);
+      await page.clock.fastForward(10000);
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 2);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls.map(call => call.request.action)),
+        ['official-runtime-repair', 'official-runtime-repair']);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('visible maintenance retries a definite non-executed repair only after the cooldown');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true, clock: true,
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1 && document.querySelector('#officialTunnel').textContent === 'Ready');
+      await page.evaluate(() => {
+        __deviceMock.officialState = { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+          client: 'running', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' };
+      });
+      await page.clock.fastForward(65000);
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 2 && document.querySelector('#officialTunnel').textContent === 'Ready');
+      assert.deepEqual(fixture.errors, []);
+      pass('visible maintenance repairs a later single-client unreachable runtime');
+    } finally { await fixture.context.close(); }
+  }
+  for (const [name, enabled, paused] of [['default-off', false, false], ['paused', true, true]]) {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: enabled, clock: true,
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running', tunnel: 'unreachable', paused, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
+      await page.clock.fastForward(70000);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass(`visible maintenance makes no repair call when ${name}`);
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true, clock: true });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+        __deviceMock.officialState = { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+          client: 'running', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' };
+      });
+      await page.clock.fastForward(70000);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('hidden device pages stop the automatic maintenance cycle');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialState: {
+      mcp: 'configured', mcpHealth: 'idle', configuration: 'configured', client: 'running',
+      tunnel: 'ready', paused: false, chatAuthorization: 'not-observed',
+    } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialMcpHealth').textContent === 'No discovery observed');
+      assert.equal(await page.locator('#officialTunnel').textContent(), 'Ready');
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('MCP not_observed is labeled as missing discovery evidence without implying a failed session');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: false, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      const prompt = await page.locator('#officialMaintenancePrompt').inputValue();
+      assert.match(prompt, /server_discovered/);
+      assert.match(prompt, /not_observed means no discovery has been observed/i);
+      assert.match(prompt, /health reads are historical evidence/i);
+      assert.match(prompt, /successful tools\/call does not by itself move not_observed/i);
+      assert.doesNotMatch(prompt, /no session has been observed/i);
+      assert.match(prompt, /tunnel-client doctor/);
+      assert.match(prompt, /tunnel-client health/);
+      assert.match(prompt, /tunnel-client runtimes status/);
+      assert.match(prompt, /Do not expose|do not expose/);
+      assert.match(prompt, /pause|revocation/);
+      assert.match(prompt, /429/);
+      assert.match(prompt, /409/);
+      assert.match(prompt, /mcp_initialization_required/);
+      assert.match(prompt, /notifications\/initialized/);
+      assert.match(prompt, /local MCP dispatch/i);
+      assert.match(prompt, /remote tool execution/i);
+      assert.match(prompt, /downstream process/i);
+      assert.match(prompt, /never replay|do not replay/i);
+      assert.match(prompt, /Task Scheduler/);
+      assert.match(prompt, /EasyConnect/);
+      assert.match(prompt, /Remember me/);
+      assert.match(prompt, /Auto login/);
+      assert.match(prompt, /User not login/);
+      assert.match(prompt, /By User Action/);
+      assert.match(prompt, /do not claim unattended/i);
+      assert.match(prompt, /explicit approval/);
+      await page.locator('.maintenance-handoff > summary').click();
+      await page.locator('#copyOfficialMaintenancePrompt').click();
+      await page.waitForFunction(() => __deviceMock.clipboard.length === 1);
+      assert.equal(await page.evaluate(() => __deviceMock.clipboard[0]), prompt);
+      assert.equal(await page.locator('#officialMaintenanceFeedback').textContent(), 'Maintenance prompt copied.');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialCalls), []);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('official tunnel maintenance prompt is copyable without device or scheduler effects');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+      client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.locator('.official-runtime-controls > summary').click();
+      assert.equal(await page.locator('#officialRuntimeAutoRepair').isChecked(), false);
+      assert.equal(await page.evaluate(() => __deviceMock.data.officialRuntimeAutoRepairV1), false);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), false);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      pass('official runtime automatic repair is default-off and manual repair remains available');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true,
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1 && document.querySelector('#officialTunnel').textContent === 'Ready');
+      const calls = await page.evaluate(() => __deviceMock.officialControlCalls);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].request.action, 'official-runtime-repair');
+      assert.equal(calls[0].host, 'com.agentcontinue.device_control');
+      await page.locator('.official-runtime-controls > summary').click();
+      assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), false);
+      const statusReads = await page.evaluate(() => __deviceMock.officialCalls.length);
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(count => __deviceMock.officialCalls.length > count, statusReads);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 1);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('opt-in official repair runs once without confirmation and stops after readiness');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true, officialControlMode: 'not-executed',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1);
+      await page.locator('.official-runtime-controls > summary').click();
+      assert.equal(await page.locator('#officialRuntimeFeedback').textContent(), 'Not executed; no readiness or chat access is established.');
+      const statusReads = await page.evaluate(() => __deviceMock.officialCalls.length);
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(count => __deviceMock.officialCalls.length > count, statusReads);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 1);
+      assert.deepEqual(fixture.errors, []);
+      pass('official automatic repair enforces its cooldown after a non-executed receipt');
+    } finally { await fixture.context.close(); }
+  }
+  for (const [name, officialState] of [
+    ['paused', { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: true, chatAuthorization: 'not-observed' }],
+    ['missing-configuration', { mcp: 'configured', configuration: 'missing', client: 'stopped', tunnel: 'not-configured', paused: false, chatAuthorization: 'not-observed' }],
+  ]) {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true, officialState });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
+      await page.locator('.official-runtime-controls > summary').click();
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
+      assert.deepEqual(fixture.errors, []);
+      await fixture.context.close();
+    } catch (error) { await fixture.context.close(); throw error; }
+    pass(`official automatic repair never runs when ${name}`);
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true,
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'ambiguous', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
+      await page.locator('.official-runtime-controls > summary').click();
+      assert.equal(await page.locator('#officialClient').textContent(), 'Multiple instances');
+      assert.equal(await page.locator('#officialRuntimeAdopt').isDisabled(), true);
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.equal(await page.locator('#officialRuntimeRevoke').isDisabled(), false);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
+      assert.deepEqual(fixture.errors, []);
+      pass('ambiguous official clients block adoption and repair while revocation remains available');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en',
+      startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = fixture;
+    try {
+      await page.locator('.startup-recovery > summary').click();
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 && document.querySelector('#startupEnabled').textContent === 'Disabled');
+      await page.locator('#officialStartupEnable').click();
+      assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), true);
+      assert.match(await page.locator('#dialog-risk').textContent(), /current user.*logon.*limited|current-user.*logon/i);
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 0);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 1 && document.querySelector('#startupEnabled').textContent === 'Enabled');
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls[0].request.action), 'official-startup-enable');
+      await page.locator('#officialStartupDisable').click();
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 2 && document.querySelector('#startupEnabled').textContent === 'Disabled');
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls[1].request.action), 'official-startup-disable');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('startup recovery is explicit, confirmed and keeps scheduling separate');
+    } finally { await fixture.context.close(); }
+  }
+  for (const [action, button] of [['enable', 'officialStartupEnable'], ['disable', 'officialStartupDisable']]) {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en',
+      startupState: { enabled: 'disabled', task: 'ready', helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = fixture;
+    try {
+      await page.locator('.startup-recovery > summary').click();
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 1);
+      assert.equal(await page.locator('#officialStartupEnable').isDisabled(), false);
+      assert.equal(await page.locator('#officialStartupDisable').isDisabled(), false);
+      await page.locator('#' + button).click();
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 1);
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls[0].request.action), 'official-startup-' + action);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass(`partial startup transition permits explicit ${action} recovery`);
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', startupControlMode: 'startup-fallback',
+      startupState: { enabled: 'disabled', task: 'not-observed', entry: 'ready', mechanism: 'startup-folder',
+        helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = fixture;
+    try {
+      await page.locator('.startup-recovery > summary').click();
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 &&
+        document.querySelector('#startupMechanism').textContent === 'Startup folder');
+      assert.equal(await page.locator('#startupEntry').textContent(), 'Ready');
+      assert.equal(await page.locator('#officialStartupEnable').isDisabled(), false);
+      await page.locator('#officialStartupEnable').click();
+      assert.match(await page.locator('#dialog-risk').textContent(), /Startup folder/i);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 1 &&
+        document.querySelector('#startupEnabled').textContent === 'Enabled');
+      assert.equal(await page.evaluate(() => __deviceMock.startupState.mechanism), 'startup-folder');
+      await page.locator('#officialStartupDisable').click();
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 2 &&
+        document.querySelector('#startupMechanism').textContent === 'None');
+      assert.deepEqual(fixture.errors, []);
+      pass('startup folder fallback is visible, confirmed and separately disabled');
+    } finally { await fixture.context.close(); }
+  }
+  for (const [name, startupState] of [
+    ['conflict', { enabled: 'disabled', task: 'conflict', helper: 'valid', profile: 'bound', user: 'current' }],
+    ['wrong-user', { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'mismatch' }],
+    ['revoked', { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'revoked', user: 'current' }],
+  ]) {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', startupState });
+    const { page } = fixture;
+    try {
+      await page.locator('.startup-recovery > summary').click();
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 1);
+      assert.equal(await page.locator('#officialStartupEnable').isDisabled(), true);
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 0);
+      assert.deepEqual(fixture.errors, []);
+      pass(`startup recovery fails closed when ${name}`);
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', startupControlMode: 'transport',
+      startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = fixture;
+    try {
+      await page.locator('.startup-recovery > summary').click();
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 1);
+      await page.locator('#officialStartupEnable').click();
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 1);
+      assert.match(await page.locator('#startupFeedback').textContent(), /unavailable|failed|unknown/i);
+      assert.doesNotMatch(await page.locator('body').innerText(), /C:\\private/);
+      assert.deepEqual(fixture.errors, []);
+      pass('startup transport failure stays bounded and does not expose private details');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+      client: 'running', tunnel: 'ready', paused: null, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
+      await page.locator('.official-runtime-controls > summary').click();
+      await page.locator('#officialRuntimeAdopt').click();
+      assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), true);
+      assert.match(await page.locator('#dialog-risk').textContent(), /existing official profile.*does not create.*tunnel/i);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1 && document.querySelector('#officialPause').textContent === 'Not paused');
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls[0].request.action), 'official-runtime-adopt');
+      await page.locator('#officialRuntimeRevoke').click();
+      assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), true);
+      assert.match(await page.locator('#dialog-risk').textContent(), /denies future device access.*does not pause.*scheduling/i);
+      assert.match(await page.locator('#dialog-risk').textContent(), /stops? the active tunnel.*interrupts? Dot/i);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 1);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 2 && document.querySelector('#officialPause').textContent === 'Paused');
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls[1].request.action), 'official-runtime-revoke');
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.equal(await page.locator('#officialRuntimeAdopt').isDisabled(), false);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('official adoption and revocation require separate confirmation and only adoption can resume access');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+      client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.locator('.official-runtime-controls > summary').click();
+      await page.locator('#officialRuntimeRepair').click();
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1 && document.querySelector('#officialTunnel').textContent === 'Ready');
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls[0].request.action), 'official-runtime-repair');
+      assert.deepEqual(fixture.errors, []);
+      pass('manual official repair requires confirmation and reports only the bounded returned state');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true, officialControlMode: 'unknown',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1);
+      await page.locator('.official-runtime-controls > summary').click();
+      assert.match(await page.locator('#officialRuntimeFeedback').textContent(), /outcome is unknown.*no automatic retry/i);
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.equal(await page.locator('#officialRuntimeAdopt').isDisabled(), false);
+      assert.equal(await page.locator('#officialRuntimeRevoke').isDisabled(), false);
+      const statusReads = await page.evaluate(() => __deviceMock.officialCalls.length);
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(count => __deviceMock.officialCalls.length > count, statusReads);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 1);
+      assert.deepEqual(fixture.errors, []);
+      pass('unknown official repair blocks replay while explicit adoption and revocation remain available');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true, officialControlMode: 'unknown',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1);
+      await page.waitForFunction(() => __deviceMock.data.officialRuntimeRepairBlockedV1?.status === 'unknown', null, { timeout: 5000 });
+      await page.locator('.official-runtime-controls > summary').click();
+      await page.reload();
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1 && document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.locator('.official-runtime-controls > summary').click();
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.equal(await page.locator('#officialRuntimeAdopt').isDisabled(), false);
+      assert.equal(await page.locator('#officialRuntimeRevoke').isDisabled(), false);
+      assert.match(await page.locator('#officialRuntimeFeedback').textContent(), /outcome is unknown.*no automatic retry/i);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
+      assert.deepEqual(fixture.errors, []);
+      pass('unknown official repair remains blocked after reload without another native request');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialAutoRepair: true,
+      officialBlockedOperation: { id: 'malformed-block', action: 'repair', status: 'unknown', extra: true },
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
+      await page.locator('.official-runtime-controls > summary').click();
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.match(await page.locator('#officialRuntimeFeedback').textContent(), /safety record could not be read.*repair remains disabled/i);
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
+      assert.deepEqual(fixture.errors, []);
+      pass('malformed official repair safety records fail closed without automatic repair');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.locator('.official-runtime-controls > summary').click();
+      await page.evaluate(() => { __deviceMock.holdOfficialControl = true; });
+      await page.locator('#officialRuntimeRepair').click();
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1);
+      await page.locator('#account-administrator').check();
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Not verified');
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      await page.evaluate(() => { __deviceMock.holdOfficialControl = false; __deviceMock.releaseOfficialControl(); });
+      await page.waitForFunction(() => __deviceMock.officialControlCompletions.length === 1);
+      assert.equal(await page.locator('#officialTunnel').textContent(), 'Not verified');
+      assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls[0].host), 'com.agentcontinue.device_wake');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('account changes invalidate official controls and ignore late native results');
+    } finally { await fixture.context.close(); }
+  }
+  for (const mode of ['transport', 'invalid', 'reject']) {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', officialControlMode: mode,
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.locator('.official-runtime-controls > summary').click();
+      await page.locator('#officialRuntimeRepair').click();
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.officialControlCompletions.length === 1);
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.doesNotMatch(await page.locator('body').innerText(), /C:\\private/);
+      assert.deepEqual(fixture.errors, []);
+      await fixture.context.close();
+    } catch (error) { await fixture.context.close(); throw error; }
+    pass(`official ${mode} control response fails closed without exposing transport details`);
+  }
+  {
+    const fixture = await createPage({ granted: false, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      await page.evaluate(() => {
+        __deviceMock.diagnosticState = { installation: 'verified', configuration: 'configured',
+          manager: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' };
+        __deviceMock.grantPermission();
+      });
+      await page.waitForFunction(() => document.querySelector('#runtimeTunnel').textContent === 'Unreachable');
+      await page.locator('[data-action="status"]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-action="status"]').disabled &&
+        !document.querySelector('#repairSavedConnection').disabled);
+      await page.locator('#repairSavedConnection').click();
+      assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), true);
+      assert.equal(await page.evaluate(() => __deviceMock.calls.filter(call => call.request.action === 'repair-saved-connection').length), 0);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.calls.some(call => call.request.action === 'repair-saved-connection') &&
+        document.querySelector('#runtimeTunnel').textContent === 'Ready');
+      const calls = await page.evaluate(() => __deviceMock.calls.map(call => call.request.action));
+      assert.deepEqual(calls, ['status', 'repair-saved-connection']);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('saved-connection repair requires diagnostics, a fresh unpaused status, and explicit confirmation');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: false, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      await page.evaluate(() => {
+        __deviceMock.diagnosticState = { installation: 'verified', configuration: 'configured',
+          manager: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' };
+      });
+      await page.locator('#autoRepairSavedConnection').check();
+      assert.equal(await page.evaluate(() => __deviceMock.data.deviceRuntimeAutoRepairV1), true);
+      await page.evaluate(() => __deviceMock.grantPermission());
+      await page.waitForFunction(() => __deviceMock.calls.some(call => call.request.action === 'repair-saved-connection') &&
+        document.querySelector('#runtimeTunnel').textContent === 'Ready');
+      const calls = await page.evaluate(() => __deviceMock.calls.map(call => call.request.action));
+      assert.deepEqual(calls, ['status', 'repair-saved-connection']);
+      assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), false);
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length >= 3);
+      assert.equal(await page.evaluate(() => __deviceMock.calls.filter(call => call.request.action === 'repair-saved-connection').length), 1);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('opt-in automatic repair rechecks status, repairs once, and cools down without opening confirmation');
+    } finally { await fixture.context.close(); }
+  }
+  for (const [name, enabled, diagnosticState] of [
+    ['default-off', false, { installation: 'verified', configuration: 'configured', manager: 'stopped', tunnel: 'unreachable', paused: false }],
+    ['paused', true, { installation: 'verified', configuration: 'configured', manager: 'stopped', tunnel: 'unreachable', paused: true }],
+    ['missing-configuration', true, { installation: 'verified', configuration: 'missing', manager: 'stopped', tunnel: 'not-configured', paused: false }],
+  ]) {
+    const fixture = await createPage({ granted: false, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      await page.evaluate(state => {
+        __deviceMock.diagnosticState = { ...state, chatAuthorization: 'not-observed' };
+      }, diagnosticState);
+      if (enabled) await page.locator('#autoRepairSavedConnection').check();
+      await page.evaluate(() => __deviceMock.grantPermission());
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 1);
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 2);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.calls), []);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.standardBrowserCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass(`automatic repair makes no native call when ${name}`);
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: false, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current', standardBrowser: true });
+    const { page } = fixture;
+    try {
+      await page.evaluate(() => {
+        __deviceMock.diagnosticState = { installation: 'verified', configuration: 'configured',
+          manager: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' };
+      });
+      await page.locator('#autoRepairSavedConnection').check();
+      await page.evaluate(() => __deviceMock.grantPermission());
+      await page.waitForFunction(() => __deviceMock.standardBrowserCalls.some(call => call.request.action === 'repair-saved-connection') &&
+        document.querySelector('#runtimeTunnel').textContent === 'Ready');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.standardBrowserCalls.map(call => call.request.action)),
+        ['status', 'repair-saved-connection']);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.calls), []);
+      assert.equal(await page.evaluate(() => __deviceMock.diagnosticCalls[0].host), 'com.agentcontinue.device_wake');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.adminCalls), []);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('browser-managed automatic repair stays on the current-account bridge without legacy fallback');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current' });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 1 &&
+        document.querySelector('#runtimeTunnel').textContent === 'Ready');
+      let calls = await page.evaluate(() => __deviceMock.diagnosticCalls);
+      assert.equal(calls[0].host, 'com.agentcontinue.device_wake');
+      await page.locator('#account-administrator').check();
+      assert.equal(await page.locator('#device-diagnostics').isHidden(), true);
+      assert.equal(await page.evaluate(() => __deviceMock.diagnosticCalls.length), 1);
+      await page.locator('#account-current').check();
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 2);
+      calls = await page.evaluate(() => __deviceMock.diagnosticCalls);
+      assert.equal(calls[1].host, 'com.agentcontinue.device_wake');
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('pagehide')));
+      await page.waitForFunction(() => document.querySelector('#runtimeTunnel').textContent === 'Not verified');
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 3 &&
+        document.querySelector('#runtimeTunnel').textContent === 'Ready');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.adminCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('browser-managed diagnostics use the current-account bridge and refresh only on the current surface');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en',
+      query: '?mode=browser-managed&account=administrator', account: 'administrator' });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#account-administrator').checked &&
+        !document.querySelector('#administrator-controls').hidden);
+      assert.equal(await page.evaluate(() => __deviceMock.diagnosticCalls.length), 0);
+      await page.locator('#account-current').check();
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 1);
+      assert.deepEqual(fixture.errors, []);
+      pass('administrator account selection never triggers current-account diagnostics');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: false, uiLanguage: 'en' });
+    const { page } = fixture;
+    try {
+      await page.evaluate(() => {
+        __deviceMock.holdDiagnostic = true;
+        __deviceMock.grantPermission();
+      });
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 1);
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('pagehide')));
+      await page.waitForFunction(() => document.querySelector('#runtimeTunnel').textContent === 'Not verified');
+      await page.evaluate(() => { __deviceMock.holdDiagnostic = false; __deviceMock.releaseDiagnostic(); });
+      await page.waitForFunction(() => __deviceMock.diagnosticCompletions.length === 1);
+      assert.equal(await page.locator('#runtimeTunnel').textContent(), 'Not verified');
+      assert.equal(await page.locator('#runtimeFeedback').textContent(), 'MCP and tunnel have not been checked.');
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 2 &&
+        document.querySelector('#runtimeTunnel').textContent === 'Ready');
+      assert.deepEqual(fixture.errors, []);
+      pass('pagehide invalidates diagnostics and ignores a late native response');
+    } finally { await fixture.context.close(); }
+  }
   for (const width of [1100, 320]) {
     for (const uiLanguage of ['en', 'zh_CN']) {
       for (const outcome of ['requested', 'cancelled', 'unconfirmed', 'predispatch']) {
@@ -1313,7 +2442,9 @@ try {
   });
   await page.waitForFunction(() => document.documentElement.lang === 'zh-CN');
   assert.equal(await page.locator('#language').inputValue(), 'zh_CN');
-  const dynamicIDs = new Set(['permission', 'registration', 'connection', 'pause', 'operation', 'operation-id', 'observed', 'feedback']);
+  const dynamicIDs = new Set(['permission', 'registration', 'connection', 'pause', 'operation', 'operation-id', 'observed', 'feedback',
+    'officialMcp', 'officialConfiguration', 'officialClient', 'officialTunnel', 'officialPause', 'officialChat', 'officialFeedback', 'officialRuntimeFeedback',
+    'runtimeInstallation', 'runtimeConfiguration', 'runtimeTunnel', 'runtimeChat', 'runtimeFeedback']);
   const untranslated = await page.locator('[data-i18n]').evaluateAll((elements, excluded) => elements
     .filter(element => !excluded.includes(element.id) && element.textContent !== element.dataset.i18n).map(element => element.dataset.i18n), [...dynamicIDs]);
   assert.deepEqual(untranslated, []);
@@ -1324,8 +2455,11 @@ try {
   assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
   assert.deepEqual(f.errors, []);
   assert.deepEqual(f.network, []);
-  assert.equal(await page.locator('a[href^="http"],iframe,img,section section').count(), 0);
-  pass('no scheduling writes, remote resources, invented download, private raw errors, or nested sections');
+  assert.deepEqual(await page.locator('a[href^="http"]').evaluateAll(links => links.map(link => link.href)),
+    ['https://chatgpt.com/plugins', 'https://platform.openai.com/settings/organization/tunnels',
+      'https://platform.openai.com/settings/organization/api-keys', 'https://chatgpt.com/#settings/Connectors']);
+  assert.equal(await page.locator('a[download],iframe,img,section section').count(), 0);
+  pass('only the official external navigation; no scheduling writes, remote resources, downloads, or nested sections');
   await f.context.close();
 
   for (const [mode, expected] of [['absent', 'Bridge not found'], ['transport', 'Unknown']]) {

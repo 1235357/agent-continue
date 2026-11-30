@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { windowsSetup } from '../cli.mjs';
 import { metadataFromBuildReceipt, validateWindowsRelease, buildWindowsCommandPlan } from '../native/bootstrap/windows-release.mjs';
 import { prepareNpmPayload, prepareCompatibilityPayload, copyNativeReleaseSnapshot } from '../scripts/prepare-npm-payload.mjs';
+import { RUNTIME_FILES } from '../native/bootstrap/payload-layout.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const names = ['agent-continue-setup.zip', 'install.ps1', 'install-administrator.ps1',
@@ -64,9 +65,9 @@ test('requires an explicit completed public combined input and preserves legacy 
 test('compatibility source payload is rebuilt and verified without shipping a custom executable', t => {
   const f = fixture(t);
   const result = prepareCompatibilityPayload(f.bootstrapRoot);
-  assert.equal(result.files, 21);
+  assert.equal(result.files, RUNTIME_FILES.length);
   const names = fs.readdirSync(path.join(f.bootstrapRoot, 'payload'));
-  assert.equal(names.length, 21);
+  assert.equal(names.length, RUNTIME_FILES.length);
   assert.equal(names.some(name => /\.(exe|msi)$/i.test(name)), false);
   assert.equal(fs.existsSync(path.join(f.bootstrapRoot, 'packaged-native-release')), false);
   const before = fs.readFileSync(path.join(f.bootstrapRoot, 'payload-manifest.json'));

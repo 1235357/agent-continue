@@ -243,6 +243,9 @@ jobs:
       - name: Build verified offline PDF resources
         run: npm run vendor
 
+      - name: Prepare the compatibility payload
+        run: node --input-type=module -e "import { prepareCompatibilityPayload } from './scripts/prepare-npm-payload.mjs'; prepareCompatibilityPayload();"
+
       - name: Verify native release policy and npm snapshot contracts
         run: npm run test:native-release
 

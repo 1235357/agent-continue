@@ -694,7 +694,7 @@ test('mutation admission persists its operation identity before posting and reje
   assert.deepEqual((await f.api.storage.session.get(MUTATION))[MUTATION], record);
 });
 
-for (const action of ['reconnect', 'disconnect-and-pause', 'prepared-revoke']) {
+for (const action of ['reconnect', 'repair-saved-connection', 'disconnect-and-pause', 'prepared-revoke']) {
   test(`generic ${action} rejection preserves its mutation fence across disconnect and worker restart`, async t => {
     const f = extension({ pauseAttach: true }), wake = bindBrowserWake(f.api);
     t.after(() => f.native?.onDisconnect.emit());
@@ -725,7 +725,7 @@ for (const action of ['reconnect', 'disconnect-and-pause', 'prepared-revoke']) {
 }
 
 test('a generic mutation rejection remains reconcilable only through its matching terminal receipt', async t => {
-  for (const action of ['reconnect', 'disconnect-and-pause', 'prepared-revoke']) {
+  for (const action of ['reconnect', 'repair-saved-connection', 'disconnect-and-pause', 'prepared-revoke']) {
     const f = extension({ pauseAttach: true }), wake = bindBrowserWake(f.api);
     t.after(() => f.native?.onDisconnect.emit());
     await tick(); f.native.onMessage.emit({ ...f.messages[0], ok: true });
@@ -1119,7 +1119,7 @@ test('a worker restart does not reattach around a possibly still-owned native po
 });
 
 test('lost mutation replies block status reattachment and permission grants across worker restart', async () => {
-  for (const action of ['reconnect', 'disconnect-and-pause', 'prepared-revoke']) {
+  for (const action of ['reconnect', 'repair-saved-connection', 'disconnect-and-pause', 'prepared-revoke']) {
     const f = extension({ pauseAttach: true }), wake = bindBrowserWake(f.api);
     await tick();
     const handshake = f.messages[0];

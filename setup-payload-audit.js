@@ -1,0 +1,75 @@
+const exactKeys = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+  Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+const safeName = value => typeof value === 'string' && value.length > 0 && value.length <= 255 &&
+  value !== '.' && value !== '..' && !/[<>:"/\\|?*\x00-\x1f\x7f]/.test(value) && !/[. ]$/.test(value);
+const fail = () => { throw new Error('invalid_payload_audit'); };
+
+function nameList(value) {
+  if (!Array.isArray(value) || value.length > 256 || !value.every(safeName)) fail();
+  const unique = [...new Set(value)];
+  if (unique.length !== value.length || JSON.stringify(unique) !== JSON.stringify([...unique].sort())) fail();
+  return Object.freeze(unique);
+}
+
+export function parsePayloadAuditResult(input) {
+  if (typeof input !== 'string' || !input.length || input.length > 65536) fail();
+  let value;
+  try { value = JSON.parse(input); } catch { fail(); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail();
+  if (value.ok === false) {
+    if (!exactKeys(value, ['ok','status','error']) || !['absent','invalid'].includes(value.status) ||
+        typeof value.error !== 'string' || !/^[a-z_]{1,80}$/.test(value.error)) fail();
+    return Object.freeze({kind:'invalid',status:value.status,error:value.error});
+  }
+  const keys = ['ok','status','currentFiles','installedFiles','installedProviderVersion',
+    'missing','drifted','extra','manifestDrift','manifestMatches'];
+  if (!exactKeys(value, keys) || value.ok !== true || !['current','upgrade-required'].includes(value.status) ||
+      !Number.isInteger(value.currentFiles) || value.currentFiles < 1 || value.currentFiles > 256 ||
+      !Number.isInteger(value.installedFiles) || value.installedFiles < 1 || value.installedFiles > 256 ||
+      typeof value.installedProviderVersion !== 'string' ||
+      !/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/.test(value.installedProviderVersion) ||
+      typeof value.manifestMatches !== 'boolean') fail();
+  const result = {
+    ok: true,
+    status: value.status,
+    currentFiles: value.currentFiles,
+    installedFiles: value.installedFiles,
+    installedProviderVersion: value.installedProviderVersion,
+    missing: nameList(value.missing),
+    drifted: nameList(value.drifted),
+    extra: nameList(value.extra),
+    manifestDrift: nameList(value.manifestDrift),
+    manifestMatches: value.manifestMatches,
+  };
+  const hasDrift = result.installedFiles !== result.currentFiles || !result.manifestMatches ||
+    result.missing.length || result.drifted.length || result.extra.length || result.manifestDrift.length;
+  if (result.status === 'current' ? hasDrift : !hasDrift) fail();
+  return Object.freeze(result);
+}
+
+function listText(names, limit = 8) {
+  const shown = names.slice(0, limit).join(', ');
+  return shown + (names.length > limit ? ` (+${names.length - limit} more)` : '');
+}
+
+export function renderPayloadAuditResult(value, language = 'en') {
+  const zh = language === 'zh_CN' || language === 'zh-CN';
+  if (value.kind === 'invalid') {
+    return value.status === 'absent'
+      ? (zh ? '未检测到安装：没有载荷清单。未修改任何文件或连接。' : 'Installation absent: no payload manifest was found. No files or connections were changed.')
+      : (zh ? `安装审计无效：${value.error}。未修改任何文件或连接。` : `Installation audit invalid: ${value.error}. No files or connections were changed.`);
+  }
+  if (value.status === 'current') {
+    return zh
+      ? `载荷当前：${value.installedFiles}/${value.currentFiles} 个文件，清单一致。未修改任何文件或连接。`
+      : `Payload current: ${value.installedFiles}/${value.currentFiles} files; manifest matched. No files or connections were changed.`;
+  }
+  const lines = zh
+    ? [`需要升级：已安装 ${value.installedFiles}/${value.currentFiles} 个文件；缺失 ${value.missing.length}；漂移 ${value.drifted.length}；额外 ${value.extra.length}；清单漂移 ${value.manifestDrift.length}。`]
+    : [`Upgrade required: installed ${value.installedFiles}/${value.currentFiles} files; missing ${value.missing.length}; drifted ${value.drifted.length}; extra ${value.extra.length}; manifest drift ${value.manifestDrift.length}.`];
+  for (const [label, names] of [['missing',value.missing],['drifted',value.drifted],['extra',value.extra],['manifestDrift',value.manifestDrift]]) {
+    if (names.length) lines.push(`${label}: ${listText(names)}`);
+  }
+  lines.push(zh ? '现有文件和连接均未改变；此结果不构成修复或升级。' : 'Existing files and connections are not changed; no repair or upgrade was performed.');
+  return lines.join('\n').slice(0, 4096);
+}

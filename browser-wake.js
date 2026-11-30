@@ -8,7 +8,7 @@ const MUTATION = 'deviceBrowserWakeMutationV1';
 const PRIORITY_PAUSE = 'deviceBrowserWakePriorityPauseV1';
 const RECOVERY_PREFIX = 'agent-continue-native-recovery-';
 const NATIVE_PERMISSION = { permissions: ['nativeMessaging'] };
-const actions = new Set(['status', 'reconnect', 'disconnect-and-pause']);
+const actions = new Set(['status', 'reconnect', 'repair-saved-connection', 'disconnect-and-pause']);
 const preparedActions = new Set(['prepared-review', 'prepared-revoke']);
 const preparedStatuses = new Set(['staged', 'expired', 'owner-revoked', 'admitted-outcome-unconfirmed',
   'provider-reported-result', 'provider-reported-error', 'blocked-by-local-control', 'receipt-unavailable']);
@@ -63,7 +63,7 @@ function validControlReply(reply, request) {
     ['ready', 'disconnected', 'unknown'].includes(state.connection) &&
     (operation === undefined ? request.action === 'status' :
       exact(operation, ['id', 'action', 'status']) && operation.id === request.id &&
-      ['reconnect', 'disconnect-and-pause'].includes(operation.action) &&
+      ['reconnect', 'repair-saved-connection', 'disconnect-and-pause'].includes(operation.action) &&
       (request.action === 'status' || operation.action === request.action) &&
       ['in-progress', 'unknown-running', 'settled', 'not-executed', 'unknown'].includes(operation.status));
 }

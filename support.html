@@ -35,6 +35,17 @@
       <button id="export-diagnostics" type="button" data-copy="export">Export diagnostics</button>
       <p id="export-status" class="status" role="status" aria-live="polite" data-copy="local">Nothing is uploaded automatically. Exported files stay on this device until you share them.</p>
       <details id="export-preview" hidden><summary data-copy="preview">Review exported JSON</summary><pre id="diagnostic-preview" tabindex="0"></pre></details>
+      <details id="developer-logs"><summary data-copy="developerLogs">Developer logs</summary>
+        <div class="log-tools">
+          <label for="log-filter" data-copy="filter">Filter event or code</label>
+          <input id="log-filter" type="search" autocomplete="off" spellcheck="false">
+          <button id="refresh-logs" type="button" data-copy="refresh">Refresh</button>
+          <button id="clear-logs" type="button" class="secondary" data-copy="clear">Clear local logs</button>
+        </div>
+        <p id="developer-log-status" class="status" role="status" aria-live="polite"></p>
+        <pre id="developer-log-summary" tabindex="0"></pre>
+        <pre id="developer-log-preview" tabindex="0"></pre>
+      </details>
     </section>
     <p class="independent" data-copy="independent">An independent personal project. A university email address does not imply university endorsement or support.</p>
   </main>

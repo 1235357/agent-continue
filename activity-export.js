@@ -1,4 +1,5 @@
 import { sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
+import { sanitizeNativeBridgeDiagnostic } from './native-bridge-diagnostics.js';
 
 const EVENTS = new Set([
   'started', 'start', 'resumed', 'resume', 'paused', 'pause', 'sent', 'manual-sent', 'busy',
@@ -17,7 +18,7 @@ const DIAGNOSTICS = new Set([
   'manual-pause', 'command-pause', 'user-clear-data', 'limit-reached', 'queue-complete', 'marker-reached',
   'target-replaced', 'session-expired', 'activation-interrupted', 'pause-restored', 'alarm-unavailable',
   'pause-unconfirmed', 'target-closed', 'target-changed', 'task-started', 'task-resumed',
-  'browser-session-restored', 'rebound-tab', 'worker-interrupted', 'reply-check-complete', 'unknown-modal', 'oauth-popup',
+  'browser-session-restored', 'rebound-tab', 'worker-interrupted', 'reply-check-complete', 'unknown-modal', 'oauth-popup', 'native-bridge',
 ]);
 const TARGET_KINDS = new Set(['dot', 'chatgpt']);
 const RUN_KINDS = new Set(['send', 'takeover-reply', 'reply-check', 'approval-check', 'check']);
@@ -53,6 +54,7 @@ function sanitizeLogCollection(source) {
     const code = own(detail, 'code');
     if (record(detail) && DIAGNOSTICS.has(code)) {
       entry.diagnostic = { code };
+      if (code === 'native-bridge') Object.assign(entry.diagnostic, sanitizeNativeBridgeDiagnostic(detail) ?? {});
       const durationMs = own(detail, 'durationMs');
       if (validMs(durationMs)) entry.diagnostic.durationMs = Math.round(Math.max(0, durationMs));
       const stage = own(detail, 'stage');
@@ -158,6 +160,38 @@ function sanitizeSummary(raw, includeTimestamps, origin) {
   return summary;
 }
 
+function sanitizeEnvironment(raw) {
+  if (!record(raw)) return null;
+  const output = {};
+  for (const key of ['platform', 'browser', 'language']) {
+    const value = own(raw, key);
+    if (typeof value === 'string' && value.length > 0 && value.length <= 128 &&
+        !/[\x00-\x1f\x7f]/.test(value) && /^[\x20-\x7e]+$/.test(value)) output[key] = value;
+  }
+  return Object.keys(output).length ? output : null;
+}
+
+function summarizeNativeBridge(entries) {
+  const countsByAction = {}, countsByReason = {}, countsByOutcome = {};
+  const countsByOperationStatus = {}, countsByFailureStage = {}, countsByPayloadStatus = {};
+  let total = 0;
+  for (const entry of entries) {
+    const diagnostic = entry.diagnostic;
+    if (diagnostic?.code !== 'native-bridge') continue;
+    total++;
+    countsByAction[diagnostic.action] = (countsByAction[diagnostic.action] || 0) + 1;
+    countsByReason[diagnostic.reason] = (countsByReason[diagnostic.reason] || 0) + 1;
+    countsByOutcome[diagnostic.outcome] = (countsByOutcome[diagnostic.outcome] || 0) + 1;
+    if (diagnostic.operationStatus) countsByOperationStatus[diagnostic.operationStatus] = (countsByOperationStatus[diagnostic.operationStatus] || 0) + 1;
+    if (diagnostic.failureStage) countsByFailureStage[diagnostic.failureStage] = (countsByFailureStage[diagnostic.failureStage] || 0) + 1;
+    if (diagnostic.payloadState?.status) countsByPayloadStatus[diagnostic.payloadState.status] = (countsByPayloadStatus[diagnostic.payloadState.status] || 0) + 1;
+  }
+  return total ? { total, countsByAction, countsByReason, countsByOutcome,
+    ...(Object.keys(countsByOperationStatus).length ? { countsByOperationStatus } : {}),
+    ...(Object.keys(countsByFailureStage).length ? { countsByFailureStage } : {}),
+    ...(Object.keys(countsByPayloadStatus).length ? { countsByPayloadStatus } : {}) } : null;
+}
+
 export function buildActivityExport(options = {}) {
   const input = record(options) ? options : null;
   const logs = own(input, 'logs');
@@ -167,6 +201,7 @@ export function buildActivityExport(options = {}) {
   const activityStats = own(input, 'activityStats');
   const diagnosticsHealth = own(input, 'diagnosticsHealth');
   const extensionVersion = own(input, 'extensionVersion');
+  const environment = sanitizeEnvironment(own(input, 'environment'));
   const clock = own(input, 'now');
   const timestamps = own(input, 'includeTimestamps');
   const now = clock === undefined ? Date.now() : clock;
@@ -203,12 +238,15 @@ export function buildActivityExport(options = {}) {
       activeSnapshots: retained.filter(entry => entry.state === 'running').length },
   };
   const summary = activityStats !== undefined ? sanitizeSummary(activityStats, includeTimestamps, origin) : null;
+  const nativeBridge = summarizeNativeBridge(output);
   return {
-    format: 'agent-continue-activity', version: 5,
+    format: 'agent-continue-activity', version: 7,
     extensionVersion: versionMatch?.[0] === extensionVersion ? extensionVersion : 'unknown',
     timestampMode: includeTimestamps ? 'unix-ms' : 'relative-ms',
     ...(includeTimestamps ? { exportedAt: new Date(now).toISOString() } : {}),
+    ...(environment ? { environment } : {}),
     excludedEntries: sourceCount - output.length,
+    retention: { logs: 200, deliveries: 20, incidentLogs: 200, incidentDeliveries: 20 },
     logs: formatLogs(output),
     deliveries: formatDeliveries(retained),
     ...(hasIncidentInputs ? {
@@ -220,6 +258,7 @@ export function buildActivityExport(options = {}) {
       },
     } : {}),
     ...(summary ? { summary } : {}),
+    ...(nativeBridge ? { nativeBridge } : {}),
     coverage,
     diagnosticsHealth: {
       writeFailures: Number.isSafeInteger(writeFailures) && writeFailures >= 0 ? writeFailures : 0,

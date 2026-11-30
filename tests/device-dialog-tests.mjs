@@ -35,6 +35,7 @@ async function fixture({ browserManaged = false, controlPrepared } = {}) {
       queued.push(() => this.dispatch('close'));
     }
     showModal() { this.open = true; }
+    replaceChildren() {}
     setAttribute() {}
   }
   const get = id => {

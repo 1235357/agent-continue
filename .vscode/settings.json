@@ -20,5 +20,14 @@
     "node_modules": true,
     "vendor/pdfjs": true
   },
+  "files.watcherExclude": {
+    "**/.artifacts/**": true,
+    "**/dist/**": true,
+    "**/node_modules/**": true,
+    "**/native/bootstrap/payload/**": true,
+    "**/native/bootstrap/windows-release/**": true,
+    "**/test-results/**": true,
+    "**/playwright-report/**": true
+  },
   "javascript.validate.enable": true
 }

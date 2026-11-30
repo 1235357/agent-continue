@@ -6,6 +6,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import childProcess from 'node:child_process';
 import crypto from 'node:crypto';
+import { RUNTIME_FILES } from './payload-layout.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const library = new URL('./bootstrap.mjs', import.meta.url);
@@ -113,7 +114,7 @@ check('built package is private, dependency-free and has no lifecycle hooks', t 
   assert.equal(Object.keys(meta.dependencies || {}).length, 0);
   for (const hook of ['preinstall', 'install', 'postinstall', 'prepare', 'prepack', 'postpack']) assert.equal(meta.scripts?.[hook], undefined);
   assert.equal(meta.bin['agent-continue-device'], 'bin.mjs');
-  assert.equal(api.verifyPayload(packaged).files, 21);
+  assert.equal(api.verifyPayload(packaged).files, RUNTIME_FILES.length);
 });
 
 check('built payload includes the native bridge dependency closure but never a device binding or channel secret', t => {
@@ -412,7 +413,7 @@ check('provider stage verification checks canonical receipt, copied bytes and in
   const { root, packaged, installDir } = fixture(t);
   await api.stageRuntime({ installDir, consent: 'acquire-provider' }, composition(packaged, inventoryNpm(root)));
   assert.equal(typeof api.verifyProviderStage, 'function');
-  assert.deepEqual(await api.verifyProviderStage(installDir, packaged), { providerVersion: '0.3.1', files: 21 });
+  assert.deepEqual(await api.verifyProviderStage(installDir, packaged), { providerVersion: '0.3.1', files: RUNTIME_FILES.length });
   const receiptFile = path.join(installDir, 'receipt.json'), bytes = fs.readFileSync(receiptFile);
   fs.appendFileSync(receiptFile, ' ');
   await assert.rejects(api.verifyProviderStage(installDir, packaged), /^Error: provider_stage_invalid$/);

@@ -268,6 +268,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'CI browser dependencies unavailable' }
           npm run vendor
           if ($LASTEXITCODE -ne 0) { throw 'Reviewed browser assets unavailable' }
+          node --input-type=module -e "import { prepareCompatibilityPayload } from './scripts/prepare-npm-payload.mjs'; prepareCompatibilityPayload();"
+          if ($LASTEXITCODE -ne 0) { throw 'Compatibility payload unavailable' }
           python -m unittest discover -s tests -p test_windows_preview_kit.py
           if ($LASTEXITCODE -ne 0) { throw 'Windows preview kit regression tests failed' }
           python scripts/build-windows-preview-kit.py --output dist/windows-preview-kit

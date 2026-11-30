@@ -4,7 +4,7 @@
 
 向一个已有的 ChatGPT 或 Your dot 会话定时发送自定义提示词。Windows 版本还提供需单独安装、明确授权的文件、Shell 与进程工具。
 
-**3.5.0 Windows 版文档与安装指引发布 · Manifest V3 · 免费 · MIT 开源**
+**3.6.3 操作诊断、同绑定恢复与轻量轮询发布 · Manifest V3 · 免费 · MIT 开源**
 
 [Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga) · [GitHub Releases](https://github.com/1235357/agent-continue/releases) · [源码](https://github.com/1235357/agent-continue) · [更新记录](CHANGELOG.md) · [隐私说明（英文）](PRIVACY.md)
 
@@ -45,7 +45,9 @@
 
 ## 私有插件归档
 
-ChatGPT 可以导入与单个账户绑定的私有插件归档。在本仓库根目录运行：
+ChatGPT 可以导入与单个账户绑定的私有插件归档。插件已在 ChatGPT 安装且可用时，无需重新生成归档。
+
+`--chatgpt-app-id` 填目标插件的官方 ZIP 导出中记录的注册 App ID（`.app.json` → `apps` → 对应条目 → `id`）。已核对的导出在清单中使用 `asdk_app_…`，同一个 App 的 ChatGPT 页面 URL 则使用[官方打包指南](https://developers.openai.com/plugins/build/plugins#create-and-test-a-plugin-locally-with-an-mcp-server)所示的 `plugin_asdk_app_…`。请填写清单值，不要填写页面 URL、隧道 ID 或 API 密钥。在本仓库根目录运行：
 
 ```
 python scripts/package.py --chatgpt-app-id <asdk_app_...> --output-dir <仓库外已存在的目录>
@@ -57,7 +59,7 @@ python scripts/package.py --chatgpt-app-id <asdk_app_...> --output-dir <仓库�
 
 ## 开发者与支持
 
-候选源码的“运行记录”新增逐轮诊断：当前阶段与原因、模型／DOM 写入次数、就绪与授权重试、扩展实际提交动作、手动接管、回执观测及总耗时／同步写入耗时。最近保留 20 轮、每轮最多 64 次阶段变化，同时额外持久化最近 200 条非正常发送事件（`incidentLogs`）、20 条异常／慢写／接管轮次详情（`incidentDeliveries`）与累计统计计数（`activityStats`），避免长跑 20 轮之后早期暂停或异常现场被覆盖。schema 5 导出这些结构化生命周期字段与脱敏分类（`targetKind`、`runKind`、`trigger`、`surface`、`optionKind`、白名单分类标记 `evidence` 与关联轮次 `sequence`），绝不导出提示词、聊天正文、路径、密钥或原始异常。手动发送已准备的配置提示词后，本轮停止继续注入并核实匹配回执；手动与扩展发送分别计数。源码候选的行为不代表旧版已安装实例已更新。
+候选源码的“运行记录”新增逐轮诊断：当前阶段与原因、模型／DOM 写入次数、就绪与授权重试、扩展实际提交动作、手动接管、回执观测及总耗时／同步写入耗时。最近保留 20 轮、每轮最多 64 次阶段变化，同时额外持久化最近 200 条非正常发送事件（`incidentLogs`）、20 条异常／慢写／接管轮次详情（`incidentDeliveries`）与累计统计计数（`activityStats`），避免长跑 20 轮之后早期暂停或异常现场被覆盖。schema 7 导出这些结构化生命周期字段与脱敏分类（`targetKind`、`runKind`、`trigger`、`surface`、`optionKind`、白名单分类标记 `evidence` 与关联轮次 `sequence`），绝不导出提示词、聊天正文、路径、密钥或原始异常。手动发送已准备的配置提示词后，本轮停止继续注入并核实匹配回执；手动与扩展发送分别计数。源码候选的行为不代表旧版已安装实例已更新。
 
 - **开发者：** Zhentong Ye
 - **邮箱：** [zhentongye2028@u.northwestern.edu](mailto:zhentongye2028@u.northwestern.edu)
@@ -67,7 +69,7 @@ python scripts/package.py --chatgpt-app-id <asdk_app_...> --output-dir <仓库�
 
 从“设置”或“运行记录”的支持链接打开“开发者与支持”，可查看上述联系方式及已安装的扩展版本。该页面默认英语，可切换简体中文。报告问题时，请手动填写扩展版本、浏览器版本、操作系统，并使用合成提示词说明复现步骤、预期行为与实际行为。会话类型选择普通 ChatGPT 或 Your dot；界面、设置或导入问题可选择 **Not applicable / extension interface**。独立的 **Suggestion** 建议表单不要求会话目标或日志。
 
-如需诊断材料，请在“运行记录”或支持页面手动导出，审阅 JSON 文件后，再自行决定是否在 Issue 的可选诊断字段中附上脱敏副本。两处均使用 schema 5，包含已安装的扩展版本，但不复制已存储的自由文本消息及未知字段。**GitHub Issue 及其附件是公开的。** 反馈正文与附件均需移除身份识别信息、私人提示词、会话网址、凭据、Cookie 和文档。不要附上配置备份、运行密钥、原始工具历史、预备命令或原生状态目录。日志仍可能体现任务时间及状态，不保证匿名。导出日志不会自动上传文件或联系开发者。
+如需诊断材料，请在“运行记录”或支持页面手动导出，审阅 JSON 文件后，再自行决定是否在 Issue 的可选诊断字段中附上脱敏副本。两处均使用 schema 7，包含已安装的扩展版本，但不复制已存储的自由文本消息及未知字段。原生控制诊断可包含随机请求／操作编号、固定操作状态与失败阶段枚举，以及仅含枚举的设备／隧道／启动状态摘要；还可包含 `payloadState` 原生载荷审计状态、预期／已安装文件数、规范清单哈希、清单是否一致，以及有界的漂移／缺失／额外文件名列表。绝不包含命令文本、本地路径、密钥或原始错误。**GitHub Issue 及其附件是公开的。** 反馈正文与附件均需移除身份识别信息、私人提示词、会话网址、凭据、Cookie 和文档。不要附上配置备份、运行密钥、原始工具历史、预备命令或原生状态目录。日志仍可能体现任务时间及状态，不保证匿名。导出日志不会自动上传文件或联系开发者。
 
 日志在本机带有时间戳，但诊断导出默认使用相对毫秒，不包含精确时间戳或导出时间。只有支持页面提供默认关闭的“包含精确时间”（**Include exact timestamps**）选项；“运行记录”导出没有精确时间选项。相对时间也可能识别活动模式。`timing-probe` 诊断还可保留 `kind`、`status`、限制在 0–Number.MAX_SAFE_INTEGER 毫秒的数值 `durationMs`／`firstMs`，以及实际为布尔值的 `hidden`、`ok`、`allowed`，包括 false。这些本机采集的字段可反映页面隐藏状态及探测／授权结果；不含消息正文不代表不采集数据。详见 [诊断导出与隐私边界](PRIVACY.md#diagnostic-log-export)。
 
@@ -103,7 +105,7 @@ python scripts/package.py --chatgpt-app-id <asdk_app_...> --output-dir <仓库�
 | 后台操作 | 不激活目标标签，不使用系统剪贴板 |
 | 界面 | 中英切换、浅色／深色／随系统主题；正文默认隐藏 |
 | 记录 | 最多 200 条带本地时间戳的运行日志；诊断 JSON 导出默认使用相对时间，不包含已存储的自由文本消息 |
-| 支持 | 开发者联系方式、已安装版本及 schema 5 诊断；精确时间导出仅限在支持页面明确勾选 |
+| 支持 | 开发者联系方式、已安装版本及 schema 7 诊断；精确时间导出仅限在支持页面明确勾选 |
 | 恢复 | 仅在唯一识别到原目标后恢复；不会自动打开缺失的目标页面 |
 
 ## 单次提交与限制

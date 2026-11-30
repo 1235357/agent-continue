@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,13 +14,27 @@ const guidedCommand = id => String.raw`.\install.ps1 -InstallLocal -Consent acce
 const entryMetadata = { format: 'agent-continue-windows-setup-entry', version: 1, releaseTag: 'v3.0.0',
   entryUrl: 'https://github.com/1235357/agent-continue/releases/download/v3.0.0/install.ps1',
   entrySha256: 'a'.repeat(64), sumsSha256: 'b'.repeat(64) };
+const installerBytes = Uint8Array.of(49, 50, 51, 52);
+const installerFile = 'agent-continue-windows-x64-setup.exe';
+const installerURL = `https://github.com/1235357/agent-continue/releases/download/v3.0.0/${installerFile}`;
+const installerPermissions = Object.freeze({ origins: Object.freeze([
+  'https://github.com/*',
+  'https://release-assets.githubusercontent.com/*',
+  'https://objects.githubusercontent.com/*',
+]) });
+const graphicalInstaller = (arch = 'x64') => Object.freeze({
+  format: 'agent-continue-windows-graphical-installer', version: 1, releaseTag: 'v3.0.0', arch,
+  byteLength: installerBytes.length,
+  sha256: createHash('sha256').update(installerBytes).digest('hex'),
+  publisherThumbprint: 'a'.repeat(40),
+});
 const browserCommand = (id, scope = 'current-account', shell = 'browserPowerShell', setupId = undefined) =>
   buildWindowsSetupCommand({ extensionId: id, scope, shell, setupId, version: '3.0.0', entryMetadata });
 const administratorCommand = (id, setupId) => browserCommand(id, 'administrator', 'browserPowerShell', setupId);
 const targets = ['windows', 'macos', 'linux', 'linux-server'];
 const resources = new Set(['setup.html', 'setup.js', 'setup-client.js', 'setup-handoff.js', 'setup-model.js', 'setup.css', 'devices.css',
-  'setup-entry.js', 'setup-entry-release.js',
-  'i18n.js', 'device-control.js', 'browser-wake.js', 'icons/icon-32.png', 'native/bootstrap/registration-status-view.mjs',
+  'setup-entry.js', 'setup-entry-release.js', 'setup-payload-audit.js',
+  'i18n.js', 'device-control.js', 'native-bridge-diagnostics.js', 'browser-wake.js', 'icons/icon-32.png', 'native/bootstrap/registration-status-view.mjs',
   'native/bootstrap/install-plan.mjs']);
 const officialLinks = new Set([
   'https://github.com/1235357/agent-continue/releases',
@@ -59,18 +74,26 @@ async function createFixture(options = {}) {
     runtimeId: Object.hasOwn(options, 'runtimeId') ? options.runtimeId : extensionId,
     uiLanguage: options.uiLanguage, granted: options.granted ?? false,
     permissionFailure: options.permissionFailure ?? false,
-    nativeStatus: options.nativeStatus ?? false,
+    denyPermission: options.denyPermission === true,
+    nativeStatus: options.nativeStatus ?? options.officialStatus !== undefined,
+    officialStatus: options.officialStatus,
     clipboardMode: options.clipboardMode ?? 'forbidden',
     installConsent: options.installConsent === true,
     deferConsentRead: options.deferConsentRead === true,
     setupMode: options.setupMode ?? 'missing',
     currentSetupMode: options.currentSetupMode ?? 'automatic',
+    platform: options.platform ?? { os: 'win', arch: 'x86-64' },
+    graphicalInstaller: options.graphicalInstaller ?? null,
+    installerOriginsGranted: options.installerOriginsGranted ?? false,
+    denyInstallerPermission: options.denyInstallerPermission ?? false,
+    installerFetchMode: options.installerFetchMode ?? 'success',
+    installerBytes: Array.from(installerBytes), installerPermissions,
   };
   const context = await browser.newContext({
     viewport: options.viewport || { width: 1100, height: 820 }, locale: 'zh-CN',
     colorScheme: options.colorScheme || 'light', acceptDownloads: true, serviceWorkers: 'block',
   });
-  const fixture = { context, page: null, errors: [], network: [], downloads: [], popups: [] };
+  const fixture = { context, page: null, errors: [], consoleErrors: [], network: [], downloads: [], popups: [] };
   context.setDefaultTimeout(5000);
   context.on('page', page => { if (fixture.page && page !== fixture.page) fixture.popups.push(page.url()); });
   await context.route('**/*', async route => {
@@ -85,22 +108,25 @@ async function createFixture(options = {}) {
       const contentType = name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css'
         : name.endsWith('.png') ? 'image/png' : 'application/javascript';
       await route.fulfill({ status: 200, contentType, body: name === 'setup-entry-release.js'
-        ? `export const SETUP_ENTRY_RELEASE = Object.freeze(${JSON.stringify(options.noEntryMetadata ? null : entryMetadata)});`
+        ? `export const SETUP_ENTRY_RELEASE = Object.freeze(${JSON.stringify(options.noEntryMetadata ? null : entryMetadata)}); export const WINDOWS_GRAPHICAL_INSTALLER_RELEASE = Object.freeze(${JSON.stringify(options.graphicalInstaller ?? null)});`
         : await fs.readFile(path.join(root, name)) });
     } catch (error) {
       fixture.errors.push(`Cannot serve ${name}: ${error.message}`);
       await route.abort();
     }
   });
-  await context.addInitScript(({ runtimeId, uiLanguage, granted, permissionFailure, nativeStatus, clipboardMode, installConsent, deferConsentRead, setupMode, currentSetupMode, fixtureOrigin }) => {
+  await context.addInitScript(({ runtimeId, uiLanguage, granted, permissionFailure, denyPermission, nativeStatus, officialStatus, clipboardMode, installConsent, deferConsentRead, setupMode, currentSetupMode, platform, graphicalInstaller, installerOriginsGranted, denyInstallerPermission, installerFetchMode, installerBytes, installerPermissions, fixtureOrigin }) => {
     const clone = value => structuredClone(value);
     const mock = {
       data: { ...(uiLanguage ? { uiLanguage } : {}), ...(installConsent ? { installConsent } : {}), schedulerPrompt: 'SYNTHETIC_PRIVATE_PROMPT', runtimeKey: 'SYNTHETIC_PRIVATE_KEY' },
-      granted, permissionFailure, reads: [], writes: [], permissionChecks: [], forbidden: [],
+      granted, permissionFailure, denyPermission, reads: [], writes: [], permissionChecks: [], forbidden: [],
       objectURLs: [], revokedURLs: [], exportClicks: [], exportGestures: [],
       languageListeners: [], addedListeners: [], removedListeners: [],
-      nativeCalls: [], nativeMode: 'ready', clipboardWrites: [],
-      setupMode, currentSetupMode, setupMessages: [], permissionRequests: [],
+      nativeCalls: [], officialCalls: [], nativeMode: 'ready', clipboardWrites: [],
+      setupMode, currentSetupMode, officialStatus, setupMessages: [], diagnosticMessages: [], permissionRequests: [], officialGesture: null,
+      platform, platformInfoCalls: [], installerFetchRequests: [], installerGesture: null,
+      installerOriginsGranted, denyInstallerPermission, installerFetchMode,
+      installerBytes: Uint8Array.from(installerBytes), installerPermissions,
     };
     globalThis.__setupMock = mock;
     const forbid = name => (...args) => {
@@ -115,8 +141,22 @@ async function createFixture(options = {}) {
     const allowedStorageKeys = keys => Array.isArray(keys) && keys.length > 0
       && keys.every(key => ['uiLanguage', 'installConsent'].includes(key));
     const runtime = {
-      getManifest: () => ({ version: '3.0.0' }),
+      getManifest: () => ({
+        version: '3.0.0',
+        ...(graphicalInstaller ? {
+          optional_host_permissions: [...installerPermissions.origins],
+          content_security_policy: { extension_pages: "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' https://github.com https://release-assets.githubusercontent.com https://objects.githubusercontent.com; frame-src 'self' http://127.0.0.1:*" },
+        } : {}),
+      }),
+      async getPlatformInfo() {
+        mock.platformInfoCalls.push(clone(mock.platform));
+        return clone(mock.platform);
+      },
       async sendMessage(message) {
+        if (message?.type === 'ACTIVITY_DIAGNOSTIC') {
+          mock.diagnosticMessages.push(clone(message));
+          return { ok: true };
+        }
         const { type, setupId, scope } = message ?? {};
         const current = scope === 'current-account';
         if (Object.keys(message ?? {}).sort().join(',') !== (current ? 'scope,setupId,type' : 'setupId,type') ||
@@ -150,12 +190,29 @@ async function createFixture(options = {}) {
         if (mock.setupConnectBlocker) return { ...result('not-requested'), blocker: mock.setupConnectBlocker };
         return result(mock.setupConnectState ?? 'submitted');
       }, connect: forbid('runtime.connect'),
-      sendNativeMessage: forbid('runtime.sendNativeMessage'), connectNative: forbid('runtime.connectNative'),
-      getPlatformInfo: forbid('runtime.getPlatformInfo'),
+      sendNativeMessage: async (host, request) => {
+        if (request?.action === 'official-tunnel-status') throw new Error('Specified native messaging host not found.');
+        return forbid('runtime.sendNativeMessage')();
+      }, connectNative: forbid('runtime.connectNative'),
       getURL(name) { return new URL(name, fixtureOrigin + '/').href; },
     };
     if (nativeStatus) {
       const reply = async (host, request) => {
+        if (request?.action === 'official-tunnel-status') {
+          if (mock.officialStatus === undefined) throw new Error('Specified native messaging host not found.');
+          mock.officialCalls.push({ host, request: clone(request) });
+          if (!mock.granted || host !== 'com.agentcontinue.device_control' || request.version !== 1 ||
+              typeof request.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(request.id)) {
+            return forbid('invalid official tunnel status call')();
+          }
+          if (mock.officialStatus === 'host-absent') throw new Error('Specified native messaging host not found.');
+          if (mock.officialStatus === 'transport') throw new Error('SYNTHETIC_PRIVATE_OFFICIAL_TRANSPORT');
+          const value = { version: 1, id: request.id, action: request.action, ok: true,
+            state: clone(mock.officialStatus) };
+          if (mock.officialStatus === 'defer') return new Promise(resolve => { mock.finishOfficial = () => resolve(value); });
+          if (mock.officialStatus === 'invalid') return { ...value, state: { ...value.state, privatePath: 'SYNTHETIC_PRIVATE_PATH' } };
+          return value;
+        }
         mock.nativeCalls.push({ host, request: clone(request) });
         const nativeMode = mock.bridgeAvailability ? mock.bridgeAvailability[host] ?? 'host-absent' : mock.nativeMode;
         if (nativeMode === 'host-absent') throw new Error('Specified native messaging host not found.');
@@ -220,17 +277,27 @@ async function createFixture(options = {}) {
       permissions: {
         async contains(value) {
           mock.permissionChecks.push(clone(value));
-          if (JSON.stringify(value) !== JSON.stringify({ permissions: ['nativeMessaging'] })) {
-            return forbid('permissions.contains unrelated permissions')();
+          if (JSON.stringify(value) === JSON.stringify({ permissions: ['nativeMessaging'] })) {
+            if (mock.permissionFailure) throw new Error('SYNTHETIC_PRIVATE_PERMISSION_FAILURE');
+            return mock.granted;
           }
-          if (mock.permissionFailure) throw new Error('SYNTHETIC_PRIVATE_PERMISSION_FAILURE');
-          return mock.granted;
+          if (JSON.stringify(value) === JSON.stringify(mock.installerPermissions)) return mock.installerOriginsGranted;
+          return forbid('permissions.contains unrelated permissions')();
         },
         async request(value) {
           const active = navigator.userActivation.isActive;
-          if (!active || JSON.stringify(value) !== JSON.stringify({ permissions: ['nativeMessaging'] }) ||
-              !document.getElementById('installConsent').checked ||
-              !['administrator','current-account'].includes(document.getElementById('windowsAccessScope').value)) {
+          if (JSON.stringify(value) === JSON.stringify(mock.installerPermissions)) {
+            if (!active || mock.installerGesture?.trusted !== true) return forbid('unconsented installer permissions.request')();
+            mock.permissionRequests.push({ value: clone(value), active });
+            if (mock.denyInstallerPermission) return false;
+            mock.installerOriginsGranted = true;
+            emit(mock.addedListeners, { origins: [...mock.installerPermissions.origins] });
+            return true;
+          }
+          const nativeRequested = JSON.stringify(value) === JSON.stringify({ permissions: ['nativeMessaging'] });
+          const setupConsent = document.getElementById('installConsent').checked &&
+            ['administrator','current-account'].includes(document.getElementById('windowsAccessScope').value);
+          if (!active || !nativeRequested || !(setupConsent || mock.officialGesture?.trusted === true)) {
             return forbid('unconsented permissions.request')();
           }
           mock.permissionRequests.push({ value: clone(value), active });
@@ -257,7 +324,22 @@ async function createFixture(options = {}) {
       mock.granted = value;
       emit(value ? mock.addedListeners : mock.removedListeners, { permissions: ['nativeMessaging'] });
     };
-    globalThis.fetch = forbid('fetch');
+    if (graphicalInstaller) {
+      globalThis.fetch = async (url, init = {}) => {
+        mock.installerFetchRequests.push({ url: String(url), credentials: init.credentials,
+          referrerPolicy: init.referrerPolicy, cache: init.cache, signalAborted: init.signal?.aborted === true });
+        if (mock.installerFetchMode === 'throw') throw new Error('SYNTHETIC_PRIVATE_INSTALLER_NETWORK');
+        if (mock.installerFetchMode === 'stall') {
+          return new Promise((resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(new DOMException('Synthetic installer cancellation', 'AbortError')), { once: true });
+          });
+        }
+        const bytes = mock.installerFetchMode === 'tamper' ? Uint8Array.of(53, 50, 51, 52) : mock.installerBytes;
+        const response = new Response(bytes, { status: 200, headers: { 'content-length': String(bytes.length) } });
+        Object.defineProperty(response, 'url', { value: String(url) });
+        return response;
+      };
+    } else globalThis.fetch = forbid('fetch');
     globalThis.XMLHttpRequest = forbid('XMLHttpRequest');
     globalThis.WebSocket = forbid('WebSocket');
     globalThis.EventSource = forbid('EventSource');
@@ -290,6 +372,12 @@ async function createFixture(options = {}) {
     };
     URL.revokeObjectURL = url => { mock.revokedURLs.push(url); revokeURL(url); };
     document.addEventListener('click', event => {
+      const officialButton = event.target.closest?.('#checkExistingMcp');
+      mock.officialGesture = officialButton
+        ? { trusted: event.isTrusted, active: navigator.userActivation.isActive } : null;
+      const installerButton = event.target.closest?.('#downloadWindowsInstaller');
+      mock.installerGesture = installerButton
+        ? { trusted: event.isTrusted, active: navigator.userActivation.isActive } : null;
       const button = event.target.closest?.('#downloadSetup');
       if (button) mock.exportGestures.push({ trusted: event.isTrusted, consent: document.querySelector('#exportConsent')?.checked === true });
       const anchor = event.target.closest?.('a[download]');
@@ -299,6 +387,7 @@ async function createFixture(options = {}) {
   try {
     fixture.page = await context.newPage();
     fixture.page.on('pageerror', error => fixture.errors.push(error.message));
+    fixture.page.on('console', message => { if (message.type() === 'error') fixture.consoleErrors.push(message.text()); });
     fixture.page.on('download', download => fixture.downloads.push(download));
     await fixture.page.goto(origin + '/setup.html' + (options.hash || ''));
     if (options.deferConsentRead) {
@@ -308,7 +397,11 @@ async function createFixture(options = {}) {
     await fixture.page.waitForFunction(() => document.getElementById('language')?.disabled === false);
     if (!options.deferConsentRead) await fixture.page.waitForFunction(() => globalThis.__setupMock?.permissionChecks.length > 0);
     return fixture;
-  } catch (error) { await context.close(); throw error; }
+  } catch (error) {
+    const diagnostics = JSON.stringify({ errors: fixture.errors, consoleErrors: fixture.consoleErrors, network: fixture.network });
+    await context.close();
+    throw new Error(`${error.message}; fixture diagnostics: ${diagnostics}`, { cause: error });
+  }
 }
 
 async function assertUnverified(page) {
@@ -317,7 +410,7 @@ async function assertUnverified(page) {
   assert.equal(await page.locator('#chat-status').textContent(), expected);
 }
 
-async function assertSafety(fixture) {
+async function assertSafety(fixture, { allowInstallerPermissions = false } = {}) {
   const state = await fixture.page.evaluate(() => ({
     forbidden: __setupMock.forbidden, reads: __setupMock.reads, writes: __setupMock.writes,
     permissionChecks: __setupMock.permissionChecks,
@@ -329,9 +422,17 @@ async function assertSafety(fixture) {
   assert.ok(state.writes.every(value => Object.keys(value).length === 1
     && (['en', 'zh_CN'].includes(value.uiLanguage) || typeof value.installConsent === 'boolean')));
   assert.ok(state.permissionChecks.length > 0, 'permission is observed directly');
-  for (const value of state.permissionChecks) assert.deepEqual(value, { permissions: ['nativeMessaging'] });
-  for (const request of state.permissionRequests) assert.deepEqual(request,
-    { value: { permissions: ['nativeMessaging'] }, active: true });
+  for (const value of state.permissionChecks) {
+    if (allowInstallerPermissions && JSON.stringify(value) === JSON.stringify(installerPermissions)) continue;
+    assert.deepEqual(value, { permissions: ['nativeMessaging'] });
+  }
+  for (const request of state.permissionRequests) {
+    if (allowInstallerPermissions && JSON.stringify(request.value) === JSON.stringify(installerPermissions)) {
+      assert.equal(request.active, true);
+      continue;
+    }
+    assert.deepEqual(request, { value: { permissions: ['nativeMessaging'] }, active: true });
+  }
   for (const message of state.setupMessages) {
     assert.deepEqual(Object.keys(message).sort(), message.scope === 'current-account' ? ['scope','setupId','type'] : ['setupId','type']);
     assert.match(message.setupId, /^[a-f0-9]{32}$/);
@@ -345,9 +446,9 @@ async function assertSafety(fixture) {
   await assertUnverified(fixture.page);
 }
 
-async function withFixture(options, run) {
+async function withFixture(options, run, safetyOptions) {
   const fixture = await createFixture(options);
-  try { await run(fixture); await assertSafety(fixture); }
+  try { await run(fixture); await assertSafety(fixture, safetyOptions); }
   finally { await fixture.context.close(); }
 }
 
@@ -384,7 +485,7 @@ async function assertLinks(page) {
   assert.deepEqual([...new Set(external)].sort(), [...officialLinks].sort());
   assert.equal(await page.locator('link[rel~="prefetch"],link[rel~="preconnect"],link[rel~="dns-prefetch"],link[rel~="prerender"],link[rel~="modulepreload"],script[type="speculationrules"]').count(), 0);
   assert.deepEqual(await page.locator('input:not([type="checkbox"]),textarea,[contenteditable="true"],iframe')
-    .evaluateAll(elements => elements.map(element => element.id)), ['localControlTicket', 'localControlFrame']);
+    .evaluateAll(elements => elements.map(element => element.id)), ['windowsPayloadAuditJson', 'localControlTicket', 'localControlFrame']);
   assert.equal(await page.locator('#localControlFrame').getAttribute('src'), null);
 }
 
@@ -398,7 +499,7 @@ async function assertPrimarySetupFlow(page) {
   const visibleControls = await page.locator('main button, main select, main input').evaluateAll(elements =>
     elements.filter(element => element.checkVisibility()).map(element => element.id));
   assert.deepEqual(visibleControls, ['windowsAccessScope', 'installConsent', 'copyWindowsBrowserPowerShell'],
-    'the normal flow has one scope selector, consent and one copy action');
+    'the normal install flow keeps one scope selector, consent and one copy action');
   for (const id of ['setupRisk', 'setupGrantBoundary', 'installDetection', 'setupTunnelStatus', 'setupChatStatus', 'openBrowserManagedDevices']) {
     assert.equal(await page.locator('#' + id).isVisible(), true, id + ' remains in the normal flow');
   }
@@ -699,8 +800,315 @@ async function probeBridgeProofIsolation() {
   }
 }
 
+async function probeExistingMcpShortcut() {
+  const pluginsUrl = 'https://chatgpt.com/plugins';
+  for (const [uiLanguage, target, permissionFailure] of [['en', 'windows', false], ['zh_CN', 'linux-server', true]]) {
+    const fixture = await createFixture({ uiLanguage, permissionFailure, noEntryMetadata: true,
+      viewport: { width: 320, height: 600 } });
+    const { page, context } = fixture;
+    try {
+      if (target !== 'windows') {
+        await chooseTarget(fixture, target);
+        await page.locator('#setupAdvanced > summary').click();
+        await page.evaluate(() => scrollTo(0, 0));
+      }
+      const shortcut = page.getByRole('region', { name: uiLanguage === 'en'
+        ? 'Use an existing MCP connection' : '使用已有 MCP 连接' });
+      assert.equal(await shortcut.count(), 1, `${uiLanguage}: Setup has one existing MCP shortcut`);
+      assert.equal(await shortcut.evaluate(element => element === document.querySelector('main').firstElementChild), true);
+      assert.equal(await page.locator('#setupAdvanced').getAttribute('open'), null);
+      const link = shortcut.getByRole('link', { name: uiLanguage === 'en' ? /ChatGPT Plugins/ : /ChatGPT 插件/ });
+      assert.equal(await link.count(), 1, `${uiLanguage}: shortcut names its ChatGPT Plugins destination`);
+      assert.equal(await link.getAttribute('href'), pluginsUrl);
+      assert.equal(await link.getAttribute('target'), '_blank');
+      assert.deepEqual((await link.getAttribute('rel')).split(/\s+/).sort(), ['noopener', 'noreferrer']);
+      const bounds = await link.boundingBox();
+      assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 600 && bounds.x >= 0 && bounds.x + bounds.width <= 320);
+      await assertSafety(fixture);
+      const operations = () => page.evaluate(() => {
+        const { permissionRequests, nativeCalls, setupMessages, clipboardWrites, writes, data, forbidden } = __setupMock;
+        return { permissionRequests, nativeCalls, setupMessages, clipboardWrites, writes, data, forbidden };
+      });
+      const before = await operations();
+      const requests = [];
+      await context.route(pluginsUrl, async route => {
+        requests.push([route.request().method(), route.request().isNavigationRequest()]);
+        await route.fulfill({ contentType: 'text/html', body: '<title>Synthetic Plugins</title>' });
+      });
+      await page.getByRole('link', { name: /Skip to device setup|跳至设备设置/ }).focus();
+      const focused = () => link.evaluate(element => element === document.activeElement);
+      for (let i = 0; i < 12 && !(await focused()); i++) await page.keyboard.press('Tab');
+      assert.equal(await focused(), true, `${uiLanguage}: shortcut is reachable by keyboard`);
+      assert.equal(await link.evaluate(element => element.matches(':focus-visible')), true);
+      const [plugins] = await Promise.all([context.waitForEvent('page'), page.keyboard.press('Enter')]);
+      await plugins.waitForURL(pluginsUrl);
+      assert.deepEqual(requests, [['GET', true]]);
+      assert.deepEqual(await operations(), before);
+      assert.deepEqual([fixture.network.length, fixture.downloads.length, fixture.errors.length], [0, 0, 0]);
+      assert.equal(fixture.popups.length, 1);
+      await assertUnverified(page);
+      pass(`${uiLanguage}: Setup opens the ChatGPT Plugins fixture via Enter without local or scheduler effects`);
+    } finally { await context.close(); }
+  }
+}
+
+async function probeExistingMcpDiagnostics() {
+  const ready = Object.freeze({
+    mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
+    tunnel: 'ready', paused: null, chatAuthorization: 'not-observed',
+  });
+  const state = page => page.evaluate(() => ({
+    mcp: document.getElementById('existingMcpState').textContent,
+    configuration: document.getElementById('existingConfigurationState').textContent,
+    client: document.getElementById('existingClientState').textContent,
+    tunnel: document.getElementById('existingTunnelState').textContent,
+    chat: document.getElementById('existingChatState').textContent,
+    feedback: document.getElementById('existingMcpFeedback').textContent,
+    calls: __setupMock.officialCalls,
+    nativeCalls: __setupMock.nativeCalls,
+    requests: __setupMock.permissionRequests,
+    setup: __setupMock.setupMessages,
+    consent: document.getElementById('installConsent').checked,
+    installHidden: document.getElementById('installSection').hidden,
+    accessScopeHidden: document.getElementById('windowsAccessScope').hidden ||
+      document.getElementById('installSection').hidden,
+  }));
+
+  for (const uiLanguage of ['en', 'zh_CN']) {
+    await withFixture({ uiLanguage, granted: true, officialStatus: ready }, async ({ page }) => {
+      await page.waitForFunction(() => document.getElementById('existingTunnelState').textContent ===
+        (document.documentElement.lang === 'zh-CN' ? '就绪' : 'Ready'));
+      const observed = await state(page);
+      assert.equal(observed.calls.length, 1);
+      assert.deepEqual(observed.calls[0].host, 'com.agentcontinue.device_control');
+      assert.deepEqual(Object.keys(observed.calls[0].request).sort(), ['action', 'id', 'version']);
+      assert.equal(observed.calls[0].request.action, 'official-tunnel-status');
+      assert.equal(observed.calls[0].request.version, 1);
+      assert.match(observed.mcp, uiLanguage === 'en' ? /Configured/ : /已配置/);
+      assert.match(observed.configuration, uiLanguage === 'en' ? /Configured/ : /已配置/);
+      assert.match(observed.client, uiLanguage === 'en' ? /Running/ : /运行中/);
+      assert.match(observed.chat, uiLanguage === 'en' ? /Not observed/ : /未观测/);
+      assert.match(observed.feedback, uiLanguage === 'en' ? /does not verify chat authorization|remote call/ : /不代表对话授权|远端调用/);
+      assert.deepEqual([observed.nativeCalls, observed.requests, observed.setup], [[], [], []]);
+      assert.equal(observed.consent, false);
+      assert.equal(observed.installHidden, true, 'a configured existing MCP suppresses fresh installation');
+      assert.match(observed.feedback, uiLanguage === 'en' ? /reuse|Devices|installation/i : /复用|设备页|安装/);
+      assert.equal(observed.accessScopeHidden, true, 'existing-connection reuse removes install-only account scope controls');
+      await page.locator('#checkExistingMcp').click();
+      await page.waitForFunction(() => __setupMock.officialCalls.length === 2);
+      assert.deepEqual((await state(page)).requests, [], 'an existing grant is reused without another permission request');
+      pass(`${uiLanguage}: Setup automatically reads existing official MCP/tunnel state without install or scheduler effects`);
+    });
+  }
+
+  await withFixture({ uiLanguage: 'en', granted: true, officialStatus: { ...ready,
+    client: 'stopped', tunnel: 'unreachable' } }, async ({ page }) => {
+    await page.waitForFunction(() => document.getElementById('existingTunnelState').textContent === 'Unreachable');
+    const observed = await state(page);
+    assert.equal(observed.installHidden, true, 'an existing configuration is maintained rather than overwritten');
+    assert.match(observed.feedback, /Devices|maintain|repair/i);
+    assert.deepEqual([observed.nativeCalls, observed.requests, observed.setup], [[], [], []]);
+    pass('an unhealthy existing MCP still routes to Devices instead of fresh installation');
+  });
+
+  await withFixture({ uiLanguage: 'en', granted: true, officialStatus: { ...ready,
+    mcp: 'missing', mcpHealth: 'not-configured', configuration: 'missing', client: 'stopped', tunnel: 'not-configured' } }, async ({ page }) => {
+    await page.waitForFunction(() => document.getElementById('existingTunnelState').textContent === 'Not configured');
+    assert.equal((await state(page)).installHidden, false, 'no existing configuration keeps fresh setup available');
+    pass('fresh installation remains available only when no existing MCP configuration is found');
+  });
+
+  await withFixture({ uiLanguage: 'en', officialStatus: ready }, async ({ page }) => {
+    assert.equal((await state(page)).calls.length, 0);
+    assert.equal(await page.locator('#installConsent').isChecked(), false);
+    assert.match((await state(page)).tunnel, /Not verified/);
+    await page.locator('#checkExistingMcp').click();
+    await page.waitForFunction(() => document.getElementById('existingTunnelState').textContent === 'Ready');
+    const observed = await state(page);
+    assert.equal(observed.calls.length, 1);
+    assert.deepEqual(observed.requests, [{ value: { permissions: ['nativeMessaging'] }, active: true }]);
+    assert.deepEqual(observed.setup, []);
+    assert.equal(observed.consent, false, 'read-only detection does not manufacture installation consent');
+    pass('explicit check requests only nativeMessaging, then performs one read-only official diagnostic');
+  });
+
+  await withFixture({ uiLanguage: 'en', officialStatus: ready, denyPermission: true }, async ({ page }) => {
+    await page.locator('#checkExistingMcp').click();
+    await page.waitForFunction(() => /permission was not granted|not granted/.test(document.getElementById('existingMcpFeedback').textContent));
+    const observed = await state(page);
+    assert.equal(observed.calls.length, 0);
+    assert.equal(observed.requests.length, 1);
+    assert.deepEqual(observed.setup, []);
+    pass('denied native permission performs no diagnostic and claims no readiness');
+  });
+
+  await withFixture({ uiLanguage: 'en', granted: true, officialStatus: 'invalid' }, async ({ page }) => {
+    await page.waitForFunction(() => /unavailable|不可用/.test(document.getElementById('existingMcpFeedback').textContent));
+    assert.match((await state(page)).tunnel, /Not verified/);
+    assert.doesNotMatch(await page.locator('body').textContent(), /SYNTHETIC_PRIVATE_PATH/);
+    pass('invalid native diagnostics are bounded without exposing private response fields');
+  });
+
+  await withFixture({ uiLanguage: 'en', granted: true, officialStatus: 'defer' }, async ({ page }) => {
+    await page.waitForFunction(() => typeof __setupMock.finishOfficial === 'function');
+    await page.evaluate(() => __setupMock.changePermission(false));
+    await page.evaluate(() => __setupMock.finishOfficial());
+    await page.waitForFunction(() => /permission was not granted|not granted/.test(document.getElementById('existingMcpFeedback').textContent));
+    assert.match((await state(page)).tunnel, /Not verified/);
+    assert.equal((await state(page)).chat, 'Not observed');
+    pass('permission removal invalidates an in-flight official diagnostic and rejects its late result');
+  });
+}
+
+async function probeGraphicalInstaller() {
+  const installerState = page => page.evaluate(() => ({
+    checks: __setupMock.permissionChecks.filter(value => value.origins),
+    requests: __setupMock.permissionRequests.filter(value => value.value.origins),
+    fetches: __setupMock.installerFetchRequests,
+    platform: __setupMock.platformInfoCalls,
+    native: __setupMock.nativeCalls,
+    setup: __setupMock.setupMessages,
+    writes: __setupMock.writes,
+  }));
+
+  for (const uiLanguage of ['en', 'zh_CN']) {
+    await withFixture({ uiLanguage, viewport: { width: 320, height: 600 } }, async ({ page }) => {
+      await page.waitForFunction(() => __setupMock.platformInfoCalls.length > 0);
+      assert.equal(await page.locator('#downloadWindowsInstaller').isDisabled(), true);
+      assert.equal(await page.locator('#cancelWindowsInstaller').isHidden(), true);
+      assert.match(await page.locator('#windowsInstallerFeedback').textContent(), uiLanguage === 'en'
+        ? /no trusted signed Windows installer descriptor/i : /没有可信的已签名 Windows 安装器描述符/);
+      assert.deepEqual(await installerState(page), {
+        checks: [], requests: [], fetches: [], platform: [{ os: 'win', arch: 'x86-64' }],
+        native: [], setup: [], writes: [],
+      });
+      await assertSafetyFixtureWithoutInstaller(page);
+      pass(`${uiLanguage}: a source checkout cannot download an installer without a trusted release descriptor`);
+    });
+  }
+
+  for (const [platform, descriptor] of [
+    [{ os: 'linux', arch: 'x86-64' }, graphicalInstaller('x64')],
+    [{ os: 'win', arch: 'x86' }, graphicalInstaller('x64')],
+    [{ os: 'win', arch: 'arm64' }, graphicalInstaller('x64')],
+  ]) {
+    await withFixture({ uiLanguage: 'en', platform, graphicalInstaller: descriptor }, async ({ page }) => {
+      await page.waitForFunction(() => __setupMock.platformInfoCalls.length > 0);
+      assert.equal(await page.locator('#downloadWindowsInstaller').isDisabled(), true);
+      assert.match(await page.locator('#windowsInstallerFeedback').textContent(), /No signed installer matches this Windows system and architecture/);
+      const state = await installerState(page);
+      assert.deepEqual([state.checks, state.requests, state.fetches], [[], [], []]);
+    });
+  }
+
+  await withFixture({ uiLanguage: 'en', graphicalInstaller: graphicalInstaller('x64') }, async ({ page }) => {
+    await page.waitForFunction(() => __setupMock.platformInfoCalls.length > 0);
+    const button = page.locator('#downloadWindowsInstaller');
+    assert.equal(await button.isDisabled(), false);
+    assert.deepEqual(await installerState(page), {
+      checks: [], requests: [], fetches: [], platform: [{ os: 'win', arch: 'x86-64' }],
+      native: [], setup: [], writes: [],
+    });
+    await button.evaluate(element => element.click());
+    assert.equal((await installerState(page)).fetches.length, 0, 'an untrusted script click cannot request permissions or network access');
+    const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+    assert.equal(download.suggestedFilename(), installerFile);
+    assert.deepEqual(new Uint8Array(await fs.readFile(await download.path())), installerBytes);
+    const state = await installerState(page);
+    assert.deepEqual(state.checks, [installerPermissions]);
+    assert.deepEqual(state.requests, [{ value: installerPermissions, active: true }]);
+    assert.deepEqual(state.fetches, [{ url: installerURL, credentials: 'omit', referrerPolicy: 'no-referrer',
+      cache: 'no-store', signalAborted: false }]);
+    assert.deepEqual([state.native, state.setup, state.writes], [[], [], []]);
+    assert.match(await page.locator('#windowsInstallerFeedback').textContent(),
+      /SHA-256 verified.*run the file yourself.*not installed|not installed.*run the file yourself/i);
+    await assertUnverified(page);
+    await page.locator('#downloadWindowsInstaller').click();
+    assert.equal((await installerState(page)).requests.length, 1, 'already granted origins are reused without another request');
+    await page.waitForFunction(() => __setupMock.installerFetchRequests.length === 2);
+    pass('x64: trusted click requests exactly three download origins, verifies bytes and offers a manual installer');
+  }, { allowInstallerPermissions: true });
+
+  await withFixture({ uiLanguage: 'zh_CN', platform: { os: 'win', arch: 'arm64' },
+    graphicalInstaller: graphicalInstaller('arm64'), installerOriginsGranted: true }, async ({ page }) => {
+    await page.waitForFunction(() => __setupMock.platformInfoCalls.length > 0);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#downloadWindowsInstaller').click()]);
+    assert.equal(download.suggestedFilename(), 'agent-continue-windows-arm64-setup.exe');
+    const state = await installerState(page);
+    assert.deepEqual(state.requests, []);
+    assert.deepEqual(state.fetches.map(value => value.url), [installerURL.replace('-x64-', '-arm64-')]);
+    assert.match(await page.locator('#windowsInstallerFeedback').textContent(), /SHA-256.*自行运行.*尚未安装/);
+  }, { allowInstallerPermissions: true });
+  pass('ARM64: architecture-specific fixed release is selected and granted origins are reused');
+
+  for (const [mode, pattern] of [
+    ['tamper', /integrity verification failed|完整性校验失败/],
+    ['throw', /download failed|下载失败/i],
+  ]) {
+    await withFixture({ uiLanguage: 'en', graphicalInstaller: graphicalInstaller('x64'), installerFetchMode: mode },
+      async fixture => {
+        const { page } = fixture;
+        await page.waitForFunction(() => __setupMock.platformInfoCalls.length > 0);
+        await page.locator('#downloadWindowsInstaller').click();
+        await page.waitForFunction(pattern => new RegExp(pattern).test(document.getElementById('windowsInstallerFeedback').textContent), pattern.source);
+        assert.equal(fixture.downloads.length, 0);
+        assert.equal((await installerState(page)).fetches.length, 1);
+        assert.equal(await page.locator('#downloadWindowsInstaller').isDisabled(), false);
+        assert.equal(await page.locator('#cancelWindowsInstaller').isHidden(), true);
+      }, { allowInstallerPermissions: true });
+    pass(`${mode}: a failed or altered download is never saved or described as installed`);
+  }
+
+  await withFixture({ uiLanguage: 'en', graphicalInstaller: graphicalInstaller('x64'), denyInstallerPermission: true },
+    async fixture => {
+      const { page } = fixture;
+      await page.waitForFunction(() => __setupMock.platformInfoCalls.length > 0);
+      await page.locator('#downloadWindowsInstaller').click();
+      await page.waitForFunction(() => /permission was not granted|download permission/i.test(document.getElementById('windowsInstallerFeedback').textContent));
+      const state = await installerState(page);
+      assert.deepEqual(state.checks, [installerPermissions]);
+      assert.deepEqual(state.fetches, []);
+      assert.equal(fixture.downloads.length, 0);
+    }, { allowInstallerPermissions: true });
+  pass('denied download permission produces no network request and no saved file');
+
+  await withFixture({ uiLanguage: 'en', graphicalInstaller: graphicalInstaller('x64'), installerFetchMode: 'stall' },
+    async fixture => {
+      const { page } = fixture;
+      await page.waitForFunction(() => __setupMock.platformInfoCalls.length > 0);
+      await page.locator('#downloadWindowsInstaller').click();
+      await page.waitForFunction(() => __setupMock.installerFetchRequests.length === 1);
+      assert.equal(await page.locator('#cancelWindowsInstaller').isVisible(), true);
+      await page.locator('#cancelWindowsInstaller').click();
+      await page.waitForFunction(() => /cancelled|取消/.test(document.getElementById('windowsInstallerFeedback').textContent));
+      assert.equal(fixture.downloads.length, 0);
+      assert.equal(await page.locator('#downloadWindowsInstaller').isDisabled(), false);
+    }, { allowInstallerPermissions: true });
+  pass('cancellation aborts an in-flight installer download without a saved file or readiness claim');
+}
+
+async function assertSafetyFixtureWithoutInstaller(page) {
+  const state = await page.evaluate(() => ({
+    forbidden: __setupMock.forbidden, nativeCalls: __setupMock.nativeCalls,
+    setupMessages: __setupMock.setupMessages, clipboardWrites: __setupMock.clipboardWrites,
+    installerFetchRequests: __setupMock.installerFetchRequests,
+  }));
+  assert.deepEqual(state.forbidden, []);
+  assert.deepEqual(state.nativeCalls, []);
+  assert.deepEqual(state.setupMessages, []);
+  assert.deepEqual(state.clipboardWrites, []);
+  assert.deepEqual(state.installerFetchRequests, []);
+  await assertUnverified(page);
+}
+
 try {
-  if (process.env.SETUP_BRIDGE_SCOPE_ONLY === '1') {
+  if (process.env.SETUP_GRAPHICAL_INSTALLER_ONLY === '1') {
+    await probeGraphicalInstaller();
+  } else if (process.env.SETUP_MCP_DIAGNOSTICS_ONLY === '1') {
+    await probeExistingMcpDiagnostics();
+  } else if (process.env.SETUP_MCP_SHORTCUT_ONLY === '1') {
+    await probeExistingMcpShortcut();
+  } else if (process.env.SETUP_BRIDGE_SCOPE_ONLY === '1') {
     await probeBridgeScopeIsolation();
     await probeBridgeProofIsolation();
     console.log(`Setup bridge scope: ${checks}/${checks} checks passed (synthetic browser only).`);
@@ -708,6 +1116,8 @@ try {
     await probeQueuedCloseRace();
     console.log(`Setup race probe: ${checks}/${checks} checks passed (synthetic browser only).`);
   } else {
+  await probeExistingMcpShortcut();
+  await probeExistingMcpDiagnostics();
   await probeBridgeScopeIsolation();
   await probeBridgeProofIsolation();
   for (const backToStandard of [false, true]) {
@@ -775,7 +1185,9 @@ try {
         assert.equal(await page.locator('#windowsBrowserPowerShell').textContent(), administratorCommand(extensionId));
         assert.match(await page.locator('#windowsBrowserPowerShellFeedback').textContent(), language === 'en' ? /unconfirmed.*no retry/ : /未确认.*不会重试/);
         assert.match(await page.locator('#windowsCommandScope').textContent(), language === 'en' ? /installation and connection.*separate Windows approvals.*UAC/i : /安装和连接.*分别.*UAC/);
-        assert.match(await page.locator('#windowsSetupSteps').innerText(), language === 'en' ? /request does not mean ready/ : /请求不代表就绪/);
+        assert.match(await page.locator('#windowsSetupSteps').innerText(), language === 'en'
+          ? (await scope.inputValue() === 'administrator' ? /request does not mean ready/ : /request or local readiness does not mean chat authorization/)
+          : (await scope.inputValue() === 'administrator' ? /请求不代表就绪/ : /请求或本机就绪不代表对话授权/));
         assert.match(await page.locator('#availability').innerText(), language === 'en' ? /includes verified Windows setup commands/ : /包含经过校验的 Windows 安装命令/);
       }
       assert.deepEqual({ ...await effects(fixture), writes: beforeCopy.writes }, beforeCopy, 'copy and translation do not export or launch anything');
@@ -871,6 +1283,50 @@ try {
       assert.match(await page.locator('#installFeedback').innerText(), /已取消.*已提交的操作仍可能完成/);
       assert.equal(await page.evaluate(() => __setupMock.setupMessages.filter(value => value.type.endsWith('CONNECT_V1')).length), 1);
       pass(`administrator automatic setup uses one document ID and one requested-not-ready Connect with permission ${granted ? 'already granted' : 'requested only by Copy'}`);
+    });
+  }
+  {
+    const ready = Object.freeze({ mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
+      tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' });
+    await withFixture({ granted: true, officialStatus: 'host-absent', clipboardMode: 'allowed', uiLanguage: 'en' },
+      async ({ page }) => {
+        await page.waitForFunction(() => __setupMock.officialCalls.length === 1);
+        assert.equal(await page.locator('#installSection').isHidden(), false);
+        await page.locator('#installConsent').check();
+        await page.evaluate(value => {
+          __setupMock.deferSetupObserve = true;
+          __setupMock.officialStatus = value;
+        }, ready);
+        await page.locator('#copyWindowsBrowserPowerShell').click();
+        await page.waitForFunction(() => typeof __setupMock.finishSetupObserve === 'function');
+        await page.evaluate(() => __setupMock.finishSetupObserve());
+        await page.waitForFunction(() => __setupMock.officialCalls.length === 2 &&
+          document.getElementById('existingTunnelState').textContent === 'Ready');
+        assert.equal(await page.locator('#installSection').isHidden(), true,
+          'verified current-account setup switches to existing-connection reuse');
+        assert.deepEqual(await page.evaluate(() => __setupMock.permissionRequests), []);
+        const messages = await page.evaluate(() => __setupMock.setupMessages);
+        assert.deepEqual(messages.map(value => value.type), ['BEGIN', 'OBSERVE', 'CONNECT'].map(name => `WINDOWS_INSTALLATION_${name}_V1`));
+        assert.equal(messages.every(value => value.scope === 'current-account'), true);
+        pass('verified current-account setup performs one read-only official diagnostic and reuses the connection');
+      });
+    await withFixture({ granted: true, officialStatus: 'host-absent', setupMode: 'automatic',
+      clipboardMode: 'allowed', uiLanguage: 'en' }, async ({ page }) => {
+      await page.waitForFunction(() => __setupMock.officialCalls.length === 1);
+      await page.locator('#windowsAccessScope').selectOption('administrator');
+      await page.locator('#installConsent').check();
+      await page.evaluate(value => {
+        __setupMock.deferSetupObserve = true;
+        __setupMock.officialStatus = value;
+      }, ready);
+      await page.locator('#copyWindowsBrowserPowerShell').click();
+      await page.waitForFunction(() => typeof __setupMock.finishSetupObserve === 'function');
+      await page.evaluate(() => __setupMock.finishSetupObserve());
+      await page.waitForFunction(() => /Connection requested; readiness is unconfirmed/.test(document.getElementById('installFeedback').textContent));
+      assert.equal(await page.evaluate(() => __setupMock.officialCalls.length), 1,
+        'administrator setup never reuses current-account official diagnostics');
+      assert.equal(await page.locator('#installSection').isHidden(), false);
+      pass('administrator setup does not apply current-account post-install diagnostics');
     });
   }
   for (const [uiLanguage, shell, buttonId, expected] of [
@@ -1221,7 +1677,7 @@ try {
     assert.equal(await page.locator('#windowsSetupSteps').isVisible(), false);
     await openDetails(page, 'windowsCommandDetails');
     assert.match(await page.locator('#windowsSetupSteps').innerText(),
-      /REGISTER[\s\S]*installer leaves the device paused[\s\S]*this page separately requests one connection while consent remains valid[\s\S]*fresh installation is verified[\s\S]*request does not mean ready[\s\S]*Check status in Devices[\s\S]*authorize ChatGPT and Dot separately/);
+      /REGISTER[\s\S]*installer leaves the device paused[\s\S]*this page separately requests one connection while consent remains valid[\s\S]*fresh installation is verified[\s\S]*read-only official MCP\/tunnel check[\s\S]*request or local readiness does not mean chat authorization[\s\S]*Check Devices[\s\S]*ChatGPT and Dot still require separate authorization/);
     await page.locator('#windowsCommandDetails > summary').click();
     assert.doesNotMatch(await page.locator('#windowsBrowserInstall').innerText(), /\bPAIR\b|\bCONNECT\b/);
     const before = await effects(fixture);
@@ -1428,6 +1884,36 @@ try {
     await dispatchUntrusted();
     assert.equal((await clipboardWrites(page)).length, 2);
     pass('Windows guided copy requires consent and a trusted gesture, binds the current runtime ID, and preserves advanced commands and local controls');
+  });
+
+  await withFixture({}, async fixture => {
+    const { page } = fixture;
+    await chooseTarget(fixture, 'windows');
+    const audit = page.locator('#windowsPayloadAudit');
+    const output = page.locator('#windowsPayloadAuditResult');
+    const before = await effects(fixture);
+    assert.equal(await audit.isVisible(), true);
+    await audit.locator('summary').click();
+    assert.equal(await page.locator('#windowsSourceInstall input,#windowsSourceInstall textarea').count(), 0);
+    await page.locator('#windowsPayloadAuditJson').fill(JSON.stringify({
+      ok:true,status:'upgrade-required',currentFiles:25,installedFiles:17,installedProviderVersion:'0.3.1',
+      missing:['runtime-diagnostics.mjs'],drifted:['host.mjs'],extra:['device-native-binding.json'],
+      manifestDrift:['host.mjs'],manifestMatches:false,
+    }));
+    await page.locator('#checkWindowsPayloadAudit').click();
+    assert.match(await output.innerText(), /Upgrade required/i);
+    assert.match(await output.innerText(), /runtime-diagnostics\.mjs/);
+    assert.match(await output.innerText(), /not changed.*no repair/i);
+    await page.locator('#windowsPayloadAuditJson').fill('not json');
+    await page.locator('#checkWindowsPayloadAudit').evaluate(button => button.click());
+    assert.match(await output.innerText(), /Upgrade required/i, 'untrusted clicks cannot replace the last valid result');
+    await page.locator('#checkWindowsPayloadAudit').click();
+    assert.match(await output.innerText(), /invalid/i);
+    await page.locator('#installOsLinux').click();
+    assert.equal(await audit.isVisible(), false);
+    assert.deepEqual(await page.evaluate(() => __setupMock.nativeCalls), []);
+    assert.deepEqual(await effects(fixture), before);
+    pass('installed payload audit renders bounded read-only results outside source installation controls');
   });
 
   await withFixture({ clipboardMode: 'allowed' }, async fixture => {

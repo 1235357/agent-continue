@@ -35,6 +35,27 @@ export function snapshot(root) {
   }));
 }
 
+export function graphicalInstallerBytes(arch) {
+  const bytes = Buffer.alloc(512);
+  bytes.write('MZ', 0);
+  bytes.writeUInt32LE(128, 0x3c);
+  bytes.write('PE\0\0', 128);
+  bytes.writeUInt16LE(arch === 'x64' ? 0x8664 : 0xaa64, 132);
+  bytes.writeUInt16LE(0x20b, 152);
+  return bytes;
+}
+
+export function graphicalFixture(t, { arch = 'x64', bytes = graphicalInstallerBytes(arch),
+  publisherThumbprint = 'a'.repeat(40) } = {}) {
+  const f = combinedFixture(t);
+  const fileName = `agent-continue-windows-${arch}-setup.exe`;
+  f.bytes[fileName] = bytes;
+  f.receipt.graphicalInstallerVerified = true;
+  f.receipt.graphicalInstaller = { arch, fileName, byteLength: bytes.length, sha256: hash(bytes), publisherThumbprint };
+  f.write();
+  return f;
+}
+
 export function combinedFixture(t) {
   const temporary = fs.realpathSync(os.tmpdir());
   const root = fs.mkdtempSync(path.join(temporary, 'ac-entry-contract-'));

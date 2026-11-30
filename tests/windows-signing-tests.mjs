@@ -103,8 +103,9 @@ test('launcher Plan fixtures reproduce clean-checkout absence and retain digest 
 
 test('release signing entry never executes artifacts or changes endpoint trust',()=>{
   const source=fs.readFileSync(script,'utf8');
-  assert.doesNotMatch(source,/Start-Process|Invoke-Expression|New-SelfSignedCertificate|Import-Certificate|Set-MpPreference|Add-MpPreference|Remove-MpThreat/);
-  for(const marker of ['Set-AuthenticodeSignature','Get-AuthenticodeSignature',"'SHA256'",'accept-sign','CreateNew','localSignatureValid','classificationVerified','runtimeVerified']) assert.ok(source.includes(marker),marker);
+  assert.doesNotMatch(source,/Start-Process|Invoke-Expression|New-SelfSignedCertificate|Import-Certificate|Set-MpPreference|Add-MpPreference|Remove-MpThreat|winget|Install-Module/);
+  for(const marker of ['Set-AuthenticodeSignature','Get-AuthenticodeSignature',"'SHA256'",'accept-sign','CreateNew','localSignatureValid','classificationVerified','runtimeVerified',
+    'AzureArtifactSigning','AzureMetadataPath','AzureDlibPath','AzureSignToolPath','timestamp.acs.microsoft.com','signing_azure_configuration_required']) assert.ok(source.includes(marker),marker);
 });
 
 test('reusable release launcher derives identity locally rather than compiling user paths',()=>{
@@ -212,5 +213,78 @@ test('Windows signing plan and refusal paths preserve original bytes and create 
         assert.deepEqual(fs.readFileSync(input),bytes);
         assert.equal(fs.existsSync(output),false);
       }
+    } finally { removeScratch(scratch); }
+  });
+
+test('Azure signing failure removes the unsigned output copy',
+  {skip:process.platform!=='win32',timeout:30000},async()=>{
+    const scratch=createScratch('ac-signing-plan-');
+    const input=path.join(scratch,'fixture.ps1'),output=path.join(scratch,'signed-fixture.ps1');
+    const bytes=Buffer.from("throw 'this file must never execute'\r\n");
+    fs.writeFileSync(input,bytes);
+    const metadata=path.join(scratch,'metadata.json'),dlib=path.join(scratch,'Azure.CodeSigning.Dlib.dll');
+    const signTool=path.join(scratch,'signtool.exe');
+    fs.writeFileSync(metadata,JSON.stringify({Endpoint:'https://cus.codesigning.azure.net',
+      CodeSigningAccountName:'fixture-account',CertificateProfileName:'fixture-profile'})+'\n');
+    fs.writeFileSync(dlib,'inert dlib fixture');
+    fs.copyFileSync(path.join(process.env.SystemRoot,'System32','whoami.exe'),signTool);
+    const powershell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+    try {
+      await assert.rejects(run(powershell,['-NoLogo','-NoProfile','-NonInteractive','-File',script,
+        '-FilePath',input,'-ExpectedSha256',hash(bytes),'-OutputPath',output,
+        '-Provider','AzureArtifactSigning','-AzureMetadataPath',metadata,'-AzureDlibPath',dlib,
+        '-AzureSignToolPath',signTool,'-Sign','-Consent','accept-sign'],
+      {windowsHide:true,timeout:10000}),error=>{
+        assert.equal(JSON.parse(error.stdout).error,'release_signing_failed');
+        assert.equal(error.stderr,'');return true;
+      });
+      assert.deepEqual(fs.readFileSync(input),bytes);
+      assert.equal(fs.existsSync(output),false);
+    } finally { removeScratch(scratch); }
+  });
+
+test('Azure signing plan reports readiness and refuses invalid metadata or timestamps',
+  {skip:process.platform!=='win32',timeout:30000},async()=>{
+    const scratch=createScratch('ac-signing-plan-');
+    const input=path.join(scratch,'fixture.ps1'),output=path.join(scratch,'signed-fixture.ps1');
+    const bytes=Buffer.from("throw 'this file must never execute'\r\n");
+    fs.writeFileSync(input,bytes);
+    const metadata=path.join(scratch,'metadata.json'),dlib=path.join(scratch,'Azure.CodeSigning.Dlib.dll');
+    const signTool=path.join(scratch,'signtool.exe');
+    fs.writeFileSync(metadata,JSON.stringify({Endpoint:'https://cus.codesigning.azure.net',
+      CodeSigningAccountName:'fixture-account',CertificateProfileName:'fixture-profile'})+'\n');
+    fs.writeFileSync(dlib,'inert dlib fixture');fs.writeFileSync(signTool,'inert signtool fixture');
+    const powershell=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+    const base=['-NoLogo','-NoProfile','-NonInteractive','-File',script,'-FilePath',input,'-ExpectedSha256',hash(bytes),
+      '-Provider','AzureArtifactSigning'];
+    const configured=[...base,'-AzureMetadataPath',metadata,'-AzureDlibPath',dlib,'-AzureSignToolPath',signTool];
+    try {
+      const plan=JSON.parse((await run(powershell,configured,{windowsHide:true,timeout:10000})).stdout);
+      assert.equal(plan.ok,true);assert.equal(plan.mode,'plan');assert.equal(plan.provider,'AzureArtifactSigning');
+      assert.equal(plan.signingProviderReady,true);assert.equal(plan.metadataValid,true);assert.equal(plan.toolsAvailable,true);
+      assert.equal(plan.artifactChanged,false);assert.equal(plan.classificationVerified,false);assert.equal(plan.runtimeVerified,false);
+      assert.deepEqual(fs.readFileSync(input),bytes);assert.equal(fs.existsSync(output),false);
+      const unavailable=JSON.parse((await run(powershell,base,{windowsHide:true,timeout:10000})).stdout);
+      assert.equal(unavailable.ok,true);assert.equal(unavailable.signingProviderReady,false);
+      assert.equal(unavailable.metadataValid,false);assert.equal(unavailable.toolsAvailable,false);
+      fs.writeFileSync(metadata,JSON.stringify({Endpoint:'https://example.invalid',
+        CodeSigningAccountName:'fixture-account',CertificateProfileName:'fixture-profile'})+'\n');
+      await assert.rejects(run(powershell,configured,{windowsHide:true,timeout:10000}),error=>{
+        assert.equal(JSON.parse(error.stdout).error,'signing_azure_configuration_invalid');
+        assert.equal(error.stderr,'');return true;
+      });
+      await assert.rejects(run(powershell,[...base,'-Sign','-Consent','accept-sign','-OutputPath',output],
+        {windowsHide:true,timeout:10000}),error=>{
+        assert.equal(JSON.parse(error.stdout).error,'signing_azure_configuration_required');
+        assert.equal(error.stderr,'');return true;
+      });
+      fs.writeFileSync(metadata,JSON.stringify({Endpoint:'https://cus.codesigning.azure.net',
+        CodeSigningAccountName:'fixture-account',CertificateProfileName:'fixture-profile'})+'\n');
+      await assert.rejects(run(powershell,[...configured,'-Sign','-Consent','accept-sign','-OutputPath',output,
+        '-TimestampServer','https://example.invalid'],{windowsHide:true,timeout:10000}),error=>{
+        assert.equal(JSON.parse(error.stdout).error,'signing_timestamp_invalid');
+        assert.equal(error.stderr,'');return true;
+      });
+      assert.deepEqual(fs.readFileSync(input),bytes);assert.equal(fs.existsSync(output),false);
     } finally { removeScratch(scratch); }
   });

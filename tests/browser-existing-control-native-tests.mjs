@@ -48,6 +48,7 @@ function fixture(t) {
   const controller = {
     async status() { calls.push('status'); return { ...current }; },
     async reconnect() { calls.push('reconnect'); current = { ...running }; return { ...current }; },
+    async repairSavedConnection() { calls.push('repair'); current = { ...running }; return { ...current }; },
     async pause() { calls.push('pause'); current = { ...stopped }; return { ...current }; },
     beginQuiesce() { calls.push('quiesce'); current = { ...current, runtime: 'stopped', ready: false }; return Promise.resolve({ ...current }); },
     async dispose() { calls.push('dispose'); },

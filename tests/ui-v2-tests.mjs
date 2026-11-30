@@ -37,7 +37,7 @@ const priorityNotices = {
 const original = { ...structuredClone(DEFAULT_CONFIG), prompt: 'SYNTHETIC-PRIVATE-PROMPT\n  Preserve these spaces.\n', intervalMinutes: 20,
   queue: [{ name: '合成队列 A', text: 'SYNTHETIC-QUEUE-A' }, { name: '合成队列 B', text: 'SYNTHETIC-QUEUE-B' }] };
 const resources = new Set(['popup.html', 'popup.css', 'popup.js', 'config.js', 'file-import.js',
-  'static-locale.js', 'i18n.js', 'i18n-html.js', 'i18n-popup.js', 'i18n-runtime.js', 'activity-export.js', 'delivery-diagnostics.js']);
+  'static-locale.js', 'i18n.js', 'i18n-html.js', 'i18n-popup.js', 'i18n-runtime.js', 'activity-export.js', 'delivery-diagnostics.js', 'native-bridge-diagnostics.js']);
 
 async function createPage({ full = false, enabled = false, uiLanguage, fixture = original, title = 'Your dot', statusText = '合成测试任务。', initialTarget = 41, initialTargetUrl = 'https://chatgpt.com/dots/home', availableTargets = null, localHealth = null, sessionHealth = null, healthReadMode = null, configUnavailable = false } = {}) {
   const context = await browser.newContext({ viewport: { width: full ? 1200 : 650, height: full ? 900 : 600 }, locale: 'zh-CN', colorScheme: 'light', acceptDownloads: true });
@@ -1505,14 +1505,14 @@ try {
     assert.doesNotMatch(updatedSummary, /Recorded dispatch attempts: 0/);
     const download = page.waitForEvent('download'); await page.locator('#exportLogs').click(); await download;
     const report = await page.evaluate(async () => JSON.parse(await __uiMock.exports.at(-1).text()));
-    assert.equal(report.version, 5); assert.equal(report.deliveries[0].counters.modelWrites, 1);
+    assert.equal(report.version, 7); assert.equal(report.deliveries[0].counters.modelWrites, 1);
     assert.equal(report.deliveries[0].counters.preSubmitTransportBackoffs, 3);
     assert.equal(report.deliveries[0].timings.maxPreSubmitTransportBackoffMs, 600);
     assert.equal(report.deliveries[0].startedAt, undefined);
     assert.ok(!JSON.stringify(report).includes('SYNTHETIC_PRIVATE_DIAGNOSTIC_INJECTION'));
     assert.equal(await page.evaluate(() => __uiMock.requests.filter(r => /^(START|RESUME|SEND)/.test(r.type)).length), 0);
     assert.deepEqual(diagnostic.errors, []);
-    pass('Delivery diagnostics: live stage/counters, persistence warning, narrow layout and schema5 export without private fields.');
+    pass('Delivery diagnostics: live stage/counters, persistence warning, narrow layout and schema7 export without private fields.');
     await diagnostic.context.close();
   }
   {

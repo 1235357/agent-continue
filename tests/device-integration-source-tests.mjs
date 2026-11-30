@@ -25,7 +25,9 @@ test('local device page is linked without changing the four scheduler panels', (
   assert.match(popup, /await persistDraftNow\(\);\s*if \(fullView \|\| id === 'manageDevices'\) await openExtensionPage\(chrome\.runtime\.getURL\(resource\)\);\s*else location\.assign\(chrome\.runtime\.getURL\(resource\)\);/);
   assert.equal((html.match(/role="tabpanel"/g) || []).length, 4);
   assert.match(read('i18n-html.js'), /'设备管理': 'Manage devices'/);
-  assert.equal(read('devices.html').includes('https://chatgpt.com/'), false);
+  assert.equal((read('devices.html').match(/https:\/\/chatgpt\.com\//g) || []).length, 2);
+  assert.match(read('devices.html'), /<a href="https:\/\/chatgpt\.com\/plugins" target="_blank" rel="noopener noreferrer"/);
+  assert.match(read('devices.html'), /<a href="https:\/\/chatgpt\.com\/#settings\/Connectors" target="_blank" rel="noopener noreferrer"/);
 });
 
 test('candidate device resources are explicit packaging inputs, not a recursive code scan', () => {
@@ -46,10 +48,14 @@ test('setup handoff stays separate from permissions, scheduling and native contr
   assert.match(read('devices.html'), /href="setup\.html"/);
   // Setup may use the shared decoder, but may only ask for a read-only status.
   const setup = read('setup.js');
-  assert.match(setup, /import \{ controlDevice \} from '\.\/device-control\.js'/);
-  assert.deepEqual([...setup.matchAll(/\bcontrolDevice\(([^\n]*)\)/g)].map(match => match[1]),
-    ["runtime, 'status', undefined, 5000"]);
-  assert.doesNotMatch(setup, /requestPermission|permissions\?*\.request|\b(?:sendNativeMessage|connectNative)\s*\(|chrome\.tabs|fetch\(|chrome\.downloads|window\.open/);
+  assert.match(setup, /import \{ controlDevice, readOfficialTunnelStatus \} from '\.\/device-control\.js'/);
+  assert.deepEqual([...setup.matchAll(/\bcontrolDevice\(([^)\n]*)\)/g)].map(match => match[1]),
+    ["runtime, 'status', undefined, 1500", "runtime, 'status', undefined, 5000"]);
+  assert.doesNotMatch(setup, /\b(?:sendNativeMessage|connectNative)\s*\(|chrome\.tabs|\bfetch\s*\(|chrome\.downloads|window\.open/);
+  assert.deepEqual([...setup.matchAll(/\bpermissions\??\.request\(([^)]*)\)/g)].map(match => match[1]),
+    ['permissions', "{ permissions: ['nativeMessaging'] }"]);
+  assert.match(setup, /const permissions = \{ origins: \[\.\.\.WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS\] \};/);
+  assert.match(setup, /if \(!event\.isTrusted \|\| \$\('downloadWindowsInstaller'\)\.disabled \|\| installerController\) return;/);
   const html = read('setup.html');
   assert.deepEqual([...html.matchAll(/<iframe\s+([^>]+)/g)].map(row => row[1]),
     ['id="localControlFrame" title="Agent Continue local transport" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" hidden']);

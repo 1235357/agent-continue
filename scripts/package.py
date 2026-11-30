@@ -23,9 +23,15 @@ REVIEWED_PDF_VERSION = "6.4.299"
 REVIEWED_PDF_INTEGRITY = "sha512-AVl138zALtfaAPvADulE0PZThbYzCBS79nL4pOSL/6Sm/4AH5A21BD9VHt97OlCuzJuCpmeZtAtkinisF4Vb1g=="
 REVIEWED_PDF_FILE_COUNT = 188
 WINDOWS_PREVIEW_PRIVACY = "docs/WINDOWS-PREVIEW-PRIVACY.md"
+WINDOWS_INSTALLER_DOWNLOAD_ORIGINS = (
+    "https://github.com",
+    "https://release-assets.githubusercontent.com",
+    "https://objects.githubusercontent.com",
+)
 WINDOWS_RELEASE_CSP = {
     "script-src": ["'self'"], "object-src": ["'self'"],
-    "worker-src": ["'self'"], "connect-src": ["'self'"],
+    "worker-src": ["'self'"],
+    "connect-src": ["'self'", *WINDOWS_INSTALLER_DOWNLOAD_ORIGINS],
     "frame-src": ["'self'", "http://127.0.0.1:*"],
 }
 SOURCE_SCOPE = "SOURCE-SCOPE.md"
@@ -36,10 +42,11 @@ RUNTIME_FILES = (
     "file-import.js", "popup.html", "popup.css", "popup.js", "README.md", "README.zh-CN.md",
     "i18n.js", "i18n-html.js", "i18n-popup.js", "i18n-runtime.js", "static-locale.js",
     "support.html", "support.css", "support.js", "support-info.js", "activity-export.js", "delivery-diagnostics.js",
-    "devices.html", "devices.css", "devices.js", "device-control.js",
-    "setup.html", "setup.css", "setup.js", "setup-model.js", "setup-handoff.js", "setup-controller.js", "setup-client.js",
+    "devices.html", "devices.css", "devices.js", "device-control.js", "native-bridge-diagnostics.js",
+    "setup.html", "setup.css", "setup.js", "setup-model.js", "setup-handoff.js", "setup-controller.js", "setup-client.js", "setup-payload-audit.js",
     "setup-entry.js", "setup-entry-release.js", "current-account-setup.js",
     "native/bootstrap/install-plan.mjs", "native/bootstrap/registration-status-view.mjs",
+    "native/bootstrap/payload-manifest.json",
     "_locales/en/messages.json", "_locales/zh_CN/messages.json",
     "LICENSE", "CHANGELOG.md", "PRIVACY.md", "VALIDATION.md", "ALTERNATIVES.md",
     "CONTRIBUTING.md",
@@ -59,7 +66,12 @@ SOURCE_FILES = (
     "package.json", "package-lock.json", ".gitignore", "native/bootstrap/browser-control.mjs",
     "native/bootstrap/device-setup.mjs", "native/bootstrap/client-acquisition.mjs",
     "native/bootstrap/bootstrap.mjs", "native/bootstrap/payload-layout.mjs",
-    "native/bootstrap/browser-wake-registration.mjs",
+    "native/bootstrap/browser-wake-registration.mjs", "native/bootstrap/WindowsSetupGui.cs",
+    "native/bootstrap/acceptance-evidence.mjs", "native/bootstrap/native-publishers.json",
+    "scripts/build-windows-graphical-installer.py",
+    "scripts/prepare-windows-graphical-release.mjs", "scripts/Sign-WindowsRelease.ps1",
+    "scripts/verify-acceptance.mjs", "scripts/observe-wku-boot-readiness.ps1",
+    "tests/windows-graphical-installer-tests.py", "tests/acceptance-evidence-tests.mjs",
 )
 BLOCKED_COMPONENTS = frozenset({
     "node_modules", "dist", "private", "upload", "uploads", ".git",
@@ -278,8 +290,9 @@ def validate_windows_release(manifest, version):
     if len(directives) != len(csp) or csp != WINDOWS_RELEASE_CSP:
         raise PackageError("Public Windows CSP scope permits loopback only in the reviewed frame-src directive.")
     if (manifest.get("host_permissions", []) != ["https://chatgpt.com/*"]
-            or manifest.get("optional_host_permissions", [])):
-        raise PackageError("Public Windows host scope must not add loopback or other host permissions.")
+            or manifest.get("optional_host_permissions", []) != [
+                origin + "/*" for origin in WINDOWS_INSTALLER_DOWNLOAD_ORIGINS]):
+        raise PackageError("Public Windows host scope permits only the reviewed optional installer download origins.")
 
 
 def verify_distribution_pair(github_archive, store_archive, version):
@@ -318,24 +331,43 @@ def project_setup_entry(directory, receipt, version):
     if not node:
         raise PackageError("Node is required to verify the combined Windows setup closure.")
     try:
-        result = subprocess.run([node, str(ROOT / "scripts/prepare-npm-payload.mjs"), "--setup-entry-json",
+        result = subprocess.run([node, str(ROOT / "scripts/prepare-npm-payload.mjs"), "--setup-release-json",
                                  "--combined-release-dir", str(Path(directory).resolve()),
                                  "--combined-release-receipt", str(Path(receipt).resolve())],
                                 capture_output=True, timeout=45, check=False)
         value = json.loads(result.stdout)
-        fields = {"format", "version", "releaseTag", "entryUrl", "entrySha256", "sumsSha256"}
+        entry_fields = {"format", "version", "releaseTag", "entryUrl", "entrySha256", "sumsSha256"}
+        graphical_fields = {"format", "version", "releaseTag", "arch", "byteLength", "sha256", "publisherThumbprint"}
         if (result.returncode != 0 or result.stderr or len(result.stdout) > 4096
-                or not isinstance(value, dict) or set(value) != fields
-                or value["format"] != "agent-continue-windows-setup-entry" or type(value["version"]) is not int
-                or value["version"] != 1 or value["releaseTag"] != f"v{version}"
-                or value["entryUrl"] != f"{SOURCE_REPOSITORY}/releases/download/v{version}/install.ps1"
-                or any(not isinstance(value[key], str) or not re.fullmatch(r"[a-f0-9]{64}", value[key])
+                or not isinstance(value, dict) or set(value) != {"setupEntry", "graphicalInstaller"}):
+            raise ValueError("invalid_entry_projection")
+        entry = value["setupEntry"]
+        graphical = value["graphicalInstaller"]
+        if (not isinstance(entry, dict) or set(entry) != entry_fields
+                or entry["format"] != "agent-continue-windows-setup-entry" or type(entry["version"]) is not int
+                or entry["version"] != 1 or entry["releaseTag"] != f"v{version}"
+                or entry["entryUrl"] != f"{SOURCE_REPOSITORY}/releases/download/v{version}/install.ps1"
+                or any(not isinstance(entry[key], str) or not re.fullmatch(r"[a-f0-9]{64}", entry[key])
                        for key in ("entrySha256", "sumsSha256"))):
             raise ValueError("invalid_entry_projection")
+        if graphical is not None and (
+                not isinstance(graphical, dict) or set(graphical) != graphical_fields
+                or graphical["format"] != "agent-continue-windows-graphical-installer"
+                or type(graphical["version"]) is not int or graphical["version"] != 1
+                or graphical["releaseTag"] != f"v{version}" or graphical["arch"] not in ("x64", "arm64")
+                or type(graphical["byteLength"]) is not int
+                or not 1 <= graphical["byteLength"] <= 32 * 1024 * 1024
+                or not isinstance(graphical["sha256"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", graphical["sha256"])
+                or not isinstance(graphical["publisherThumbprint"], str)
+                or not re.fullmatch(r"[a-f0-9]{40}", graphical["publisherThumbprint"])):
+            raise ValueError("invalid_graphical_projection")
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         raise PackageError("The combined Windows setup entry could not be verified.") from None
     return ("export const SETUP_ENTRY_RELEASE = Object.freeze(" +
-            json.dumps(value, separators=(",", ":"), ensure_ascii=True) + ");\n").encode("ascii")
+            json.dumps(entry, separators=(",", ":"), ensure_ascii=True) + ");\n" +
+            "export const WINDOWS_GRAPHICAL_INSTALLER_RELEASE = Object.freeze(" +
+            json.dumps(graphical, separators=(",", ":"), ensure_ascii=True) + ");\n").encode("ascii")
 
 
 def package_release(root, include_source=False, store=False, output_directory=None, *,

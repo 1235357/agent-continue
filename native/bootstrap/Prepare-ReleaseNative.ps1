@@ -20,8 +20,9 @@ $script:records = [Collections.ArrayList]::new()
 $script:utf8 = [Text.UTF8Encoding]::new($false, $true)
 $script:runtimeFiles = @(
     'device-native-host.mjs', 'device-operations.mjs', 'device-owner.mjs', 'device-server.mjs', 'device-ssh.mjs',
-    'host.mjs', 'lifecycle.mjs', 'operation-receipts.mjs', 'package-lock.json', 'package.json',
-    'prepared-process.mjs', 'process-observation.mjs', 'profile.mjs', 'research-handoff.mjs', 'research-runner.mjs', 'runtime.mjs', 'setup-cli.mjs',
+    'host.mjs', 'lifecycle.mjs', 'official-startup-maintenance.mjs', 'official-startup-runtime.mjs', 'official-startup.mjs',
+    'operation-receipts.mjs', 'package-lock.json', 'package.json',
+    'prepared-process.mjs', 'process-observation.mjs', 'profile.mjs', 'research-handoff.mjs', 'research-runner.mjs', 'runtime-diagnostics.mjs', 'runtime.mjs', 'setup-cli.mjs',
     'tunnel-pins.json', 'upstream-pin.json', 'windows-child.mjs', 'windows-process-query.cs'
 )
 $safeCodes = @('native_release_unavailable', 'native_release_invalid', 'native_release_signature_invalid',

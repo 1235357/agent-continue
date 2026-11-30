@@ -5,7 +5,7 @@ import fs from 'node:fs';
 const clientURL = new URL('../device-control.js', import.meta.url);
 test('device client exists in canonical repository', () => assert.ok(fs.existsSync(clientURL)));
 const client = fs.existsSync(clientURL) ? await import(clientURL) : {};
-const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, decodeResponse, createDeviceController } = client;
+const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, controlOfficialStartup, decodeResponse, createDeviceController } = client;
 const reply = (request, state = { paused: false, connection: 'ready' }) => ({ ...request, ok: true, state });
 const operation = (id, action = 'reconnect', status = 'in-progress') => ({ id, action, status });
 const envelope = state => reply({ version: 1, id: 'fixture', action: 'status' }, state);
@@ -27,6 +27,357 @@ test('fixed host, fixed protocol, and only action and random ID are transmitted'
     assert.equal(request.version, 1);
     assert.match(request.id, /^[a-f0-9-]{36}$/);
   }
+});
+
+test('saved-connection repair uses a fixed action and preserves its exact operation receipt', async () => {
+  const requests = [];
+  const runtime = { async sendNativeMessage(host, request) {
+    requests.push(request);
+    return reply(request, { paused: false, connection: 'ready',
+      operation: operation(request.id, 'repair-saved-connection', 'settled') });
+  } };
+  assert.deepEqual(await controlDevice(runtime, 'repair-saved-connection', 'repair-fixture'), {
+    kind: 'observed', paused: false, connection: 'ready',
+    operation: { id: 'repair-fixture', action: 'repair-saved-connection', status: 'settled' },
+  });
+  assert.deepEqual(requests, [{ version: 1, id: 'repair-fixture', action: 'repair-saved-connection' }]);
+});
+
+test('runtime diagnostics use a fixed read-only action and closed bounded state', async () => {
+  const requests = [];
+  const state = { installation: 'verified', configuration: 'configured', manager: 'stopped',
+    tunnel: 'ready', paused: true, chatAuthorization: 'not-observed' };
+  const runtime = { async sendNativeMessage(host, request) {
+    assert.equal(host, HOST);
+    requests.push(request);
+    return { ...request, ok: true, state };
+  } };
+  assert.deepEqual(await readRuntimeStatus(runtime, 'diagnostic-fixture', 1000),
+    { kind: 'observed', state });
+  assert.deepEqual(requests, [{ version: 1, id: 'diagnostic-fixture', action: 'runtime-status' }]);
+  for (const bad of [
+    { ...state, path: 'C:\\private' },
+    { ...state, installation: 'ready' },
+    { ...state, configuration: 'signed' },
+    { ...state, manager: 'connected' },
+    { ...state, tunnel: 'healthy' },
+    { ...state, paused: 'true' },
+    { ...state, chatAuthorization: 'granted' },
+  ]) {
+    const result = await readRuntimeStatus({ async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state: bad };
+    } }, 'diagnostic-fixture', 1000);
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
+test('runtime diagnostics forward the bundled payload manifest and export bounded drift state', async () => {
+  const state = { installation: 'verified', configuration: 'configured', manager: 'stopped',
+    tunnel: 'ready', paused: true, chatAuthorization: 'not-observed' };
+  const payloadManifest = { format: 'agent-continue-payload', version: 1,
+    provider: { name: '@wonderwhy-er/desktop-commander', version: '0.3.1' },
+    files: [{ path: 'runtime-diagnostics.mjs', bytes: 10, sha256: 'a'.repeat(64) }] };
+  const payload = { status: 'upgrade-required', expectedFiles: 1, installedFiles: 1, manifestMatches: false,
+    expectedManifestSha256: 'b'.repeat(64), installedManifestSha256: 'c'.repeat(64),
+    drifted: ['runtime-diagnostics.mjs'], missing: [], extra: [] };
+  const requests = [], diagnostics = [];
+  const runtime = {
+    getURL: value => 'chrome-extension://fixture/' + value,
+    fetch: async value => {
+      assert.equal(value, 'chrome-extension://fixture/native/bootstrap/payload-manifest.json');
+      return { ok: true, json: async () => payloadManifest };
+    },
+    async sendNativeMessage(host, request) {
+      requests.push(request);
+      return { version: 1, id: request.id, action: request.action, ok: true, state, payload };
+    },
+    async sendMessage(message) { diagnostics.push(message.diagnostic); return { ok: true }; },
+  };
+  assert.deepEqual(await readRuntimeStatus(runtime, 'payload-fixture', 1000), { kind: 'observed', state, payload });
+  assert.deepEqual(requests, [{ version: 1, id: 'payload-fixture', action: 'runtime-status', payloadManifest }]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(diagnostics[0].payloadState, payload);
+});
+
+test('lightweight runtime diagnostics skip payload manifest reads and transmission', async () => {
+  const state = { installation: 'verified', configuration: 'configured', manager: 'stopped',
+    tunnel: 'ready', paused: true, chatAuthorization: 'not-observed' };
+  const requests = [];
+  let manifestReads = 0;
+  const runtime = {
+    getURL() { manifestReads++; return 'chrome-extension://fixture/native/bootstrap/payload-manifest.json'; },
+    async fetch() { manifestReads++; return { ok: true, json: async () => ({ format: 'agent-continue-payload' }) }; },
+    async sendNativeMessage(host, request) { requests.push(request); return { ...request, ok: true, state }; },
+    async sendMessage() { return { ok: true }; },
+  };
+  assert.deepEqual(await readRuntimeStatus(runtime, 'lightweight-fixture', 1000, HOST, { auditPayload: false }),
+    { kind: 'observed', state });
+  assert.equal(manifestReads, 0);
+  assert.deepEqual(requests, [{ version: 1, id: 'lightweight-fixture', action: 'runtime-status' }]);
+  await assert.rejects(readRuntimeStatus(runtime, 'invalid-options', 1000, HOST, { auditPayload: 'yes' }), /invalid_request/);
+});
+
+test('runtime diagnostics reject unbounded or path-bearing payload audit receipts', async () => {
+  const state = { installation: 'verified', configuration: 'missing', manager: 'stopped',
+    tunnel: 'not-configured', paused: true, chatAuthorization: 'not-observed' };
+  for (const payload of [
+    { status: 'current', expectedFiles: 1, installedFiles: 1, manifestMatches: true,
+      expectedManifestSha256: 'a'.repeat(64), installedManifestSha256: 'a'.repeat(64),
+      drifted: [], missing: [], extra: [], path: 'C:\\private' },
+    { status: 'upgrade-required', expectedFiles: 1, installedFiles: 1, manifestMatches: false,
+      expectedManifestSha256: 'a'.repeat(64), installedManifestSha256: 'b'.repeat(64),
+      drifted: ['../private'], missing: [], extra: [] },
+  ]) {
+    const result = await readRuntimeStatus({ async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state, payload };
+    } }, 'payload-invalid', 1000);
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
+test('runtime diagnostics can target only the fixed browser-wake host', async () => {
+  const calls = [];
+  const runtime = { async sendNativeMessage(host, request) {
+    calls.push([host, request]);
+    return { ...request, ok: true, state: { installation: 'verified', configuration: 'missing',
+      manager: 'stopped', tunnel: 'not-configured', paused: true, chatAuthorization: 'not-observed' } };
+  } };
+  await readRuntimeStatus(runtime, 'browser-diagnostic', 1000, 'com.agentcontinue.device_wake');
+  assert.equal(calls[0][0], 'com.agentcontinue.device_wake');
+  for (const host of ['com.agentcontinue.administrator_owner', 'https://example.invalid', '', null]) {
+    await assert.rejects(readRuntimeStatus(runtime, 'fixture', 1000, host), /invalid_request/);
+  }
+  assert.equal(calls.length, 1);
+});
+
+test('official tunnel diagnostics use a separate fixed action and closed bounded state', async () => {
+  const requests = [];
+  const state = { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
+    tunnel: 'ready', paused: null, chatAuthorization: 'not-observed' };
+  const runtime = { async sendNativeMessage(host, request) {
+    assert.equal(host, HOST);
+    requests.push(request);
+    return { ...request, ok: true, state };
+  } };
+  assert.equal(typeof readOfficialTunnelStatus, 'function');
+  assert.deepEqual(await readOfficialTunnelStatus(runtime, 'official-fixture', 1000),
+    { kind: 'observed', state });
+  assert.deepEqual(requests, [{ version: 1, id: 'official-fixture', action: 'official-tunnel-status' }]);
+  for (const bad of [
+    { ...state, path: 'C:\\private' },
+    { ...state, mcp: 'verified' },
+    { ...state, mcpHealth: 'connected' },
+    { ...state, configuration: 'signed' },
+    { ...state, client: 'connected' },
+    { ...state, tunnel: 'healthy' },
+    { ...state, paused: 'false' },
+    { ...state, chatAuthorization: 'granted' },
+  ]) {
+    const result = await readOfficialTunnelStatus({ async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state: bad };
+    } }, 'official-fixture', 1000);
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
+test('official doctor uses a fixed read-only action and strips all unbounded detail', async () => {
+  const state = { result: 'fail', failedChecks: ['profile_load'], checks: [
+    { id: 'profile_load', status: 'FAIL' }, { id: 'transport', status: 'SKIP' },
+  ] };
+  const requests = [];
+  const runtime = { async sendNativeMessage(host, request) {
+    requests.push([host, request]);
+    return { ...request, ok: true, state };
+  } };
+  assert.equal(typeof readOfficialTunnelDoctor, 'function');
+  assert.deepEqual(await readOfficialTunnelDoctor(runtime, 'doctor-fixture', 1000), { kind: 'observed', state });
+  assert.deepEqual(requests, [[HOST, { version: 1, id: 'doctor-fixture', action: 'official-tunnel-doctor' }]]);
+  const unavailable = { result: 'unavailable', failedChecks: [], checks: [] };
+  assert.deepEqual(await readOfficialTunnelDoctor({ async sendNativeMessage(host, request) {
+    return { ...request, ok: true, state: unavailable };
+  } }, 'doctor-unavailable', 1000), { kind: 'observed', state: unavailable });
+  for (const bad of [
+    { ...state, summary: 'private path' },
+    { ...state, failedChecks: ['other'] },
+    { ...state, failedChecks: ['profile_load', 'profile_load'], checks: [
+      { id: 'profile_load', status: 'FAIL' }, { id: 'transport', status: 'FAIL' },
+    ] },
+    { ...state, result: 'unknown' },
+    { ...state, checks: [{ id: 'profile_load', status: 'FAIL', summary: 'private' }] },
+    { ...state, checks: [{ id: '../private', status: 'FAIL' }] },
+    { ...state, checks: [{ id: 'profile_load', status: 'FAIL' }, { id: 'profile_load', status: 'FAIL' }] },
+  ]) {
+    const result = await readOfficialTunnelDoctor({ async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state: bad };
+    } }, 'doctor-fixture', 1000);
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
+test('official tunnel diagnostics preserve ambiguous multi-instance state', async () => {
+  const state = { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'ambiguous',
+    tunnel: 'unknown', paused: null, chatAuthorization: 'not-observed' };
+  const runtime = { async sendNativeMessage(host, request) {
+    return { ...request, ok: true, state };
+  } };
+  assert.deepEqual(await readOfficialTunnelStatus(runtime, 'official-ambiguous', 1000),
+    { kind: 'observed', state });
+});
+
+test('official tunnel diagnostics can target only the fixed browser-wake host', async () => {
+  const calls = [];
+  const runtime = { async sendNativeMessage(host, request) {
+    calls.push([host, request]);
+    return { ...request, ok: true, state: { mcp: 'missing', mcpHealth: 'not-configured', configuration: 'missing',
+      client: 'stopped', tunnel: 'not-configured', paused: null, chatAuthorization: 'not-observed' } };
+  } };
+  assert.equal(typeof readOfficialTunnelStatus, 'function');
+  await readOfficialTunnelStatus(runtime, 'browser-official', 1000, 'com.agentcontinue.device_wake');
+  assert.equal(calls[0][0], 'com.agentcontinue.device_wake');
+  for (const host of ['com.agentcontinue.administrator_owner', 'https://example.invalid', '', null]) {
+    await assert.rejects(readOfficialTunnelStatus(runtime, 'fixture', 1000, host), /invalid_request/);
+  }
+  assert.equal(calls.length, 1);
+});
+
+test('official runtime control uses fixed actions and preserves bounded operation receipts', async () => {
+  assert.equal(typeof controlOfficialRuntime, 'function');
+  const state = { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
+    tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' };
+  for (const [action, bridgeAction] of [
+    ['adopt', 'official-runtime-adopt'],
+    ['repair', 'official-runtime-repair'],
+    ['revoke', 'official-runtime-revoke'],
+  ]) {
+    const requests = [];
+    const runtime = { async sendNativeMessage(host, request) {
+      assert.equal(host, HOST);
+      requests.push(request);
+      return { ...request, ok: true, state, operation: { id: request.id, action, status: 'settled' } };
+    } };
+    assert.deepEqual(await controlOfficialRuntime(runtime, action, 'official-' + action, 1000), {
+      kind: 'observed', state, operation: { id: 'official-' + action, action, status: 'settled' },
+    });
+    assert.deepEqual(requests, [{ version: 1, id: 'official-' + action, action: bridgeAction }]);
+  }
+});
+
+test('official runtime diagnostics preserve operation status and sanitized state', async () => {
+  const state = { mcp: 'configured', mcpHealth: 'idle', configuration: 'configured', client: 'stopped',
+    tunnel: 'not-observed', paused: true, chatAuthorization: 'not-observed' };
+  const diagnostics = [];
+  const runtime = {
+    async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state, operation: { id: request.id, action: 'adopt', status: 'not-executed' } };
+    },
+    async sendMessage(message) { diagnostics.push(message.diagnostic); return { ok: true }; },
+  };
+  const result = await controlOfficialRuntime(runtime, 'adopt', 'adopt-diagnostic', 1000);
+  assert.deepEqual(result.operation, { id: 'adopt-diagnostic', action: 'adopt', status: 'not-executed' });
+  assert.deepEqual(diagnostics, [{ code: 'native-bridge', action: 'official-runtime-adopt', host: 'device-control',
+    outcome: 'observed', reason: 'observed', durationMs: diagnostics[0].durationMs,
+    requestId: 'adopt-diagnostic', operationId: 'adopt-diagnostic', operationAction: 'adopt',
+    operationStatus: 'not-executed', officialState: state }]);
+});
+
+test('official runtime control rejects arbitrary actions, hosts and malformed receipts', async () => {
+  let calls = 0;
+  const runtime = { sendNativeMessage() { calls++; } };
+  for (const action of ['run', 'powershell', '../repair', '', null]) {
+    await assert.rejects(controlOfficialRuntime(runtime, action, 'fixture'), /invalid_official_action/);
+  }
+  await assert.rejects(controlOfficialRuntime(runtime, 'repair', 'fixture', 1000, 'com.agentcontinue.administrator_owner'), /invalid_request/);
+  assert.equal(calls, 0);
+  const state = { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
+    tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' };
+  for (const bad of [
+    { ...state, paused: null, operation: { id: 'fixture', action: 'repair', status: 'settled' }, path: 'C:\\private' },
+    { ...state, operation: { id: 'other', action: 'repair', status: 'settled' } },
+    { ...state, operation: { id: 'fixture', action: 'revoke', status: 'settled' } },
+    { ...state, operation: { id: 'fixture', action: 'repair', status: 'success' } },
+  ]) {
+    const result = await controlOfficialRuntime({ async sendNativeMessage(host, request) {
+      return { ...request, ok: true, ...bad };
+    } }, 'repair', 'fixture', 1000);
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
+test('startup diagnostics and controls use fixed actions and closed bounded state', async () => {
+  const state = { enabled: 'not-configured', task: 'not-observed', entry: 'not-observed', mechanism: 'none',
+    helper: 'not-observed', profile: 'not-observed', user: 'not-observed' };
+  const requests = [];
+  const runtime = { async sendNativeMessage(host, request) {
+    requests.push([host, request]);
+    return { ...request, ok: true, state };
+  } };
+  assert.equal(typeof readOfficialStartupStatus, 'function');
+  assert.deepEqual(await readOfficialStartupStatus(runtime, 'startup-status', 1000),
+    { kind: 'observed', state });
+  assert.deepEqual(requests[0], [HOST, { version: 1, id: 'startup-status', action: 'official-startup-status' }]);
+  for (const [action, bridgeAction] of [['enable', 'official-startup-enable'], ['disable', 'official-startup-disable']]) {
+    const controlled = { async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state, operation: { id: request.id, action, status: 'settled' } };
+    } };
+    assert.deepEqual(await controlOfficialStartup(controlled, action, 'startup-' + action, 1000), {
+      kind: 'observed', state, operation: { id: 'startup-' + action, action, status: 'settled' },
+    });
+  }
+  for (const bad of [
+    { ...state, path: 'C:\\private' },
+    { ...state, enabled: 'true' },
+    { ...state, task: 'running' },
+    { ...state, entry: 'running' },
+    { ...state, mechanism: 'scheduled-task' },
+    { ...state, helper: 'changed' },
+    { ...state, profile: 'configured' },
+    { ...state, user: 'zye12' },
+  ]) {
+    const result = await readOfficialStartupStatus({ async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state: bad };
+    } }, 'startup-status', 1000);
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
+test('startup controls reject arbitrary actions, hosts and malformed receipts', async () => {
+  let calls = 0;
+  const runtime = { sendNativeMessage() { calls++; } };
+  for (const action of ['run', 'register', '../enable', '', null]) {
+    await assert.rejects(controlOfficialStartup(runtime, action, 'fixture'), /invalid_official_startup_action/);
+  }
+  await assert.rejects(controlOfficialStartup(runtime, 'enable', 'fixture', 1000, 'https://example.invalid'), /invalid_request/);
+  assert.equal(calls, 0);
+  const state = { enabled: 'disabled', task: 'disabled', entry: 'not-observed', mechanism: 'none',
+    helper: 'valid', profile: 'bound', user: 'current' };
+  for (const bad of [
+    { operation: { id: 'other', action: 'enable', status: 'settled' } },
+    { operation: { id: 'fixture', action: 'disable', status: 'settled' } },
+    { operation: { id: 'fixture', action: 'enable', status: 'success' } },
+    { operation: { id: 'fixture', action: 'enable', status: 'settled', path: 'C:\\private' } },
+  ]) {
+    const result = await controlOfficialStartup({ async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state, ...bad };
+    } }, 'enable', 'fixture', 1000);
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
+test('runtime diagnostics reject bad requests and sanitize transport failures', async () => {
+  let calls = 0;
+  const runtime = { sendNativeMessage() { calls++; } };
+  for (const id of ['', '../bad', 'x'.repeat(65), null]) {
+    await assert.rejects(readRuntimeStatus(runtime, id), /invalid_request/);
+  }
+  for (const timeout of [0, -1, 120001, NaN, '10']) {
+    await assert.rejects(readRuntimeStatus(runtime, 'fixture', timeout), /invalid_request/);
+  }
+  assert.equal(calls, 0);
+  assert.deepEqual(await readRuntimeStatus({ sendNativeMessage() { throw Error('Specified native messaging host not found.'); } }, 'fixture'),
+    { kind: 'unavailable', reason: 'host-absent' });
+  const leaked = await readRuntimeStatus({ sendNativeMessage() { throw Error('C:\\private\\runtime.key'); } }, 'fixture');
+  assert.deepEqual(leaked, { kind: 'unavailable', reason: 'transport' });
+  assert.equal(JSON.stringify(leaked).includes('runtime.key'), false);
 });
 
 test('arbitrary commands, IDs, and timeouts are rejected before transport', async () => {
@@ -391,6 +742,23 @@ test('observed pause permits both manual actions without claiming tunnel readine
       assert.equal(f.controller.getState().observation.connection, 'unknown');
       assert.equal(f.controller.getState().observation.operation.status, 'settled');
       assert.equal(f.controller.getState().canMutate, true);
+    }
+  }
+});
+
+test('saved-connection repair requires a fresh unpaused observation and records its own intent', async () => {
+  for (const paused of [true, false]) {
+    const f = fixture({ respond: request => reply(request, { paused, connection: 'unknown' }) });
+    await f.controller.initialize();
+    await f.controller.run('status');
+    assert.equal(f.controller.getState().canRepair, !paused);
+    f.respond(request => reply(request, { paused, connection: 'unknown',
+      operation: operation(request.id, 'repair-saved-connection', 'settled') }));
+    await f.controller.run('repair-saved-connection');
+    assert.deepEqual(f.calls.map(call => call.request.action), paused ? ['status'] : ['status', 'repair-saved-connection']);
+    if (!paused) {
+      assert.equal(f.data[PENDING_KEY], null);
+      assert.equal(f.controller.getState().observation.operation.action, 'repair-saved-connection');
     }
   }
 });

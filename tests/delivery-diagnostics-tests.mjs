@@ -372,12 +372,12 @@ test('invalid update patches cannot inject identity, history, enums or nested te
   assert.equal(updateDeliveryTrace(null, patch, now), null);
 });
 
-test('v5 export retains the latest 20 valid snapshots with coverage and default health', () => {
+test('v7 export retains the latest 20 valid snapshots with coverage and default health', () => {
   const deliveries = Array.from({ length: 25 }, (_, n) => createDeliveryTrace(n + 1, now + n));
   deliveries.push({ sequence: secret }, null);
   const before = structuredClone(deliveries);
   const output = exportActivity({ deliveries });
-  assert.equal(output.version, 5);
+  assert.equal(output.version, 7);
   assert.equal(output.deliveries.length, 20);
   assert.equal(output.deliveries[0].sequence, 6);
   assert.equal(output.deliveries.at(-1).sequence, 25);
@@ -414,7 +414,7 @@ test('export sanitizes active and completed snapshots and never copies free-form
   assert.equal(output.deliveries[7].counters.transportErrors, 7);
 });
 
-test('v5 exports retain long durations and reject invalid millisecond values rather than coerce', () => {
+test('v7 exports retain long durations and reject invalid millisecond values rather than coerce', () => {
   const trace = updateDeliveryTrace(createDeliveryTrace(1, now), { timings: { domWriteMs: 500_000.5 } }, now + 600_000);
   const output = exportActivity({ deliveries: [trace], logs: [{ at: now, event: 'timing-diagnostics',
     diagnostic: { code: 'timing-probe', durationMs: 500_001, firstMs: 300_000 } }] });

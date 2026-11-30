@@ -12,6 +12,10 @@ const copy = {
     preview: 'Review exported JSON', independent: 'An independent personal project. A university email address does not imply university endorsement or support.',
     saved: 'Diagnostic download requested. Review the JSON before sharing; export does not create a GitHub issue.',
     failed: 'Diagnostics could not be exported. No file was uploaded.', languageFailed: 'The language preference could not be saved.',
+    developerLogs: 'Developer logs', filter: 'Filter event or code', refresh: 'Refresh', clear: 'Clear local logs',
+    clearConfirm: 'Clear local activity and delivery diagnostics? This does not change prompts, schedules, pause, revocation, or device access.',
+    cleared: 'Local diagnostics cleared. No schedule, pause, revocation, or device access state was changed.',
+    clearFailed: 'Local diagnostics could not be cleared. The current preview was kept.', logsFailed: 'Developer logs could not be read.',
   },
   zh_CN: {
     language: '语言', project: '免费开源', title: '开发者与支持', repository: 'GitHub 项目仓库', issue: '提交问题', diagnostics: '运行诊断',
@@ -21,10 +25,16 @@ const copy = {
     preview: '检查导出的 JSON', independent: '这是独立的个人项目。大学邮箱不代表大学的认可或技术支持。',
     saved: '已请求下载诊断文件。分享前请检查 JSON；导出不会自动创建 GitHub Issue。',
     failed: '未能导出诊断文件。没有上传文件。', languageFailed: '未能保存语言偏好。',
+    developerLogs: '开发日志', filter: '筛选事件或诊断代码', refresh: '刷新', clear: '清空本机日志',
+    clearConfirm: '清空本机活动与发送诊断？这不会更改提示词、调度、暂停、撤销或设备访问。',
+    cleared: '本机诊断已清空。调度、暂停、撤销和设备访问状态均未更改。',
+    clearFailed: '未能清空本机诊断；当前预览已保留。', logsFailed: '未能读取开发日志。',
   },
 };
 const $ = id => document.getElementById(id);
 let statusKey = 'local';
+let developerStatusKey = '';
+let lastReport = null;
 let exporting = false;
 let languageSaveFailed = false;
 let languageSaving = false;
@@ -34,6 +44,7 @@ function render() {
   document.title = 'Agent Continue - ' + copy[language].title;
   for (const node of document.querySelectorAll('[data-copy]')) node.textContent = copy[language][node.dataset.copy];
   $('export-status').textContent = copy[language][statusKey];
+  $('developer-log-status').textContent = developerStatusKey ? copy[language][developerStatusKey] : '';
   $('language-status').textContent = languageSaveFailed ? copy[language].languageFailed : '';
   $('language-status').hidden = !languageSaveFailed;
   $('language').value = language;
@@ -52,6 +63,70 @@ for (const [id, key] of [['project-link', 'repository'], ['issue-link', 'issues'
 let extensionVersion = 'unknown';
 try { extensionVersion = chrome.runtime.getManifest().version; } catch { /* Preview contexts have no extension manifest. */ }
 $('version').textContent = extensionVersion === 'unknown' ? '' : 'v' + extensionVersion;
+async function readReport() {
+  const { logs, deliveryDiagnostics, incidentLogs, incidentDeliveries, activityStats, diagnosticsHealth } =
+    await chrome.storage.local.get(['logs', 'deliveryDiagnostics', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']);
+  const sessionHealth = (await chrome.storage.session.get('diagnosticsHealth')).diagnosticsHealth;
+  let platform = 'unknown';
+  try {
+    const info = await chrome.runtime.getPlatformInfo?.();
+    if (['win32', 'mac', 'linux', 'openbsd', 'android', 'cros'].includes(info?.os)) platform = info.os;
+  } catch { /* Environment metadata is optional. */ }
+  const browserMatch = /Chrome\/([0-9.]+)/.exec(globalThis.navigator?.userAgent || '');
+  const browser = browserMatch ? 'Chrome ' + browserMatch[1] : 'unknown';
+  return buildActivityExport({ logs, deliveries: deliveryDiagnostics,
+    incidentLogs, incidentDeliveries, activityStats,
+    diagnosticsHealth: sessionHealth || diagnosticsHealth,
+    extensionVersion, includeTimestamps: $('include-timestamps').checked,
+    environment: { platform, browser, language: getLanguage() } });
+}
+function renderDeveloperLogs() {
+  if (!lastReport) return;
+  $('developer-log-summary').textContent = JSON.stringify({
+    extensionVersion: lastReport.extensionVersion,
+    environment: lastReport.environment,
+    summary: lastReport.summary,
+    nativeBridge: lastReport.nativeBridge,
+    coverage: lastReport.coverage,
+    diagnosticsHealth: lastReport.diagnosticsHealth,
+    retention: lastReport.retention,
+  }, null, 2);
+  const filter = $('log-filter').value.trim().toLowerCase();
+  const logs = lastReport.logs.filter(entry => {
+    if (!filter) return true;
+    const diagnostic = entry.diagnostic;
+    return [entry.event, diagnostic?.code, diagnostic?.action, diagnostic?.reason, diagnostic?.outcome]
+      .some(value => typeof value === 'string' && value.toLowerCase().includes(filter));
+  });
+  $('developer-log-preview').textContent = JSON.stringify(logs, null, 2);
+}
+async function refreshDeveloperLogs() {
+  try {
+    lastReport = await readReport();
+    developerStatusKey = '';
+    renderDeveloperLogs();
+  } catch { developerStatusKey = 'logsFailed'; }
+  render();
+}
+async function clearDeveloperLogs() {
+  if (!globalThis.confirm?.(copy[getLanguage()].clearConfirm)) return;
+  try {
+    const result = await chrome.runtime.sendMessage({ type: 'CLEAR_LOGS' });
+    if (result?.ok !== true) throw new Error('clear_failed');
+    lastReport = null;
+    $('developer-log-summary').textContent = '';
+    $('developer-log-preview').textContent = '';
+    developerStatusKey = 'cleared';
+  } catch { developerStatusKey = 'clearFailed'; }
+  render();
+}
+$('log-filter').addEventListener('input', renderDeveloperLogs);
+$('refresh-logs').addEventListener('click', () => refreshDeveloperLogs());
+$('clear-logs').addEventListener('click', () => clearDeveloperLogs());
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === 'local' && ['logs', 'deliveryDiagnostics', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']
+    .some(key => Object.hasOwn(changes, key))) void refreshDeveloperLogs();
+});
 $('language').addEventListener('change', async event => {
   if (languageSaving) return;
   languageSaving = true;
@@ -66,13 +141,9 @@ $('export-diagnostics').addEventListener('click', async () => {
   $('export-diagnostics').disabled = true;
   clearPreview();
   try {
-    const { logs, deliveryDiagnostics, incidentLogs, incidentDeliveries, activityStats, diagnosticsHealth } =
-      await chrome.storage.local.get(['logs', 'deliveryDiagnostics', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']);
-    const sessionHealth = (await chrome.storage.session.get('diagnosticsHealth')).diagnosticsHealth;
-    const report = buildActivityExport({ logs, deliveries: deliveryDiagnostics,
-      incidentLogs, incidentDeliveries, activityStats,
-      diagnosticsHealth: sessionHealth || diagnosticsHealth,
-      extensionVersion, includeTimestamps: $('include-timestamps').checked });
+    const report = await readReport();
+    lastReport = report;
+    renderDeveloperLogs();
     const text = JSON.stringify(report, null, 2);
     $('diagnostic-preview').textContent = text;
     $('export-preview').hidden = false;
@@ -90,3 +161,4 @@ $('export-diagnostics').addEventListener('click', async () => {
 subscribeLanguage(render);
 await initializeLanguage();
 render();
+await refreshDeveloperLogs();

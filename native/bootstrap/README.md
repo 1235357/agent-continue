@@ -155,6 +155,15 @@ the Devices control, not the installer. Keep the receipt, including an invalid
 or interrupted one, for diagnosis rather than deleting it to force a retry.
 `--connect false` keeps the normal startup/observation path.
 
+For a read-only installed-payload drift check, run
+`node .\bin.mjs payload-audit --install-dir "<absolute-install-directory>"`
+from the verified current bundle. It compares the installed manifest and
+`app/` files with that bundle without executing installed code or writing the
+installation. Exit codes are `0` for `current`, `2` for `upgrade-required`, and
+`1` for `invalid` or `absent`. The JSON lists bounded missing, drifted, extra
+and manifest-drift filenames; it does not repair, upgrade, delete, reconnect,
+clear pause, or validate the separate working Private Research MCP.
+
 Existing invalid/unreachable channel metadata returns `manager_start_unconfirmed`;
 it is retained for diagnosis, not deleted or replaced automatically. Success means
 the manager answered, not that ChatGPT/Dot tools work. Windows command-only

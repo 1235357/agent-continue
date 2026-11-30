@@ -2,16 +2,57 @@ import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, g
 import { buildSetupRequest, serializeSetupRequest, describeTarget, parseLocalPairingTicket } from './setup-model.js';
 import { resolveStatusView } from './native/bootstrap/registration-status-view.mjs';
 import { buildInstallPlan } from './native/bootstrap/install-plan.mjs';
-import { controlDevice } from './device-control.js';
+import { controlDevice, readOfficialTunnelStatus } from './device-control.js';
 import { createSetupClient } from './setup-client.js';
 import { SETUP_CONNECT_BLOCKER } from './setup-handoff.js';
-import { buildWindowsSetupCommand, validSetupEntryMetadata } from './setup-entry.js';
-import { SETUP_ENTRY_RELEASE } from './setup-entry-release.js';
+import { buildWindowsSetupCommand, validSetupEntryMetadata, resolveWindowsGraphicalInstaller,
+  acquireWindowsGraphicalInstaller, WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS } from './setup-entry.js';
+import { SETUP_ENTRY_RELEASE, WINDOWS_GRAPHICAL_INSTALLER_RELEASE } from './setup-entry-release.js';
+import { parsePayloadAuditResult, renderPayloadAuditResult } from './setup-payload-audit.js';
 
 const catalog = {
+  '使用已有 MCP 连接': 'Use an existing MCP connection',
+  '检查当前登录用户的现有 MCP 配置与官方隧道；不下载、不安装、不重连、不修改现有连接。': "Check the current logged-in user's existing MCP configuration and official tunnel. It does not download, install, reconnect or modify an existing connection.",
+  '检查 MCP': 'Check MCP',
+  'ChatGPT 插件': 'ChatGPT Plugins',
+  'MCP 配置': 'MCP configuration',
+  '隧道配置': 'Tunnel configuration',
+  '官方客户端': 'Official client',
+  '官方隧道': 'Official tunnel',
+  '未观测': 'Not observed',
+  '尚未检查现有 MCP 与官方隧道。': 'Existing MCP and official tunnel have not been checked.',
+  '正在只读检查现有 MCP 与官方隧道。': 'Read-only check of existing MCP and official tunnel in progress.',
+  '现有 MCP 与官方隧道只读检查已完成；不代表对话授权或远端调用成功。': 'Read-only check completed; it does not verify chat authorization or a successful remote call.',
+  '检测到现有 MCP 与官方隧道；请复用现有连接并在设备页维护，无需重新安装。此状态不代表对话授权或远端调用成功。':
+    'An existing MCP and official tunnel were detected. Reuse the connection and maintain it in Devices instead of reinstalling. This does not verify chat authorization or a successful remote call.',
+  '检测到现有 MCP 配置；请先在设备页检查或修复，不要覆盖安装。':
+    'An existing MCP configuration was detected. Check or repair it in Devices instead of overwriting it with a fresh installation.',
+  '未获得本机桥接权限；未发起诊断。': 'Local bridge permission was not granted; no diagnostic was started.',
+  '未找到本机桥接；未安装、未修复任何组件。': 'Local bridge was not found; nothing was installed or repaired.',
+  '本机诊断不可用；未启动或修复任何组件。': 'Local diagnostics are unavailable; nothing was started or repaired.',
+  '检测到现有 Agent Continue 本机桥接；未覆盖安装、未请求连接。请打开设备页检查，或运行只读安装审计。':
+    'An existing Agent Continue local bridge was detected. Nothing was overwritten or connected. Open Devices to inspect it, or run the read-only installation audit.',
+  '检测到现有桥接；版本未验证': 'Existing bridge detected; version not verified',
+  '只读安装载荷审计': 'Read-only installed payload audit',
+  '在已核验、已解压的当前版本安装包目录中运行下方命令，并把终端输出的 JSON 粘贴到这里。此操作不升级、不修复、不连接，也不修改现有安装。':
+    'Run the command below from the verified, extracted current-version setup bundle, then paste its terminal JSON here. It does not upgrade, repair, connect, or modify the existing installation.',
+  '粘贴载荷审计 JSON': 'Paste payload audit JSON',
+  '查看审计结果': 'Check audit result',
+  '审计 JSON 无效；未修改任何文件或连接。': 'Audit JSON is invalid; no files or connections were changed.',
+  '打开设备页检查与维护': 'Open Devices to check and maintain',
+  '已配置': 'Configured',
+  '配置缺失': 'Configuration missing',
+  '配置无效': 'Configuration invalid',
+  '运行中': 'Running',
+  '已停止': 'Stopped',
+  '多实例歧义': 'Multiple instances',
+  '就绪': 'Ready',
+  '已过期': 'Stale',
+  '不可达': 'Unreachable',
+  '未配置': 'Not configured',
   '全新安装后仅请求一次连接。撤回同意可取消未发请求；已受理操作仍可能完成，请核对原回执。ChatGPT / Dot 需分别授权。': 'Fresh install, then one connection request. Withdrawal cancels unsent requests; admitted work may finish. Check the original receipt. Authorize ChatGPT / Dot separately.',
   '粘贴命令并输入隧道 ID 和密钥文件路径，再输入 REGISTER。安装器保留暂停状态；本页同意仍有效时另行请求一次连接。不要粘贴密钥内容。': 'Paste the command, enter the tunnel ID and key-file path, then type REGISTER. The installer leaves the device paused; this page separately requests one connection while consent remains valid. Never paste the key itself.',
-  '全新安装验证后，本页请求一次连接；请求不代表就绪。请在设备页核对状态，ChatGPT 和 Dot 仍需分别授权。': 'After fresh installation is verified, this page requests one connection; a request does not mean ready. Check status in Devices and authorize ChatGPT and Dot separately.',
+  '全新安装验证后，本页请求一次连接并只读检查官方 MCP/隧道；请求或本机就绪不代表对话授权。请在设备页核对状态，ChatGPT 和 Dot 仍需分别授权。': 'After fresh installation is verified, this page requests one connection and performs a read-only official MCP/tunnel check. A request or local readiness does not mean chat authorization. Check Devices; ChatGPT and Dot still require separate authorization.',
   '复制会申请浏览器本机通信权限并准备本页安装意图，不会运行安装。安装只使用当前账户，不请求管理员提权。': 'Copy requests browser native-messaging permission and prepares setup intent for this page; it does not install anything. Installation uses the current account without requesting administrator elevation.',
   '我同意安装并请求一次连接。': 'I agree to install and request one connection.',
   '确认连接状态。': 'Confirm connection state.',
@@ -237,10 +278,35 @@ const catalog = {
   '可启动': 'startable',
   '就绪（本机运行时）': 'Ready (local runtime)',
   '已断开': 'disconnected',
+  '下载 Windows 安装器': 'Download the Windows installer',
+  '仅在没有可用 MCP 连接时使用。点击后只申请从官方 GitHub 发布来源下载所需权限；扩展不会运行安装器、请求提权或完成 ChatGPT / Dot 授权。': 'Use this only when no working MCP connection is available. Clicking requests only the permissions needed to download from the official GitHub release origins; the extension does not run the installer, request elevation, or authorize ChatGPT / Dot.',
+  '下载并校验安装器': 'Download and verify installer',
+  '取消下载': 'Cancel download',
+  '此版本没有可信的已签名 Windows 安装器描述符；不可下载。': 'This build has no trusted signed Windows installer descriptor; download is unavailable.',
+  '正在识别 Windows 系统与架构…': 'Identifying the Windows system and architecture…',
+  '没有与此 Windows 系统及架构匹配的已签名安装器。': 'No signed installer matches this Windows system and architecture.',
+  '点击只申请 GitHub 发布下载权限。': 'Click to request only the GitHub release download permissions.',
+  '正在请求下载权限…': 'Requesting download permission…',
+  '正在下载并校验安装器；尚未安装或连接。': 'Downloading and verifying the installer; nothing is installed or connected.',
+  '未获得下载权限；未联网或保存文件。': 'Download permission was not granted; no network request was made and no file was saved.',
+  '安装器完整性校验失败；未保存文件。': 'Installer integrity verification failed; no file was saved.',
+  '安装器下载失败；未保存文件。请重试或使用下方手动安装方式。': 'Installer download failed; no file was saved. Try again or use the manual installation below.',
+  '下载已取消；未保存文件。': 'Download cancelled; no file was saved.',
+  '安装器已下载并通过 SHA-256 校验。请自行运行该文件并完成 Windows 确认；尚未安装、连接或授权对话。': 'Installer downloaded and SHA-256 verified. Run the file yourself and complete the Windows confirmation; it is not installed, connected, or authorized for chat.',
 };
 const t = createTranslator(catalog);
 const $ = id => document.getElementById(id);
 let permission = 'unknown', initialized = false, feedback = '尚未发起导出。', permissionSequence = 0;
+let existingMcpDiagnostic = null;
+let existingMcpDiagnosticBusy = false;
+let existingMcpDiagnosticSequence = 0;
+let existingMcpDiagnosticFeedback = '尚未检查现有 MCP 与官方隧道。';
+const OFFICIAL_STATE_LABELS = Object.freeze({
+  configured: '已配置', missing: '配置缺失', invalid: '配置无效',
+  running: '运行中', stopped: '已停止', ambiguous: '多实例歧义', unknown: '未知',
+  ready: '就绪', stale: '已过期', unreachable: '不可达',
+  'not-observed': '未观测', 'not-configured': '未配置',
+});
 let reviewed = null;
 const urls = new Set();
 const CONSENT_KEY = 'installConsent';
@@ -295,6 +361,10 @@ let probeGeneration = 0;
 let hostStartable = false;
 let connection = 'unknown';
 let detection = 'unchecked';
+let installerPlatform = null;
+let installerPlatformKnown = false;
+let installerController = null;
+let installerFeedbackKey = null;
 let controlSession, controlStatus = '';
 const controlEncoder = new TextEncoder();
 const localControlPendingKey = 'agentContinueLoopbackPendingV1';
@@ -490,14 +560,45 @@ function render() {
   $('reviewSetup').disabled = !initialized || !valid;
   $('export-feedback').textContent = t(feedback);
   $('downloadSetup').disabled = !reviewed || !$('exportConsent').checked;
+  renderExistingMcp();
   renderInstall(releaseEntryAvailable);
+}
+
+function existingMcpConfigured() {
+  const value = existingMcpDiagnostic?.state;
+  return value?.mcp === 'configured' && value?.configuration === 'configured';
+}
+
+function existingMcpReady() {
+  const value = existingMcpDiagnostic?.state;
+  return existingMcpConfigured() && value.client === 'running' && value.tunnel === 'ready' && value.paused !== true;
+}
+
+function renderExistingMcp() {
+  const value = existingMcpDiagnostic?.state;
+  for (const [id, key] of [
+    ['existingMcpState', 'mcp'],
+    ['existingConfigurationState', 'configuration'],
+    ['existingClientState', 'client'],
+    ['existingTunnelState', 'tunnel'],
+  ]) {
+    $(id).textContent = t(value ? OFFICIAL_STATE_LABELS[value[key]] : '未验证');
+  }
+  $('existingChatState').textContent = t('未观测');
+  $('existingMcpFeedback').textContent = t(existingMcpReady() ? '检测到现有 MCP 与官方隧道；请复用现有连接并在设备页维护，无需重新安装。此状态不代表对话授权或远端调用成功。' :
+    existingMcpConfigured() ? '检测到现有 MCP 配置；请先在设备页检查或修复，不要覆盖安装。' : existingMcpDiagnosticFeedback);
+  $('existingMcpSummaryState').textContent = value ? ' · ' + t(OFFICIAL_STATE_LABELS[value.tunnel]) : '';
+  $('checkExistingMcp').setAttribute('aria-disabled', String(!initialized || existingMcpDiagnosticBusy));
+  $('checkExistingMcp').setAttribute('aria-busy', String(existingMcpDiagnosticBusy));
 }
 
 function renderInstall(releaseEntryAvailable = hasWindowsReleaseEntry()) {
   // The install panel answers "install this device's bridge", so it is scoped
   // to its own OS switch and never rewrites the setup target or its review.
   const plan = installPlan(installOs);
-  $('installSection').hidden = false;
+  const existingConfigured = existingMcpConfigured();
+  if (existingConfigured) installConsent = false;
+  $('installSection').hidden = existingConfigured;
   $('install-title').textContent = t(installOs === 'windows' ? '设置 Windows' : '安装 AgentContinue');
   for (const [elementId, os] of OS_SWITCHES) {
     const element = $(elementId);
@@ -521,7 +622,7 @@ function renderInstall(releaseEntryAvailable = hasWindowsReleaseEntry()) {
   for (const [id, standardKey, administratorKey] of [
     ['windowsRunGuidance', '粘贴命令并输入隧道 ID 和密钥文件路径，再输入 REGISTER。安装器保留暂停状态；本页同意仍有效时另行请求一次连接。不要粘贴密钥内容。',
       '粘贴命令，按提示输入隧道 ID 和密钥文件路径。不要粘贴密钥内容。安装后仅在本页仍打开且同意有效时请求连接。安装和连接可能分别请求 Windows 批准（UAC）。'],
-    ['windowsConnectGuidance', '全新安装验证后，本页请求一次连接；请求不代表就绪。请在设备页核对状态，ChatGPT 和 Dot 仍需分别授权。',
+    ['windowsConnectGuidance', '全新安装验证后，本页请求一次连接并只读检查官方 MCP/隧道；请求或本机就绪不代表对话授权。请在设备页核对状态，ChatGPT 和 Dot 仍需分别授权。',
       '兼容组件安装后，本页会请求一次连接；请求不代表就绪。若不支持自动继续，请在设备页手动连接。ChatGPT 和 Dot 仍需分别授权。'],
     ['windowsCommandScope', '复制会申请浏览器本机通信权限并准备本页安装意图，不会运行安装。安装只使用当前账户，不请求管理员提权。',
       '复制命令会申请浏览器本机通信权限并准备本页安装意图，不会运行安装。安装和连接可能分别请求 Windows 批准（UAC）。'],
@@ -548,6 +649,7 @@ function renderInstall(releaseEntryAvailable = hasWindowsReleaseEntry()) {
     ? (setupState.shell === 'browserCmd'
       ? '命令已复制。请在 CMD 中粘贴并运行，按终端提示操作。保持本页打开，安装验证后将自动请求一次连接。'
       : '命令已复制。请在 PowerShell 中粘贴并运行，按终端提示操作。保持本页打开，安装验证后将自动请求一次连接。')
+    : setupState?.state === 'existing' ? '检测到现有 Agent Continue 本机桥接；未覆盖安装、未请求连接。请打开设备页检查，或运行只读安装审计。'
     : setupState?.state === 'not-requested' ? SETUP_CONNECT_BLOCKED_FEEDBACK[setupState.connectionBlocker]
       : installationVerified && setupState.state === 'unconfirmed' ? '连接结果未确认；不会重试。请在设备页检查原操作。'
         : ADMINISTRATOR_SETUP_FEEDBACK[setupState?.state];
@@ -567,8 +669,10 @@ function renderInstall(releaseEntryAvailable = hasWindowsReleaseEntry()) {
   $('installFeedback').hidden = installOs !== 'windows' || (installConsent && !setupFeedback);
   $('installFeedback').textContent = t(setupFeedback ?? '勾选同意后可复制命令。');
   $('windowsInstallCheck').hidden = installOs !== 'windows';
+  $('windowsPayloadAudit').hidden = installOs !== 'windows';
   $('managementSection').hidden = installOs !== 'windows';
-  $('installDetection').textContent = t(installationVerified ? '本次已验证' : '未验证');
+  $('installDetection').textContent = t(setupState?.state === 'existing' ? '检测到现有桥接；版本未验证' :
+    installationVerified ? '本次已验证' : '未验证');
   $('setupTunnelStatus').textContent = t(({ connecting: '正在请求；未验证', requested: '已请求；未验证',
     'not-requested': '本页未请求；未验证',
     cancelled: '请求已结束；未验证', unconfirmed: '请求已结束；未验证' })[installationVerified ? setupState.state : ''] ?? '未验证');
@@ -578,6 +682,7 @@ function renderInstall(releaseEntryAvailable = hasWindowsReleaseEntry()) {
     detection === 'host-missing' ? '未检测到 host' : '未知');
   $('managementHost').textContent = t(hostStartable ? '可启动' : '未知');
   $('managementConnection').textContent = t({ unknown: '未知', ready: '就绪（本机运行时）', disconnected: '已断开' }[connection]);
+  renderInstaller();
 }
 
 function legacyDetectionText() {
@@ -617,6 +722,81 @@ function windowsGuidedCommand(plan, shell) {
   return shell === 'cmd' ? plan.entry.cmd : plan.entry.local;
 }
 
+function selectedWindowsInstaller() {
+  if (!installerPlatformKnown) return null;
+  return resolveWindowsGraphicalInstaller(WINDOWS_GRAPHICAL_INSTALLER_RELEASE,
+    globalThis.chrome?.runtime?.getManifest?.()?.version, installerPlatform);
+}
+
+function renderInstaller() {
+  const descriptorPresent = WINDOWS_GRAPHICAL_INSTALLER_RELEASE !== null;
+  const installer = selectedWindowsInstaller();
+  $('windowsInstaller').hidden = installOs !== 'windows' || !descriptorPresent;
+  $('windowsInstaller').setAttribute('aria-busy', String(installerController !== null));
+  $('downloadWindowsInstaller').disabled = !installer || installerController !== null;
+  $('cancelWindowsInstaller').hidden = installerController === null;
+  $('windowsInstallerFeedback').textContent = t(installerFeedbackKey ?? (
+    !descriptorPresent ? '此版本没有可信的已签名 Windows 安装器描述符；不可下载。'
+      : !installerPlatformKnown ? '正在识别 Windows 系统与架构…'
+        : !installer ? '没有与此 Windows 系统及架构匹配的已签名安装器。'
+          : installerController ? '正在下载并校验安装器；尚未安装或连接。'
+            : '点击只申请 GitHub 发布下载权限。'));
+}
+
+async function detectInstallerPlatform() {
+  try {
+    const platform = await globalThis.chrome?.runtime?.getPlatformInfo?.();
+    installerPlatform = platform && typeof platform === 'object'
+      ? { os: platform.os, arch: platform.arch } : null;
+  } catch { installerPlatform = null; }
+  installerPlatformKnown = true;
+  renderInstaller();
+}
+
+async function downloadWindowsInstaller(event) {
+  if (!event.isTrusted || $('downloadWindowsInstaller').disabled || installerController) return;
+  const installer = selectedWindowsInstaller();
+  if (!installer) { installerFeedbackKey = '没有与此 Windows 系统及架构匹配的已签名安装器。'; renderInstaller(); return; }
+  const controller = new AbortController();
+  installerController = controller;
+  installerFeedbackKey = '正在请求下载权限…';
+  renderInstaller();
+  try {
+    const permissions = { origins: [...WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS] };
+    let granted = await globalThis.chrome.permissions.contains(permissions);
+    if (!granted) granted = await globalThis.chrome.permissions.request(permissions);
+    if (!granted) { installerFeedbackKey = '未获得下载权限；未联网或保存文件。'; return; }
+    installerFeedbackKey = '正在下载并校验安装器；尚未安装或连接。';
+    renderInstaller();
+    const file = await acquireWindowsGraphicalInstaller({
+      metadata: WINDOWS_GRAPHICAL_INSTALLER_RELEASE,
+      version: globalThis.chrome.runtime.getManifest().version,
+      platform: installerPlatform,
+      signal: controller.signal,
+    });
+    controller.signal.throwIfAborted();
+    const url = URL.createObjectURL(file.blob);
+    urls.add(url);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = file.fileName;
+    document.body.append(anchor);
+    try { anchor.click(); } finally { anchor.remove(); }
+    setTimeout(() => { URL.revokeObjectURL(url); urls.delete(url); }, 30000);
+    installerFeedbackKey = '安装器已下载并通过 SHA-256 校验。请自行运行该文件并完成 Windows 确认；尚未安装、连接或授权对话。';
+  } catch (error) {
+    if (controller.signal.aborted || error?.name === 'AbortError') installerFeedbackKey = '下载已取消；未保存文件。';
+    else if (error?.message === 'installer_digest_mismatch') installerFeedbackKey = '安装器完整性校验失败；未保存文件。';
+    else installerFeedbackKey = '安装器下载失败；未保存文件。请重试或使用下方手动安装方式。';
+  } finally {
+    if (installerController === controller) installerController = null;
+    renderInstaller();
+  }
+}
+
+$('downloadWindowsInstaller').addEventListener('click', event => void downloadWindowsInstaller(event));
+$('cancelWindowsInstaller').addEventListener('click', () => installerController?.abort());
+
 async function refreshPermission() {
   const sequence = ++permissionSequence;
   let result = 'unknown';
@@ -628,6 +808,65 @@ async function refreshPermission() {
   permission = result;
   render();
   return result;
+}
+
+function invalidateExistingMcp(feedback = '尚未检查现有 MCP 与官方隧道。') {
+  existingMcpDiagnosticSequence++;
+  existingMcpDiagnostic = null;
+  existingMcpDiagnosticBusy = false;
+  existingMcpDiagnosticFeedback = feedback;
+  render();
+}
+
+async function checkExistingMcp({ requestPermission = false, trusted = false } = {}) {
+  if (!initialized || existingMcpDiagnosticBusy) return;
+  const sequence = ++existingMcpDiagnosticSequence;
+  existingMcpDiagnosticBusy = true;
+  existingMcpDiagnosticFeedback = '正在只读检查现有 MCP 与官方隧道。';
+  renderExistingMcp();
+  try {
+    if (permission !== 'granted') {
+      if (!requestPermission || !trusted) {
+        existingMcpDiagnosticFeedback = '未获得本机桥接权限；未发起诊断。';
+        return;
+      }
+      const granted = await globalThis.chrome.permissions.request({ permissions: ['nativeMessaging'] });
+      if (sequence !== existingMcpDiagnosticSequence) return;
+      if (!granted) {
+        permission = 'absent';
+        existingMcpDiagnosticFeedback = '未获得本机桥接权限；未发起诊断。';
+        return;
+      }
+      permission = 'granted';
+    }
+    const runtime = globalThis.chrome?.runtime;
+    if (typeof runtime?.sendNativeMessage !== 'function') {
+      existingMcpDiagnosticFeedback = '本机诊断不可用；未启动或修复任何组件。';
+      return;
+    }
+    const result = await readOfficialTunnelStatus(runtime, undefined, 5000);
+    if (sequence !== existingMcpDiagnosticSequence) return;
+    if (result.kind === 'observed') {
+      existingMcpDiagnostic = result;
+      existingMcpDiagnosticFeedback =
+        '现有 MCP 与官方隧道只读检查已完成；不代表对话授权或远端调用成功。';
+    } else {
+      existingMcpDiagnostic = null;
+      existingMcpDiagnosticFeedback = result.reason === 'host-absent'
+        ? '未找到本机桥接；未安装、未修复任何组件。'
+        : '本机诊断不可用；未启动或修复任何组件。';
+    }
+  } catch {
+    if (sequence === existingMcpDiagnosticSequence) {
+      existingMcpDiagnostic = null;
+      existingMcpDiagnosticFeedback = '本机诊断不可用；未启动或修复任何组件。';
+    }
+  } finally {
+    if (sequence === existingMcpDiagnosticSequence) {
+      existingMcpDiagnosticBusy = false;
+      render();
+    }
+  }
 }
 
 function invalidateReview() {
@@ -743,6 +982,23 @@ for (const [shell, [, button]] of Object.entries(WINDOWS_GUIDED_ENTRIES)) {
   $(button).addEventListener('click', event => copyWindowsGuidedCommand(event, shell));
 }
 $('detectInstall').addEventListener('click', () => { void detectInstallation(); });
+$('checkWindowsPayloadAudit').addEventListener('click', event => {
+  if (!event.isTrusted) return;
+  const output = $('windowsPayloadAuditResult');
+  try {
+    const value = parsePayloadAuditResult($('windowsPayloadAuditJson').value);
+    output.textContent = renderPayloadAuditResult(value, getLanguage());
+  } catch {
+    output.textContent = t('审计 JSON 无效；未修改任何文件或连接。');
+  }
+});
+$('checkExistingMcp').addEventListener('click', event => {
+  if (!event.isTrusted || $('checkExistingMcp').getAttribute('aria-disabled') === 'true') {
+    event.preventDefault();
+    return;
+  }
+  void checkExistingMcp({ requestPermission: true, trusted: true });
+});
 
 $('reviewSetup').addEventListener('click', () => {
   try {
@@ -784,17 +1040,28 @@ $('language').addEventListener('change', async event => {
   catch { feedback = '语言设置保存失败。'; }
   render();
 });
-for (const event of [globalThis.chrome?.permissions?.onAdded, globalThis.chrome?.permissions?.onRemoved]) {
+for (const [event, added] of [[globalThis.chrome?.permissions?.onAdded, true], [globalThis.chrome?.permissions?.onRemoved, false]]) {
   event?.addListener(change => {
     if (!change?.permissions?.includes('nativeMessaging')) return;
     resetDetection();
     permission = 'unknown';
+    if (!added || !existingMcpDiagnosticBusy) {
+      invalidateExistingMcp(added
+        ? '尚未检查现有 MCP 与官方隧道。'
+        : '未获得本机桥接权限；未发起诊断。');
+    }
     render();
-    void refreshPermission();
+    void refreshPermission().then(result => {
+      if (added && result === 'granted' && !existingMcpDiagnosticBusy) void checkExistingMcp();
+    });
   });
 }
 addEventListener('pagehide', () => {
+  existingMcpDiagnosticSequence++;
+  existingMcpDiagnostic = null;
+  existingMcpDiagnosticBusy = false;
   cancelSetupClients();
+  installerController?.abort();
   for (const url of urls) URL.revokeObjectURL(url);
   urls.clear();
 });
@@ -817,7 +1084,9 @@ subscribeLanguage(render);
 await loadInstallConsent();
 render();
 renderFirstInstallGuidance();
-await refreshPermission();
+await detectInstallerPlatform();
+const initialPermission = await refreshPermission();
+if (initialPermission === 'granted') await checkExistingMcp();
 if (globalThis.location?.hash) revealSetupAnchor(globalThis.location.hash);
 
 // Read-only: renders the five facts from `status --json`. It never executes
@@ -860,6 +1129,7 @@ async function copyWindowsGuidedCommand(event, shell) {
 
   if (shell === 'browserPowerShell' || shell === 'browserCmd') {
     let client = selectedSetupClient();
+    let postInstallDiagnosticRequested = false;
     if (client?.getState().state === 'permission-denied') client = null;
     client ??= createSetupClient({
       getContext: () => ({ os: installOs, scope: windowsAccessScope, consent: installConsent,
@@ -867,9 +1137,19 @@ async function copyWindowsGuidedCommand(event, shell) {
         epoch: installConsentEpoch, extensionId: globalThis.chrome?.runtime?.id,
         version: globalThis.chrome?.runtime?.getManifest?.()?.version }),
       permissionGranted: () => permission === 'granted',
+      probeExisting: () => {
+        const runtime = globalThis.chrome?.runtime;
+        return typeof runtime?.sendNativeMessage === 'function'
+          ? controlDevice(runtime, 'status', undefined, 1500) : Promise.resolve(null);
+      },
       onChange(state) {
         if (state.state === 'copy-failed') $('windowsCommandDetails').open = true;
         renderInstall();
+        if (!postInstallDiagnosticRequested && windowsAccessScope === 'current-account' &&
+            state.installationVerified === true && state.state !== 'connecting') {
+          postInstallDiagnosticRequested = true;
+          void checkExistingMcp();
+        }
       },
     });
     if (windowsAccessScope === 'administrator') administratorSetupClient = client;

@@ -214,13 +214,16 @@ VPN 名称是环境事实，不是常量。任何“名称白名单”都要有�
 
 ## 8. 卡点 6：如何判断“真的通了”
 
-不要用“进程在”“端口开”“日志没报错”判断。实际验收看三层：
+不要用“进程在”“端口开”“日志没报错”判断。实际验收看四层：
 
-1. **隧道层**：`/health/mcp`
-   - `state`：`not_observed → initialized → discovered`
+1. **隧道层**：`/readyz` 返回 200；这只证明官方 tunnel-client 的就绪决定。
+2. **MCP 协议层**：`/health/mcp`
+   - 旧协议：`not_observed → initialized → discovered`
+   - 现代协议：`not_observed → server_discovered → discovered`
+   - 健康读取是历史证据，不会初始化 MCP；普通 `tools/call` 成功本身不会把 `not_observed` 改成就绪。
    - `reason_code`、`child_generation`、`initialize_epoch`、`server_discover_epoch`
-2. **工具层**：真实调用返回结构化结果（例如 `windows_status` 的 JSON）
-3. **设备层**：`private-mcp/state/tool-audit.jsonl` 出现同一 `callId` 的 `started` 与 `succeeded`
+3. **工具层**：真实调用返回结构化结果（例如 `windows_status` 的 JSON）
+4. **设备层**：`private-mcp/state/tool-audit.jsonl` 出现同一 `callId` 的 `started` 与 `succeeded`
 
 ---
 

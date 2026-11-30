@@ -174,6 +174,7 @@ test('launcher preflight rejects unsafe paths before acquisition or setup', wind
 
 test('Unicode application paths reach only the mocked fresh setup dispatch', windows, async t => {
   const f = await fixture(t);
+  f.registry.values.clear();
   const install = path.join(f.root, '\u7528\u6237', 'new-install');
   const before = snapshot(f.root);
   await assert.rejects(f.main(['install-local', '--install-dir', install, '--consent', 'accept-install',

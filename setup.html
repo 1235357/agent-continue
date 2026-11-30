@@ -14,6 +14,27 @@
     <div class="language-field"><label for="language" data-i18n="界面语言">Interface language</label><select id="language" disabled><option value="en" data-i18n="英语">English</option><option value="zh_CN" data-i18n="简体中文">Simplified Chinese</option></select></div>
   </header>
   <main>
+    <section class="existing-mcp" aria-labelledby="existing-mcp-title">
+      <h2 id="existing-mcp-title" data-i18n="使用已有 MCP 连接">Use an existing MCP connection</h2>
+      <div class="existing-mcp-quick">
+        <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer" data-i18n="ChatGPT 插件">ChatGPT Plugins</a>
+        <details id="existingMcpDetails" class="existing-mcp-diagnostics">
+          <summary id="checkExistingMcp" aria-describedby="existingMcpBoundary" aria-disabled="true"><span data-i18n="检查 MCP">Check MCP</span><span id="existingMcpSummaryState"></span></summary>
+          <div class="existing-mcp-diagnostic-body">
+            <p id="existingMcpBoundary" class="muted" data-i18n="检查当前登录用户的现有 MCP 配置与官方隧道；不下载、不安装、不重连、不修改现有连接。">Check the current logged-in user's existing MCP configuration and official tunnel. It does not download, install, reconnect or modify an existing connection.</p>
+            <dl class="status-grid existing-mcp-status">
+              <dt data-i18n="MCP 配置">MCP configuration</dt><dd id="existingMcpState" role="status" aria-live="polite" data-i18n="未验证">Not verified</dd>
+              <dt data-i18n="隧道配置">Tunnel configuration</dt><dd id="existingConfigurationState" role="status" aria-live="polite" data-i18n="未验证">Not verified</dd>
+              <dt data-i18n="官方客户端">Official client</dt><dd id="existingClientState" role="status" aria-live="polite" data-i18n="未验证">Not verified</dd>
+              <dt data-i18n="官方隧道">Official tunnel</dt><dd id="existingTunnelState" role="status" aria-live="polite" data-i18n="未验证">Not verified</dd>
+              <dt data-i18n="对话授权">Chat authorization</dt><dd id="existingChatState" data-i18n="未观测">Not observed</dd>
+            </dl>
+            <p id="existingMcpFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未检查现有 MCP 与官方隧道。">Existing MCP and official tunnel have not been checked.</p>
+            <p><a href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer" data-i18n="OpenAI 隧道管理">OpenAI tunnel management</a> · <a href="devices.html" data-i18n="打开设备页检查与维护">Open Devices to check and maintain</a></p>
+          </div>
+        </details>
+      </div>
+    </section>
     <section id="installSection" aria-labelledby="install-title" hidden>
       <h2 id="setup-title" tabindex="-1"><span id="install-title" data-i18n="设置 Windows">Set up Windows</span></h2>
       <p id="availability" class="release-state" role="status" data-i18n="Windows 仅有源码候选版本；尚无已发布安装器。">Windows has a source candidate only; no released installer.</p>
@@ -45,7 +66,7 @@
             <ol id="windowsSetupSteps">
               <li><strong data-i18n="准备源码与隧道。">Prepare the source and tunnel.</strong> <span data-i18n="仅限全新安装：命令自动下载并核验本版本的安装源码。准备官方隧道 ID 和本机密钥文件路径；无需预先下载或解压安装包。">Fresh installations only: the command downloads and verifies this exact version of the setup source. Prepare the official tunnel ID and local key-file path; no manual bundle download or extraction is needed.</span> <a href="#hosted-prepare-title" data-i18n="准备隧道 ID 和运行密钥文件">Prepare the tunnel ID and runtime-key file</a></li>
               <li><strong data-i18n="在 PowerShell 中运行。">Run in PowerShell.</strong> <span id="windowsRunGuidance" data-i18n="粘贴命令并输入隧道 ID 和密钥文件路径，再输入 REGISTER。安装器保留暂停状态；本页同意仍有效时另行请求一次连接。不要粘贴密钥内容。">Paste the command, enter the tunnel ID and key-file path, then type REGISTER. The installer leaves the device paused; this page separately requests one connection while consent remains valid. Never paste the key itself.</span></li>
-              <li><strong data-i18n="确认连接状态。">Confirm connection state.</strong> <span id="windowsConnectGuidance" data-i18n="全新安装验证后，本页请求一次连接；请求不代表就绪。请在设备页核对状态，ChatGPT 和 Dot 仍需分别授权。">After fresh installation is verified, this page requests one connection; a request does not mean ready. Check status in Devices and authorize ChatGPT and Dot separately.</span> <a id="windowsSetupDevices" href="devices.html?mode=browser-managed" data-i18n="打开浏览器管理的 Windows 设备">Open browser-managed Windows device</a> · <a href="#chat-connection-title" data-i18n="连接 ChatGPT 和 Dot">Connect ChatGPT and Dot</a></li>
+              <li><strong data-i18n="确认连接状态。">Confirm connection state.</strong> <span id="windowsConnectGuidance" data-i18n="全新安装验证后，本页请求一次连接并只读检查官方 MCP/隧道；请求或本机就绪不代表对话授权。请在设备页核对状态，ChatGPT 和 Dot 仍需分别授权。">After fresh installation is verified, this page requests one connection and performs a read-only official MCP/tunnel check. A request or local readiness does not mean chat authorization. Check Devices; ChatGPT and Dot still require separate authorization.</span> <a id="windowsSetupDevices" href="devices.html?mode=browser-managed" data-i18n="打开浏览器管理的 Windows 设备">Open browser-managed Windows device</a> · <a href="#chat-connection-title" data-i18n="连接 ChatGPT 和 Dot">Connect ChatGPT and Dot</a></li>
             </ol>
             <pre class="handoff-command install-command" tabindex="0"><code id="windowsBrowserPowerShell"></code></pre>
             <p><a href="https://github.com/1235357/agent-continue/releases" target="_blank" rel="noopener noreferrer" data-i18n="Agent Continue 发布页">Agent Continue releases</a></p>
@@ -114,6 +135,15 @@ node .\bin.mjs manager-control --install-dir "$env:LOCALAPPDATA\AgentContinue" -
         </details>
         <p data-i18n="需要报告问题时，请提供扩展版本和错误代码；不要上传密钥文件、完整路径或原始终端输出。卸载选项目前只生成计划，不会清理文件；待检查不等于已完成。">For an issue report, share the extension version and error code, not key files, full paths or raw terminal output. The uninstall option currently generates a plan only; it does not remove files. Pending review does not mean completed.</p>
         </details>
+        <section id="windowsInstaller" class="installer-download" aria-labelledby="windowsInstallerTitle" hidden>
+          <h3 id="windowsInstallerTitle" data-i18n="下载 Windows 安装器">Download the Windows installer</h3>
+          <p data-i18n="仅在没有可用 MCP 连接时使用。点击后只申请从官方 GitHub 发布来源下载所需权限；扩展不会运行安装器、请求提权或完成 ChatGPT / Dot 授权。">Use this only when no working MCP connection is available. Clicking requests only the permissions needed to download from the official GitHub release origins; the extension does not run the installer, request elevation, or authorize ChatGPT / Dot.</p>
+          <div class="actions">
+            <button id="downloadWindowsInstaller" type="button" disabled data-i18n="下载并校验安装器">Download and verify installer</button>
+            <button id="cancelWindowsInstaller" type="button" hidden data-i18n="取消下载">Cancel download</button>
+          </div>
+          <p id="windowsInstallerFeedback" class="feedback" role="status" aria-live="polite"></p>
+        </section>
       </div>
       <details id="windowsInstallCheck">
         <summary data-i18n="独立管理器桥接诊断">Standalone bridge diagnostics</summary>
@@ -128,6 +158,15 @@ node .\bin.mjs manager-control --install-dir "$env:LOCALAPPDATA\AgentContinue" -
           <dt data-i18n="主机可启动">Host startable</dt><dd id="managementHost">Unknown</dd>
           <dt data-i18n="连接状态">Connection</dt><dd id="managementConnection">Unknown</dd>
         </dl>
+      </details>
+      <details id="windowsPayloadAudit" hidden>
+        <summary data-i18n="只读安装载荷审计">Read-only installed payload audit</summary>
+        <p data-i18n="在已核验、已解压的当前版本安装包目录中运行下方命令，并把终端输出的 JSON 粘贴到这里。此操作不升级、不修复、不连接，也不修改现有安装。">Run the command below from the verified, extracted current-version setup bundle, then paste its terminal JSON here. It does not upgrade, repair, connect, or modify the existing installation.</p>
+        <pre class="handoff-command install-command" tabindex="0"><code id="windowsPayloadAuditCommand">node .\bin.mjs payload-audit --install-dir "$env:LOCALAPPDATA\AgentContinue"</code></pre>
+        <label for="windowsPayloadAuditJson" data-i18n="粘贴载荷审计 JSON">Paste payload audit JSON</label>
+        <textarea id="windowsPayloadAuditJson" rows="6" spellcheck="false" aria-describedby="windowsPayloadAuditResult"></textarea>
+        <div class="actions"><button id="checkWindowsPayloadAudit" type="button" data-i18n="查看审计结果">Check audit result</button></div>
+        <pre id="windowsPayloadAuditResult" class="feedback" role="status" aria-live="polite"></pre>
       </details>
     </section>
     <details id="setupAdvanced" class="advanced">

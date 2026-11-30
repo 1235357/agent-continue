@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## [3.6.3] - 2026-11-30
+
+- Keep Devices runtime polling lightweight: payload integrity is audited on page load, manual checks and post-repair refreshes, not every 15-second poll.
+- Throttle official tunnel status polling to 60 seconds while preserving immediate refresh on user focus and explicit checks.
+- Coalesce simultaneous visibility/focus refreshes so one user action cannot start duplicate official status probes.
+- Generate the ignored compatibility payload before package and preview-kit tests in extension, native-runtime and release workflows.
+- Exclude generated artifacts, build output and dependency directories from editor file watching to reduce repository scan I/O.
+
+## [3.6.2] - 2026-11-29
+
+- Reuse the validated, already-bound official tunnel client when explicitly re-adopting a revoked runtime, so a stopped client process no longer makes recovery fail closed.
+- Record native control request/operation IDs, operation status, failure stage, enum-only runtime state and bounded doctor checks; log non-settled operations as errors instead of observed success.
+- Upgrade activity exports to schema 7 with operation-status and failure-stage summaries while keeping commands, paths, keys and raw errors out of diagnostics.
+- Include installed native-payload audit state in runtime diagnostics and exported JSON: expected/installed file counts, canonical manifest hashes, manifest match, and bounded drifted/missing/extra filename lists. Payload drift is logged as an error so an outdated native host is visible without manual inspection.
+
+## [3.6.1] - 2026-11-29
+
+- Preserve the last successful device, official-tunnel and sign-in recovery diagnostics when a refresh fails, while disabling mutations based on stale state.
+- Explain outdated or invalid native-bridge responses without exposing paths or raw errors, and keep long diagnostic copy inside narrow layouts.
+- Align privacy and support documentation with activity export schema 6, including environment, retention and native-bridge summaries.
+- Treat the runtime-owned native binding file as an expected installation artifact during payload drift audits.
+- Allow `npm pack` to verify an already staged Windows release while keeping direct prepack invocation fail-closed.
+- Include the native-bridge diagnostics and installed-payload audit modules in packaged extension runtime assets.
+
+## [3.6.0] - 2026-11-29
+
+- Add a developer log panel to the support page with bounded summaries, event/code filtering, refresh, and confirmed local clearing.
+- Record fixed-schema native bridge diagnostics for device and official tunnel calls, including host absence, timeout, transport failure, invalid response, rejection, and observed success without exposing paths or raw errors.
+- Upgrade activity exports to schema 6 with environment metadata, retention limits, and native bridge summaries while preserving content-free diagnostics.
+
 ## [3.5.0] - 2026-11-28
 
 - Ship a plain-language install guide inside the extension's own setup page (`setup.html`, `setup.js`): install from the Chrome Web Store or load the unpacked extension, then create a private ChatGPT plugin or upload an account-specific plugin archive. Adds English translations for every new step while keeping the page free of inputs, textareas and iframes.

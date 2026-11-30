@@ -5,8 +5,62 @@ const matchesOrigin = (args, origin) => args[0] === origin &&
   (args.length === 1 || process.platform === 'win32' && args.length === 2 && /^--parent-window=\d{1,20}$/.test(args[1]));
 
 const preparedActions = new Set(['prepared-review', 'prepared-revoke']);
+const diagnosticActions = new Set(['runtime-status', 'official-tunnel-status', 'official-tunnel-doctor', 'official-startup-status']);
+const officialRuntimeActions = new Map([
+  ['official-runtime-adopt', 'adopt'],
+  ['official-runtime-repair', 'repair'],
+  ['official-runtime-revoke', 'revoke'],
+]);
+const officialStartupActions = new Map([
+  ['official-startup-enable', 'enable'],
+  ['official-startup-disable', 'disable'],
+]);
+const directActions = new Set([...diagnosticActions, ...officialRuntimeActions.keys(), ...officialStartupActions.keys()]);
 const exact = (value,keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key=>Object.hasOwn(value,key));
+const validDiagnostic = (request, action) => action === request?.action && directActions.has(action) &&
+  (exact(request,['version','id','action']) || action === 'runtime-status' &&
+    exact(request,['version','id','action','payloadManifest']) && request.payloadManifest !== null &&
+    typeof request.payloadManifest === 'object' && !Array.isArray(request.payloadManifest)) && request.version === 1 &&
+  typeof request.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(request.id);
+
+function officialRepairStatePath() {
+  return typeof process.env.LOCALAPPDATA === 'string' && path.isAbsolute(process.env.LOCALAPPDATA)
+    ? path.join(process.env.LOCALAPPDATA, 'AgentContinue', 'official-runtime.json') : null;
+}
+
+async function dispatchRuntimeRequest(request, binding, observeManager) {
+  const diagnostics = await import('./runtime-diagnostics.mjs');
+  if (request.action === 'runtime-status') {
+    const [state, payload] = await Promise.all([
+      diagnostics.readRuntimeDiagnostics(binding.root, { observeManager }),
+      Promise.resolve().then(() => request.payloadManifest
+        ? diagnostics.auditInstalledPayload(path.dirname(binding.root), request.payloadManifest) : null),
+    ]);
+    return { state, ...(payload ? { payload } : {}) };
+  }
+  if (request.action === 'official-tunnel-status') {
+    return { state: await diagnostics.readOfficialTunnelStatus({ repairState: officialRepairStatePath() }) };
+  }
+  if (request.action === 'official-tunnel-doctor') {
+    return { state: await diagnostics.readOfficialDoctor({ repairState: officialRepairStatePath(),
+      clientPath: typeof process.env.AGENT_CONTINUE_TUNNEL_CLIENT === 'string' ? process.env.AGENT_CONTINUE_TUNNEL_CLIENT : null }) };
+  }
+  if (request.action === 'official-startup-status') {
+    const startup = await import('./official-startup-runtime.mjs');
+    return { state: await startup.readOfficialStartupStatus() };
+  }
+  if (officialStartupActions.has(request.action)) {
+    const startup = await import('./official-startup-runtime.mjs');
+    const result = await startup.controlOfficialStartup(officialStartupActions.get(request.action), { id: request.id });
+    return { state: result.state, operation: result.operation };
+  }
+  const result = await diagnostics.controlOfficialRuntime(officialRuntimeActions.get(request.action), {
+    id: request.id,
+    clientPath: typeof process.env.AGENT_CONTINUE_TUNNEL_CLIENT === 'string' ? process.env.AGENT_CONTINUE_TUNNEL_CLIENT : null,
+  });
+  return { state: result.state, operation: result.operation };
+}
 
 export function createPreparedControl(binding, { openPreparedProcesses, operationField, processDigestField }) {
   return frame => {
@@ -36,9 +90,22 @@ export function createPreparedControl(binding, { openPreparedProcesses, operatio
 
 export async function serveBrowserWake({ input, output, origin, args, startOwner, handlePrepared, binding }) {
   if (!matchesOrigin(args, origin)) throw new Error('invalid_browser_wake');
-  const { readFrame, writeFrame, sendExistingBrowserControl } = await import('./device-owner.mjs');
+  const { readFrame, writeFrame, sendExistingBrowserControl, sendDeviceRequest } = await import('./device-owner.mjs');
   const { validateDeviceRequest, readCurrentAccountSetupReceipt, dispatchCurrentAccountSetup } = await import('./device-operations.mjs');
   const request = await readFrame(input);
+  if (directActions.has(request?.action)) {
+    const action = request.action;
+    if (!validDiagnostic(request, action)) throw new Error('invalid_runtime_status');
+    const payload = await dispatchRuntimeRequest(request, binding, async () => {
+      try {
+        const response = await sendDeviceRequest(binding, { version: 1, id: request.id.slice(0, 48) + '-manager', action: 'status' }, { timeoutMs: 1000 });
+        return response?.ok === true ? { paused: response.state?.paused, connection: response.state?.connection } : null;
+      } catch { return null; }
+    });
+    binding.assertCurrent();
+    await writeFrame(output, { version: 1, id: request.id, action, ok: true, ...payload });
+    return;
+  }
   if (request?.action === 'current-account-setup-status') {
     if (!exact(request,['version','id','action','scope','extensionId','setupId']) || request.version !== 1 ||
         typeof request.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(request.id) ||
@@ -138,12 +205,25 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } else {
       if (!matchesOrigin(args, binding.origin)) throw new Error('invalid_device_origin');
       const request = await readFrame(process.stdin);
-      const response = request?.version === 2
-        ? await (await import('./device-ssh.mjs')).routeDeviceRequest(binding, request,
-          path.join(directory, 'device-ssh-targets.json'))
-        : await sendDeviceRequest(binding, request);
-      binding.assertCurrent();
-      await writeFrame(process.stdout, response);
+      if (directActions.has(request?.action)) {
+        const action = request.action;
+        if (!validDiagnostic(request, action)) throw new Error('invalid_runtime_status');
+        const payload = await dispatchRuntimeRequest(request, binding, async () => {
+          try {
+            const response = await sendDeviceRequest(binding, { version: 1, id: request.id.slice(0, 48) + '-manager', action: 'status' }, { timeoutMs: 1000 });
+            return response?.ok === true ? { paused: response.state?.paused, connection: response.state?.connection } : null;
+          } catch { return null; }
+        });
+        binding.assertCurrent();
+        await writeFrame(process.stdout, { version: 1, id: request.id, action, ok: true, ...payload });
+      } else {
+        const response = request?.version === 2
+          ? await (await import('./device-ssh.mjs')).routeDeviceRequest(binding, request,
+            path.join(directory, 'device-ssh-targets.json'))
+          : await sendDeviceRequest(binding, request);
+        binding.assertCurrent();
+        await writeFrame(process.stdout, response);
+      }
     }
   } catch {
     process.exitCode = 1;

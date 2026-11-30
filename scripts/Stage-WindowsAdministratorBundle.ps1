@@ -3985,8 +3985,9 @@ function Remove-CompletedLocalProbe([string]$BundleRoot, [string]$ProbeRoot) {
 
 function Assert-AdministratorInstallClosure($Layout) {
     $runtime = @('device-native-host.mjs','device-operations.mjs','device-owner.mjs','device-server.mjs','device-ssh.mjs',
-        'host.mjs','lifecycle.mjs','operation-receipts.mjs','package-lock.json','package.json','prepared-process.mjs',
-        'process-observation.mjs','profile.mjs','research-handoff.mjs','research-runner.mjs','runtime.mjs','setup-cli.mjs',
+        'host.mjs','lifecycle.mjs','official-startup.mjs','official-startup-maintenance.mjs','official-startup-runtime.mjs',
+        'operation-receipts.mjs','package-lock.json','package.json','prepared-process.mjs',
+        'process-observation.mjs','profile.mjs','research-handoff.mjs','research-runner.mjs','runtime-diagnostics.mjs','runtime.mjs','setup-cli.mjs',
         'tunnel-pins.json','upstream-pin.json','windows-child.mjs','windows-process-query.cs','windows-admin-owner.mjs',
         'windows-admin-browser-host.mjs','windows-admin-demand.mjs','windows-admin-intent.mjs','windows-owner-job.cs',
         'windows-admin-browser-session.mjs','windows-browser-peer.cs','windows-browser-peer.ps1','agent-continue-build-evidence.json')
