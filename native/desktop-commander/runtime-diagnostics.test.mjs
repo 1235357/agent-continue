@@ -20,6 +20,46 @@ const readyState = {
 
 test('read-only runtime diagnostics module exists', () => assert.ok(api));
 
+test('installed payload audit reports the exact drifted runtime file without paths', { skip: !api }, t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agentcontinue-payload-audit-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const app = path.join(base, 'app');
+  fs.mkdirSync(app);
+  const files = ['runtime-diagnostics.mjs', 'device-native-host.mjs'].map(name => {
+    const bytes = Buffer.from(`synthetic ${name}\n`);
+    fs.writeFileSync(path.join(app, name), bytes);
+    return { path: name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  });
+  const expected = { format: 'agent-continue-payload', version: 1,
+    provider: { name: '@wonderwhy-er/desktop-commander', version: '0.3.1' }, files };
+  const manifest = JSON.stringify(expected) + '\n';
+  const manifestSha256 = createHash('sha256').update(JSON.stringify(expected)).digest('hex');
+  fs.writeFileSync(path.join(base, 'payload-manifest.json'), manifest);
+  assert.deepEqual(api.auditInstalledPayload(base, expected), {
+    status: 'current', expectedFiles: 2, installedFiles: 2, manifestMatches: true,
+    expectedManifestSha256: manifestSha256,
+    installedManifestSha256: manifestSha256,
+    drifted: [], missing: [], extra: [],
+  });
+  fs.writeFileSync(path.join(base, 'payload-manifest.json'), JSON.stringify({ ...expected,
+    provider: { ...expected.provider, version: '0.3.2' } }) + '\n');
+  assert.equal(api.auditInstalledPayload(base, expected).status, 'upgrade-required');
+  fs.writeFileSync(path.join(base, 'payload-manifest.json'), manifest);
+  fs.appendFileSync(path.join(app, 'runtime-diagnostics.mjs'), 'drift\n');
+  const drifted = api.auditInstalledPayload(base, expected);
+  assert.equal(drifted.status, 'upgrade-required');
+  assert.deepEqual(drifted.drifted, ['runtime-diagnostics.mjs']);
+  assert.equal(JSON.stringify(drifted).includes(base), false);
+  fs.unlinkSync(path.join(app, 'device-native-host.mjs'));
+  fs.writeFileSync(path.join(app, 'unexpected.mjs'), 'unexpected\n');
+  const incomplete = api.auditInstalledPayload(base, expected);
+  assert.equal(incomplete.status, 'upgrade-required');
+  assert.deepEqual(incomplete.missing, ['device-native-host.mjs']);
+  assert.deepEqual(incomplete.extra, ['unexpected.mjs']);
+  assert.equal(api.auditInstalledPayload(base, null).status, 'not-observed');
+  assert.equal(api.auditInstalledPayload(base, { ...expected, files: [{ ...files[0], path: '../private' }] }).status, 'invalid');
+});
+
 function scratch(t) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'agentcontinue-diagnostics-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -208,6 +248,25 @@ test('native host reports diagnostics without starting an owner or creating runt
   assert.deepEqual(snapshot(fixture.state), before);
   assert.equal(fs.existsSync(path.join(fixture.state, 'device-channel.json')), false);
   assert.equal(fs.existsSync(path.join(fixture.state, 'lifecycle.json')), false);
+});
+
+test('native host audits the install root rather than the state root for payload drift', { skip: !api }, async t => {
+  const fixture = await hostFixture(t);
+  const files = fs.readdirSync(fixture.app).filter(name => name !== 'device-native-binding.json').sort().map(name => {
+    const bytes = fs.readFileSync(path.join(fixture.app, name));
+    return { path: name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  });
+  const payloadManifest = { format: 'agent-continue-payload', version: 1,
+    provider: { name: '@wonderwhy-er/desktop-commander', version: '0.3.1' }, files };
+  fs.writeFileSync(path.join(fixture.base, 'payload-manifest.json'), JSON.stringify(payloadManifest) + '\n');
+  const request = { version: 1, id: 'payload-native', action: 'runtime-status', payloadManifest };
+  const result = await runHost(fixture, request);
+  assert.equal(result.code, 0, result.error);
+  const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+  assert.equal(response.payload.status, 'current');
+  assert.equal(response.payload.expectedFiles, files.length);
+  assert.equal(response.payload.installedFiles, files.length);
+  assert.deepEqual(response.payload.drifted, []);
 });
 
 test('native host rejects extra diagnostic fields and wrong origins with sanitized failure', { skip: !api }, async t => {
@@ -652,6 +711,22 @@ test('official runtime revoke and explicit adopt snapshots satisfy acceptance ve
   assert.equal(acceptance.ok, true, JSON.stringify(acceptance));
   assert.deepEqual(acceptance.checks.map(check => check.name),
     ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture']);
+});
+
+test('official runtime re-adoption reuses the bound client after revoke stops discovery', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  writeOfficialProfile(f);
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-before-client-loss' }));
+  const revoked = await api.controlOfficialRuntime('revoke', officialRepairOptions(f, {
+    id: 'revoke-before-client-loss', inspectClient: () => 'stopped', spawn: () => fakeOfficialChild(),
+  }));
+  assert.equal(revoked.operation.status, 'settled');
+  const recovered = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, {
+    id: 'adopt-after-client-loss', clientPath: null, discoverClient: async () => null,
+    inspectClient: () => 'stopped', spawn: () => assert.fail('re-adoption must not spawn'),
+  }));
+  assert.deepEqual(recovered.operation, { id: 'adopt-after-client-loss', action: 'adopt', status: 'settled' });
+  assert.equal(recovered.state.paused, false);
 });
 
 test('official runtime adoption rejects missing, multiple or invalid profiles', { skip: !api }, async t => {

@@ -83,6 +83,13 @@ class ReleaseSourceTests(unittest.TestCase):
         for command in ("gh release upload", "gh release edit", "--clobber"):
             self.assertNotIn(command, workflow)
 
+    def test_extension_check_workflow_generates_payload_before_packaging(self):
+        workflow = (CHECK.parents[1] / ".github/workflows/test.yml").read_text(encoding="utf-8")
+        prepare = "prepareCompatibilityPayload()"
+        package = "python3 scripts/package.py --windows-preview"
+        self.assertIn(prepare, workflow)
+        self.assertLess(workflow.index(prepare), workflow.index(package))
+
     def test_create_step_only_stages_a_draft_for_an_unused_tag(self):
         if os.name == "nt":
             bash = Path(shutil.which("git")).resolve().parents[1] / "bin/bash.exe"

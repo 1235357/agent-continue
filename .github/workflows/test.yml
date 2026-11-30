@@ -31,4 +31,5 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_package.py
       - run: python3 -m unittest discover -s tests -p test_release_source.py
       - run: python3 -m unittest discover -s tests -p test_release_installer_pin.py
+      - run: node --input-type=module -e "import { prepareCompatibilityPayload } from './scripts/prepare-npm-payload.mjs'; prepareCompatibilityPayload();"
       - run: python3 scripts/package.py --windows-preview

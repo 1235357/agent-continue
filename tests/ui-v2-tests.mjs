@@ -1505,14 +1505,14 @@ try {
     assert.doesNotMatch(updatedSummary, /Recorded dispatch attempts: 0/);
     const download = page.waitForEvent('download'); await page.locator('#exportLogs').click(); await download;
     const report = await page.evaluate(async () => JSON.parse(await __uiMock.exports.at(-1).text()));
-    assert.equal(report.version, 6); assert.equal(report.deliveries[0].counters.modelWrites, 1);
+    assert.equal(report.version, 7); assert.equal(report.deliveries[0].counters.modelWrites, 1);
     assert.equal(report.deliveries[0].counters.preSubmitTransportBackoffs, 3);
     assert.equal(report.deliveries[0].timings.maxPreSubmitTransportBackoffMs, 600);
     assert.equal(report.deliveries[0].startedAt, undefined);
     assert.ok(!JSON.stringify(report).includes('SYNTHETIC_PRIVATE_DIAGNOSTIC_INJECTION'));
     assert.equal(await page.evaluate(() => __uiMock.requests.filter(r => /^(START|RESUME|SEND)/.test(r.type)).length), 0);
     assert.deepEqual(diagnostic.errors, []);
-    pass('Delivery diagnostics: live stage/counters, persistence warning, narrow layout and schema6 export without private fields.');
+    pass('Delivery diagnostics: live stage/counters, persistence warning, narrow layout and schema7 export without private fields.');
     await diagnostic.context.close();
   }
   {

@@ -90,6 +90,11 @@ class PackageTests(unittest.TestCase):
         for name in names:
             destination = self.root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
+            if name == "native/bootstrap/payload-manifest.json" and not (ROOT / name).exists():
+                # CI's package-only job does not run the generated npm prepack stage.
+                destination.write_text(json.dumps({"format": "agent-continue-payload", "version": 1,
+                    "provider": {"name": "fixture", "version": "0.0.0"}, "files": []}) + "\n", encoding="utf-8")
+                continue
             destination.write_bytes(package.read_public(ROOT, name, cache))
         for folder in ("tests", "scripts", ".github"):
             (self.root / folder).mkdir(exist_ok=True)
@@ -105,7 +110,8 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(verifier_root.stop)
 
     def test_runtime_allowlist_contains_imported_device_and_setup_modules(self):
-        for name in ("native-bridge-diagnostics.js", "setup-payload-audit.js"):
+        for name in ("native-bridge-diagnostics.js", "setup-payload-audit.js",
+                     "native/bootstrap/payload-manifest.json"):
             self.assertIn(name, package.RUNTIME_FILES)
 
     def test_source_archive_includes_graphical_build_and_acceptance_tools(self):

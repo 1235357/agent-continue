@@ -71,6 +71,52 @@ test('runtime diagnostics use a fixed read-only action and closed bounded state'
   }
 });
 
+test('runtime diagnostics forward the bundled payload manifest and export bounded drift state', async () => {
+  const state = { installation: 'verified', configuration: 'configured', manager: 'stopped',
+    tunnel: 'ready', paused: true, chatAuthorization: 'not-observed' };
+  const payloadManifest = { format: 'agent-continue-payload', version: 1,
+    provider: { name: '@wonderwhy-er/desktop-commander', version: '0.3.1' },
+    files: [{ path: 'runtime-diagnostics.mjs', bytes: 10, sha256: 'a'.repeat(64) }] };
+  const payload = { status: 'upgrade-required', expectedFiles: 1, installedFiles: 1, manifestMatches: false,
+    expectedManifestSha256: 'b'.repeat(64), installedManifestSha256: 'c'.repeat(64),
+    drifted: ['runtime-diagnostics.mjs'], missing: [], extra: [] };
+  const requests = [], diagnostics = [];
+  const runtime = {
+    getURL: value => 'chrome-extension://fixture/' + value,
+    fetch: async value => {
+      assert.equal(value, 'chrome-extension://fixture/native/bootstrap/payload-manifest.json');
+      return { ok: true, json: async () => payloadManifest };
+    },
+    async sendNativeMessage(host, request) {
+      requests.push(request);
+      return { version: 1, id: request.id, action: request.action, ok: true, state, payload };
+    },
+    async sendMessage(message) { diagnostics.push(message.diagnostic); return { ok: true }; },
+  };
+  assert.deepEqual(await readRuntimeStatus(runtime, 'payload-fixture', 1000), { kind: 'observed', state, payload });
+  assert.deepEqual(requests, [{ version: 1, id: 'payload-fixture', action: 'runtime-status', payloadManifest }]);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(diagnostics[0].payloadState, payload);
+});
+
+test('runtime diagnostics reject unbounded or path-bearing payload audit receipts', async () => {
+  const state = { installation: 'verified', configuration: 'missing', manager: 'stopped',
+    tunnel: 'not-configured', paused: true, chatAuthorization: 'not-observed' };
+  for (const payload of [
+    { status: 'current', expectedFiles: 1, installedFiles: 1, manifestMatches: true,
+      expectedManifestSha256: 'a'.repeat(64), installedManifestSha256: 'a'.repeat(64),
+      drifted: [], missing: [], extra: [], path: 'C:\\private' },
+    { status: 'upgrade-required', expectedFiles: 1, installedFiles: 1, manifestMatches: false,
+      expectedManifestSha256: 'a'.repeat(64), installedManifestSha256: 'b'.repeat(64),
+      drifted: ['../private'], missing: [], extra: [] },
+  ]) {
+    const result = await readRuntimeStatus({ async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state, payload };
+    } }, 'payload-invalid', 1000);
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
 test('runtime diagnostics can target only the fixed browser-wake host', async () => {
   const calls = [];
   const runtime = { async sendNativeMessage(host, request) {
@@ -128,6 +174,10 @@ test('official doctor uses a fixed read-only action and strips all unbounded det
   assert.equal(typeof readOfficialTunnelDoctor, 'function');
   assert.deepEqual(await readOfficialTunnelDoctor(runtime, 'doctor-fixture', 1000), { kind: 'observed', state });
   assert.deepEqual(requests, [[HOST, { version: 1, id: 'doctor-fixture', action: 'official-tunnel-doctor' }]]);
+  const unavailable = { result: 'unavailable', failedChecks: [], checks: [] };
+  assert.deepEqual(await readOfficialTunnelDoctor({ async sendNativeMessage(host, request) {
+    return { ...request, ok: true, state: unavailable };
+  } }, 'doctor-unavailable', 1000), { kind: 'observed', state: unavailable });
   for (const bad of [
     { ...state, summary: 'private path' },
     { ...state, failedChecks: ['other'] },
@@ -138,7 +188,6 @@ test('official doctor uses a fixed read-only action and strips all unbounded det
     { ...state, checks: [{ id: 'profile_load', status: 'FAIL', summary: 'private' }] },
     { ...state, checks: [{ id: '../private', status: 'FAIL' }] },
     { ...state, checks: [{ id: 'profile_load', status: 'FAIL' }, { id: 'profile_load', status: 'FAIL' }] },
-    { result: 'unavailable', failedChecks: [], checks: [] },
   ]) {
     const result = await readOfficialTunnelDoctor({ async sendNativeMessage(host, request) {
       return { ...request, ok: true, state: bad };
@@ -193,6 +242,24 @@ test('official runtime control uses fixed actions and preserves bounded operatio
     });
     assert.deepEqual(requests, [{ version: 1, id: 'official-' + action, action: bridgeAction }]);
   }
+});
+
+test('official runtime diagnostics preserve operation status and sanitized state', async () => {
+  const state = { mcp: 'configured', mcpHealth: 'idle', configuration: 'configured', client: 'stopped',
+    tunnel: 'not-observed', paused: true, chatAuthorization: 'not-observed' };
+  const diagnostics = [];
+  const runtime = {
+    async sendNativeMessage(host, request) {
+      return { ...request, ok: true, state, operation: { id: request.id, action: 'adopt', status: 'not-executed' } };
+    },
+    async sendMessage(message) { diagnostics.push(message.diagnostic); return { ok: true }; },
+  };
+  const result = await controlOfficialRuntime(runtime, 'adopt', 'adopt-diagnostic', 1000);
+  assert.deepEqual(result.operation, { id: 'adopt-diagnostic', action: 'adopt', status: 'not-executed' });
+  assert.deepEqual(diagnostics, [{ code: 'native-bridge', action: 'official-runtime-adopt', host: 'device-control',
+    outcome: 'observed', reason: 'observed', durationMs: diagnostics[0].durationMs,
+    requestId: 'adopt-diagnostic', operationId: 'adopt-diagnostic', operationAction: 'adopt',
+    operationStatus: 'not-executed', officialState: state }]);
 });
 
 test('official runtime control rejects arbitrary actions, hosts and malformed receipts', async () => {

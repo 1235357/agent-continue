@@ -19,7 +19,9 @@ const directActions = new Set([...diagnosticActions, ...officialRuntimeActions.k
 const exact = (value,keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key=>Object.hasOwn(value,key));
 const validDiagnostic = (request, action) => action === request?.action && directActions.has(action) &&
-  exact(request,['version','id','action']) && request.version === 1 &&
+  (exact(request,['version','id','action']) || action === 'runtime-status' &&
+    exact(request,['version','id','action','payloadManifest']) && request.payloadManifest !== null &&
+    typeof request.payloadManifest === 'object' && !Array.isArray(request.payloadManifest)) && request.version === 1 &&
   typeof request.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(request.id);
 
 function officialRepairStatePath() {
@@ -30,7 +32,12 @@ function officialRepairStatePath() {
 async function dispatchRuntimeRequest(request, binding, observeManager) {
   const diagnostics = await import('./runtime-diagnostics.mjs');
   if (request.action === 'runtime-status') {
-    return { state: await diagnostics.readRuntimeDiagnostics(binding.root, { observeManager }) };
+    const [state, payload] = await Promise.all([
+      diagnostics.readRuntimeDiagnostics(binding.root, { observeManager }),
+      Promise.resolve().then(() => request.payloadManifest
+        ? diagnostics.auditInstalledPayload(path.dirname(binding.root), request.payloadManifest) : null),
+    ]);
+    return { state, ...(payload ? { payload } : {}) };
   }
   if (request.action === 'official-tunnel-status') {
     return { state: await diagnostics.readOfficialTunnelStatus({ repairState: officialRepairStatePath() }) };

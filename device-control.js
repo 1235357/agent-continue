@@ -23,16 +23,16 @@ const validID = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.te
 const bridgeHostKind = host => host === 'com.agentcontinue.device_wake' ? 'device-wake' : 'device-control';
 const bridgeFailureReason = error => error?.message === 'Specified native messaging host not found.' ? 'host-absent' :
   error?.message === 'timeout' ? 'timeout' : 'transport';
-function reportBridgeDiagnostic(runtime, action, host, startedAt, outcome, reason) {
+function reportBridgeDiagnostic(runtime, action, host, startedAt, outcome, reason, details = {}) {
   if (typeof runtime?.sendMessage !== 'function') return;
   const diagnostic = sanitizeNativeBridgeDiagnostic({ code: 'native-bridge', action, host: bridgeHostKind(host),
-    outcome, reason, durationMs: Math.max(0, Date.now() - startedAt) });
+    outcome, reason, durationMs: Math.max(0, Date.now() - startedAt), ...details });
   if (!diagnostic) return;
   try { void Promise.resolve(runtime.sendMessage({ type: 'ACTIVITY_DIAGNOSTIC', diagnostic })).catch(() => {}); }
   catch { /* Diagnostics never change device-control behavior. */ }
 }
-const bridgeUnavailable = (runtime, action, host, startedAt, reason) => {
-  reportBridgeDiagnostic(runtime, action, host, startedAt, 'unavailable', reason);
+const bridgeUnavailable = (runtime, action, host, startedAt, reason, details = {}) => {
+  reportBridgeDiagnostic(runtime, action, host, startedAt, 'unavailable', reason, details);
   return { kind: 'unavailable', reason };
 };
 const exactKeys = (value, required, optional = []) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -45,15 +45,18 @@ const validOfficialState = value => exactKeys(value, ['mcp', 'mcpHealth', 'confi
   ['ready', 'stale', 'unreachable', 'not-observed', 'not-configured', 'unknown'].includes(value.tunnel) &&
   (value.paused === null || typeof value.paused === 'boolean') && value.chatAuthorization === 'not-observed';
 const validOfficialDoctorState = value => exactKeys(value, ['result', 'failedChecks', 'checks']) &&
-  ['ok', 'fail'].includes(value.result) && Array.isArray(value.failedChecks) && value.failedChecks.length <= 64 &&
-  Array.isArray(value.checks) && value.checks.length > 0 && value.checks.length <= 64 &&
-  value.checks.every(check => exactKeys(check, ['id', 'status']) &&
-    typeof check.id === 'string' && /^[a-z0-9_-]{1,64}$/.test(check.id) && ['PASS', 'FAIL', 'SKIP'].includes(check.status)) &&
-  new Set(value.checks.map(check => check.id)).size === value.checks.length &&
-  value.failedChecks.every(id => typeof id === 'string' && value.checks.some(check => check.id === id && check.status === 'FAIL')) &&
-  new Set(value.failedChecks).size === value.failedChecks.length &&
-  value.failedChecks.length === value.checks.filter(check => check.status === 'FAIL').length &&
-  (value.result === 'fail' || value.failedChecks.length === 0);
+  Array.isArray(value.failedChecks) && value.failedChecks.length <= 64 &&
+  Array.isArray(value.checks) && value.checks.length <= 64 &&
+  (value.result === 'unavailable'
+    ? value.failedChecks.length === 0 && value.checks.length === 0
+    : ['ok', 'fail'].includes(value.result) && value.checks.length > 0 &&
+      value.checks.every(check => exactKeys(check, ['id', 'status']) &&
+        typeof check.id === 'string' && /^[a-z0-9_-]{1,64}$/.test(check.id) && ['PASS', 'FAIL', 'SKIP'].includes(check.status)) &&
+      new Set(value.checks.map(check => check.id)).size === value.checks.length &&
+      value.failedChecks.every(id => typeof id === 'string' && value.checks.some(check => check.id === id && check.status === 'FAIL')) &&
+      new Set(value.failedChecks).size === value.failedChecks.length &&
+      value.failedChecks.length === value.checks.filter(check => check.status === 'FAIL').length &&
+      (value.result === 'fail' || value.failedChecks.length === 0));
 const validOfficialStartupState = value => exactKeys(value, ['enabled', 'task', 'entry', 'mechanism', 'helper', 'profile', 'user']) &&
   ['enabled', 'disabled', 'not-configured', 'invalid'].includes(value.enabled) &&
   ['ready', 'disabled', 'not-observed', 'conflict', 'unknown'].includes(value.task) &&
@@ -62,6 +65,34 @@ const validOfficialStartupState = value => exactKeys(value, ['enabled', 'task', 
   ['valid', 'invalid', 'missing', 'not-observed'].includes(value.helper) &&
   ['bound', 'not-adopted', 'revoked', 'drift', 'not-observed', 'unknown'].includes(value.profile) &&
   ['current', 'mismatch', 'unknown', 'not-observed'].includes(value.user);
+const payloadFileName = /^[A-Za-z0-9@_.+-]{1,128}$/;
+const payloadHash = /^[a-f0-9]{64}$/;
+const validPayloadState = value => exactKeys(value, ['status', 'expectedFiles', 'installedFiles', 'manifestMatches',
+  'expectedManifestSha256', 'installedManifestSha256', 'drifted', 'missing', 'extra']) &&
+  ['current', 'upgrade-required', 'invalid', 'not-observed'].includes(value.status) &&
+  Number.isSafeInteger(value.expectedFiles) && value.expectedFiles >= 0 && value.expectedFiles <= 256 &&
+  Number.isSafeInteger(value.installedFiles) && value.installedFiles >= 0 && value.installedFiles <= 256 &&
+  typeof value.manifestMatches === 'boolean' &&
+  (value.expectedManifestSha256 === null || typeof value.expectedManifestSha256 === 'string' && payloadHash.test(value.expectedManifestSha256)) &&
+  (value.installedManifestSha256 === null || typeof value.installedManifestSha256 === 'string' && payloadHash.test(value.installedManifestSha256)) &&
+  [value.drifted, value.missing, value.extra].every(list => Array.isArray(list) && list.length <= 64 &&
+    list.every(name => typeof name === 'string' && payloadFileName.test(name) && name !== '.' && name !== '..') &&
+    new Set(list).size === list.length);
+const payloadManifestCache = new WeakMap();
+async function expectedPayloadManifest(runtime) {
+  if (!runtime || typeof runtime.getURL !== 'function') return null;
+  if (!payloadManifestCache.has(runtime)) payloadManifestCache.set(runtime, (async () => {
+    try {
+      const fetchFn = typeof runtime.fetch === 'function' ? runtime.fetch : globalThis.fetch;
+      if (typeof fetchFn !== 'function') return null;
+      const response = await fetchFn(runtime.getURL('native/bootstrap/payload-manifest.json'));
+      if (!response?.ok) return null;
+      const value = await response.json();
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    } catch { return null; }
+  })());
+  return payloadManifestCache.get(runtime);
+}
 const validPending = (value, browserManaged) => exactKeys(value, ['version', 'id', 'action'], browserManaged ? ['ownerId'] : []) &&
   value.version === 1 && validID(value.id) && mutations.has(value.action) &&
   (!Object.hasOwn(value, 'ownerId') || validID(value.ownerId));
@@ -101,19 +132,26 @@ export async function controlDevice(runtime, action, id = crypto.randomUUID(), t
     ]);
     let result;
     try { result = decodeResponse(response, id, action, target); }
-    catch { return bridgeUnavailable(runtime, action, HOST, startedAt, 'invalid-response'); }
+    catch { return bridgeUnavailable(runtime, action, HOST, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' }); }
     reportBridgeDiagnostic(runtime, action, HOST, startedAt, result.kind === 'rejected' ? 'rejected' : 'observed',
-      result.kind === 'rejected' ? 'rejected' : 'observed');
+      result.kind === 'rejected' ? 'rejected' : 'observed', {
+        requestId: id, ...(result.kind === 'rejected' ? { failureStage: 'response' } : {}),
+        ...(result.kind === 'observed' ? { deviceState: { paused: result.paused, connection: result.connection },
+          ...(result.operation ? { operationId: result.operation.id, operationAction: result.operation.action,
+            operationStatus: result.operation.status } : {}) } : {}),
+      });
     return result;
   } catch (error) {
-    return bridgeUnavailable(runtime, action, HOST, startedAt, bridgeFailureReason(error));
+    return bridgeUnavailable(runtime, action, HOST, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }
 }
 
 export async function readRuntimeStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST) {
   if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
       ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
-  const request = Object.freeze({ version: 1, id, action: 'runtime-status' });
+  const payloadManifest = await expectedPayloadManifest(runtime);
+  const request = Object.freeze({ version: 1, id, action: 'runtime-status',
+    ...(payloadManifest ? { payloadManifest } : {}) });
   const startedAt = Date.now();
   let timer;
   try {
@@ -122,20 +160,31 @@ export async function readRuntimeStatus(runtime, id = crypto.randomUUID(), timeo
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
     ]);
     const s = response?.state;
-    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state'], ['payload']) ||
         response.version !== 1 || response.id !== id || response.action !== 'runtime-status' || response.ok !== true ||
         !exactKeys(s, ['installation', 'configuration', 'manager', 'tunnel', 'paused', 'chatAuthorization']) ||
         !['verified', 'invalid'].includes(s.installation) ||
         !['configured', 'missing', 'invalid'].includes(s.configuration) ||
         !['ready', 'stopped', 'unknown'].includes(s.manager) ||
         !['ready', 'stale', 'unreachable', 'not-observed', 'not-configured', 'unknown'].includes(s.tunnel) ||
-        s.paused !== null && typeof s.paused !== 'boolean' || s.chatAuthorization !== 'not-observed') {
-      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response');
+        s.paused !== null && typeof s.paused !== 'boolean' || s.chatAuthorization !== 'not-observed' ||
+        Object.hasOwn(response, 'payload') && !validPayloadState(response.payload)) {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
     }
-    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed');
-    return { kind: 'observed', state: Object.freeze({ ...s }) };
+    const payload = Object.hasOwn(response, 'payload') ? Object.freeze({
+      status: response.payload.status, expectedFiles: response.payload.expectedFiles,
+      installedFiles: response.payload.installedFiles, manifestMatches: response.payload.manifestMatches,
+      expectedManifestSha256: response.payload.expectedManifestSha256,
+      installedManifestSha256: response.payload.installedManifestSha256,
+      drifted: Object.freeze([...response.payload.drifted]), missing: Object.freeze([...response.payload.missing]),
+      extra: Object.freeze([...response.payload.extra]),
+    }) : null;
+    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed', {
+      requestId: id, runtimeState: s, ...(payload ? { payloadState: payload } : {}),
+    });
+    return { kind: 'observed', state: Object.freeze({ ...s }), ...(payload ? { payload } : {}) };
   } catch (error) {
-    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error));
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }
 }
 
@@ -154,12 +203,12 @@ export async function readOfficialTunnelStatus(runtime, id = crypto.randomUUID()
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
         response.version !== 1 || response.id !== id || response.action !== 'official-tunnel-status' || response.ok !== true ||
         !validOfficialState(s)) {
-      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response');
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
     }
-    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed');
+    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed', { requestId: id, officialState: s });
     return { kind: 'observed', state: Object.freeze({ ...s }) };
   } catch (error) {
-    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error));
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }
 }
 
@@ -178,13 +227,15 @@ export async function readOfficialTunnelDoctor(runtime, id = crypto.randomUUID()
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
         response.version !== 1 || response.id !== id || response.action !== request.action || response.ok !== true ||
         !validOfficialDoctorState(s)) {
-      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response');
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
     }
-    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed');
+    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed', {
+      requestId: id, doctorResult: s.result, doctorFailedChecks: s.failedChecks, doctorCheckCount: s.checks.length,
+    });
     return { kind: 'observed', state: Object.freeze({ result: s.result, failedChecks: Object.freeze([...s.failedChecks]),
       checks: Object.freeze(s.checks.map(check => Object.freeze({ id: check.id, status: check.status }))) }) };
   } catch (error) {
-    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error));
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }
 }
 
@@ -204,21 +255,24 @@ export async function controlOfficialRuntime(runtime, action, id = crypto.random
     ]);
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state', 'operation']) ||
         response.version !== 1 || response.id !== id || response.action !== bridgeAction ||
-        typeof response.ok !== 'boolean') return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response');
+        typeof response.ok !== 'boolean') return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'response' });
     if (!response.ok) {
-      reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'rejected', 'rejected');
+      reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'rejected', 'rejected', { requestId: id, failureStage: 'response' });
       return { kind: 'rejected' };
     }
     const s = response.state, op = response.operation;
     if (!validOfficialState(s) || !exactKeys(op, ['id', 'action', 'status']) ||
         op.id !== id || op.action !== action ||
         !['in-progress', 'settled', 'not-executed', 'unknown'].includes(op.status)) {
-      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response');
+      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
     }
-    reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'observed', 'observed');
+    reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'observed', 'observed', {
+      requestId: id, operationId: op.id, operationAction: op.action, operationStatus: op.status,
+      officialState: s,
+    });
     return { kind: 'observed', state: Object.freeze({ ...s }), operation: Object.freeze({ ...op }) };
   } catch (error) {
-    return bridgeUnavailable(runtime, bridgeAction, host, startedAt, bridgeFailureReason(error));
+    return bridgeUnavailable(runtime, bridgeAction, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }
 }
 
@@ -236,11 +290,11 @@ export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(
     const s = response?.state;
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
         response.version !== 1 || response.id !== id || response.action !== request.action || response.ok !== true ||
-        !validOfficialStartupState(s)) return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response');
-    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed');
+        !validOfficialStartupState(s)) return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
+    reportBridgeDiagnostic(runtime, request.action, host, startedAt, 'observed', 'observed', { requestId: id, startupState: s });
     return { kind: 'observed', state: Object.freeze({ ...s }) };
   } catch (error) {
-    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error));
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }
 }
 
@@ -260,20 +314,23 @@ export async function controlOfficialStartup(runtime, action, id = crypto.random
     ]);
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state', 'operation']) ||
         response.version !== 1 || response.id !== id || response.action !== bridgeAction ||
-        typeof response.ok !== 'boolean') return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response');
+        typeof response.ok !== 'boolean') return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'response' });
     if (!response.ok) {
-      reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'rejected', 'rejected');
+      reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'rejected', 'rejected', { requestId: id, failureStage: 'response' });
       return { kind: 'rejected' };
     }
     const s = response.state, op = response.operation;
     if (!validOfficialStartupState(s) || !exactKeys(op, ['id', 'action', 'status']) ||
         op.id !== id || op.action !== action || !['settled', 'not-executed', 'unknown'].includes(op.status)) {
-      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response');
+      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
     }
-    reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'observed', 'observed');
+    reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'observed', 'observed', {
+      requestId: id, operationId: op.id, operationAction: op.action, operationStatus: op.status,
+      startupState: s,
+    });
     return { kind: 'observed', state: Object.freeze({ ...s }), operation: Object.freeze({ ...op }) };
   } catch (error) {
-    return bridgeUnavailable(runtime, bridgeAction, host, startedAt, bridgeFailureReason(error));
+    return bridgeUnavailable(runtime, bridgeAction, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }
 }
 

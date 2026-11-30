@@ -33,7 +33,7 @@ test('support export contains version and bounded typed event metadata, not raw 
   const value = await build([{ at: now - 1000, event: 'unconfirmed', message: secret,
     diagnostic: { code: 'execution-exception', durationMs: 123, stack: secret }, prompt: secret, url: secret }]);
   assert.deepEqual(value, {
-    format: 'agent-continue-activity', version: 6, extensionVersion: '2.1.0',
+    format: 'agent-continue-activity', version: 7, extensionVersion: '2.1.0',
     timestampMode: 'relative-ms', excludedEntries: 0,
     retention: { logs: 200, deliveries: 20, incidentLogs: 200, incidentDeliveries: 20 },
     logs: [{ elapsedMs: 0, event: 'unconfirmed', diagnostic: { code: 'execution-exception', durationMs: 123 } }],
@@ -55,6 +55,57 @@ test('native bridge diagnostics and bounded environment metadata survive export'
   assert.deepEqual(value.nativeBridge, { total: 1, countsByAction: { 'official-tunnel-status': 1 },
     countsByReason: { transport: 1 }, countsByOutcome: { unavailable: 1 } });
   assert.equal(JSON.stringify(value).includes(secret), false);
+});
+
+test('native bridge operation diagnostics survive schema 7 export without private content', async () => {
+  const state = { mcp: 'configured', mcpHealth: 'idle', configuration: 'configured', client: 'stopped',
+    tunnel: 'not-observed', paused: true, chatAuthorization: 'not-observed' };
+  const value = await build([{ at: now, event: 'error', message: secret,
+    diagnostic: { code: 'native-bridge', action: 'official-runtime-adopt', host: 'device-control',
+      outcome: 'observed', reason: 'observed', durationMs: 23, requestId: 'adopt-1', operationId: 'adopt-1',
+      operationAction: 'adopt', operationStatus: 'not-executed', officialState: state,
+      path: secret, apiKey: secret } }]);
+  assert.equal(value.version, 7);
+  assert.deepEqual(value.logs[0].diagnostic, { code: 'native-bridge', action: 'official-runtime-adopt',
+    host: 'device-control', outcome: 'observed', reason: 'observed', durationMs: 23,
+    requestId: 'adopt-1', operationId: 'adopt-1', operationAction: 'adopt',
+    operationStatus: 'not-executed', officialState: state });
+  assert.deepEqual(value.nativeBridge, { total: 1, countsByAction: { 'official-runtime-adopt': 1 },
+    countsByReason: { observed: 1 }, countsByOutcome: { observed: 1 },
+    countsByOperationStatus: { 'not-executed': 1 } });
+  assert.equal(JSON.stringify(value).includes(secret), false);
+});
+
+test('native payload audit state survives schema 7 export and summary', async () => {
+  const payloadState = { status: 'upgrade-required', expectedFiles: 25, installedFiles: 25,
+    manifestMatches: false, expectedManifestSha256: 'a'.repeat(64), installedManifestSha256: 'b'.repeat(64),
+    drifted: ['runtime-diagnostics.mjs'], missing: [], extra: [] };
+  const value = await build([{ at: now, event: 'error', message: secret,
+    diagnostic: { code: 'native-bridge', action: 'runtime-status', host: 'device-control',
+      outcome: 'observed', reason: 'observed', durationMs: 19, requestId: 'payload-1',
+      runtimeState: { installation: 'verified', configuration: 'missing', manager: 'stopped',
+        tunnel: 'not-configured', paused: true, chatAuthorization: 'not-observed' },
+      payloadState, path: secret } }]);
+  assert.deepEqual(value.logs[0].diagnostic.payloadState, payloadState);
+  assert.deepEqual(value.nativeBridge.countsByPayloadStatus, { 'upgrade-required': 1 });
+  assert.equal(JSON.stringify(value).includes(secret), false);
+});
+
+test('native bridge event classification and dedup distinguish operation receipts', async () => {
+  const { nativeBridgeEvent, nativeBridgeDedupKey } = await module('native-bridge-diagnostics.js');
+  const base = { code: 'native-bridge', action: 'official-runtime-adopt', host: 'device-control',
+    outcome: 'observed', reason: 'observed', durationMs: 1 };
+  assert.equal(nativeBridgeEvent({ ...base, operationStatus: 'settled' }), 'ready');
+  assert.equal(nativeBridgeEvent({ ...base, operationStatus: 'not-executed' }), 'error');
+  assert.equal(nativeBridgeEvent({ ...base, operationStatus: 'unknown' }), 'error');
+  assert.equal(nativeBridgeEvent({ ...base, outcome: 'unavailable' }), 'error');
+  assert.notEqual(nativeBridgeDedupKey({ ...base, operationId: 'adopt-1', operationStatus: 'not-executed' }),
+    nativeBridgeDedupKey({ ...base, operationId: 'adopt-2', operationStatus: 'not-executed' }));
+  assert.equal(nativeBridgeDedupKey({ ...base, officialState: { mcp: 'configured' } }),
+    nativeBridgeDedupKey({ ...base, officialState: { mcp: 'configured' } }));
+  assert.notEqual(nativeBridgeDedupKey({ ...base, action: 'official-tunnel-doctor', doctorResult: 'ok', doctorCheckCount: 2 }),
+    nativeBridgeDedupKey({ ...base, action: 'official-tunnel-doctor', doctorResult: 'fail', doctorCheckCount: 2,
+      doctorFailedChecks: ['transport'] }));
 });
 
 test('malformed or unexpected persisted entries are not forwarded as issue content', async () => {

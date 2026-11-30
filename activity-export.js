@@ -173,6 +173,7 @@ function sanitizeEnvironment(raw) {
 
 function summarizeNativeBridge(entries) {
   const countsByAction = {}, countsByReason = {}, countsByOutcome = {};
+  const countsByOperationStatus = {}, countsByFailureStage = {}, countsByPayloadStatus = {};
   let total = 0;
   for (const entry of entries) {
     const diagnostic = entry.diagnostic;
@@ -181,8 +182,14 @@ function summarizeNativeBridge(entries) {
     countsByAction[diagnostic.action] = (countsByAction[diagnostic.action] || 0) + 1;
     countsByReason[diagnostic.reason] = (countsByReason[diagnostic.reason] || 0) + 1;
     countsByOutcome[diagnostic.outcome] = (countsByOutcome[diagnostic.outcome] || 0) + 1;
+    if (diagnostic.operationStatus) countsByOperationStatus[diagnostic.operationStatus] = (countsByOperationStatus[diagnostic.operationStatus] || 0) + 1;
+    if (diagnostic.failureStage) countsByFailureStage[diagnostic.failureStage] = (countsByFailureStage[diagnostic.failureStage] || 0) + 1;
+    if (diagnostic.payloadState?.status) countsByPayloadStatus[diagnostic.payloadState.status] = (countsByPayloadStatus[diagnostic.payloadState.status] || 0) + 1;
   }
-  return total ? { total, countsByAction, countsByReason, countsByOutcome } : null;
+  return total ? { total, countsByAction, countsByReason, countsByOutcome,
+    ...(Object.keys(countsByOperationStatus).length ? { countsByOperationStatus } : {}),
+    ...(Object.keys(countsByFailureStage).length ? { countsByFailureStage } : {}),
+    ...(Object.keys(countsByPayloadStatus).length ? { countsByPayloadStatus } : {}) } : null;
 }
 
 export function buildActivityExport(options = {}) {
@@ -233,7 +240,7 @@ export function buildActivityExport(options = {}) {
   const summary = activityStats !== undefined ? sanitizeSummary(activityStats, includeTimestamps, origin) : null;
   const nativeBridge = summarizeNativeBridge(output);
   return {
-    format: 'agent-continue-activity', version: 6,
+    format: 'agent-continue-activity', version: 7,
     extensionVersion: versionMatch?.[0] === extensionVersion ? extensionVersion : 'unknown',
     timestampMode: includeTimestamps ? 'unix-ms' : 'relative-ms',
     ...(includeTimestamps ? { exportedAt: new Date(now).toISOString() } : {}),

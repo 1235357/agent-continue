@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [3.6.2] - 2026-11-29
+
+- Reuse the validated, already-bound official tunnel client when explicitly re-adopting a revoked runtime, so a stopped client process no longer makes recovery fail closed.
+- Record native control request/operation IDs, operation status, failure stage, enum-only runtime state and bounded doctor checks; log non-settled operations as errors instead of observed success.
+- Upgrade activity exports to schema 7 with operation-status and failure-stage summaries while keeping commands, paths, keys and raw errors out of diagnostics.
+- Include installed native-payload audit state in runtime diagnostics and exported JSON: expected/installed file counts, canonical manifest hashes, manifest match, and bounded drifted/missing/extra filename lists. Payload drift is logged as an error so an outdated native host is visible without manual inspection.
+
 ## [3.6.1] - 2026-11-29
 
 - Preserve the last successful device, official-tunnel and sign-in recovery diagnostics when a refresh fails, while disabling mutations based on stale state.

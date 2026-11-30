@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { controlDevice, readOfficialTunnelStatus } from '../device-control.js';
-import { sanitizeNativeBridgeDiagnostic } from '../native-bridge-diagnostics.js';
+import { sanitizeNativeBridgeDiagnostic, nativeBridgeEvent, nativeBridgeDedupKey } from '../native-bridge-diagnostics.js';
 
 const secret = 'SYNTHETIC_PRIVATE C:\\private\\path sk-test-secret';
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -30,6 +30,7 @@ test('native host absence is exported as a bounded diagnostic without local path
   assert.deepEqual(message.diagnostic, {
     code: 'native-bridge', action: 'status', host: 'device-control',
     outcome: 'unavailable', reason: 'host-absent', durationMs: message.diagnostic.durationMs,
+    requestId: 'accept-host-absent', failureStage: 'transport',
   });
   assert.ok(Number.isSafeInteger(message.diagnostic.durationMs) && message.diagnostic.durationMs >= 0);
   assert.equal(JSON.stringify(message).includes(secret), false);
@@ -79,4 +80,20 @@ test('native bridge diagnostic sanitizer rejects free text and unsafe numbers', 
     if (Object.hasOwn(patch, 'path') || Object.hasOwn(patch, 'message')) assert.deepEqual(value, valid);
     else assert.equal(value, null);
   }
+});
+
+test('payload drift is retained in diagnostics, classified as error, and not deduplicated away', () => {
+  const base = { code: 'native-bridge', action: 'runtime-status', host: 'device-control',
+    outcome: 'observed', reason: 'observed', durationMs: 12 };
+  const current = { ...base, payloadState: { status: 'current', expectedFiles: 25, installedFiles: 25,
+    manifestMatches: true, expectedManifestSha256: 'a'.repeat(64), installedManifestSha256: 'a'.repeat(64),
+    drifted: [], missing: [], extra: [] } };
+  const drifted = { ...base, payloadState: { ...current.payloadState, status: 'upgrade-required',
+    manifestMatches: false, installedManifestSha256: 'b'.repeat(64), drifted: ['runtime-diagnostics.mjs'] } };
+  assert.deepEqual(sanitizeNativeBridgeDiagnostic(drifted), drifted);
+  assert.equal(nativeBridgeEvent(current), 'ready');
+  assert.equal(nativeBridgeEvent(drifted), 'error');
+  assert.notEqual(nativeBridgeDedupKey(current), nativeBridgeDedupKey(drifted));
+  const unsafe = { ...drifted, payloadState: { ...drifted.payloadState, path: secret } };
+  assert.deepEqual(sanitizeNativeBridgeDiagnostic(unsafe), drifted);
 });

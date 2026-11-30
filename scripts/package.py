@@ -46,6 +46,7 @@ RUNTIME_FILES = (
     "setup.html", "setup.css", "setup.js", "setup-model.js", "setup-handoff.js", "setup-controller.js", "setup-client.js", "setup-payload-audit.js",
     "setup-entry.js", "setup-entry-release.js", "current-account-setup.js",
     "native/bootstrap/install-plan.mjs", "native/bootstrap/registration-status-view.mjs",
+    "native/bootstrap/payload-manifest.json",
     "_locales/en/messages.json", "_locales/zh_CN/messages.json",
     "LICENSE", "CHANGELOG.md", "PRIVACY.md", "VALIDATION.md", "ALTERNATIVES.md",
     "CONTRIBUTING.md",

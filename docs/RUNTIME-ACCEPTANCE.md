@@ -9,6 +9,17 @@ does not include unversioned source fixes on main or prove current-build
 Windows tool/Pause/Revoke/reopen acceptance. See the current checklist in
 [Windows recovery checkpoint](WINDOWS-RECOVERY-20261117.md).
 
+## 3.6.2 native payload diagnostics and same-binding recovery (2026-11-29)
+
+- The first production revoke succeeded, but same-binding adopt returned `not-executed`. The profile, alias, profile hash, client path, MCP command count and zero-client state were all valid.
+- Root cause was installed-payload drift: Chrome's Native Messaging host still loaded the previous `runtime-diagnostics.mjs`, so reloading the extension alone could not activate the client-reuse fix. A read-only payload audit found exactly one drifted file; the private MCP profile and tunnel configuration were unchanged.
+- After a backed-up, verified payload update, the same extension UI returned settled adopt and repair receipts. Final official state was client running, tunnel ready and unpaused.
+- Schema 7 exports now retain request/operation IDs, operation status, failure stage, enum-only state summaries, doctor metadata and `payloadState`. The payload audit records expected/installed file counts, canonical manifest hashes, manifest match and bounded drifted/missing/extra filename lists; non-current payload state is logged as an error.
+- Post-build live acceptance: Dot and ordinary ChatGPT each completed a read-only `windows_status` call, and both visible results matched local `started`/`succeeded` audit pairs by call-ID hash. No PowerShell, SSH, reconnect, file change or configuration mutation was requested.
+- Plugin deletion/reinstallation acceptance: the official ChatGPT **Connection → Tunnel** flow reconnected `Private Research MCP` to the existing tunnel. A fresh ordinary ChatGPT `windows_status` call succeeded and matched its local audit pair; MCP health then reported `discovered` with all four tools listed. The same call reported 25,423,872 bytes of free RAM; no memory remediation was attempted.
+- Live export `agent-continue-activity (30).json` contains a final `runtime-status` row with `payloadState.status: current`, 25/25 files, matching manifest hashes and no drift, plus `countsByPayloadStatus` in the native-bridge summary. Sanitized evidence: `.artifacts/support-native-bridge-3.6.2.json`.
+- Natural reboot, unattended EasyConnect login, physical new-user installation and ChatGPT plugin reinstall remain separate open gates.
+
 ## Candidate 3.2.0 (2026-11-20)
 
 - Anti-Thrashing Scheduler: bounded pre-submission loop in `background.js` (max 3 attempts; immediate break on `composer-unavailable`), eliminating the 1Hz injection loop that previously created 4,394 injections over 76 minutes.
@@ -8918,3 +8929,35 @@ contract was already correct. Commit `02c9d9b` completed those fixtures without
 changing production behavior. The four targeted owner-startup regressions passed
 4/4, and the complete `device-setup.test.mjs` suite passed 58 tests with two
 explicit Linux-only skips and zero failures.
+
+## Activity-log root cause and same-binding recovery (2026-11-29)
+
+The operator supplied a schema 6 activity export containing 200 retained rows,
+including 12 `native-bridge` diagnostics. It recorded `official-runtime-revoke`
+and `official-runtime-adopt` as `observed`, but it did not retain the operation
+status or response state. A direct native status read then confirmed the actual
+post-revoke state was `client: stopped`, `tunnel: not-observed`, and
+`paused: true`; the earlier adopt receipt was therefore not proof of recovery.
+
+The root cause was in explicit re-adoption: after revoke stopped the only
+`tunnel-client` process, adopt tried to discover the client again from the
+process table or `PATH`. Discovery failed, so the operation returned
+`not-executed` even though the validated client path was already present in the
+bound control record. A failing regression was added first. Re-adoption now
+reuses that bound path, requires the same profile hash and client identity, and
+still fails closed on drift or an invalid executable.
+
+The fixed core was then used for the authorized production recovery. The adopt
+operation returned `settled` with `paused: false`; the following repair returned
+`settled` with `client: running`, `tunnel: ready`, `mcpHealth: idle`, and
+`paused: false`. No profile, tunnel ID, key reference, prompt scheduler or chat
+authorization was changed.
+
+Schema 7 now records random request/operation IDs, fixed operation status and
+failure stage, enum-only official/startup/runtime/device state summaries, and
+bounded doctor check IDs/counts. A non-settled operation is classified as an
+error even when the native bridge response was observed, and operation IDs keep
+separate adopt/revoke attempts from being incorrectly deduplicated. The export
+still omits command text, paths, keys, raw errors and tool results. The native
+doctor's closed `unavailable` result is now accepted as an observed diagnostic
+instead of being mislabeled as an invalid bridge response.

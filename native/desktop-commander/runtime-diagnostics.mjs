@@ -37,6 +37,73 @@ function regularBytes(file, limit) {
   } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
+const payloadPath = /^[A-Za-z0-9@_.+-]{1,128}$/;
+const payloadSha256 = /^[a-f0-9]{64}$/;
+const payloadProviderVersion = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/;
+
+function checkedPayloadManifest(value) {
+  if (!exact(value, ['format', 'version', 'provider', 'files']) || value.format !== 'agent-continue-payload' ||
+      value.version !== 1 || !exact(value.provider, ['name', 'version']) ||
+      typeof value.provider.name !== 'string' || !value.provider.name.length || value.provider.name.length > 128 ||
+      typeof value.provider.version !== 'string' || !payloadProviderVersion.test(value.provider.version) ||
+      !Array.isArray(value.files) || !value.files.length || value.files.length > 256) return null;
+  const seen = new Set();
+  let total = 0;
+  const files = [];
+  for (const file of value.files) {
+    if (!exact(file, ['path', 'bytes', 'sha256']) || typeof file.path !== 'string' ||
+        !payloadPath.test(file.path) || file.path === '.' || file.path === '..' || seen.has(file.path) ||
+        !Number.isInteger(file.bytes) || file.bytes < 0 || file.bytes > 4 * 1024 * 1024 ||
+        typeof file.sha256 !== 'string' || !payloadSha256.test(file.sha256)) return null;
+    seen.add(file.path);
+    total += file.bytes;
+    files.push(Object.freeze({ path: file.path, bytes: file.bytes, sha256: file.sha256 }));
+  }
+  if (total > 8 * 1024 * 1024) return null;
+  return Object.freeze({ format: value.format, version: value.version,
+    provider: Object.freeze({ name: value.provider.name, version: value.provider.version }),
+    files: Object.freeze(files) });
+}
+
+function payloadAuditResult(status, expected = null, installed = null, drifted = [], missing = [], extra = []) {
+  const hash = value => value ? crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex') : null;
+  return Object.freeze({ status, expectedFiles: expected?.files.length ?? 0, installedFiles: installed?.files.length ?? 0,
+    manifestMatches: expected !== null && installed !== null && JSON.stringify(expected) === JSON.stringify(installed),
+    expectedManifestSha256: hash(expected), installedManifestSha256: hash(installed),
+    drifted: Object.freeze([...drifted].sort()), missing: Object.freeze([...missing].sort()), extra: Object.freeze([...extra].sort()) });
+}
+
+export function auditInstalledPayload(root, expectedValue) {
+  if (expectedValue === null || expectedValue === undefined) return payloadAuditResult('not-observed');
+  const expected = checkedPayloadManifest(expectedValue);
+  if (!expected || typeof root !== 'string' || !path.isAbsolute(root)) return payloadAuditResult('invalid');
+  let installed;
+  try {
+    const record = regularBytes(path.join(root, 'payload-manifest.json'), 65536);
+    if (!record) return payloadAuditResult('invalid', expected);
+    installed = checkedPayloadManifest(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(record.bytes)));
+    if (!installed) return payloadAuditResult('invalid', expected);
+    const app = path.join(root, 'app');
+    const info = fs.lstatSync(app, { bigint: true });
+    if (!info.isDirectory() || info.isSymbolicLink()) return payloadAuditResult('invalid', expected, installed);
+    const actualNames = fs.readdirSync(app).sort();
+    const expectedNames = new Set(expected.files.map(file => file.path));
+    const installedNames = new Map(installed.files.map(file => [file.path, file]));
+    const drifted = [], missing = [], extra = actualNames.filter(name => !expectedNames.has(name) && name !== 'device-native-binding.json');
+    for (const file of expected.files) {
+      const bytes = regularBytes(path.join(app, file.path), 4 * 1024 * 1024)?.bytes ?? null;
+      if (!bytes) { missing.push(file.path); continue; }
+      const digest = crypto.createHash('sha256').update(bytes).digest('hex');
+      const installedFile = installedNames.get(file.path);
+      if (bytes.length !== file.bytes || digest !== file.sha256 || !installedFile ||
+          installedFile.bytes !== file.bytes || installedFile.sha256 !== file.sha256) drifted.push(file.path);
+    }
+    const status = payloadAuditResult('current', expected, installed, drifted, missing, extra);
+    return status.status === 'current' && (!status.manifestMatches || drifted.length || missing.length || extra.length) ?
+      payloadAuditResult('upgrade-required', expected, installed, drifted, missing, extra) : status;
+  } catch { return payloadAuditResult('invalid', expected, installed); }
+}
+
 function savedPause(root) {
   try {
     const file = regularBytes(path.join(root, 'lifecycle.json'), 1024);
@@ -533,7 +600,7 @@ export async function controlOfficialRuntime(action, options = {}) {
   const defaults = { id: null, platform: process.platform, env: process.env,
     profiles: process.env.APPDATA ? path.join(process.env.APPDATA, 'tunnel-client') : null,
     health: process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'state', 'tunnel-client', 'health') : null,
-    repairState: defaultOfficialRepairState(), clientPath: null,
+    repairState: defaultOfficialRepairState(), clientPath: null, discoverClient: null,
     inspectClient: () => inspectOfficialClient(process.platform, process.env),
     fetch: globalThis.fetch, now: () => Date.now(), uptimeSeconds: () => os.uptime(),
     spawn: nodeSpawn, isAlive: pid => { try { process.kill(pid, 0); return true; } catch { return false; } },
@@ -547,6 +614,7 @@ export async function controlOfficialRuntime(action, options = {}) {
       io.health !== null && (typeof io.health !== 'string' || !path.isAbsolute(io.health)) ||
       io.repairState !== null && (typeof io.repairState !== 'string' || !path.isAbsolute(io.repairState)) ||
       io.clientPath !== null && (typeof io.clientPath !== 'string' || !path.isAbsolute(io.clientPath)) ||
+      io.discoverClient !== null && typeof io.discoverClient !== 'function' ||
       typeof io.inspectClient !== 'function' || typeof io.fetch !== 'function' ||
       typeof io.now !== 'function' || typeof io.uptimeSeconds !== 'function' ||
       typeof io.spawn !== 'function' || typeof io.isAlive !== 'function' ||
@@ -587,14 +655,21 @@ export async function controlOfficialRuntime(action, options = {}) {
         return await result('not-executed');
       }
       let candidates, client;
-      try { candidates = officialCandidates(io); client = discoverOfficialClient(io); }
-      catch { candidates = []; client = null; }
+      try {
+        candidates = officialCandidates(io);
+        client = control ? validOfficialClient(control.clientPath) : null;
+        if (!control) client = io.clientPath !== null ? validOfficialClient(io.clientPath)
+          : io.discoverClient ? await io.discoverClient(io) : discoverOfficialClient(io);
+      } catch { candidates = []; client = null; }
       if (candidates.length !== 1 || !client) {
         try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
         return await result('not-executed');
       }
       const candidate = candidates[0];
-      if (candidate.value.mcp.commands.length !== 1) {
+      if (candidate.value.mcp.commands.length !== 1 ||
+          control && (candidate.alias !== control.alias ||
+            crypto.createHash('sha256').update(candidate.bytes).digest('hex') !== control.profileSha256 ||
+            path.resolve(client) !== path.resolve(control.clientPath))) {
         try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
         return await result('not-executed');
       }

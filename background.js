@@ -7,7 +7,7 @@ import { DEFAULT_CONFIG, DELIVERY_BEHAVIOR_VERSION, normalizeUrl, validateTarget
 import { pageAction, pageInvocationState, translatePageResult } from './adapter.js';
 import { editorCommit } from './editor-commit.js';
 import { createDeliveryTrace, updateDeliveryTrace, sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
-import { sanitizeNativeBridgeDiagnostic } from './native-bridge-diagnostics.js';
+import { sanitizeNativeBridgeDiagnostic, nativeBridgeEvent, nativeBridgeDedupKey } from './native-bridge-diagnostics.js';
 import { BUNDLED_PROMPT } from './preset.js';
 import { bindBrowserWake, BROWSER_DEVICE_MESSAGE } from './browser-wake.js';
 import { bindAdministratorBrowser, ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_RECONCILE,
@@ -2656,14 +2656,14 @@ async function dispatch(message, sender, version) {
     const diagnostic = sanitizeNativeBridgeDiagnostic(message.diagnostic);
     if (!diagnostic) throw fail(t('无效诊断。'));
     const now = Date.now();
-    const key = [diagnostic.action, diagnostic.host, diagnostic.outcome, diagnostic.reason].join(':');
+    const key = nativeBridgeDedupKey(diagnostic);
     const previous = nativeBridgeDiagnosticTimes.get(key) ?? 0;
     if (now - previous < 300000) return { ok: true, deduped: true };
     nativeBridgeDiagnosticTimes.set(key, now);
     if (nativeBridgeDiagnosticTimes.size > 128) {
       for (const [entry, at] of nativeBridgeDiagnosticTimes) if (now - at >= 300000) nativeBridgeDiagnosticTimes.delete(entry);
     }
-    const observed = diagnostic.outcome === 'observed';
+    const observed = nativeBridgeEvent(diagnostic) === 'ready';
     await recordActivityEvent(observed ? 'ready' : 'error',
       observed ? t('本机控制桥调用完成。') : t('本机控制桥调用失败。'), diagnostic);
     return { ok: true };
