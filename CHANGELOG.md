@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## [3.6.4] - 2026-11-30
+
+- Give the Windows installer its only supported route over an existing installation: an explicit `-ReplaceExisting 'retain-previous-installation'` confirmation renames the previous tree aside inside the same parent directory and never deletes it, then falls through to the normal write path. Without the confirmation string the installer still fails closed with `destination_exists`; administrator and read-only check modes reject the confirmation. Rename failures and reparse points raise new error codes, both added to the failure-code allowlist.
+- Wire the drift audit's `upgrade-required` verdict to that route in the extension UI: after checking the consent box, one button copies the pinned `install.cmd guided-browser-replace <extensionId> [setupId]` command. The extension only writes the clipboard; it never invokes the native bridge, and untrusted clicks and revoked consent are ignored.
+
 ## [3.6.3] - 2026-11-30
 
 - Keep Devices runtime polling lightweight: payload integrity is audited on page load, manual checks and post-repair refreshes, not every 15-second poll.
