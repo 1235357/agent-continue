@@ -8,7 +8,7 @@ $tokens = $errorsFound = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errorsFound)
 if ($errorsFound.Count) { throw 'installer_parse_failed' }
 $functions = @($ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$true))
-foreach ($name in @('Test-ExistingBrowserInstall','Assert-BrowserWakeInstallPath','Invoke-ExistingBrowserInstallation','Assert-ExistingBrowserResult','Get-AdjacentSetupArchive','Assert-FileDigest','Expand-VerifiedSetupArchive')) {
+foreach ($name in @('Test-ExistingBrowserInstall','Assert-BrowserWakeInstallPath','Invoke-ExistingBrowserInstallation','Assert-ExistingBrowserResult','Get-AdjacentSetupArchive','Assert-FileDigest','Expand-VerifiedSetupArchive','Test-ReplaceExistingConsent')) {
     $fn = @($functions | Where-Object Name -CEQ $name)
     if ($fn.Count -ne 1) { throw ('missing_read_only_boundary_' + $name) }
     . ([scriptblock]::Create($fn[0].Extent.Text))
@@ -86,7 +86,7 @@ try {
     $result=Invoke-ExistingBrowserInstallation $install $extension (Join-Path $root 'archive-only')
     Check (-not $result.ok -and $result.status -ceq 'existing-unconfirmed') 'missing_local_inspection_source_never_downloaded'
     $text=[IO.File]::ReadAllText($source)
-    Check ($text.Contains("if (`$Apply -and (Test-Path -LiteralPath `$InstallDir)) { throw 'destination_exists' }")) 'fresh_guard_retained'
+    Check ($text.Contains("if (-not `$script:acReplacePending) { throw 'destination_exists' }")) 'fresh_guard_retained'
     $dispatch=$text.IndexOf('Invoke-ExistingBrowserInstallation $InstallDir $ExtensionId $PSScriptRoot',[StringComparison]::Ordinal)
     Check ($dispatch -gt 0 -and $dispatch -lt $text.IndexOf('# Reject a repeated install',[StringComparison]::Ordinal)) 'adoption_before_final_fresh_guard'
     Check ($text.IndexOf('Assert-BrowserWakeInstallPath $InstallDir',[StringComparison]::Ordinal) -lt
