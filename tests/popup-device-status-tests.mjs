@@ -103,6 +103,20 @@ test('popup Windows device card carries the state line and a read-only check but
     'the popup device card must stay read-only: no install or execution entry beyond the existing setup link');
 });
 
+test('popup refreshes the device state on open and prompts for permission only from the button', () => {
+  const popup = read('popup.js');
+  assert.match(popup, /function refreshDeviceMcpState\(\)[\s\S]*?readDeviceTunnelState\(globalThis\.chrome\?\.runtime\)/,
+    'opening the popup must read the live MCP/tunnel state, not wait for the button');
+  assert.match(popup, /refreshDeviceMcpState\(\);/, 'the auto-read must actually be invoked at startup');
+  const start = popup.indexOf('function refreshDeviceMcpState');
+  const end = popup.indexOf("'checkDeviceMcp').addEventListener");
+  assert.ok(start >= 0 && end > start, 'the unattended reader must sit before the click handler');
+  assert.doesNotMatch(popup.slice(start, end), /permissions\.request/,
+    'the unattended auto-read must never raise a permission prompt');
+  assert.equal((popup.match(/permissions\.request\(\{ permissions: \['nativeMessaging'\] \}\)/g) ?? []).length, 1,
+    "the nativeMessaging prompt may exist in exactly one place: the trusted button click handler");
+});
+
 test('popup wires the shared renderer and read-only loader and every new asset is whitelisted', () => {
   const popup = read('popup.js');
   assert.match(popup, /import \{ renderDeviceStatusLine, readDeviceTunnelState \} from '\.\/popup-device-status\.js';/);

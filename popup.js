@@ -863,6 +863,18 @@ let deviceTunnelView = null;
 function renderDeviceMcpState() {
   $('deviceMcpState').textContent = renderDeviceStatusLine(deviceTunnelView, getLanguage());
 }
+// Unattended read on open: never raises a permission prompt, so opening the popup cannot
+// interrupt the user. The button below is the only path that may ask for nativeMessaging.
+async function refreshDeviceMcpState() {
+  deviceTunnelView = { status: 'checking' };
+  renderDeviceMcpState();
+  try {
+    deviceTunnelView = await readDeviceTunnelState(globalThis.chrome?.runtime);
+  } catch {
+    deviceTunnelView = { status: 'unavailable', reason: 'bridge' };
+  }
+  renderDeviceMcpState();
+}
 $('checkDeviceMcp').addEventListener('click', async event => {
   if (!event.isTrusted) return;
   const button = $('checkDeviceMcp');
@@ -1120,6 +1132,7 @@ if ($('language')) $('language').value = getLanguage();
 const countdownTimer = setInterval(renderCountdown, 1000);
 paint(null);
 void refresh();
+void refreshDeviceMcpState();
 (async () => {
   const currentTemplateRevision = templateRevision;
   try {
