@@ -182,6 +182,17 @@ test('bootstrap documentation makes command-only setup primary and retires custo
   assert.doesNotMatch(text, /The package also includes `Build-NativeLauncher\.ps1`/);
 });
 
+test('both readmes give the official in-place update path for an already-bound plugin', () => {
+  const english = read('README.md');
+  assert.match(english, /restart the local MCP host.*Refresh/is, 'English README must give the Refresh step');
+  assert.match(english, /new conversation/i, 'the refreshed tool list is only proven in a new conversation');
+  assert.match(english, /do not (?:add|re-?register)[^.]{0,80}duplicate/i, 'a metadata update must not add a duplicate connector');
+  const chinese = read('README.zh-CN.md');
+  assert.ok(chinese.includes('重启本机 MCP 宿主'), 'Chinese README must give the host restart step');
+  assert.ok(chinese.includes('刷新'), 'Chinese README must name the Refresh action');
+  assert.ok(chinese.includes('重复的自定义 MCP 服务器'), 'Chinese README must forbid a duplicate connector');
+});
+
 test('composer guidance discloses prepared-text adoption rather than a retired mismatch stop', () => {
   const priority = read('docs/COMPOSER-PRIORITY.md');
   assert.match(priority, /persistent delivery.*adopt/is);
