@@ -864,6 +864,9 @@ try {
       assert.match(prompt, /By User Action/);
       assert.match(prompt, /do not claim unattended/i);
       assert.match(prompt, /explicit approval/);
+      assert.match(prompt, /ChatGPT Plugins/);
+      assert.match(prompt, /select.{0,30}Refresh|Refresh.{0,40}connection/i);
+      assert.match(prompt, /do not re-register|never re-register|without re-registering/i);
       await page.locator('.maintenance-handoff > summary').click();
       await page.locator('#copyOfficialMaintenancePrompt').click();
       await page.waitForFunction(() => __deviceMock.clipboard.length === 1);
