@@ -1,5 +1,6 @@
 import { createTranslator, initializeLanguage, setLanguage, getLanguage, subscribeLanguage } from './i18n.js';
 import { renderDeviceStatusLine, readDeviceTunnelState } from './popup-device-status.js';
+import { renderStartupStatusLine, readDeviceStartupState } from './popup-device-status.js';
 import catalog from './i18n-popup.js';
 
 const translate = createTranslator(catalog);
@@ -863,17 +864,29 @@ let deviceTunnelView = null;
 function renderDeviceMcpState() {
   $('deviceMcpState').textContent = renderDeviceStatusLine(deviceTunnelView, getLanguage());
 }
+let deviceStartupView = null;
+function renderDeviceStartupState() {
+  $('deviceStartupState').textContent = renderStartupStatusLine(deviceStartupView, getLanguage());
+}
 // Unattended read on open: never raises a permission prompt, so opening the popup cannot
 // interrupt the user. The button below is the only path that may ask for nativeMessaging.
 async function refreshDeviceMcpState() {
   deviceTunnelView = { status: 'checking' };
+  deviceStartupView = { status: 'checking' };
   renderDeviceMcpState();
+  renderDeviceStartupState();
   try {
     deviceTunnelView = await readDeviceTunnelState(globalThis.chrome?.runtime);
   } catch {
     deviceTunnelView = { status: 'unavailable', reason: 'bridge' };
   }
   renderDeviceMcpState();
+  try {
+    deviceStartupView = await readDeviceStartupState(globalThis.chrome?.runtime);
+  } catch {
+    deviceStartupView = { status: 'unavailable', reason: 'bridge' };
+  }
+  renderDeviceStartupState();
 }
 $('checkDeviceMcp').addEventListener('click', async event => {
   if (!event.isTrusted) return;
@@ -881,7 +894,9 @@ $('checkDeviceMcp').addEventListener('click', async event => {
   if (button.getAttribute('aria-disabled') === 'true') return;
   button.setAttribute('aria-disabled', 'true');
   deviceTunnelView = { status: 'checking' };
+  deviceStartupView = { status: 'checking' };
   renderDeviceMcpState();
+  renderDeviceStartupState();
   try {
     let view = await readDeviceTunnelState(globalThis.chrome?.runtime);
     if (view.status === 'notPermitted' && typeof globalThis.chrome?.permissions?.request === 'function') {
@@ -896,6 +911,12 @@ $('checkDeviceMcp').addEventListener('click', async event => {
     button.removeAttribute('aria-disabled');
     renderDeviceMcpState();
   }
+  try {
+    deviceStartupView = await readDeviceStartupState(globalThis.chrome?.runtime);
+  } catch {
+    deviceStartupView = { status: 'unavailable', reason: 'bridge' };
+  }
+  renderDeviceStartupState();
 });
 for (const [id, resource] of [['setupWindows', 'setup.html'], ['manageDevices', 'devices.html?mode=browser-managed']]) {
   $(id).addEventListener('click', async () => {

@@ -34,6 +34,63 @@ const REASONS = Object.freeze({
   'bridge': { zh: '未知：本机桥接不可用', en: 'Unknown: native bridge unavailable' },
 });
 
+const STARTUP_LABELS = Object.freeze({
+  enabled: {
+    zh: { enabled: '已启用', disabled: '已停用', 'not-configured': '未配置', invalid: '无效' },
+    en: { enabled: 'enabled', disabled: 'disabled', 'not-configured': 'not configured', invalid: 'invalid' },
+  },
+  task: {
+    zh: { ready: '就绪', disabled: '已停用', 'not-observed': '未观测', conflict: '冲突', unknown: '未知' },
+    en: { ready: 'ready', disabled: 'disabled', 'not-observed': 'not observed', conflict: 'conflict', unknown: 'unknown' },
+  },
+  entry: {
+    zh: { ready: '就绪', 'not-observed': '未观测', conflict: '冲突', unknown: '未知' },
+    en: { ready: 'ready', 'not-observed': 'not observed', conflict: 'conflict', unknown: 'unknown' },
+  },
+  mechanism: {
+    zh: { 'task-scheduler': '计划任务', 'startup-folder': '启动文件夹', none: '无', conflict: '冲突', unknown: '未知' },
+    en: { 'task-scheduler': 'task scheduler', 'startup-folder': 'startup folder', none: 'none', conflict: 'conflict', unknown: 'unknown' },
+  },
+  helper: {
+    zh: { valid: '有效', invalid: '无效', missing: '缺失', 'not-observed': '未观测' },
+    en: { valid: 'valid', invalid: 'invalid', missing: 'missing', 'not-observed': 'not observed' },
+  },
+  profile: {
+    zh: { bound: '已绑定', 'not-adopted': '未接管', revoked: '已撤销', drift: '漂移', 'not-observed': '未观测', unknown: '未知' },
+    en: { bound: 'bound', 'not-adopted': 'not adopted', revoked: 'revoked', drift: 'drift', 'not-observed': 'not observed', unknown: 'unknown' },
+  },
+  user: {
+    zh: { current: '当前', mismatch: '不匹配', unknown: '未知', 'not-observed': '未观测' },
+    en: { current: 'current', mismatch: 'mismatch', unknown: 'unknown', 'not-observed': 'not observed' },
+  },
+});
+
+const STARTUP_PREFIX = Object.freeze({
+  zh: ['重启自恢复', '计划任务', '启动入口', '恢复方式', '登录助手', '配置档案', '登录用户'],
+  en: ['restart recovery', 'task', 'startup entry', 'mechanism', 'login helper', 'profile', 'user'],
+});
+
+const STARTUP_FIELDS = Object.freeze(['enabled', 'task', 'entry', 'mechanism', 'helper', 'profile', 'user']);
+
+function startupLabel(field, value, zh) {
+  const table = STARTUP_LABELS[field][zh ? 'zh' : 'en'];
+  return Object.hasOwn(table, value) ? table[value] : (zh ? '未知' : 'unknown');
+}
+
+export function renderStartupStatusLine(view, language = 'en') {
+  const zh = language === 'zh_CN' || language === 'zh-CN';
+  if (!view || typeof view !== 'object') return zh ? '未观测' : 'Not observed';
+  if (view.status === 'checking') return zh ? '正在检查' : 'Checking';
+  if (view.status === 'notPermitted') return zh ? '未授权本机桥接' : 'Native bridge not permitted';
+  if (view.status === 'unavailable') {
+    const reason = REASONS[view.reason] ?? REASONS.bridge;
+    return zh ? reason.zh : reason.en;
+  }
+  if (view.status !== 'observed' || !view.state || typeof view.state !== 'object') return zh ? '未观测' : 'Not observed';
+  const prefix = STARTUP_PREFIX[zh ? 'zh' : 'en'];
+  return STARTUP_FIELDS.map((field, index) => prefix[index] + ' ' + startupLabel(field, view.state[field], zh)).join(' · ');
+}
+
 export function renderDeviceStatusLine(view, language = 'en') {
   const zh = language === 'zh_CN' || language === 'zh-CN';
   if (!view || typeof view !== 'object') return zh ? '未观测' : 'Not observed';
@@ -64,8 +121,7 @@ export function renderDeviceStatusLine(view, language = 'en') {
 
 }
 
-const HOST = 'com.agentcontinue.device_control';
-const exactKeys = (value, required) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+const HOST = 'com.agentcontinue.device_control';const exactKeys = (value, required) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key));
 const validOfficialState = value => exactKeys(value, ['mcp', 'mcpHealth', 'configuration', 'client', 'tunnel', 'paused', 'chatAuthorization']) &&
   ['configured', 'missing', 'invalid'].includes(value.mcp) &&
@@ -75,9 +131,18 @@ const validOfficialState = value => exactKeys(value, ['mcp', 'mcpHealth', 'confi
   ['ready', 'stale', 'unreachable', 'not-observed', 'not-configured', 'unknown'].includes(value.tunnel) &&
   (value.paused === null || typeof value.paused === 'boolean') && value.chatAuthorization === 'not-observed';
 
-// Read-only by construction: the only bridge message this sends is official-tunnel-status,
-// which the native host answers without starting, stopping, repairing, or installing anything.
-export async function readDeviceTunnelState(runtime, timeoutMs = 5000) {
+const validOfficialStartupState = value => exactKeys(value, ['enabled', 'task', 'entry', 'mechanism', 'helper', 'profile', 'user']) &&
+  ['enabled', 'disabled', 'not-configured', 'invalid'].includes(value.enabled) &&
+  ['ready', 'disabled', 'not-observed', 'conflict', 'unknown'].includes(value.task) &&
+  ['ready', 'not-observed', 'conflict', 'unknown'].includes(value.entry) &&
+  ['task-scheduler', 'startup-folder', 'none', 'conflict', 'unknown'].includes(value.mechanism) &&
+  ['valid', 'invalid', 'missing', 'not-observed'].includes(value.helper) &&
+  ['bound', 'not-adopted', 'revoked', 'drift', 'not-observed', 'unknown'].includes(value.profile) &&
+  ['current', 'mismatch', 'unknown', 'not-observed'].includes(value.user);
+
+// Read-only by construction for both readers: each sends exactly one diagnostic action that the
+// native host answers without starting, stopping, repairing, revoking, or installing anything.
+async function readDiagnosticState(runtime, action, validateState, timeoutMs) {
   if (!runtime || typeof runtime.permissions?.contains !== 'function') return { status: 'notPermitted' };
   let granted = false;
   try { granted = await runtime.permissions.contains({ permissions: ['nativeMessaging'] }); } catch { granted = false; }
@@ -88,7 +153,7 @@ export async function readDeviceTunnelState(runtime, timeoutMs = 5000) {
   let timer;
   try {
     response = await Promise.race([
-      Promise.resolve().then(() => runtime.sendNativeMessage(HOST, { version: 1, id, action: 'official-tunnel-status' })),
+      Promise.resolve().then(() => runtime.sendNativeMessage(HOST, { version: 1, id, action })),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
     ]);
   } catch {
@@ -98,9 +163,17 @@ export async function readDeviceTunnelState(runtime, timeoutMs = 5000) {
   }
   const state = response?.state;
   if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) || response.version !== 1 ||
-      response.id !== id || response.action !== 'official-tunnel-status' || response.ok !== true ||
-      !validOfficialState(state)) {
+      response.id !== id || response.action !== action || response.ok !== true ||
+      !validateState(state)) {
     return { status: 'unavailable', reason: 'bridge' };
   }
   return { status: 'observed', state: Object.freeze({ ...state }) };
+}
+
+export function readDeviceTunnelState(runtime, timeoutMs = 5000) {
+  return readDiagnosticState(runtime, 'official-tunnel-status', validOfficialState, timeoutMs);
+}
+
+export function readDeviceStartupState(runtime, timeoutMs = 5000) {
+  return readDiagnosticState(runtime, 'official-startup-status', validOfficialStartupState, timeoutMs);
 }

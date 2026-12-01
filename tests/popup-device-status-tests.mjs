@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { renderDeviceStatusLine, readDeviceTunnelState } from '../popup-device-status.js';
+import { renderDeviceStatusLine, readDeviceTunnelState, renderStartupStatusLine, readDeviceStartupState } from '../popup-device-status.js';
 
 const officialState = (overrides = {}) => Object.freeze({
   mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
@@ -126,4 +126,108 @@ test('popup wires the shared renderer and read-only loader and every new asset i
   assert.match(uiFixture, /'popup-device-status\.js'/);
   const pkg = JSON.parse(read('package.json'));
   assert.match(pkg.scripts.check, /node --check popup-device-status\.js/);
+});
+
+const officialStartupState = (overrides = {}) => Object.freeze({
+  enabled: 'enabled', task: 'not-observed', entry: 'ready', mechanism: 'startup-folder',
+  helper: 'valid', profile: 'bound', user: 'current', ...overrides,
+});
+
+test('popup startup recovery line starts unobserved in both languages and covers the degraded read states', () => {
+  assert.equal(renderStartupStatusLine(null, 'en'), 'Not observed');
+  assert.equal(renderStartupStatusLine(undefined, 'zh_CN'), '未观测');
+  assert.equal(renderStartupStatusLine({ status: 'checking' }, 'zh_CN'), '正在检查');
+  assert.equal(renderStartupStatusLine({ status: 'checking' }, 'en'), 'Checking');
+  assert.equal(renderStartupStatusLine({ status: 'notPermitted' }, 'zh_CN'), '未授权本机桥接');
+  assert.equal(renderStartupStatusLine({ status: 'unavailable', reason: 'host-absent' }, 'zh_CN'), '未知：未找到本机桥接');
+  assert.equal(renderStartupStatusLine({ status: 'nonsense' }, 'en'), 'Not observed');
+});
+
+test('popup startup recovery line renders the observed restart self-recovery state in both languages', () => {
+  assert.equal(
+    renderStartupStatusLine({ status: 'observed', state: officialStartupState() }, 'zh_CN'),
+    '重启自恢复 已启用 · 计划任务 未观测 · 启动入口 就绪 · 恢复方式 启动文件夹 · 登录助手 有效 · 配置档案 已绑定 · 登录用户 当前');
+  assert.equal(
+    renderStartupStatusLine({ status: 'observed', state: officialStartupState() }, 'en'),
+    'restart recovery enabled · task not observed · startup entry ready · mechanism startup folder · login helper valid · profile bound · user current');
+});
+
+test('popup startup recovery line degrades every abnormal enum instead of echoing it', () => {
+  const zh = renderStartupStatusLine({ status: 'observed', state: officialStartupState({
+    enabled: 'disabled', task: 'conflict', entry: 'conflict', mechanism: 'conflict',
+    helper: 'missing', profile: 'revoked', user: 'mismatch',
+  }) }, 'zh_CN');
+  assert.equal(zh, '重启自恢复 已停用 · 计划任务 冲突 · 启动入口 冲突 · 恢复方式 冲突 · 登录助手 缺失 · 配置档案 已撤销 · 登录用户 不匹配');
+  const nonsense = renderStartupStatusLine({ status: 'observed', state: officialStartupState({ mechanism: 'SYNTHETIC-PRIVATE-TEXT' }) }, 'en');
+  assert.doesNotMatch(nonsense, /SYNTHETIC/);
+  assert.match(nonsense, /mechanism unknown/);
+  const noUnknown = renderStartupStatusLine({ status: 'observed', state: officialStartupState({ helper: 'SYNTHETIC-PRIVATE-TEXT' }) }, 'zh_CN');
+  assert.doesNotMatch(noUnknown, /SYNTHETIC/);
+  assert.match(noUnknown, /登录助手 未知/);
+});
+
+test('readDeviceStartupState sends exactly one read-only official-startup-status request and returns the observed state', async () => {
+  const runtime = fakeRuntime({ response: request => ({
+    version: 1, id: request.id, action: 'official-startup-status', ok: true, state: officialStartupState(),
+  }) });
+  const result = await readDeviceStartupState(runtime);
+  assert.equal(result.status, 'observed');
+  assert.deepEqual({ ...result.state }, officialStartupState());
+  assert.equal(runtime.nativeCalls.length, 1);
+  assert.equal(runtime.nativeCalls[0][0], 'com.agentcontinue.device_control');
+  assert.deepEqual(runtime.nativeCalls[0][1], { version: 1, id: runtime.nativeCalls[0][1].id, action: 'official-startup-status' });
+});
+
+test('readDeviceStartupState asks no permission when nativeMessaging is absent and fails closed without throwing', async () => {
+  const denied = fakeRuntime({ granted: false });
+  assert.deepEqual(await readDeviceStartupState(denied), { status: 'notPermitted' });
+  assert.equal(denied.nativeCalls.length, 0, 'a denied permission must not reach the bridge at all');
+  assert.deepEqual(await readDeviceStartupState(fakeRuntime({ throws: true })), { status: 'unavailable', reason: 'bridge' });
+  const wrongAction = fakeRuntime({ response: request => ({
+    version: 1, id: request.id, action: 'official-runtime-repair', ok: true, state: officialStartupState(),
+  }) });
+  assert.deepEqual(await readDeviceStartupState(wrongAction), { status: 'unavailable', reason: 'bridge' });
+  const notOk = fakeRuntime({ response: request => ({
+    version: 1, id: request.id, action: 'official-startup-status', ok: false, state: officialStartupState(),
+  }) });
+  assert.deepEqual(await readDeviceStartupState(notOk), { status: 'unavailable', reason: 'bridge' });
+  const drifted = fakeRuntime({ response: request => ({
+    version: 1, id: request.id, action: 'official-startup-status', ok: true,
+    state: { ...officialStartupState(), mechanism: 'task-scheduler-extra' },
+  }) });
+  assert.deepEqual(await readDeviceStartupState(drifted), { status: 'unavailable', reason: 'bridge' });
+  const missingMethod = fakeRuntime(); delete missingMethod.sendNativeMessage;
+  assert.deepEqual(await readDeviceStartupState(missingMethod), { status: 'unavailable' });
+  assert.deepEqual(await readDeviceStartupState(undefined), { status: 'notPermitted' });
+});
+
+test('popup device card carries the startup recovery line next to the MCP line and stays read-only', () => {
+  const html = read('popup.html');
+  const card = html.match(/<h3>Windows 设备<\/h3>[\s\S]*?<\/section>/);
+  assert.ok(card, 'Windows 设备 card section not found');
+  assert.match(card[0], /id="deviceStartupState"/);
+  assert.doesNotMatch(card[0], /<button[^>]*(enable|repair|revoke|install)[^>]*>/i,
+    'the startup recovery line must stay read-only: no enable, repair, revoke, or install button in the device card');
+  assert.equal((card[0].match(/<button/g) ?? []).length, 2,
+    'the device card keeps exactly the two buttons it already had: check and setup');
+});
+
+test('popup reads the startup recovery state on open and from the button without ever prompting for permission', () => {
+  const popup = read('popup.js');
+  assert.match(popup, /import \{[^}]*renderStartupStatusLine[^}]*readDeviceStartupState[^}]*\} from '\.\/popup-device-status\.js';/,
+    'the popup must use the shared startup renderer and loader instead of its own copy');
+  assert.match(popup, /function refreshDeviceMcpState\(\)[\s\S]*?readDeviceStartupState\(globalThis\.chrome\?\.runtime\)/,
+    'the unattended read on open must also read the restart self-recovery state');
+  assert.match(popup, /renderStartupStatusLine\(/, 'the startup line must actually be rendered');
+  const start = popup.indexOf('function refreshDeviceMcpState');
+  const end = popup.indexOf("'checkDeviceMcp').addEventListener");
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotMatch(popup.slice(start, end), /permissions\.request/,
+    'the unattended startup read must never raise a permission prompt');
+  const clickEnd = popup.indexOf("for (const [id, resource]", end);
+  const clickBody = popup.slice(end, clickEnd);
+  assert.match(clickBody, /readDeviceStartupState\(/, 'the trusted button must refresh the startup line too');
+  assert.equal((clickBody.match(/permissions\.request/g) ?? []).length, 1,
+    'the click handler keeps exactly one permission request: the nativeMessaging prompt');
+  assert.match(popup, /function renderDeviceStartupState\(\)/, 'the startup line gets its own render function');
 });
