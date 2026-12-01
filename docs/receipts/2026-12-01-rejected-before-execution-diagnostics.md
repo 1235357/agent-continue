@@ -37,3 +37,4 @@
 
 - `scripts/hosted-read-acceptance.mjs` 的 `receiptState` 只核持久槽，语义不变，未改。
 - 载荷镜像 `native/bootstrap/payload/` 被 gitignore，由 `scripts/prepare-npm-payload.mjs` 生成；未新增载荷文件（新工厂位于已随包发布的 `operation-receipts.mjs` 内）。
+- 管理员退役门 `Stage-WindowsAdministratorBundle.ps1:1082` 只核 `mcp-operation-receipts` 不存在（`Test-AdministratorOwnerAbsent` 是「这台机从没跑过任何操作」的证据，见 `tests/windows-failed-owner-recovery-tests.ps1:97-98`）。有意不把 `mcp-operation-rejections` 加进该门：拒绝回执恰恰证明什么都没执行，加进去会让「只收到过畸形请求、从未执行任何东西」这一最常见且最安全的状态永远退不了役。若将来要扩展该门，判据必须是「是否可能有副作用」，不是「状态目录里是否多了我们的文件」。
