@@ -739,7 +739,7 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
     if (exactShell) {
       assert.ok(toolNames.includes('agent_continue_start_process_exact'));
       assert.equal(replies[5].resp_json.error?.code, -32072);
-      assert.deepEqual(replies[6].resp_json.result.structuredContent, { status: 'not-recorded' });
+      assert.deepEqual(replies[6].resp_json.result.structuredContent, { status: 'rejected-before-execution' });
       assert.notEqual(replies[7].resp_json.result.isError, true);
       assert.match(await exactShellOutput, /AC_TUNNEL_EXACT/);
       if (process.platform === 'win32') {

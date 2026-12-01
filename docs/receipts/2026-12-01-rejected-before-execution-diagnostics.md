@@ -31,6 +31,7 @@
 - `native/desktop-commander` `npm test`：`tests 298 / pass 294 / fail 0 / skipped 4`，含六条新测试与 `stdio.test.mjs` E2E（两处期望改为 `rejected-before-execution`：digest-mismatch 与 prepared-rejection 段；`:160` 从未引用的 ID 与 `:452` CLI 侧 revoke 参数失败保持 `not-recorded`）。
 - `node --test ../../tests/hosted-managed-process-tests.mjs ../../tests/hosted-catalog-fixture-tests.mjs ../../tests/hosted-administrator-token-probe-tests.mjs`：`pass 12 / fail 0`，证明 `hosted-catalog-fixture.mjs` 对 `host.mjs` 的字符串锚点（含 −32074 行与 `const receipts = createOperationReceipts(root);`）未被本次编辑破坏。
 - CI `native-runtime-tests.yml` core job 在 windows-latest 与 ubuntu-latest 上跑同一 `npm test`。
+- 端到端复现（`d7364c5` 的 CI 红）：`npm test` 不含 `tunnel.test.mjs`，本地 `node --test tunnel.test.mjs` 因缺 `TUNNEL_CLIENT_TEST_EXE` 会跳过。下载 `tunnel-pins.json` 钉住的官方 `tunnel-client-runtime.exe`（归档 sha256 `e8962891…1f2fdd`、可执行文件 sha256 `cb3b2ab3…e06837`，均与 pins 核对一致）后跑 packaged 模式，逐字节复现 CI 失败：`tunnel.test.mjs:742` 把 digest-mismatch（−32072）后的状态工具期望仍钉在 `not-recorded`——正是 issue #7 要求改掉的那个歧义答案，且这次是经真实 `tunnel-client` 端到端证明。改为 `rejected-before-execution` 后，本机 packaged 全量 `tests 8 / pass 8 / fail 0`，`exactShellReceiptVerified: true`。步骤 49 的 `PowerShell=skipped; cold CMD=skipped` 是步骤 13 失败后的级联跳过，同一根因。
 
 ## 边界与后续
 
