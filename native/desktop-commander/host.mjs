@@ -65,17 +65,24 @@ function describePreparedProcessTool() {
 
 const localControlCode = -32075;
 const localControlMessage = 'The device owner paused or revoked administrator access. This request did not execute.';
+const rejectedBeforeExecution = 'rejected-before-execution';
+const neverExecuted = ' This request did not execute.';
 
 export function fenceToolReplays(transport, root, prepared, validateProcessReference, receiptStore,
   canAdmit, server, cancellationSchema, toolArgSchemas) {
   const pending = new Map();
   let flushing = 0;
-  const { createOperationReceipts, providerResult, providerError } = receiptStore;
+  const { createOperationReceipts, createOperationRejections, providerResult, providerError } = receiptStore;
   const receipts = createOperationReceipts(root);
+  const rejections = createOperationRejections(root);
   const send = transport.send.bind(transport);
   const start = transport.start.bind(transport);
   const reject = (id, code, message) => {
     void send({ jsonrpc: '2.0', id, error: { code, message } }).catch(() => {});
+  };
+  const rejectNeverExecuted = (operation, id, code, message) => {
+    if (validOperationId(operation)) rejections.record(operation);
+    reject(id, code, message + neverExecuted);
   };
   const rejectRevoked = id => reject(id, -32074, 'The device owner revoked this operation before admission. This request did not execute.');
   const rejectLocalControl = id => reject(id, localControlCode, localControlMessage);
@@ -144,7 +151,7 @@ export function fenceToolReplays(transport, root, prepared, validateProcessRefer
             !tools.some(tool => tool.name === preparedProcessTool)) tools.push(describePreparedProcessTool());
         if (!tools.some(tool => tool.name === operationStatusTool)) tools.push({
           name: operationStatusTool, title: 'Check Operation Receipt',
-          description: 'Read the local receipt for a previously supplied AgentContinue operation ID. A recorded result or error does not prove the final effect. A missing or unconfirmed receipt is not permission to retry with a new ID.',
+          description: 'Read the local receipt for a previously supplied AgentContinue operation ID. A recorded result or error does not prove the final effect. A missing or unconfirmed receipt is not permission to retry with a new ID. A rejected-before-execution receipt means the device refused the request and nothing ran.',
           annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
           inputSchema: { type: 'object', properties: { [operationField]: { type: 'string', pattern: operationPattern } },
             required: [operationField], additionalProperties: false },
@@ -202,7 +209,8 @@ export function fenceToolReplays(transport, root, prepared, validateProcessRefer
       let kind;
       if (message.method === 'tools/call' && message.params?.name === preparedProcessTool) {
         if (!validateProcessReference(args)) {
-          reject(id, -32602, 'A prepared process requires only its operation ID and digest. This request did not execute.');
+          rejectNeverExecuted(args?.[operationField], id, -32602,
+            'A prepared process requires only its operation ID and digest.');
           return;
         }
         if (receipts.lookup(args[operationField]).status === 'owner-revoked') {
@@ -211,7 +219,8 @@ export function fenceToolReplays(transport, root, prepared, validateProcessRefer
         }
         try { args = prepared.lookup(args); }
         catch {
-          reject(id, -32073, 'The prepared process is missing, expired, or does not match. This request did not execute.');
+          rejectNeverExecuted(args[operationField], id, -32073,
+            'The prepared process is missing, expired, or does not match.');
           return;
         }
         kind = 'prepared-process';
@@ -219,11 +228,13 @@ export function fenceToolReplays(transport, root, prepared, validateProcessRefer
       } else if (message.method === 'tools/call' && message.params?.name === exactProcessTool) {
         const exact = exactProcessArguments(args);
         if (!exact) {
-          reject(id, -32602, 'Exact process arguments are invalid or incomplete. This request did not execute.');
+          rejectNeverExecuted(args?.[operationField], id, -32602,
+            'Exact process arguments are invalid or incomplete.');
           return;
         }
         if (!exact.matches) {
-          reject(id, -32072, 'Exact process arguments do not match the supplied digest. This request did not execute.');
+          rejectNeverExecuted(args?.[operationField], id, -32072,
+            'Exact process arguments do not match the supplied digest.');
           return;
         }
         // Enter the same durable admission path as the normal provider call.
@@ -232,7 +243,8 @@ export function fenceToolReplays(transport, root, prepared, validateProcessRefer
         message = { ...message, params: { ...message.params, name: 'start_process', arguments: args } };
       } else if (message.method === 'tools/call' && args && typeof args === 'object' &&
           Object.hasOwn(args, processDigestField)) {
-        reject(id, -32602, 'A process digest requires an exact or prepared process tool. This request did not execute.');
+        rejectNeverExecuted(args[operationField], id, -32602,
+          'A process digest requires an exact or prepared process tool.');
         return;
       }
       if (message.method === 'tools/call' && message.params?.name === operationStatusTool) {
@@ -242,9 +254,11 @@ export function fenceToolReplays(transport, root, prepared, validateProcessRefer
           return;
         }
         const result = receipts.lookup(args[operationField]);
+        const answer = result.status === 'not-recorded' && rejections.lookup(args[operationField]) ===
+          rejectedBeforeExecution ? { status: rejectedBeforeExecution } : result;
         pending.set(id, { method: message.method, sending: false });
         void transport.send({ jsonrpc: '2.0', id, result: {
-          structuredContent: result, content: [{ type: 'text', text: result.status }],
+          structuredContent: answer, content: [{ type: 'text', text: answer.status }],
         } }).catch(() => {});
         return;
       }

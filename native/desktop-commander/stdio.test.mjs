@@ -282,7 +282,7 @@ test('real pinned core initializes, lists tools, writes/reads an owned file and 
     await assert.rejects(exact({ ...exactArgs, shell: shell + '-changed' }), { code: -32072 });
     await assert.rejects(exact({ ...exactArgs, timeout_ms: 9999 }), { code: -32072 });
     assert.equal(fs.existsSync(path.join(root, 'work', 'exact-mismatch.txt')), false);
-    assert.deepEqual(await receipt(exactId), { status: 'not-recorded' });
+    assert.deepEqual(await receipt(exactId), { status: 'rejected-before-execution' });
     const exactResult = await exact(exactArgs);
     assert.notEqual(exactResult.isError, true);
     assert.match(await processOutput(exactResult, 'AC_EXACT_OK'), /AC_EXACT_OK/);
@@ -327,7 +327,7 @@ test('real pinned core initializes, lists tools, writes/reads an owned file and 
     fs.writeFileSync(retainedPlan, JSON.stringify(plan));
     await assert.rejects(prepared(reference), { code: -32073 });
     assert.equal(fs.existsSync(effect), false);
-    assert.deepEqual(await receipt(reference.agent_continue_operation_id), { status: 'not-recorded' });
+    assert.deepEqual(await receipt(reference.agent_continue_operation_id), { status: 'rejected-before-execution' });
     fs.writeFileSync(retainedPlan, retainedBytes);
     fs.writeFileSync(requestFile, JSON.stringify({ ...localRequest, command: 'different' }));
     let windowsToken = null;

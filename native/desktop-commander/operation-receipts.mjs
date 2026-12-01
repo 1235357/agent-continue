@@ -9,6 +9,8 @@ const revokedPreparedBytes = 'revoked-prepared\n';
 export const providerResult = 'provider-reported-result';
 export const providerError = 'provider-reported-error';
 const blockedByLocalControl = 'blocked-by-local-control';
+const rejectedBeforeExecution = 'rejected-before-execution';
+const rejectedBytes = 'rejected\n';
 
 function inspectDirectory(dir) {
   const info = fs.lstatSync(dir, { bigint: true });
@@ -138,3 +140,60 @@ export function createOperationReceipts(root) {
   const recordBlocked = receipt => settle(receipt, blockedByLocalControl);
   return { reserve, lookup, recordResponse, recordBlocked };
 }
+
+// An advisory record of a request the device refused before ever handing it to
+// the execution end. Kept in its own directory because the admission slot above
+// is create-only and must stay free for the owner's revoke and a corrected call.
+export function createOperationRejections(root) {
+  const directory = path.join(root, 'mcp-operation-rejections');
+  const rootIdentity = inspectDirectory(root);
+  let directoryIdentity, count;
+  function ensureDirectory(create) {
+    expectDirectory(root, rootIdentity);
+    if (!directoryIdentity) {
+      if (create) {
+        try { fs.mkdirSync(directory, { mode: 0o700 }); }
+        catch (error) { if (error.code !== 'EEXIST') throw error; }
+      }
+      try { directoryIdentity = inspectDirectory(directory); }
+      catch (error) { if (!create && error.code === 'ENOENT') return false; throw error; }
+    }
+    expectDirectory(directory, directoryIdentity);
+    return true;
+  }
+  const fileFor = id => path.join(directory, createHash('sha256').update(id).digest('hex') + '.rejected');
+  function readStatus(id) {
+    try {
+      if (!ensureDirectory(false)) return 'not-recorded';
+      const file = fileFor(id);
+      let identity;
+      try { identity = operationFile(fs.lstatSync(file, { bigint: true })); }
+      catch (error) { if (error.code === 'ENOENT') return 'not-recorded'; throw error; }
+      const fd = fs.openSync(file, 'r');
+      try {
+        expectFile(fs.fstatSync(fd, { bigint: true }), identity);
+        if (readReceipt(fd) !== rejectedBytes) throw new Error('invalid_operation_receipt');
+        ensureDirectory(false);
+        expectFile(fs.lstatSync(file, { bigint: true }), identity);
+        return rejectedBeforeExecution;
+      } finally { fs.closeSync(fd); }
+    } catch { /* A diagnostic the device cannot read stays an unknown outcome. */ }
+    return 'receipt-unavailable';
+  }
+  function record(id) {
+    try {
+      ensureDirectory(true);
+      count ??= fs.readdirSync(directory).length;
+      const file = fileFor(id);
+      if (count >= 16384) return readStatus(id) === rejectedBeforeExecution;
+      try { fs.writeFileSync(file, rejectedBytes, { flag: 'wx', mode: 0o600 }); }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
+      count++;
+      ensureDirectory(false);
+      operationFile(fs.lstatSync(file, { bigint: true }));
+      return true;
+    } catch { return false; }
+  }
+  return { record, lookup: readStatus };
+}
+

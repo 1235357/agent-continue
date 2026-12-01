@@ -559,6 +559,123 @@ test('an unmatched SDK cancellation cannot be applied to a later call',
     assert.deepEqual(receiptStore.createOperationReceipts(f.root).lookup(operation), { status: 'provider-reported-result' });
   });
 
+const fencedHarness = async (t, { handler, validateProcessReference = null } = {}) => {
+  const f = fixture(t);
+  const replies = new Map();
+  const transport = { async start() {}, async close() {}, async send(value) { replies.get(value.id)?.(value); } };
+  const server = new Server({ name: 'sdk-queue-test', version: '1.0.0' }, { capabilities: { tools: {} } });
+  server.onerror = () => {};
+  server.setRequestHandler(CallToolRequestSchema, handler ?? (async () => ({ content: [{ type: 'text', text: 'executed' }] })));
+  fenceToolReplays(transport, f.root, null, validateProcessReference, receiptStore,
+    createWindowsAdministratorAdmission(f.root, sid), server, CancelledNotificationSchema);
+  await server.connect(transport);
+  let wire = 0;
+  return { f,
+    call: params => new Promise(resolve => { const id = ++wire; replies.set(id, resolve);
+      transport.onmessage({ jsonrpc: '2.0', id, method: 'tools/call', params }); }),
+    ask: operation => receiptStore.createOperationReceipts(f.root).lookup(operation),
+    close: () => server.close() };
+};
+
+const shellPath = process.platform === 'win32'
+  ? 'C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' : '/bin/sh';
+const exactArguments = (operation, command = 'Write-Output A') => ({
+  command, shell: shellPath, timeout_ms: 10000,
+  agent_continue_operation_id: operation,
+  agent_continue_process_sha256: createHash('sha256').update(JSON.stringify([command, shellPath, 10000])).digest('hex'),
+});
+const askStatus = (h, operation) => h.call({ name: 'agent_continue_operation_status',
+  arguments: { agent_continue_operation_id: operation } });
+
+const receiptSlot = (root, operation) => path.join(root, 'mcp-operation-receipts',
+  createHash('sha256').update(operation).digest('hex') + '.admitted');
+
+test('a digest-mismatched exact process is answered as rejected before execution, not as never seen',
+  { timeout: 5000 }, async t => {
+    const h = await fencedHarness(t);
+    t.after(h.close);
+    const operation = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const args = exactArguments(operation);
+    const rejection = await h.call({ name: 'agent_continue_start_process_exact',
+      arguments: { ...args, command: args.command + ' tail-that-breaks-the-digest' } });
+    assert.equal(rejection.error?.code, -32072);
+    assert.deepEqual((await askStatus(h, operation)).result.structuredContent,
+      { status: 'rejected-before-execution' });
+    // The diagnostic is advisory: it must not consume the create-only admission slot
+    // the staging protocol still needs for a correct dispatch or an owner revoke.
+    assert.equal(fs.existsSync(receiptSlot(h.f.root, operation)), false);
+    assert.deepEqual(h.ask(operation), { status: 'not-recorded' });
+  });
+
+test('a prepared process the device cannot match is answered as rejected before execution',
+  { timeout: 5000 }, async t => {
+    const h = await fencedHarness(t, { validateProcessReference: () => true });
+    t.after(h.close);
+    const operation = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const rejection = await h.call({ name: 'agent_continue_start_prepared_process',
+      arguments: { agent_continue_operation_id: operation, agent_continue_process_sha256: 'a'.repeat(64) } });
+    assert.equal(rejection.error?.code, -32073);
+    assert.deepEqual((await askStatus(h, operation)).result.structuredContent,
+      { status: 'rejected-before-execution' });
+    assert.equal(fs.existsSync(receiptSlot(h.f.root, operation)), false);
+    assert.deepEqual(h.ask(operation), { status: 'not-recorded' });
+  });
+
+test('an incomplete exact process request is answered as rejected before execution',
+  { timeout: 5000 }, async t => {
+    const h = await fencedHarness(t);
+    t.after(h.close);
+    const operation = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const rejection = await h.call({ name: 'agent_continue_start_process_exact',
+      arguments: { ...exactArguments(operation), unexpected_field: 'present' } });
+    assert.equal(rejection.error?.code, -32602);
+    assert.deepEqual((await askStatus(h, operation)).result.structuredContent,
+      { status: 'rejected-before-execution' });
+  });
+
+test('a rejection diagnostic never repeats the command, shell path, digest, or caller field names',
+  { timeout: 5000 }, async t => {
+    const h = await fencedHarness(t);
+    t.after(h.close);
+    const operation = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const secretCommand = 'net user SECRET-ACCOUNT /add';
+    const rejection = await h.call({ name: 'agent_continue_start_process_exact',
+      arguments: { ...exactArguments(operation), command: secretCommand } });
+    const exposed = JSON.stringify(rejection) + JSON.stringify(await askStatus(h, operation));
+    for (const secret of [secretCommand, shellPath, 'unexpected_field', 'SECRET-ACCOUNT']) {
+      assert.equal(exposed.includes(secret), false, `the diagnostic leaked ${secret}`);
+    }
+  });
+
+test('a request the execution end actually reported on stays an unknown outcome rather than a rejection',
+  { timeout: 5000 }, async t => {
+    const h = await fencedHarness(t, { handler: async () => ({ isError: true,
+      content: [{ type: 'text', text: 'the execution end reported a failure' }] }) });
+    t.after(h.close);
+    const operation = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const result = await h.call({ name: 'write_file',
+      arguments: { path: 'must-not-matter', agent_continue_operation_id: operation } });
+    assert.equal(result.result?.isError, true);
+    assert.deepEqual((await askStatus(h, operation)).result.structuredContent,
+      { status: 'provider-reported-error' });
+    assert.deepEqual(h.ask(operation), { status: 'provider-reported-error' });
+  });
+
+test('a rejection diagnostic does not gate the corrected retry of the same operation',
+  { timeout: 5000 }, async t => {
+    const h = await fencedHarness(t);
+    t.after(h.close);
+    const operation = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const args = exactArguments(operation);
+    assert.equal((await h.call({ name: 'agent_continue_start_process_exact',
+      arguments: { ...args, command: args.command + ' tail-that-breaks-the-digest' } })).error?.code, -32072);
+    assert.deepEqual((await askStatus(h, operation)).result.structuredContent,
+      { status: 'rejected-before-execution' });
+    assert.notEqual((await h.call({ name: 'agent_continue_start_process_exact', arguments: args })).isError, true);
+    assert.deepEqual((await askStatus(h, operation)).result.structuredContent,
+      { status: 'provider-reported-result', requestKind: 'exact-process' });
+  });
+
 for (const administrator of [true, false]) test(`the next ${administrator ? 'administrator' : 'ordinary'} SDK call can reuse an answered wire ID before stdout drains`,
   { timeout: 5000 }, async t => {
     const f = fixture(t);
