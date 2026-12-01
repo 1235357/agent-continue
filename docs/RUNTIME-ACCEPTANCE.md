@@ -9037,3 +9037,51 @@ version's actual `stopped` event, matching the hardened pattern already used
 by the clear-restart and cancellation-ACK cases. `TEST_PM_CASE_NAME="real MV3
 worker"` passes 2/2 with the change. These are synthetic browser receipts;
 no installed extension, native host, tunnel, or chat was exercised.
+
+## Rejected-before-execution receipts distinguish refusal from unknown (2026-12-01)
+
+Issue #7 asked for safe diagnostics that tell a caller whether a request was
+refused before anything ran, versus a request whose outcome is simply unknown.
+Five dispatch-level refusals in `fenceToolReplays` (prepared-argument shape
+`-32602`, prepared record missing/expired/mismatched `-32073`, exact-argument
+shape `-32602`, exact digest mismatch `-32072`, digest supplied on the wrong
+tool `-32602`) returned before `pending.set`/`dispatch`, so the provider
+handler provably never ran. They recorded nothing, and the read-only
+`agent_continue_operation_status` answered `not-recorded` — indistinguishable
+from an operation the device never saw, which invites a retry.
+
+`createOperationRejections(root)` now stores one fixed advisory record per
+operation in a separate `mcp-operation-rejections/<sha256(id)>.rejected` file
+with fixed content `rejected\n`, under the same 64-byte, single-link,
+no-symlink, 16384-entry and `0o700`/`0o600` bounds as the durable store. It is
+separate on purpose: the `.admitted` slot is create-only and claimed by
+`revoke()`, so writing refusals there would break corrected same-ID retry and
+owner revocation. The status tool answers `rejected-before-execution` only when
+the durable slot is `not-recorded` and the advisory record matches. Refusals
+that must stay retryable with the same ID are deliberately not recorded: local
+control `-32075`, pending overflow/reservation unavailable `-32071`, already
+reserved `-32070`, owner-revoked-before-admission `-32074`, an invalid operation
+ID, and a status-tool argument error. `not-recorded`,
+`admitted-outcome-unconfirmed`, `provider-reported-result`,
+`provider-reported-error`, and `receipt-unavailable` keep their meaning, which
+is "report unknown and advise against replaying". A provider `isError: true`
+still proves only that the handler ran, never whether side effects occurred.
+
+The tool description now states that a rejected-before-execution receipt means
+the device refused the request and nothing ran. Nothing in the record exposes
+command text, shell path, digest, or caller field names. The native bridge
+consumers (`browser-wake.js` `preparedStatuses`, `devices.js` `preparedLabels`)
+read only the durable `.admitted` slot through `openPreparedProcesses().inspect()`
+and therefore cannot receive the new value, so they were left unchanged.
+
+Verification: six synthetic tests written RED first, then green. `npm test` in
+`native/desktop-commander` reports 298 tests, 294 pass, 0 fail, 4 skipped. The
+hosted fixture suites (12/12) confirm the string anchors in
+`hosted-catalog-fixture.mjs` still match. The full packaged tunnel acceptance
+against the pinned official v0.0.19 executable — archive and executable digests
+verified against `tunnel-pins.json` — reports 8 tests, 8 pass, 0 fail with
+`exactShellReceiptVerified: true`; its `exact-shell` case had pinned the old
+ambiguous `not-recorded` answer for the digest-mismatch probe, so that assertion
+now requires `rejected-before-execution` and proves the behaviour end-to-end
+through a real official client. These are synthetic and loopback-only receipts;
+no production connection, grant, tunnel, or chat was exercised.
