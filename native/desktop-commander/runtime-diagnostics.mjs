@@ -825,9 +825,17 @@ export async function readOfficialTunnelStatus(options = {}) {
   try { client = io.inspectClient(); } catch { client = 'unknown'; }
   if (!['running', 'stopped', 'ambiguous', 'unknown'].includes(client)) client = 'unknown';
   const state = { ...officialBaseState(), client };
+  let control = null;
   if (typeof io.repairState === 'string') {
-    try { const control = readOfficialControl(io.repairState); if (control) state.paused = control.paused; }
-    catch { state.paused = null; }
+    try {
+      if (fs.lstatSync(io.repairState, { throwIfNoEntry: false })) {
+        control = readOfficialControl(io.repairState);
+        if (!control) throw new Error('invalid_official_control_state');
+        state.paused = control.paused;
+      }
+    } catch {
+      return Object.freeze({ ...state, mcp: 'invalid', configuration: 'invalid', tunnel: 'unknown' });
+    }
   }
   if (io.platform !== 'win32') return Object.freeze(state);
   let names;
@@ -838,8 +846,9 @@ export async function readOfficialTunnelStatus(options = {}) {
   } catch (error) {
     return Object.freeze(error.code === 'ENOENT' ? state : { ...state, mcp: 'invalid', configuration: 'invalid', tunnel: 'unknown' });
   }
-  const aliases = names.filter(name => officialProfileName.test(name));
-  if (!aliases.length) return Object.freeze(state);
+  const aliases = names.filter(name => officialProfileName.test(name) &&
+    (!control || name === `${control.alias}.yaml`));
+  if (!aliases.length && !control) return Object.freeze(state);
   if (aliases.length > 32) return Object.freeze({ ...state, mcp: 'invalid', configuration: 'invalid', tunnel: 'unknown' });
   const candidates = [], healthRoots = officialHealthRoots(io);
   for (const name of aliases) {
@@ -847,7 +856,9 @@ export async function readOfficialTunnelStatus(options = {}) {
     let bytes = null;
     try { bytes = regularBytes(path.join(io.profiles, name), 65536)?.bytes ?? null; } catch { }
     const profile = officialProfile(bytes, alias, healthRoots);
-    if (profile) candidates.push(profile);
+    if (profile && (!control || crypto.createHash('sha256').update(profile.bytes).digest('hex') === control.profileSha256)) {
+      candidates.push(profile);
+    }
   }
   if (!candidates.length) return Object.freeze({ ...state, mcp: 'invalid', configuration: 'invalid', tunnel: 'unknown' });
   const rank = { unknown: 0, 'not-observed': 1, unreachable: 2, stale: 3, ready: 4 };

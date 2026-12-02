@@ -79,6 +79,19 @@ test('readDeviceTunnelState sends exactly one read-only official-tunnel-status r
   assert.deepEqual(runtime.nativeCalls[0][1], { version: 1, id: runtime.nativeCalls[0][1].id, action: 'official-tunnel-status' });
 });
 
+test('popup does not render an unknown pause state as not paused in either language', async () => {
+  const runtime = fakeRuntime({ response: request => ({
+    version: 1, id: request.id, action: request.action, ok: true,
+    state: officialState({ mcp: 'invalid', mcpHealth: 'unknown', configuration: 'invalid', tunnel: 'unknown', paused: null }),
+  }) });
+  const view = await readDeviceTunnelState(runtime);
+  assert.equal(view.status, 'observed');
+  assert.deepEqual(renderDeviceStatusLine(view, 'zh_CN').split(' · ').slice(-3),
+    ['官方隧道未知', '暂停状态未知', '对话授权未观测']);
+  assert.deepEqual(renderDeviceStatusLine(view, 'en').split(' · ').slice(-3),
+    ['official tunnel unknown', 'pause state unknown', 'chat authorization not observed']);
+});
+
 test('readDeviceTunnelState fails closed to bridge-unavailable reasons without throwing', async () => {
   assert.deepEqual(await readDeviceTunnelState(fakeRuntime({ throws: true })),
     { status: 'unavailable', reason: 'bridge' });

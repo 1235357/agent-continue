@@ -4748,8 +4748,8 @@ integration test now drives `controlOfficialRuntime` through
 `adopt -> revoke -> adopt`, captures both official control files and capture
 metadata after each transition, and passes those snapshots directly to
 `verifyOfficialControlSnapshots`; it uses temporary profile/client paths and
-does not touch the production Private Research MCP. Produce the
-boot snapshot with the read-only
+does not touch the production Private Research MCP. Preserve the login helper's receipt before any manual repair.
+After the authorized calls succeed in that same boot, take the final `--boot-readiness` snapshot with the read-only
 `scripts/observe-wku-boot-readiness.ps1 -McpAuditPath <local-audit-file>`.
 Capture each official control phase with the read-only
 `scripts/capture-official-control-snapshot.mjs --state-dir <state-dir>
@@ -4822,8 +4822,8 @@ oversize, unparseable, wrong-format or wrong-key-count record so the observer st
 read-only and never fails the snapshot. `verifyBootReadiness` bumps to schema
 version 5 and adds a thirteenth check, `startup-repair`
 (`acceptance_boot_startup_repair`), which requires a non-null receipt with
-`Action: repair`, `Status: settled`, an ID matching `^startup-[0-9a-f]{32}$`, and a
-`LastWriteTime` inside the boot window `(LastBootUpTime, ObservedAt]`. A null,
+`Action: repair`, `Status: settled`, a string ID matching `^startup-[0-9a-f]{32}(?:-[234])?$`
+(the suffix marks a retry), and `LastWriteTime` inside `(LastBootUpTime, ObservedAt]`. A null,
 stale, future, extension-UI, non-repair or unsettled receipt fails closed, and a
 version 4 snapshot now fails `acceptance_boot_schema`. A boot where the helper ran
 but `officialStartupRepairDecision` denied the repair (client already running,

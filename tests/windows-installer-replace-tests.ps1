@@ -53,7 +53,9 @@ Test-Case 'installer-declares-explicit-replace-confirmation' {
     if ($paramNames -cnotcontains 'ReplaceExisting') { throw 'installer_param_missing_ReplaceExisting' }
 }
 Test-Case 'apply-guard-quarantines-before-writing' {
-    $apply = @(Get-ExistingInstallGuard | Where-Object { $_.Clauses[0].Item1.Extent.Text -cmatch '\$Apply' })
+    $apply = @(Get-ExistingInstallGuard | Where-Object {
+        $_.Clauses[0].Item1.Extent.Text -cmatch '\$Apply' -and $_.Clauses[0].Item1.Extent.Text -cnotmatch 'acReplacePending'
+    })
     if ($apply.Count -lt 1) { throw 'apply_destination_guard_missing' }
     $calls = @(Find-Node $apply[0].Clauses[0].Item2 { param($n)
         $n -is [Management.Automation.Language.CommandAst] -and
@@ -111,7 +113,7 @@ Test-Case 'administrator-mode-rejects-the-confirmation' {
 }
 
 # Optional on the pre-fix source so RED measures behavior, not a missing helper.
-foreach ($name in @('Test-ReplaceExistingConsent', 'Get-ExistingInstallQuarantinePath', 'Invoke-ExistingInstallQuarantine')) {
+foreach ($name in @('Test-ReplaceExistingConsent', 'Get-ExistingInstallQuarantinePath', 'Assert-ExistingInstallReplaceable', 'Invoke-ExistingInstallQuarantine')) {
     $definition = @($definitions | Where-Object Name -CEQ $name)
     if ($definition.Count -gt 1) { throw ('installer_boundary_ambiguous_' + $name) }
     if ($definition.Count -eq 1) { . ([scriptblock]::Create($definition[0].Extent.Text)) }
@@ -121,6 +123,71 @@ $fixture = [IO.Path]::GetFullPath((Join-Path ([IO.Path]::GetTempPath()) ('ac-ins
 $null = [IO.Directory]::CreateDirectory($fixture)
 $confirm = 'retain-previous-installation'
 try {
+    Test-Case 'failed payload verification keeps the existing installation in place' {
+        $InstallDir = Join-Path $fixture 'invalid-payload'
+        New-OldInstall $InstallDir
+        $receipt = Join-Path $InstallDir 'state\consent.json'
+        $before = [IO.File]::ReadAllText($receipt)
+        $Apply = $true
+        $InstallLocal = $true
+        $PrepareNative = $false
+        $ReplaceExisting = $confirm
+        $script:acReplacePending = $true
+        $preflight = @(Find-Node $ast { param($n)
+            $n -is [Management.Automation.Language.IfStatementAst] -and
+            $n.Clauses[0].Item1.Extent.Text -ceq '$InstallLocal -or $PrepareNative' -and
+            $n.Clauses[0].Item2.Extent.Text -cmatch 'Assert-Payload'
+        })
+        $move = @(Find-Node $ast { param($n)
+            $n -is [Management.Automation.Language.CommandAst] -and
+            $n.GetCommandName() -ceq 'Invoke-ExistingInstallQuarantine'
+        })
+        if ($preflight.Count -ne 1 -or $move.Count -ne 1) { throw 'replacement_sequence_ambiguous' }
+        $renameGuard = $move[0]
+        while ($renameGuard -and $renameGuard -isnot [Management.Automation.Language.IfStatementAst]) {
+            $renameGuard = $renameGuard.Parent
+        }
+        if (-not $renameGuard) { throw 'replacement_guard_missing' }
+        function Resolve-Payload { return $fixture }
+        function Assert-Payload { throw 'payload_integrity_unverified' }
+        try {
+            Assert-Code {
+                foreach ($step in (@($preflight[0], $renameGuard) | Sort-Object { $_.Extent.StartOffset })) {
+                    . ([scriptblock]::Create($step.Extent.Text))
+                }
+            } 'payload_integrity_unverified'
+            if (-not [IO.File]::Exists($receipt)) { throw 'preflight_failure_displaced_existing_installation' }
+            if ([IO.File]::ReadAllText($receipt) -cne $before) { throw 'preflight_failure_altered_existing_installation' }
+            if (@(Get-ChildItem -LiteralPath $fixture -Directory -Filter 'invalid-payload.previous-*').Count) {
+                throw 'preflight_failure_created_quarantine'
+            }
+        } finally { $script:acReplacePending = $false; $script:acPayloadRoot = '' }
+    }
+    Test-Case 'guided replacement blocks protected connection state before prompting' {
+        $InstallDir = Join-Path $fixture 'protected-guided-input'
+        New-OldInstall $InstallDir
+        $record = Join-Path $InstallDir 'official-runtime-startup.json'
+        [IO.File]::WriteAllText($record, '{fixture-only')
+        $prompt = @(Find-Node $ast { param($n)
+            $n -is [Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Extent.Text -ceq '$TunnelId = Read-GuidedValue ''OpenAI tunnel ID (blank cancels)'''
+        })
+        if ($prompt.Count -ne 1) { throw 'guided_input_boundary_ambiguous' }
+        $guards = @($prompt[0].Parent.Statements | Where-Object {
+            $_ -is [Management.Automation.Language.IfStatementAst] -and
+            $_.Extent.StartOffset -lt $prompt[0].Extent.StartOffset -and
+            $_.Clauses[0].Item1.Extent.Text -cmatch 'Test-Path -LiteralPath \$InstallDir'
+        })
+        if (-not $guards.Count) { throw 'guided_destination_guard_missing' }
+        function Read-GuidedValue { throw 'guided_fixture_prompt_reached' }
+        $script:acReplacePending = $true
+        try {
+            Assert-Code {
+                foreach ($step in @($guards + $prompt)) { . ([scriptblock]::Create($step.Extent.Text)) }
+            } 'existing_install_connection_state'
+            if ([IO.File]::ReadAllText($record) -cne '{fixture-only') { throw 'guided_connection_record_changed' }
+        } finally { $script:acReplacePending = $false }
+    }
     Test-Case 'quarantine-requires-exact-confirmation' {
         $root = Join-Path $fixture 'consent'
         New-OldInstall $root
@@ -148,6 +215,20 @@ try {
         if ($retained -cne $manifestBefore) { throw 'previous_install_content_altered' }
         if (-not [IO.File]::Exists([IO.Path]::Combine($quarantined, 'state', 'consent.json'))) { throw 'audit_evidence_dropped' }
         if ([IO.Directory]::Exists($root)) { throw 'install_path_recreated_by_quarantine' }
+    }
+    foreach ($stateName in @('official-runtime.json', 'official-runtime-startup.json')) {
+        Test-Case ('quarantine leaves existing connection state in place: ' + $stateName) {
+            $root = Join-Path $fixture ([IO.Path]::GetFileNameWithoutExtension($stateName))
+            New-OldInstall $root
+            $stateFile = Join-Path $root $stateName
+            $original = '{fixture-only'
+            [IO.File]::WriteAllText($stateFile, $original)
+            Assert-Code { Invoke-ExistingInstallQuarantine $root $confirm } 'existing_install_connection_state'
+            if ([IO.File]::ReadAllText($stateFile) -cne $original) { throw 'existing_connection_state_changed' }
+            if (@(Get-ChildItem -LiteralPath $fixture -Directory -Filter ((Split-Path $root -Leaf) + '.previous-*')).Count) {
+                throw 'protected_install_was_quarantined'
+            }
+        }
     }
     Test-Case 'quarantine-name-is-fresh-per-call' {
         $first = Join-Path $fixture 'rotate-a'
@@ -216,10 +297,35 @@ try {
         if ([IO.Path]::GetFileName($value.TrimEnd('\', '/')) -cnotmatch '\Ashape\.previous-[a-f0-9]{32}\z') { throw 'quarantine_shape_invalid' }
     }
     Test-Case 'quarantine-codes-remain-bounded' {
-        foreach ($code in @('existing_install_quarantine_failed', 'existing_install_reparse_point')) {
+        foreach ($code in @('existing_install_quarantine_failed', 'existing_install_reparse_point', 'existing_install_connection_state')) {
             if ((Get-InstallFailureCode $code) -cne $code) { throw ('known_error_lost:' + $code) }
             $json = @{ok = $false; error = $code } | ConvertTo-Json -Compress
             if ((Get-BootstrapFailureCode $json 1) -cne $code) { throw ('bootstrap_error_lost:' + $code) }
+        }
+    }
+    Test-Case 'guided replacement explains why the existing connection was kept' {
+        $handler = @(Find-Node $ast { param($n)
+            $n -is [Management.Automation.Language.TrapStatementAst] -and
+            $n.Extent.Text -cmatch 'Get-InstallFailureCode'
+        })
+        if ($handler.Count -ne 1) { throw 'installer_failure_handler_ambiguous' }
+        $classifier = ($definitions | Where-Object Name -CEQ 'Get-InstallFailureCode').Extent.Text
+        $failure = "throw 'existing_install_connection_state'"
+        $hostPath = Join-Path $PSHOME 'powershell.exe'
+        $errorLine = 'agent_continue_install_failed: existing_install_connection_state'
+        $guidance = 'Your existing connection settings were kept. Open Agent Continue Devices to check the current connection.'
+        foreach ($guided in @('$true', '$false')) {
+            $child = @($classifier, $handler[0].Extent.Text, ('$PromptForConnection = ' + $guided), $failure) -join "`n"
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
+            $ErrorActionPreference = 'Continue'
+            $observed = @(& $hostPath -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded 2>&1 | ForEach-Object { $_.ToString() })
+            $exitCode = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            if ($exitCode -ne 1 -or $observed[-1] -cne $errorLine) { throw 'bounded_installer_failure_changed' }
+            if ($guided -ceq '$true' -and ($observed.Count -ne 2 -or $observed[0] -cne $guidance)) {
+                throw 'guided_connection_preservation_message_missing'
+            }
+            if ($guided -ceq '$false' -and $observed.Count -ne 1) { throw 'machine_failure_output_changed' }
         }
     }
     Test-Case 'quarantine-error-never-leaks-a-private-path' {

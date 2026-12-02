@@ -30,7 +30,7 @@ const record = () => ({
   userSid: 'S-1-5-21-100-200-300-1001',
   profileSha256: 'b'.repeat(64),
 });
-const control = () => ({ paused: false, profileSha256: 'b'.repeat(64), client: 'stopped' });
+const control = () => ({ paused: false, profileSha256: 'b'.repeat(64), client: 'stopped', configuration: 'configured' });
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-official-startup-'));

@@ -34,6 +34,8 @@ const validRows = [
   row(ids.chatgpt18, 'started', 'research_ssh', 100, '2026-11-29T00:00:10.000Z'),
   row(ids.chatgpt18, 'succeeded', 'research_ssh', 100, '2026-11-29T00:00:11.000Z'),
 ];
+const postBootRows = validRows.map((record, index) => ({ ...record,
+  time: new Date(Date.UTC(2026, 10, 29, 6, 58, index)).toISOString() }));
 const auditBytes = rows => Buffer.from(rows.map(value => JSON.stringify(value)).join('\n') + '\n');
 const extensionId = 'a'.repeat(32);
 const setupReceipt = { format: 'agent-continue-device-setup-result', version: 1, status: 'configured',
@@ -89,7 +91,7 @@ const bootReadiness = () => ({
   EasyConnectAdapters: [{ Status: 'Up' }], EasyConnectIPv4: [{}], EasyConnectProcesses: [{}],
   EasyConnectLoginState: 'Online', EasyConnectLoginObservedAt: '2026-11-29T06:59:00.000Z',
   EasyConnectAutoLoginObservedAt: '2026-11-29T06:58:00.000Z',
-  TunnelClientProcesses: [{}],
+  TunnelClientProcesses: [{ CreationDate: '2026-11-29T06:57:00.000Z' }],
   TunnelHealthFile: { LastWriteTime: '2026-11-29T06:59:00.000Z' },
   McpAuditFile: { LastWriteTime: '2026-11-29T06:59:30.000Z' },
   StartupRepairReceipt: {
@@ -300,6 +302,20 @@ test('boot readiness requires a post-boot tunnel, enabled MCP tasks and verified
   assert.equal(JSON.stringify(result).includes('Private Research MCP Admin'), false);
 });
 
+for (const [name, processes] of [
+  ['two clients', [{ CreationDate: '2026-11-29T06:56:00Z' }, { CreationDate: '2026-11-29T06:57:00Z' }]],
+  ['missing start time', [{}]],
+  ['start time without an offset', [{ CreationDate: '2026-11-29T06:57:00' }]],
+  ['start time before this boot', [{ CreationDate: '2026-11-29T04:05:02.499Z' }]],
+  ['start time after observation', [{ CreationDate: '2026-11-29T07:00:00.001Z' }]],
+]) test(`boot readiness rejects tunnel-process evidence with ${name}`, () => {
+  const result = verifyBootReadiness({ ...bootReadiness(), TunnelClientProcesses: processes });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.checks.filter(check => !check.ok), [
+    { name: 'tunnel-process', ok: false, reason: 'acceptance_boot_tunnel' },
+  ]);
+});
+
 test('boot readiness rejects disabled autostart, missing tunnel, stale evidence and actions', () => {
   for (const [name, change, reason] of [
     ['disabled task', value => { value.ScheduledTasks[0].State = 'Disabled'; }, 'acceptance_boot_autostart'],
@@ -322,6 +338,29 @@ test('boot readiness rejects disabled autostart, missing tunnel, stale evidence 
     const result = verifyBootReadiness(value);
     assert.equal(result.ok, false, name);
     assert.equal(result.checks.some(check => check.reason === reason), true, name);
+  }
+});
+
+for (const [field, name, reason] of [
+  ['LatestReconcileReceipt', 'split-verified', 'acceptance_boot_split'],
+  ['TunnelHealthFile', 'health-fresh', 'acceptance_boot_health'],
+  ['McpAuditFile', 'audit-fresh', 'acceptance_boot_audit'],
+]) test(`boot readiness diagnoses absent ${field} without discarding observed evidence`, () => {
+  const result = verifyBootReadiness({ ...bootReadiness(), [field]: null });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.checks.filter(check => !check.ok), [{ name, ok: false, reason }]);
+  assert.deepEqual(result.checks.find(check => check.name === 'tunnel-process'), { name: 'tunnel-process', ok: true });
+});
+
+test('boot readiness distinguishes absent observations from malformed snapshot fields', () => {
+  const omitted = bootReadiness();
+  delete omitted.McpAuditFile;
+  for (const snapshot of [omitted, { ...bootReadiness(), TunnelHealthFile: [] },
+    { ...bootReadiness(), McpAuditFile: { LastWriteTime: 'not-a-date' } },
+    { ...bootReadiness(), LatestReconcileReceipt: 'missing' }]) {
+    const result = verifyBootReadiness(snapshot);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.checks, [{ name: 'boot-schema', ok: false, reason: 'acceptance_boot_schema' }]);
   }
 });
 
@@ -368,6 +407,45 @@ test('boot readiness accepts a login helper repair receipt written during this b
     name: 'startup-repair', ok: true,
   });
   assert.equal(result.ok, true);
+});
+
+for (const settledAttempt of [2, 3, 4]) {
+  test(`boot readiness accepts the login helper receipt from attempt ${settledAttempt}`, async () => {
+    const { runOfficialStartupMaintenance } = await import('../native/desktop-commander/official-startup-maintenance.mjs');
+    const snapshot = bootReadiness(), id = snapshot.StartupRepairReceipt.Id;
+    const record = {
+      format: 'agent-continue-official-startup', version: 1, enabled: true,
+      taskName: 'AgentContinue Official Runtime', nodePath: 'C:\\Tools\\node.exe',
+      helperPath: 'C:\\Tools\\official-startup-maintenance.mjs', helperSha256: 'a'.repeat(64),
+      userSid: 'S-1-5-21-100-200-300-1001', profileSha256: 'b'.repeat(64),
+    };
+    let attempts = 0;
+    const { operation } = await runOfficialStartupMaintenance({
+      record, helperPath: record.helperPath, helperSha256: record.helperSha256, userSid: record.userSid,
+      control: { paused: false, profileSha256: record.profileSha256, client: 'stopped', configuration: 'configured' },
+      operation: null, id, maxAttempts: 4, sleep: async () => {},
+      repair: async attemptId => ({ operation: { id: attemptId, action: 'repair',
+        status: ++attempts === settledAttempt ? 'settled' : 'not-executed' } }),
+    });
+    assert.deepEqual(operation, { id: `${id}-${settledAttempt}`, action: 'repair', status: 'settled' });
+    Object.assign(snapshot.StartupRepairReceipt, { Id: operation.id, Action: operation.action, Status: operation.status });
+    const result = verifyBootReadiness(snapshot);
+    assert.deepEqual(result.checks.find(check => check.name === 'startup-repair'), { name: 'startup-repair', ok: true });
+    assert.equal(result.ok, true);
+  });
+}
+
+test('boot readiness rejects login helper IDs outside the bounded attempt format', () => {
+  const id = bootReadiness().StartupRepairReceipt.Id;
+  for (const invalidId of [`${id}-1`, `${id}-5`, `${id}-02`, [id]]) {
+    const snapshot = bootReadiness();
+    snapshot.StartupRepairReceipt.Id = invalidId;
+    const result = verifyBootReadiness(snapshot);
+    assert.deepEqual(result.checks.find(check => check.name === 'startup-repair'), {
+      name: 'startup-repair', ok: false, reason: 'acceptance_boot_startup_repair',
+    });
+    assert.equal(result.ok, false);
+  }
 });
 
 test('boot readiness rejects extra schema fields, old schema and malformed timestamps', () => {
@@ -522,13 +600,13 @@ test('acceptance CLI requires post-boot readiness evidence', t => {
   assert.equal(result.stderr, 'invalid_arguments\n');
 });
 
-test('acceptance CLI reads pause revoke and recovery snapshots without writing them', t => {
+test('acceptance CLI reads pause revoke and recovery snapshots without writing them', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-control-cli-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
   const bindingsFile = path.join(root, 'call-bindings.json');
   fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
-  fs.writeFileSync(auditFile, auditBytes(validRows));
+  fs.writeFileSync(auditFile, auditBytes(postBootRows));
   fs.writeFileSync(bindingsFile, bindingBytes(requirements));
   const bootFile = path.join(root, 'boot-readiness.json');
   fs.writeFileSync(bootFile, JSON.stringify(bootReadiness()) + '\n');
@@ -561,6 +639,26 @@ test('acceptance CLI reads pause revoke and recovery snapshots without writing t
   assert.equal(value.ok, true);
   assert.equal(value.control.ok, true);
   assert.deepEqual(fs.readdirSync(root).sort(), before);
+  for (const [label, startedAt, succeededAt] of [
+    ['completed before boot', '2026-11-29T00:00:00.000Z', '2026-11-29T00:00:01.000Z'],
+    ['started at the boot boundary', '2026-11-29T04:05:02.500Z', '2026-11-29T04:05:03.000Z'],
+    ['completed after the snapshot', '2026-11-29T06:58:00.000Z', '2026-11-29T07:00:00.001Z'],
+  ]) await t.test(`rejects a call ${label}`, () => {
+    fs.writeFileSync(auditFile, auditBytes(postBootRows.map(record => record.callId === ids.dotWindows ? {
+      ...record, time: record.outcome === 'started' ? startedAt : succeededAt,
+    } : record)));
+    const run = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],
+      { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+    assert.equal(run.status, 1, run.stderr);
+    const report = JSON.parse(run.stdout);
+    assert.equal(report.ok, false);
+    assert.equal(report.boot.ok, true);
+    assert.equal(report.control.ok, true);
+    assert.deepEqual(report.checks.filter(check => !check.ok), [
+      { name: 'dot-windows', ok: false, reason: 'acceptance_call_outside_boot_window' },
+    ]);
+  });
+  fs.writeFileSync(auditFile, auditBytes(postBootRows));
   fs.writeFileSync(recoveredMarker, 'must-not-survive\n');
   const failed = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],
     { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
@@ -574,7 +672,7 @@ test('acceptance CLI verifies official revoke and explicit adopt snapshots in of
   const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
   const bindingsFile = path.join(root, 'call-bindings.json'), bootFile = path.join(root, 'boot-readiness.json');
   fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
-  fs.writeFileSync(auditFile, auditBytes(validRows));
+  fs.writeFileSync(auditFile, auditBytes(postBootRows));
   fs.writeFileSync(bindingsFile, bindingBytes(requirements));
   fs.writeFileSync(bootFile, JSON.stringify(bootReadiness()) + '\n');
   const snapshots = officialControlSnapshots();
@@ -668,7 +766,7 @@ test('acceptance CLI is read-only and reports missing evidence without leaking f
   const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
   const bindingsFile = path.join(root, 'call-bindings.json');
   fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
-  fs.writeFileSync(auditFile, auditBytes(validRows));
+  fs.writeFileSync(auditFile, auditBytes(postBootRows));
   fs.writeFileSync(bindingsFile, bindingBytes(requirements));
   const bootFile = path.join(root, 'boot-readiness.json');
   fs.writeFileSync(bootFile, JSON.stringify(bootReadiness()) + '\n');
@@ -754,6 +852,28 @@ test('boot readiness observer reads run information separately from task registr
     { TaskName: 'AgentContinue Official Runtime', State: 'Running', LastRunTime: '2026-11-29T08:16:07.0000000Z', LastTaskResult: 1 },
   ]);
   assert.deepEqual(value.ActionsTaken, []);
+});
+
+test('boot readiness observer projects a parseable UTC tunnel process creation time', { skip: process.platform !== 'win32' }, () => {
+  const env = { ...process.env, AC_TEST_BOOT_OBSERVER: path.join(repo, 'scripts/observe-wku-boot-readiness.ps1') };
+  delete env.AGENT_CONTINUE_MCP_AUDIT_PATH;
+  const powershell = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = `
+    function Get-CimInstance {
+      [CmdletBinding()] param([string]$ClassName, [string[]]$Property, [string]$Filter)
+      if ($ClassName -eq 'Win32_OperatingSystem') {
+        [pscustomobject]@{ LastBootUpTime = [datetime]::new(2026, 11, 29, 4, 5, 0, [DateTimeKind]::Utc) }
+      } elseif ($ClassName -eq 'Win32_Process' -and -not $Filter) {
+        [pscustomobject]@{ Name = 'tunnel-client.exe'; ProcessId = 1234; ParentProcessId = 42;
+          ExecutablePath = 'C:\\fixture\\tunnel-client.exe'; CreationDate = [datetime]::new(2026, 11, 29, 4, 6, 0, [DateTimeKind]::Utc) }
+      }
+    }
+    & $env:AC_TEST_BOOT_OBSERVER`;
+  const result = spawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+    { env, encoding: 'utf8', timeout: 20000, windowsHide: true, shell: false });
+  assert.equal(result.status, 0, result.stderr);
+  const value = JSON.parse(result.stdout);
+  assert.deepEqual(value.TunnelClientProcesses.map(process => process.CreationDate), ['2026-11-29T04:06:00.0000000Z']);
 });
 
 test('boot readiness observer allows an omitted MCP audit path', { skip: process.platform !== 'win32' }, t => {

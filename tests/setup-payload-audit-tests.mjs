@@ -117,10 +117,12 @@ test('runtime payload renderer reports the upgrade-required drift as a bounded o
 
 test('upgrade-required renderer offers the confirmed replace-install remedy in both languages', () => {
   const en = renderPayloadAuditResult(parsePayloadAuditResult(JSON.stringify(upgrade)), 'en');
+  assert.match(en, /saved tunnel binding or sign-in recovery, do not run the replacement command.*Devices/s);
   assert.match(en, /Copy the replacement command below/i);
   assert.match(en, /install\.cmd guided-browser-replace/);
   assert.doesNotMatch(en, /install\.ps1|powershell\.exe|-ReplaceExisting/, 'the remedy is the pinned CMD route only');
   const zh = renderPayloadAuditResult(parsePayloadAuditResult(JSON.stringify(upgrade)), 'zh_CN');
+  assert.match(zh, /已绑定隧道或设置了登录恢复，请勿运行替换命令.*「设备」/s);
   assert.match(zh, /复制下方替换安装命令/);
   assert.match(zh, /install\.cmd guided-browser-replace/);
   assert.doesNotMatch(zh, /已修复|已升级|已安装/, 'the remedy is an instruction, never a claimed action');

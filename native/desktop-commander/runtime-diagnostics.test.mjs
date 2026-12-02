@@ -407,6 +407,42 @@ test('native hosts expose bounded startup status without creating tasks or runti
   }
 });
 
+test('native status reports an unknown startup binding after the saved profile changes', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  env.SystemRoot = path.join(fixture.base, 'isolated-system-root');
+  const profile = path.join(env.APPDATA, 'tunnel-client', 'private-research.yaml');
+  const profileSha256 = createHash('sha256').update(fs.readFileSync(profile)).digest('hex');
+  const recovery = path.join(env.LOCALAPPDATA, 'AgentContinue');
+  const helperPath = path.join(fixture.app, 'official-startup-maintenance.mjs');
+  fs.mkdirSync(recovery);
+  fs.writeFileSync(path.join(recovery, 'official-runtime.json'), JSON.stringify({
+    format: 'agent-continue-official-runtime', version: 1, paused: false,
+    alias: 'private-research', profileSha256, clientPath: process.execPath,
+  }) + '\n');
+  fs.writeFileSync(path.join(recovery, 'official-runtime-startup.json'), JSON.stringify({
+    format: 'agent-continue-official-startup', version: 1, enabled: true, taskName: 'AgentContinue Official Runtime',
+    nodePath: process.execPath, helperPath, helperSha256: createHash('sha256').update(fs.readFileSync(helperPath)).digest('hex'),
+    userSid: 'S-1-5-21-100-200-300-1001', profileSha256,
+  }) + '\n');
+  const request = { version: 1, id: 'startup-status', action: 'official-startup-status' };
+  const before = snapshot(recovery), runtimeBefore = snapshot(fixture.state);
+  for (const [expected, args] of [['bound', []], ['unknown', ['--browser-wake']]]) {
+    if (expected === 'unknown') fs.appendFileSync(profile, '\n');
+    const profileBefore = fs.readFileSync(profile);
+    const result = await runHost(fixture, request, fixture.origin, args, env);
+    assert.equal(result.code, 0, result.error);
+    assert.equal(result.error, '');
+    assert.equal(result.out.readUInt32LE(), result.out.length - 4);
+    const response = JSON.parse(result.out.subarray(4).toString('utf8'));
+    assert.equal(response.state.enabled, 'enabled');
+    assert.equal(response.state.profile, expected);
+    assert.equal(JSON.stringify(response).includes(fixture.base), false);
+    assert.deepEqual(snapshot(recovery), before);
+    assert.deepEqual(snapshot(fixture.state), runtimeBefore);
+    assert.deepEqual(fs.readFileSync(profile), profileBefore);
+  }
+});
+
 test('native hosts refuse startup enable without an adopted runtime and reject extra fields', { skip: process.platform !== 'win32' }, async t => {
   const fixture = await hostFixture(t), env = officialHostFixture(fixture);
   const request = { version: 1, id: 'startup-enable', action: 'official-startup-enable' };
@@ -674,6 +710,80 @@ test('official runtime control exists and adoption binds one profile without sta
   });
   assert.equal(status.paused, false);
 });
+
+test('official status cannot substitute another ready profile for the saved binding', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  const boundHealth = writeOfficialProfile(f);
+  const adopted = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'bind-status' }));
+  assert.equal(adopted.operation.status, 'settled');
+  fs.writeFileSync(boundHealth, 'http://127.0.0.1:32123/\n');
+  fs.writeFileSync(writeOfficialProfile(f, 'another-device'), 'http://127.0.0.1:32124/\n');
+  const calls = [];
+  const status = await api.readOfficialTunnelStatus({
+    platform: 'win32', env: {}, profiles: f.profiles, health: f.health,
+    repairState: f.repairState, inspectClient: () => 'running',
+    fetch: async url => {
+      calls.push(String(url));
+      if (url.pathname === '/health/mcp') return mcpHealthResponse('discovered');
+      return { status: url.port === '32123' ? 503 : 200 };
+    },
+  });
+  assert.equal(status.tunnel, 'unreachable');
+  assert.equal(status.mcpHealth, 'unknown');
+  assert.deepEqual(calls, ['http://127.0.0.1:32123/readyz']);
+});
+
+test('official status does not probe a saved profile whose bytes have changed', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  const healthFile = writeOfficialProfile(f);
+  const adopted = await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'bind-before-change' }));
+  assert.equal(adopted.operation.status, 'settled');
+  fs.appendFileSync(path.join(f.profiles, 'private-research.yaml'), '\n');
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  let calls = 0;
+  const status = await api.readOfficialTunnelStatus({
+    platform: 'win32', env: {}, profiles: f.profiles, health: f.health,
+    repairState: f.repairState, inspectClient: () => 'running',
+    fetch: async url => {
+      calls++;
+      return url.pathname === '/health/mcp' ? mcpHealthResponse('discovered') : { status: 200 };
+    },
+  });
+  assert.equal(status.configuration, 'invalid');
+  assert.equal(status.tunnel, 'unknown');
+  assert.equal(calls, 0);
+});
+
+for (const [label, bytes] of [['absent', undefined], ['empty', ''], ['truncated', '{']]) {
+  test(`official status distinguishes saved binding evidence: ${label}`, { skip: !api }, async t => {
+    const f = officialRepairFixture(t);
+    fs.writeFileSync(writeOfficialProfile(f), 'http://127.0.0.1:32123/\n');
+    if (bytes !== undefined) {
+      fs.mkdirSync(f.stateRoot);
+      fs.writeFileSync(f.repairState, bytes);
+    }
+    const calls = [];
+    const status = await api.readOfficialTunnelStatus({
+      platform: 'win32', env: {}, profiles: f.profiles, health: f.health,
+      repairState: f.repairState, inspectClient: () => 'running',
+      fetch: async url => {
+        calls.push(url.pathname);
+        return url.pathname === '/health/mcp' ? mcpHealthResponse('discovered') : { status: 200 };
+      },
+    });
+    assert.equal(status.paused, null);
+    if (bytes === undefined) {
+      assert.equal(status.tunnel, 'ready');
+      assert.deepEqual(calls, ['/readyz', '/health/mcp']);
+      assert.equal(fs.existsSync(f.repairState), false);
+    } else {
+      assert.equal(status.configuration, 'invalid');
+      assert.equal(status.tunnel, 'unknown');
+      assert.deepEqual(calls, []);
+      assert.equal(fs.readFileSync(f.repairState, 'utf8'), bytes);
+    }
+  });
+}
 
 test('official runtime revoke and explicit adopt snapshots satisfy acceptance verification', { skip: !api }, async t => {
   const f = officialRepairFixture(t);

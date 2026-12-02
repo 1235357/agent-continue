@@ -118,6 +118,8 @@ const catalog = {
   '已绑定': 'Bound', '未绑定': 'Not adopted', '已撤销': 'Revoked', '已漂移': 'Drift',
   '当前': 'Current', '不匹配': 'Mismatch',
   '正在只读检查登录恢复。': 'Checking sign-in recovery read-only.',
+  '登录助手不可用，无法在下次登录时用它恢复连接。这不表示当前隧道已断开。请从可信的 Agent Continue 发布包核对登录助手，再点“检查登录恢复”。':
+    'The sign-in helper is unavailable, so it cannot restore the connection at your next sign-in. This does not mean the current tunnel is disconnected. Have the helper checked against a trusted Agent Continue release, then select “Check sign-in recovery” again.',
   '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。':
     'Sign-in recovery checks completed; tunnel startup or a successful chat call is not established.',
   '登录恢复诊断不可用；未创建、启用或停用计划任务。':
@@ -1367,7 +1369,7 @@ function renderOfficialTunnelDiagnostics(state = controller.getState()) {
     ['officialConfiguration', 'configuration'], ['officialClient', 'client'], ['officialTunnel', 'tunnel']]) {
     text(id, t(value ? runtimeLabelKeys[value[key]] : '未验证'));
   }
-  text('officialPause', t(value ? value.paused === null ? '未启用' : value.paused ? '已暂停' : '未暂停' : '未验证'));
+  text('officialPause', t(value ? value.paused === null ? '未知' : value.paused ? '已暂停' : '未暂停' : '未验证'));
   text('officialChat', t(value ? '未观测' : '未验证'));
   text('officialFeedback', t(officialTunnelDiagnosticFeedback));
   $('officialMaintenancePrompt').value = officialMaintenancePrompt;
@@ -1437,8 +1439,12 @@ async function checkOfficialStartupStatus() {
     if (result.kind === 'observed') {
       officialStartupDiagnostic = result;
       officialStartupDiagnosticStale = false;
+      const { enabled, helper } = result.state;
+      const helperUnavailable = ['enabled', 'disabled'].includes(enabled) && ['invalid', 'missing'].includes(helper);
       officialStartupControlFeedback = officialStartupOperation?.status === 'unknown' ?
-        '登录恢复操作结果未知；不会自动重试。' : '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。';
+        '登录恢复操作结果未知；不会自动重试。' : helperUnavailable ?
+          '登录助手不可用，无法在下次登录时用它恢复连接。这不表示当前隧道已断开。请从可信的 Agent Continue 发布包核对登录助手，再点“检查登录恢复”。' :
+          '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。';
     } else {
       officialStartupDiagnosticStale = true;
       officialStartupControlFeedback = result.reason === 'invalid-response' && officialStartupDiagnostic ?

@@ -130,8 +130,17 @@ function main() {
       recovered: { ...stateSnapshot(path.resolve(flags.get('--recovered-state-dir'))), revoked: markerPresent(path.resolve(flags.get('--recovered-marker'))) },
     });
     const bootResult = verifyBootReadiness(bootReadiness);
-    const ok = result.ok && controlResult.ok && bootResult.ok;
-    console.log(JSON.stringify({ ...result, ok, control: controlResult, boot: bootResult }));
+    let checks = result.checks;
+    if (bootResult.ok) {
+      const boot = Date.parse(bootReadiness.LastBootUpTime), observed = Date.parse(bootReadiness.ObservedAt);
+      checks = checks.map(check => {
+        if (!check.ok || !check.startedAt ||
+            (Date.parse(check.startedAt) > boot && Date.parse(check.succeededAt) <= observed)) return check;
+        return { name: check.name, ok: false, reason: 'acceptance_call_outside_boot_window' };
+      });
+    }
+    const ok = result.ok && controlResult.ok && bootResult.ok && checks.every(check => check.ok);
+    console.log(JSON.stringify({ ...result, checks, ok, control: controlResult, boot: bootResult }));
     if (!ok) process.exitCode = 1;
   } catch (error) {
     if (error.message === 'acceptance_input_unavailable') {

@@ -157,7 +157,7 @@ class PackageTests(unittest.TestCase):
                         self.assertIn(prefix + "content.js", names)
                         self.assertIn(prefix + "current-account-setup.js", names)
                         self.assertEqual(archive.read(prefix + "current-account-setup.js"),
-                                         (ROOT / "current-account-setup.js").read_bytes())
+                                         (ROOT / "current-account-setup.js").read_bytes().replace(b"\r\n", b"\n"))
                         manifest = json.loads(archive.read(prefix + "manifest.json"))
                         relative = {name[len(prefix):] for name in names}
                         package.validate_manifest_files(manifest, relative)

@@ -331,6 +331,8 @@ const validOffsetTime = value => typeof value === 'string' &&
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
   Number.isFinite(Date.parse(value));
 const nonemptyArray = value => Array.isArray(value) && value.length > 0;
+const bootRecordOrNull = value => value === null || (typeof value === 'object' && !Array.isArray(value));
+const bootFileOrNull = value => bootRecordOrNull(value) && (value === null || validOffsetTime(value.LastWriteTime));
 
 export function verifyBootReadiness(value) {
   const checks = [];
@@ -346,14 +348,9 @@ export function verifyBootReadiness(value) {
       validOffsetTime(value.EasyConnectLoginObservedAt)) &&
     (value.EasyConnectAutoLoginObservedAt === null || validOffsetTime(value.EasyConnectAutoLoginObservedAt)) &&
     Array.isArray(value.TunnelClientProcesses) &&
-    value.TunnelHealthFile && typeof value.TunnelHealthFile === 'object' && !Array.isArray(value.TunnelHealthFile) &&
-    validOffsetTime(value.TunnelHealthFile.LastWriteTime) &&
-    value.McpAuditFile && typeof value.McpAuditFile === 'object' && !Array.isArray(value.McpAuditFile) &&
-    validOffsetTime(value.McpAuditFile.LastWriteTime) && Array.isArray(value.ScheduledTasks) &&
-    (value.StartupRepairReceipt === null || (typeof value.StartupRepairReceipt === 'object' &&
-      !Array.isArray(value.StartupRepairReceipt))) &&
-    Array.isArray(value.NetworkProfileEvents) && value.LatestReconcileReceipt &&
-    typeof value.LatestReconcileReceipt === 'object' && !Array.isArray(value.LatestReconcileReceipt) &&
+    bootFileOrNull(value.TunnelHealthFile) && bootFileOrNull(value.McpAuditFile) &&
+    Array.isArray(value.ScheduledTasks) && bootRecordOrNull(value.StartupRepairReceipt) &&
+    Array.isArray(value.NetworkProfileEvents) && bootRecordOrNull(value.LatestReconcileReceipt) &&
     Array.isArray(value.ActionsTaken);
   add('boot-schema', schemaOK, 'acceptance_boot_schema');
   if (!schemaOK) return { ok: false, checks,
@@ -372,24 +369,27 @@ export function verifyBootReadiness(value) {
   const autoLoginObserved = Date.parse(value.EasyConnectAutoLoginObservedAt);
   add('vpn-auto-login', Number.isFinite(autoLoginObserved) && autoLoginObserved > boot &&
     autoLoginObserved <= observed && autoLoginObserved <= loginObserved, 'acceptance_boot_auto_login');
-  add('tunnel-process', nonemptyArray(value.TunnelClientProcesses), 'acceptance_boot_tunnel');
+  const tunnelCreatedAt = value.TunnelClientProcesses[0]?.CreationDate;
+  const tunnelStarted = validOffsetTime(tunnelCreatedAt) ? Date.parse(tunnelCreatedAt) : NaN;
+  add('tunnel-process', value.TunnelClientProcesses.length === 1 && tunnelStarted > boot && tunnelStarted <= observed,
+    'acceptance_boot_tunnel');
   const taskState = name => value.ScheduledTasks.find(task => task?.TaskName === name)?.State;
   add('mcp-autostart', ['Ready', 'Running', 'Queued'].includes(taskState('Private Research MCP Admin')) &&
     ['Ready', 'Running', 'Queued'].includes(taskState('Private Research MCP Login Resume')),
   'acceptance_boot_autostart');
-  const splitTimestamp = value.LatestReconcileReceipt.At;
-  const splitAt = validOffsetTime(splitTimestamp) ? Date.parse(splitTimestamp) : NaN;
-  add('split-verified', value.LatestReconcileReceipt.State === 'VerifiedSplit' &&
-    value.LatestReconcileReceipt.RolledBack === false && splitAt > boot && splitAt <= observed,
+  const split = value.LatestReconcileReceipt;
+  const splitAt = validOffsetTime(split?.At) ? Date.parse(split.At) : NaN;
+  add('split-verified', split?.State === 'VerifiedSplit' &&
+    split.RolledBack === false && splitAt > boot && splitAt <= observed,
     'acceptance_boot_split');
-  const health = Date.parse(value.TunnelHealthFile.LastWriteTime);
-  const audit = Date.parse(value.McpAuditFile.LastWriteTime);
+  const health = Date.parse(value.TunnelHealthFile?.LastWriteTime);
+  const audit = Date.parse(value.McpAuditFile?.LastWriteTime);
   add('health-fresh', health > boot && health <= observed, 'acceptance_boot_health');
   add('audit-fresh', audit > boot && audit <= observed, 'acceptance_boot_audit');
   const receipt = value.StartupRepairReceipt;
   const repairWritten = receipt ? Date.parse(receipt.LastWriteTime) : NaN;
   add('startup-repair', receipt !== null && receipt.Action === 'repair' && receipt.Status === 'settled' &&
-    /^startup-[0-9a-f]{32}$/.test(receipt.Id) && Number.isFinite(repairWritten) &&
+    typeof receipt.Id === 'string' && /^startup-[0-9a-f]{32}(?:-[234])?$/.test(receipt.Id) && Number.isFinite(repairWritten) &&
     repairWritten > boot && repairWritten <= observed, 'acceptance_boot_startup_repair');
   add('read-only', value.ActionsTaken.length === 0, 'acceptance_boot_actions');
   return { ok: checks.every(check => check.ok), checks,

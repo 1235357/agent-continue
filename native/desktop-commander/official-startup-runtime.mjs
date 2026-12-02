@@ -159,7 +159,8 @@ export async function readOfficialStartupStatus(options = {}) {
   const user = sid === null ? 'unknown' : sid === record.userSid ? 'current' : 'mismatch';
   const profile = binding === 'unknown' || tunnel === 'unknown' ? 'unknown' : !binding ? 'not-adopted' :
     binding.paused === true || tunnel?.paused === true ? 'revoked' :
-      binding.profileSha256 !== record.profileSha256 ? 'drift' : 'bound';
+      binding.profileSha256 !== record.profileSha256 ? 'drift' :
+        tunnel?.configuration === 'configured' ? 'bound' : 'unknown';
   let taskState;
   if (task === 'unknown') taskState = 'unknown';
   else if (task === null) taskState = 'not-observed';
@@ -214,8 +215,9 @@ export async function controlOfficialStartup(action, options = {}) {
       io.currentSid ?? readCurrentSid(io.env), Promise.resolve(io.nodePath ?? process.execPath),
     ]);
   } catch { return result('not-executed'); }
-  if (!binding || binding.paused !== false || !['running', 'stopped'].includes(tunnel?.client) ||
-      sid === null || record && state.user !== 'current' || state.mechanism === 'conflict' ||
+  if (!binding || binding.paused !== false || tunnel?.configuration !== 'configured' ||
+      !['running', 'stopped'].includes(tunnel.client) || sid === null ||
+      record && state.user !== 'current' || state.mechanism === 'conflict' ||
       state.task === 'unknown' || state.entry === 'unknown') {
     return result('not-executed');
   }

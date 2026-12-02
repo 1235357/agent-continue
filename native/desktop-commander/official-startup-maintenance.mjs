@@ -20,16 +20,17 @@ const attemptId = (id, index) => index === 0 ? id :
 
 export async function runOfficialStartupMaintenance({
   record, helperPath, helperSha256, userSid, control, operation, repair, id,
-  inspect = null, maxAttempts = 1, retryDelayMs = 0, sleep = defaultSleep,
+  inspect = null, readRecord = () => record, maxAttempts = 1, retryDelayMs = 0, sleep = defaultSleep,
 } = {}) {
   if (!validID(id) || typeof repair !== 'function' || inspect !== null && typeof inspect !== 'function' ||
       !Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 4 ||
       !Number.isInteger(retryDelayMs) || retryDelayMs < 0 || retryDelayMs > 60000 ||
-      typeof sleep !== 'function') {
+      typeof sleep !== 'function' || typeof readRecord !== 'function') {
     return { status: 'not-executed', reason: 'invalid-request', operation: null };
   }
   const identity = officialStartupIdentityDecision({ record, helperPath, helperSha256, userSid });
   if (!identity.allowed) return { status: 'not-executed', reason: identity.reason, operation: null };
+  if (record.enabled !== true) return { status: 'not-executed', reason: 'not-enabled', operation: null };
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     let currentControl = control, currentOperation = operation;
     if (inspect) {
@@ -42,7 +43,15 @@ export async function runOfficialStartupMaintenance({
       currentControl = observed.control;
       currentOperation = observed.operation;
     }
-    const decision = officialStartupRepairDecision({ record, control: currentControl, operation: currentOperation });
+    let currentRecord;
+    try { currentRecord = readRecord(); }
+    catch { return { status: 'not-executed', reason: 'invalid-startup-record', operation: null }; }
+    const currentIdentity = officialStartupIdentityDecision({ record: currentRecord, helperPath, helperSha256, userSid });
+    if (!currentIdentity.allowed) return { status: 'not-executed', reason: currentIdentity.reason, operation: null };
+    if (currentRecord.profileSha256 !== record.profileSha256) {
+      return { status: 'not-executed', reason: 'profile-drift', operation: null };
+    }
+    const decision = officialStartupRepairDecision({ record: currentRecord, control: currentControl, operation: currentOperation });
     if (!decision.allowed) return { status: 'not-executed', reason: decision.reason, operation: null };
     const operationId = attemptId(id, attempt);
     let receipt;
@@ -86,8 +95,9 @@ async function main() {
   const repairState = path.join(path.dirname(startupFile), 'official-runtime.json');
   const operationFile = path.join(path.dirname(startupFile), 'official-runtime-operation.json');
   const helperPath = path.resolve(fileURLToPath(import.meta.url));
+  const readRecord = () => readOfficialStartupRecord(startupFile);
   let record;
-  try { record = readOfficialStartupRecord(startupFile); }
+  try { record = readRecord(); }
   catch {
     process.stdout.write(JSON.stringify({ status: 'not-executed', reason: 'invalid-startup-record', operation: null }) + '\n');
     return;
@@ -105,11 +115,12 @@ async function main() {
     const state = await diagnostics.readOfficialTunnelStatus({ repairState });
     const saved = diagnostics.readOfficialRuntimeBinding(repairState);
     return {
-      control: saved ? { paused: state.paused, profileSha256: saved.profileSha256, client: state.client } : null,
+      control: saved ? { paused: state.paused, profileSha256: saved.profileSha256,
+        client: state.client, configuration: state.configuration } : null,
       operation: diagnostics.readOfficialRuntimeOperation(operationFile),
     };
   };
-  const result = await runOfficialStartupMaintenance({ record, helperPath, helperSha256, userSid,
+  const result = await runOfficialStartupMaintenance({ record, readRecord, helperPath, helperSha256, userSid,
     control: null, operation: null, id: 'startup-' + randomUUID().replaceAll('-', ''),
     maxAttempts: 4, retryDelayMs: 10000, inspect,
     repair: id => diagnostics.controlOfficialRuntime('repair', { id, repairState }) });

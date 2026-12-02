@@ -108,14 +108,14 @@ export function renderDeviceStatusLine(view, language = 'en') {
        '隧道配置' + label('configuration', s.configuration, true),
        '客户端' + label('client', s.client, true),
        '官方隧道' + label('tunnel', s.tunnel, true),
-       s.paused === true ? '已暂停' : '未暂停',
+       s.paused === true ? '已暂停' : s.paused === false ? '未暂停' : '暂停状态未知',
        '对话授权未观测']
     : ['MCP ' + label('mcp', s.mcp, false),
        'health ' + label('mcpHealth', s.mcpHealth, false),
        'tunnel configuration ' + label('configuration', s.configuration, false),
        'client ' + label('client', s.client, false),
        'official tunnel ' + label('tunnel', s.tunnel, false),
-       s.paused === true ? 'paused' : 'not paused',
+       s.paused === true ? 'paused' : s.paused === false ? 'not paused' : 'pause state unknown',
        'chat authorization not observed'];
   return parts.join(' · ');
 

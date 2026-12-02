@@ -1006,6 +1006,68 @@ try {
     } finally { await fixture.context.close(); }
   }
   {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en',
+      startupState: { enabled: 'disabled', task: 'ready', helper: 'valid', profile: 'unknown', user: 'current' } });
+    const { page } = fixture;
+    try {
+      await page.locator('.startup-recovery > summary').click();
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 &&
+        document.querySelector('#startupProfile').textContent === 'Unknown');
+      const enable = page.locator('#officialStartupEnable');
+      assert.equal(await enable.isDisabled(), true);
+      await enable.evaluate(button => button.click());
+      assert.equal(await page.locator('#operationDialog').evaluate(dialog => dialog.open), false);
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 0);
+      await page.locator('#officialStartupDisable').click();
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 0);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 1);
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls[0].request.action), 'official-startup-disable');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass('unknown startup binding blocks enable while explicit disable remains available');
+    } finally { await fixture.context.close(); }
+  }
+  for (const [uiLanguage, helper, helperLabel, readyLabel, validLabel, explanation, nextStep] of [
+    ['en', 'invalid', 'Invalid', 'Ready', 'Valid', /does not mean the current tunnel is disconnected/i,
+      /trusted Agent Continue release.*Check sign-in recovery/i],
+    ['zh_CN', 'missing', '缺失', '就绪', '有效', /不表示当前隧道已断开/,
+      /可信的 Agent Continue 发布包.*检查登录恢复/],
+  ]) {
+    const fixture = await createPage({ granted: true, uiLanguage, officialAutoRepair: true,
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
+        tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' },
+      startupState: { enabled: 'enabled', task: 'ready', helper, profile: 'bound', user: 'current' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(label => document.querySelector('#officialTunnel').textContent === label, readyLabel);
+      await page.locator('.startup-recovery > summary').click();
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(label => document.querySelector('#startupHelper').textContent === label, helperLabel);
+      const feedback = page.locator('#startupFeedback');
+      assert.match(await feedback.innerText(), explanation);
+      assert.match(await feedback.innerText(), nextStep);
+      assert.equal(await page.locator('#officialTunnel').textContent(), readyLabel);
+      assert.equal(await page.locator('#officialStartupEnable').isDisabled(), true);
+      assert.equal(await page.locator('#officialStartupDisable').isEnabled(), true);
+      if (uiLanguage === 'en') {
+        await page.evaluate(() => { __deviceMock.startupStatusMode = 'transport'; });
+        await page.locator('#checkOfficialStartup').click();
+        await page.waitForFunction(() => /last successful state/i.test(document.querySelector('#startupFeedback').textContent));
+        assert.doesNotMatch(await feedback.innerText(), explanation);
+      }
+      await page.evaluate(() => { __deviceMock.startupStatusMode = 'ready'; __deviceMock.startupState.helper = 'valid'; });
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(label => document.querySelector('#startupHelper').textContent === label, validLabel);
+      assert.doesNotMatch(await feedback.innerText(), explanation);
+      assert.deepEqual(await page.evaluate(() => [__deviceMock.startupControlCalls, __deviceMock.officialControlCalls,
+        __deviceMock.schedulerCalls]), [[], [], []]);
+      assert.deepEqual(fixture.errors, []);
+      pass(`unavailable sign-in helper has a distinct read-only next step (${uiLanguage})`);
+    } finally { await fixture.context.close(); }
+  }
+  {
     const fixture = await createPage({ granted: true, uiLanguage: 'en', startupControlMode: 'startup-fallback',
       startupState: { enabled: 'disabled', task: 'not-observed', entry: 'ready', mechanism: 'startup-folder',
         helper: 'valid', profile: 'bound', user: 'current' } });
@@ -1108,6 +1170,33 @@ try {
       assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls[0].request.action), 'official-runtime-repair');
       assert.deepEqual(fixture.errors, []);
       pass('manual official repair requires confirmation and reports only the bounded returned state');
+    } finally { await fixture.context.close(); }
+  }
+  for (const [name, fields, label, pauseLabel, uiLanguage = 'en'] of [
+    ['pause is unknown', { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', tunnel: 'unreachable', paused: null }, 'Unreachable', 'Unknown'],
+    ['saved binding is invalid', { mcp: 'invalid', mcpHealth: 'not-configured', configuration: 'invalid', tunnel: 'unknown', paused: false }, 'Unknown', 'Not paused'],
+    ['saved binding is unreadable', { mcp: 'invalid', mcpHealth: 'not-configured', configuration: 'invalid', tunnel: 'unknown', paused: null }, '未知', '未知', 'zh_CN'],
+  ]) {
+    const fixture = await createPage({ granted: true, uiLanguage, clock: true, officialAutoRepair: true,
+      officialState: { ...fields, client: 'stopped', chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      const waitForRead = reads => page.waitForFunction(({ reads, label }) =>
+        __deviceMock.officialCalls.length > reads && document.querySelector('#officialTunnel').textContent === label &&
+        document.querySelector('#officialRuntimeAutoRepair').checked && !document.querySelector('#checkOfficialTunnelStatus').disabled,
+      { reads, label });
+      await waitForRead(0);
+      assert.equal(await page.locator('#officialPause').textContent(), pauseLabel);
+      const reads = await page.evaluate(() => __deviceMock.officialCalls.length);
+      assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
+      await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 61_000);
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      await waitForRead(reads);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
+      assert.deepEqual(fixture.errors, []);
+      pass(`official auto-repair stays read-only on open and focus when ${name}`);
     } finally { await fixture.context.close(); }
   }
   {

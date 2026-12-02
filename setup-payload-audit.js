@@ -89,6 +89,9 @@ export function renderPayloadAuditResult(value, language = 'en') {
   }
   lines.push(zh ? '现有文件和连接均未改变；此结果不构成修复或升级。' : 'Existing files and connections are not changed; no repair or upgrade was performed.');
   lines.push(zh
+    ? '如果旧安装已绑定隧道或设置了登录恢复，请勿运行替换命令。请回到「设备」页检查现有连接。'
+    : 'If the old installation has a saved tunnel binding or sign-in recovery, do not run the replacement command. Check the existing connection on the Devices page instead.');
+  lines.push(zh
     ? '如需替换旧安装并重装：勾选同意后，复制下方替换安装命令（install.cmd guided-browser-replace …），在您自己的 CMD（位于已校验、已解压的当前版本安装包目录）中粘贴并运行。旧目录会被改名保留，不会被删除。'
     : 'To replace the old installation and reinstall: after confirming consent, copy the replacement command below (install.cmd guided-browser-replace …) and paste it into your own CMD, run from the verified, extracted current-version setup bundle. The previous directory is renamed and kept, never deleted.');
   return lines.join('\n').slice(0, 4096);

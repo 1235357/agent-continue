@@ -1937,6 +1937,7 @@ try {
       manifestDrift:['host.mjs'],manifestMatches:false,
     }));
     await page.locator('#checkWindowsPayloadAudit').click();
+    assert.match(await output.innerText(), /saved tunnel binding or sign-in recovery, do not run the replacement command.*Devices/s);
     assert.match(await output.innerText(), /Copy the replacement command below/i);
     assert.equal(await remedy.isVisible(), true);
     assert.equal(await remedy.isDisabled(), true, 'unconfirmed consent cannot copy the replacement command');

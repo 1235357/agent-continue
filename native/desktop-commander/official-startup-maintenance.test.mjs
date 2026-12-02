@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { runOfficialStartupMaintenance } from './official-startup-maintenance.mjs';
+import { readOfficialStartupRecord, writeOfficialStartupRecord } from './official-startup.mjs';
 
 const record = () => ({
   format: 'agent-continue-official-startup', version: 1, enabled: true,
@@ -8,7 +12,7 @@ const record = () => ({
   helperPath: 'C:\\Users\\tester\\AppData\\Local\\AgentContinue\\app\\official-startup-maintenance.mjs',
   helperSha256: 'a'.repeat(64), userSid: 'S-1-5-21-100-200-300-1001', profileSha256: 'b'.repeat(64),
 });
-const control = () => ({ paused: false, profileSha256: 'b'.repeat(64), client: 'stopped' });
+const control = () => ({ paused: false, profileSha256: 'b'.repeat(64), client: 'stopped', configuration: 'configured' });
 const options = overrides => ({
   record: record(), helperPath: record().helperPath, helperSha256: record().helperSha256,
   userSid: record().userSid, control: control(), operation: null, id: 'startup-fixture',
@@ -45,6 +49,26 @@ test('login maintenance retries only a definite not-executed result with fresh i
   assert.deepEqual(inspections, [0, 1]);
 });
 
+for (const [configuration, allowedAttempts] of [['invalid', 0], ['missing', 0], ['invalid', 1]]) {
+  test(`login maintenance stops on ${configuration} configuration after ${allowedAttempts} repair attempts`, async () => {
+    let repairs = 0, waits = 0;
+    const result = await runOfficialStartupMaintenance(options({
+      maxAttempts: 3, retryDelayMs: 1,
+      inspect: async () => ({
+        control: { ...control(), configuration: repairs < allowedAttempts ? 'configured' : configuration }, operation: null,
+      }),
+      repair: async id => {
+        repairs++;
+        return { operation: { id, action: 'repair', status: 'not-executed' } };
+      },
+      sleep: async () => { waits++; },
+    }));
+    assert.deepEqual(result, { status: 'not-executed', reason: 'configuration-unverified', operation: null });
+    assert.equal(repairs, allowedAttempts);
+    assert.equal(waits, allowedAttempts);
+  });
+}
+
 test('login maintenance caps bounded not-executed retries and uses distinct operation IDs', async () => {
   const ids = [], delays = [];
   const result = await runOfficialStartupMaintenance(options({
@@ -71,6 +95,39 @@ test('login maintenance rechecks pause and revocation before every retry', async
   assert.equal(calls, 1);
   assert.equal(inspections, 2);
 });
+
+for (const [change, reason] of [
+  ['disabled', 'not-enabled'], ['removed', 'not-configured'], ['invalid', 'invalid-startup-record'],
+  ['rebound', 'profile-drift'],
+]) {
+  test(`login maintenance stops when the startup record is ${change} between attempts`, async t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-startup-stop-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const file = path.join(root, 'official-runtime-startup.json');
+    const initial = record();
+    writeOfficialStartupRecord(file, initial);
+    let calls = 0, waits = 0;
+    const result = await runOfficialStartupMaintenance(options({
+      record: readOfficialStartupRecord(file), readRecord: () => readOfficialStartupRecord(file),
+      maxAttempts: 3, retryDelayMs: 1,
+      inspect: async () => ({ control: control(), operation: null }),
+      repair: async id => {
+        calls++;
+        return { operation: { id, action: 'repair', status: 'not-executed' } };
+      },
+      sleep: async () => {
+        if (++waits !== 1) return;
+        if (change === 'disabled') writeOfficialStartupRecord(file, { ...initial, enabled: false });
+        if (change === 'removed') fs.unlinkSync(file);
+        if (change === 'invalid') fs.writeFileSync(file, '{');
+        if (change === 'rebound') writeOfficialStartupRecord(file, { ...initial, profileSha256: 'c'.repeat(64) });
+      },
+    }));
+    assert.equal(calls, 1);
+    assert.equal(waits, 1);
+    assert.deepEqual(result, { status: 'not-executed', reason, operation: null });
+  });
+}
 
 test('login maintenance never retries an unknown or thrown repair outcome', async () => {
   for (const repair of [
@@ -122,7 +179,7 @@ test('login maintenance preserves unknown repair outcomes without replay', async
 test('login maintenance rejects invalid retry controls before inspection or repair', async () => {
   for (const change of [
     { maxAttempts: 0 }, { maxAttempts: 5 }, { retryDelayMs: -1 }, { retryDelayMs: 60001 },
-    { sleep: 'not-a-function' },
+    { sleep: 'not-a-function' }, { readRecord: 'not-a-function' },
   ]) {
     let calls = 0;
     const result = await runOfficialStartupMaintenance(options({ ...change,

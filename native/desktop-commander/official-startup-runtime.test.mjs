@@ -41,7 +41,7 @@ function options(f, overrides = {}) {
     platform: 'win32', env: {}, startupFile: f.startupFile, entryFile: f.entryFile, repairState: path.join(f.root, 'official-runtime.json'),
     helperPath: f.helperPath, nodePath: f.record.nodePath, currentSid: sid, id: 'startup-enable',
     readTask: async () => f.task, readEntry: async () => null, readBinding: () => ({ paused: false, profileSha256 }),
-    readTunnel: async () => ({ client: 'stopped', tunnel: 'unreachable', paused: false }),
+    readTunnel: async () => ({ configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false }),
     executeTask: async () => {}, executeEntry: async () => {}, writeRecord: (file, value) => writeOfficialStartupRecord(file, value),
     ...overrides,
   };
@@ -81,6 +81,18 @@ test('startup status validates helper, user, profile and exact task definition',
   assert.equal(revoked.profile, 'revoked');
 });
 
+for (const configuration of ['invalid', 'missing']) {
+  test(`startup status does not confirm a saved binding when its configuration is ${configuration}`, async t => {
+    const f = fixture(t);
+    writeOfficialStartupRecord(f.startupFile, f.record);
+    const state = await readOfficialStartupStatus(options(f, {
+      readTunnel: async () => ({ configuration, client: 'stopped', tunnel: 'unknown', paused: false }),
+    }));
+    assert.deepEqual(state, { enabled: 'enabled', task: 'ready', entry: 'not-observed', mechanism: 'task-scheduler',
+      helper: 'valid', profile: 'unknown', user: 'current' });
+  });
+}
+
 test('startup status rejects identical helper bytes at a different path', async t => {
   const f = fixture(t);
   writeOfficialStartupRecord(f.startupFile, f.record);
@@ -94,6 +106,29 @@ test('startup status rejects identical helper bytes at a different path', async 
   assert.equal(state.task, 'ready');
   assert.equal(JSON.stringify(state).includes(otherHelper), false);
 });
+
+for (const configuration of ['invalid', 'missing']) {
+  test(`enable does not register login recovery when configuration is ${configuration}`, async t => {
+    const f = fixture(t), actions = [];
+    let task = null;
+    const result = await controlOfficialStartup('enable', options(f, {
+      readTask: async () => task,
+      readTunnel: async () => ({ configuration, client: 'stopped', tunnel: 'unknown', paused: false }),
+      executeTask: async (action, value) => {
+        actions.push(action);
+        task = { ...value, state: 'Ready' };
+      },
+      executeEntry: async action => { actions.push(action); },
+      writeRecord: (file, value) => {
+        actions.push('write-record');
+        writeOfficialStartupRecord(file, value);
+      },
+    }));
+    assert.equal(result.operation.status, 'not-executed');
+    assert.deepEqual(actions, []);
+    assert.equal(fs.existsSync(f.startupFile), false);
+  });
+}
 
 test('enable registers only an exact current-user limited logon task and persists enabled state', async t => {
   const f = fixture(t), calls = [];
@@ -156,10 +191,11 @@ test('enable reuses an exact disabled task instead of registering another', asyn
   assert.deepEqual(calls, [['enable', buildOfficialStartupTask({ nodePath: f.record.nodePath, helperPath: f.helperPath, userSid: sid })]]);
 });
 
-test('disable persists false before disabling the exact task and never deletes it', async t => {
+test('disable persists false before disabling the exact task even with invalid configuration', async t => {
   const f = fixture(t), calls = [];
   writeOfficialStartupRecord(f.startupFile, f.record);
   const result = await controlOfficialStartup('disable', options(f, {
+    readTunnel: async () => ({ configuration: 'invalid', client: 'stopped', tunnel: 'unknown', paused: false }),
     executeTask: async (action, task) => {
       assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
       calls.push([action, task]);
@@ -168,6 +204,29 @@ test('disable persists false before disabling the exact task and never deletes i
   assert.equal(result.operation.status, 'settled');
   assert.deepEqual(calls, [['disable', buildOfficialStartupTask({ nodePath: f.record.nodePath, helperPath: f.helperPath, userSid: sid })]]);
   assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
+});
+
+test('disabling recovery with a changed helper does not authorize that helper', async t => {
+  const f = fixture(t), actions = [];
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  fs.appendFileSync(f.helperPath, '\nSYNTHETIC_CHANGED_HELPER');
+  const helperBefore = fs.readFileSync(f.helperPath);
+  let task = f.task;
+  const settings = options(f, {
+    readTask: async () => task,
+    executeTask: async action => { actions.push(action); task = { ...task, state: 'Disabled' }; },
+    executeEntry: async action => { actions.push(action); },
+  });
+  const disabled = await controlOfficialStartup('disable', settings);
+  assert.equal(disabled.operation.status, 'settled');
+  assert.equal(disabled.state.helper, 'invalid');
+  assert.deepEqual(readOfficialStartupRecord(f.startupFile), { ...f.record, enabled: false });
+  const recordAfterDisable = fs.readFileSync(f.startupFile);
+  const enabled = await controlOfficialStartup('enable', settings);
+  assert.equal(enabled.operation.status, 'not-executed');
+  assert.deepEqual(actions, ['disable']);
+  assert.deepEqual(fs.readFileSync(f.startupFile), recordAfterDisable);
+  assert.deepEqual(fs.readFileSync(f.helperPath), helperBefore);
 });
 
 test('enable falls back to an exact startup shortcut only after task registration is denied', async t => {
