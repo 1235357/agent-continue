@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## [3.6.5] - 2026-12-02
+
+- Harden observer visibility, overlay isolation, and Dot takeover token stability (`dialog-classifier.js`, `content.js`, `adapter.js`): eliminate spurious `unknown-modal` alerts (`18` occurrences in v3.6.4 live export) via `isVisibleBlockingDialog()` ancestor/style/`pointer-events`/`display: contents` checks and timer pruning before auth returns; align `content.js` & `adapter.js` `card:${userCount}:` modal token visibility-transition caching (preventing 3x loops on lingering sign-in dialogs without close buttons while rotating reopened `forceMount` nodes); decouple `ROUTINE_APPROVAL_OBSERVED` and `observeIdleTakeoverPrompt()` with `safeSendMessage`, bounded retry caps, and `trigger: 'observer'` vs `'round'` attribution.
+- Align short-retry 1-minute alarms in `syncAlarm()` on `job.nextAt` (`earlyShortRetry`) so 27–247 ms early periodic alarm ticks no longer drop and stall to `+120s`.
+- Trace settled cancellation sub-reasons in `checkRun()` (`page-mismatch`, `target-mismatch`, `invalid-phase`, `cancelled`) only on settled `'cancelled'` runs (keeping clean runs unpolluted) and emit transition-deduped `'cancelled'` activity logs.
+- Harden `incidentDeliveries` integrity: exclude `'running'` snapshots in `isIncidentTrace()`, prune legacy running/corrupt entries during bounded 250 ms `initialize()`, prevent slow `initWrite` resurrection after `CLEAR_LOGS`/`CLEAR_DATA`, and deduplicate historical incidents across resets using `(sequence, startedAt)` keys sorted chronologically.
+- Protect bound official runtime connections and tighten boot readiness validation (`e38d630`).
+
 ## [3.6.4] - 2026-11-30
 
 - Give the Windows installer its only supported route over an existing installation: an explicit `-ReplaceExisting 'retain-previous-installation'` confirmation renames the previous tree aside inside the same parent directory and never deletes it, then falls through to the normal write path. Without the confirmation string the installer still fails closed with `destination_exists`; administrator and read-only check modes reject the confirmation. Rename failures and reparse points raise new error codes, both added to the failure-code allowlist.

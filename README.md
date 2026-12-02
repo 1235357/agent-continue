@@ -4,13 +4,14 @@ English | [简体中文](https://github.com/1235357/agent-continue/blob/main/REA
 
 Schedule your own prompts in one existing ChatGPT or Your dot conversation. The Windows-enabled version also offers separately installed, explicitly authorized file, shell and process tools.
 
-**3.6.4 replace-old-installation route with a one-click copy from the drift audit. Manifest V3. Free and MIT-licensed.**
+**3.6.5 observer reliability, cancellation diagnostics, incident telemetry integrity, and protected bound runtime connections. Manifest V3. Free and MIT-licensed.**
 
 [Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga) · [GitHub Releases](https://github.com/1235357/agent-continue/releases) · [Source](https://github.com/1235357/agent-continue) · [Changelog](https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md) · [Privacy](https://github.com/1235357/agent-continue/blob/main/PRIVACY.md)
 
 ## Technical Documentation & Architecture
 
 Under the hood:
+* [Observer Reliability, Cancellation Diagnostics & Incident Telemetry Design (v3.4.3 / v3.6.5)](https://github.com/1235357/agent-continue/blob/main/docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md) — `isVisibleBlockingDialog()` and `display: contents` parity, `forceMount` / lingering Dot sign-in modal token continuity, `syncAlarm()` `job.nextAt` short-retry alignment, `checkRun()` cancellation sub-reason attribution, and bounded `incidentDeliveries` reconciliation.
 * [Continuous Autonomy, Recovery & Windows SSH Design (v3.3.0)](https://github.com/1235357/agent-continue/blob/main/docs/DESIGN-v3.3.0-CONTINUOUS-AUTONOMY-AND-RECOVERY.md) — Restart auto-rebind, `preDispatch` safety recovery, Dot turn-identity stabilization, opt-in routine auto-allow (`oauth-required` pause), opt-in takeover delegation (`captcha-required` pause), and `ssh-preflight`.
 * [Windows Device Control & Official Tunnel Architecture](https://github.com/1235357/agent-continue/blob/main/docs/WINDOWS-DIRECT-TUNNEL-SSH-ARCHITECTURE.md) — OpenAI tunnel data path, separate consent gates, `ssh-preflight` diagnostics, and Windows runtime acceptance.
 * [Stability, Pause-Awareness & Anti-Thrashing Design](https://github.com/1235357/agent-continue/blob/main/docs/DESIGN-v3.2.0-STABILITY-AND-PAUSE-DETECTION.md) — Architectural design for Dot paused-state recognition and bounded retry scheduler engine.

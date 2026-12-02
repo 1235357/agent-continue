@@ -163,14 +163,71 @@ export async function pageAction(args) {
 
   // In background tabs or minimized windows on Windows, getClientRects() may return empty rects
   // even though the element is connected and visible. Check display/visibility and visibilityState.
+  const isNodeHiddenOrClosed = node => {
+    if (!node) return true;
+    if (node.hasAttribute?.('hidden') || node.hasAttribute?.('inert')) return true;
+    if (node.getAttribute?.('data-state') === 'closed' || node.getAttribute?.('data-open') === 'false') return true;
+    try {
+      const style = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.opacity === '0')) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+    return false;
+  };
+
+  const hasPositiveElementBox = node => {
+    try {
+      const hasRect = [...(node.getClientRects?.() || [])].some(r => (r.width > 0 && r.height > 0) || r?.width === undefined);
+      return Boolean(hasRect || node.offsetWidth > 0 || node.offsetHeight > 0);
+    } catch {
+      return false;
+    }
+  };
+
+  const isChainVisibleUpTo = (node, boundary) => {
+    for (let cur = node; cur && cur !== boundary; cur = cur.parentElement) {
+      if (isNodeHiddenOrClosed(cur)) return false;
+    }
+    return true;
+  };
+
   const visible = element => {
     if (!element || !element.isConnected) return false;
-    try {
-      const style = getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
-    } catch { return false; }
+    for (let node = element; node; node = node.parentElement) {
+      if (isNodeHiddenOrClosed(node)) return false;
+    }
     if (document.visibilityState === 'hidden') return true;
-    return element.getClientRects().length > 0 || element.offsetWidth > 0 || element.offsetHeight > 0;
+    if (hasPositiveElementBox(element)) return true;
+    try {
+      if (typeof getComputedStyle === 'function' && getComputedStyle(element)?.display === 'contents') {
+        const descendants = element.querySelectorAll?.('*') || [];
+        for (let i = 0; i < descendants.length; i++) {
+          const desc = descendants[i];
+          if (!isChainVisibleUpTo(desc, element)) continue;
+          if (hasPositiveElementBox(desc)) return true;
+        }
+        if (typeof document !== 'undefined'
+            && typeof document.createRange === 'function'
+            && typeof document.createTreeWalker === 'function') {
+          const showText = typeof NodeFilter !== 'undefined' && NodeFilter.SHOW_TEXT ? NodeFilter.SHOW_TEXT : 4;
+          const walker = document.createTreeWalker(element, showText);
+          let textNode = walker?.nextNode?.();
+          while (textNode) {
+            if (String(textNode.nodeValue || '').trim().length > 0 && isChainVisibleUpTo(textNode.parentElement, element)) {
+              const range = document.createRange();
+              range.selectNodeContents(textNode);
+              const tRect = range.getBoundingClientRect?.();
+              if (tRect && tRect.width > 0 && tRect.height > 0) return true;
+            }
+            textNode = walker.nextNode();
+          }
+        }
+      }
+    } catch {}
+    return false;
   };
 
   const visibleMatches = (selector, root = document) => {
@@ -194,6 +251,7 @@ export async function pageAction(args) {
     ? '[data-composer-input] [contenteditable="true"][role="textbox"][aria-label="Message"], [contenteditable="true"][role="textbox"][data-composer-markdown], [data-composer-input] [contenteditable="true"], [data-composer-markdown][contenteditable="true"]'
     : '#prompt-textarea, form[data-chatgpt-composer] .ProseMirror[contenteditable="true"], .ProseMirror[contenteditable="true"]';
   const overlaySelector = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
+  const sidebarSelector = 'nav, aside, [role="navigation"], [data-testid*="sidebar"]';
   const hasFixedAncestor = element => {
     for (let node = element?.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
       try {
@@ -204,7 +262,7 @@ export async function pageAction(args) {
   };
   const resolveMainEditor = () => {
     const rawEditors = [...document.querySelectorAll(editorSelector)];
-    const editors = [...new Set(rawEditors.filter(visible))];
+    const editors = [...new Set(rawEditors.filter(el => visible(el) && !el.closest?.(sidebarSelector)))];
     if (!editors.length) return { editor: null, allEditors: editors };
     if (editors.length === 1) {
       const only = editors[0];
@@ -246,7 +304,7 @@ export async function pageAction(args) {
     const matches = visibleMatches(selector, root);
     if (!matches.length) return matches;
     const isInOverlay = currentOverlayScope();
-    return matches.filter(el => !isInOverlay(el));
+    return matches.filter(el => !isInOverlay(el) && !el.closest?.(sidebarSelector));
   };
   const isDotPaused = () => {
     if (!isDot) return false;
@@ -254,7 +312,7 @@ export async function pageAction(args) {
       const isInOverlay = currentOverlayScope();
       const pills = [...document.querySelectorAll('[data-testid*="pause" i], [data-testid*="resume" i], button[aria-label*="Resume" i], button[aria-label*="Pause" i]')];
       for (const el of pills) {
-        if (isInOverlay(el)) continue;
+        if (isInOverlay(el) || el.closest?.(sidebarSelector)) continue;
         const text = el.textContent?.trim();
         if ((text === '⏸ Paused' || text === 'Paused' || text === '暂停' || text === '已暂停' || (typeof text === 'string' && text.startsWith('⏸'))) && visible(el)) {
           return true;
@@ -264,6 +322,7 @@ export async function pageAction(args) {
     } catch { return false; }
   };
   const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="fruitjuice-send-button"], button[data-testid*="send" i], button[data-testid*="submit" i], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="Send"], button[aria-label="发送"], button[aria-label*="Send" i], button[aria-label*="发送" i], button[type="submit"]';
+  const takeoverIdleSendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="发送"], button[type="submit"]:not([aria-label*="feedback" i]):not([aria-label*="反馈"])';
   const modernSelector = role => `[data-chatgpt-search-unit-key$=":${role}"][data-chatgpt-search-message-ids]`;
   const userSelector = isDot
     ? '[data-message-author-role="user"], article.message-row.self .message-body, article.message-row.self, article.self .message-body, article.self, [data-testid^="conversation-turn-"]:has([data-message-author-role="user"])'
@@ -280,7 +339,12 @@ export async function pageAction(args) {
     const nodes = [];
     for (const el of raw) {
       const target = isDot ? (el.querySelector?.('.message-body') || el) : (el.closest?.(modernSelector(role)) || el);
-      if (!isInOverlay(target) && !nodes.includes(target)) nodes.push(target);
+      if (!isInOverlay(target)
+          && !target.closest?.(sidebarSelector + ', [hidden], [inert]')
+          && (role !== 'assistant' || visible(target))
+          && !nodes.includes(target)) {
+        nodes.push(target);
+      }
     }
     return nodes;
   };
@@ -295,7 +359,7 @@ export async function pageAction(args) {
     // genuine conversation switches ('acct~other~...') block immediately.
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      if (isInOverlay(row)) continue;
+      if (isInOverlay(row) || row.closest?.(sidebarSelector)) continue;
       const target = row?.querySelector?.('.message-body') || row;
       const explicit = target?.getAttribute?.('data-message-id')
         || target?.closest?.('[data-message-id]')?.getAttribute?.('data-message-id')
@@ -411,8 +475,41 @@ export async function pageAction(args) {
   const dotInlineCardTextPattern = /\b(?:sign\s*in|log\s*in)\s+to\s+[a-z0-9.-]+\b|\bsign[\s-]?in\s+request\b(?!\s*(?:closed|completed|canceled|cancelled|dismissed|done))|\b(?:accounts\.google\.com|login\.microsoftonline\.com|github\.com|appleid\.apple\.com)\b|登录请求(?!\s*(?:已关闭|已完成|已取消|已结束))|接管浏览器|请求接管/i;
   const dotInlineAuthButtonPattern = /^(?:sign\s*in|log\s*in|login|authorize|re-?authorize|connect\s+account|take\s+over|登录|去登录|授权登录|同意并登录|接管)$/i;
   const dotCardTokenMap = (globalThis.__agentContinueCardTokens ??= new WeakMap());
+  const trackedDotCardNodes = (globalThis.__agentContinueTrackedCardNodes ??= new Set());
   const strictCaptchaPattern = /\b(?:captcha|recaptcha|hcaptcha|turnstile|altcha|verify\s+you\s+are\s+human)\b|人机验证|图形验证码/i;
   const captchaOr2FAPattern = /\b(?:captcha|recaptcha|hcaptcha|turnstile|altcha|verify\s+you\s+are\s+human|one-time\s+(?:code|password)|2fa\s+code|verification\s+code|enter\s+(?:your\s+)?password)\b|人机验证|图形验证码|短信验证码|邮箱验证码|输入密码|动态口令/i;
+
+  const pruneTrackedDotCardNodes = isInOverlay => {
+    for (const node of [...trackedDotCardNodes]) {
+      const isDlg = node?.matches?.(overlaySelector);
+      const stillVisible = Boolean(
+        node?.isConnected
+        && visible(node)
+        && !node.closest?.(sidebarSelector)
+        && (isDlg || !isInOverlay(node))
+        && !closedSignInCardPattern.test(node.textContent || '')
+      );
+      if (!stillVisible) {
+        const prev = dotCardTokenMap.get(node);
+        if (prev && prev.visible) {
+          dotCardTokenMap.set(node, { ...prev, visible: false });
+        }
+        trackedDotCardNodes.delete(node);
+      }
+    }
+  };
+
+  const resolveDotCardToken = (node, textKey, userCount) => {
+    const prev = dotCardTokenMap.get(node);
+    if (prev && prev.visible === true && prev.textKey === textKey) {
+      trackedDotCardNodes.add(node);
+      return prev.token;
+    }
+    const token = `card:${userCount}:` + textKey;
+    dotCardTokenMap.set(node, { visible: true, textKey, userCount, token });
+    trackedDotCardNodes.add(node);
+    return token;
+  };
 
   const detectCaptchaOr2FABlock = () => {
     if (document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .cf-turnstile, .g-recaptcha')) {
@@ -476,44 +573,40 @@ export async function pageAction(args) {
 
   const findDotSignInCard = () => {
     if (!isDot) return null;
-    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
-    for (const dlg of dialogs) {
-      if (!visible(dlg)) continue;
-      const raw = (dlg.innerText ?? dlg.textContent ?? '').trim();
-      const dlgText = stripClosedSignInLines(raw);
-      if (!dlgText || !dotSignInModalPattern.test(dlgText) || captchaOr2FAPattern.test(dlgText)) continue;
-      let token = dotCardTokenMap.get(dlg);
-      if (!token) {
-        token = 'card:' + clean(dlgText).slice(0, 120);
-        dotCardTokenMap.set(dlg, token);
-      }
-      return { el: dlg, text: dlgText, token, surface: 'modal' };
-    }
-    const userTurns = document.querySelectorAll(userSelector);
+    const isInOverlay = currentOverlayScope();
+    pruneTrackedDotCardNodes(isInOverlay);
+    const cardCaptchaPattern = (isDot && args.autoAuthorizeTakeover === true) ? strictCaptchaPattern : captchaOr2FAPattern;
+    const userTurns = messageNodes('user');
     const lastUserTurn = userTurns.length ? userTurns[userTurns.length - 1] : null;
     const userCount = userTurns.length;
+    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
+    for (const dlg of dialogs) {
+      if (!visible(dlg) || dlg.closest?.(sidebarSelector)) continue;
+      const raw = (dlg.innerText ?? dlg.textContent ?? '').trim();
+      const dlgText = stripClosedSignInLines(raw);
+      if (!dlgText || !dotSignInModalPattern.test(dlgText) || cardCaptchaPattern.test(dlgText)) continue;
+      return { el: dlg, text: dlgText, token: resolveDotCardToken(dlg, clean(dlgText).slice(0, 120), userCount), surface: 'modal' };
+    }
     const btns = document.querySelectorAll('button, [role="button"]');
     for (let i = 0; i < btns.length; i++) {
       const btn = btns[i];
       if (!btn?.isConnected || btn.disabled || btn.getAttribute('aria-disabled') === 'true') continue;
       const txt = (btn.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!txt || txt.length > 48 || !dotInlineAuthButtonPattern.test(txt) || !visible(btn)) continue;
+      if (!txt || txt.length > 48 || !dotInlineAuthButtonPattern.test(txt) || !visible(btn) || isInOverlay(btn) || btn.closest?.(sidebarSelector)) continue;
       let curr = btn.parentElement;
       for (let depth = 0; depth < 8 && curr && curr !== document.body && curr !== document.documentElement; depth++, curr = curr.parentElement) {
-        if (!visible(curr)) break;
+        if (!visible(curr) || isInOverlay(curr) || curr.closest?.(sidebarSelector)) break;
         const raw = (curr.innerText ?? curr.textContent ?? '').trim();
         const cardText = stripClosedSignInLines(raw);
         if (!cardText || cardText.length > 1500) break;
         if (curr.querySelectorAll('article.message-row, [data-message-author-role], [role="textbox"]').length > 1) break;
         if (closedSignInCardPattern.test(raw)) break;
-        if (dotInlineCardTextPattern.test(cardText) && !captchaOr2FAPattern.test(cardText)) {
-          if (lastUserTurn && (curr.compareDocumentPosition(lastUserTurn) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
-          let token = dotCardTokenMap.get(curr);
-          if (!token) {
-            token = `card:${userCount}:` + clean(cardText).slice(0, 120);
-            dotCardTokenMap.set(curr, token);
+        if (dotInlineCardTextPattern.test(cardText) && !cardCaptchaPattern.test(cardText)) {
+          if (lastUserTurn && typeof curr.compareDocumentPosition === 'function' && typeof Node !== 'undefined'
+              && (curr.compareDocumentPosition(lastUserTurn) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))) {
+            break;
           }
-          return { el: curr, text: cardText, token, surface: 'inline-card' };
+          return { el: curr, text: cardText, token: resolveDotCardToken(curr, clean(cardText).slice(0, 120), userCount), surface: 'inline-card' };
         }
       }
     }
@@ -526,12 +619,16 @@ export async function pageAction(args) {
       metrics.observations.busy = true;
       return result('blocked', '检测到需要人工完成人机验证或密码/验证码，已暂停等待处理。', 'captcha-required', { surface: 'modal', evidenceFlags: ['captcha-widget'] });
     }
+    const isInOverlay = currentOverlayScope();
+    const cardCaptchaPattern = (isDot && args.autoAuthorizeTakeover === true) ? strictCaptchaPattern : captchaOr2FAPattern;
     const handbackPattern = /^(?:give\s+control\s+back|hand\s+(?:control\s+)?back|return\s+control|交回控制权|归还控制权)$/i;
     const controlButtons = [];
     for (const el of document.querySelectorAll('button, [role="button"]')) {
       const txt = (el.textContent || '').trim();
       if (!txt || txt.length > 48 || !handbackPattern.test(txt)) continue;
-      if (visible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true') controlButtons.push(el);
+      if (visible(el) && !isInOverlay(el) && !el.closest?.(sidebarSelector) && !el.disabled && el.getAttribute('aria-disabled') !== 'true') {
+        controlButtons.push(el);
+      }
     }
     if (controlButtons.length === 1) {
       const btn = controlButtons[0];
@@ -553,9 +650,9 @@ export async function pageAction(args) {
     if (!isDot) return null;
     const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')];
     for (const dlg of dialogs) {
-      if (!visible(dlg)) continue;
+      if (!visible(dlg) || dlg.closest?.(sidebarSelector)) continue;
       const dlgText = stripClosedSignInLines((dlg.innerText ?? dlg.textContent ?? '').trim());
-      if (!dlgText || !dotSignInModalPattern.test(dlgText) || captchaOr2FAPattern.test(dlgText)) continue;
+      if (!dlgText || !dotSignInModalPattern.test(dlgText) || cardCaptchaPattern.test(dlgText)) continue;
       const dismissBtns = [...dlg.querySelectorAll('button, [role="button"]')].filter(el => {
         if (!visible(el) || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
         const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
@@ -604,9 +701,30 @@ export async function pageAction(args) {
     }
     const activeStop = visibleMainMatches(stopSelector).length > 0;
     const streamingBusy = visibleMainMatches(busySelector).length > 0;
-    if (allowWhenPaused ? (isDot ? activeStop : streamingBusy) : busy()) return null;
+    if (allowWhenPaused) {
+      if (isDot ? activeStop : streamingBusy) return null;
+    } else if (isDot) {
+      const composerBinding = findComposer();
+      const hasDotSendControl = Boolean(
+        composerBinding
+        && visibleMainMatches(takeoverIdleSendSelector, composerBinding.composer).some(btn => (
+          !/\b(?:feedback|cancel|close|attach|upload|search)\b|反馈|取消|关闭|附件|上传|搜索/i.test(
+            (btn.textContent || '') + ' ' + (btn.getAttribute?.('aria-label') || '')
+          )
+        ))
+      );
+      const blockedByStreamingOrPause = Boolean(busy());
+      if (activeStop || isDotPaused() || (blockedByStreamingOrPause && !hasDotSendControl)) return null;
+    } else if (activeStop || busy()) {
+      return null;
+    }
     const last = messageNodes('assistant').at(-1);
     if (last) {
+      const lastUser = messageNodes('user').at(-1);
+      if (lastUser && typeof last.compareDocumentPosition === 'function' && typeof Node !== 'undefined'
+          && (last.compareDocumentPosition(lastUser) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))) {
+        return null;
+      }
       const bodyText = stripClosedSignInLines(textOf(last));
       if (bodyText && takeoverRequestPattern.test(bodyText)) {
         const assistantToken = messageKey(last) || clean(bodyText).slice(-120);
@@ -828,14 +946,15 @@ export async function pageAction(args) {
     const excludedSelector = '[data-message-author-role="user"], article.message-row.self, article.self, pre, code, nav, header, aside, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
     const rawMatched = [];
     const seenVisited = new Set();
-    const scanRoot = root => {
+    const isInOverlay = currentOverlayScope();
+    const scanRoot = (root, allowOverlayRoot = false) => {
       let nodes = [];
       try { nodes = root.querySelectorAll(selector); } catch { return; }
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
         if (seenVisited.has(el)) continue;
         seenVisited.add(el);
-        if (el.shadowRoot) scanRoot(el.shadowRoot);
+        if (el.shadowRoot) scanRoot(el.shadowRoot, allowOverlayRoot);
         if (el.childElementCount > 4) continue;
         const rawTC = el.textContent;
         if (!rawTC || rawTC.length > 80) continue;
@@ -843,14 +962,19 @@ export async function pageAction(args) {
         if (!info) continue;
         if (editor && (el === editor || editor.contains(el))) continue;
         if (composer && (el === composer || composer.contains(el))) continue;
-        if (el.closest?.(excludedSelector)) continue;
+        if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector)) continue;
+        if (!allowOverlayRoot && isInOverlay(el)) continue;
         if (el.tagName === 'A' && el.hasAttribute('href') && !el.matches?.('[role="button"]') && !/oauth|authorize|connect|login|signin|auth/i.test(el.getAttribute('href') || '')) continue;
         if (!visible(el)) continue;
         rawMatched.push({ el, info });
       }
     };
-    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')];
-    const recentAssistantTurns = [...document.querySelectorAll('article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"]')].slice(-2);
+    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')]
+      .filter(dlg => visible(dlg) && !dlg.closest?.(sidebarSelector));
+    const dialogSet = new Set(dialogs);
+    const recentAssistantTurns = [...document.querySelectorAll('article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"][data-chatgpt-search-message-ids]')]
+      .filter(el => !isInOverlay(el) && !el.closest?.(sidebarSelector) && visible(el))
+      .slice(-2);
     const roots = [...dialogs, ...recentAssistantTurns];
     if (isDot) {
       const feedNode = recentAssistantTurns.at(-1)?.parentElement?.closest?.('main')
@@ -865,10 +989,10 @@ export async function pageAction(args) {
         if (!el?.isConnected || el.childElementCount > 4) continue;
         const txt = el.textContent?.trim();
         if (!txt || txt.length > 40 || !/^(?:deny|decline|reject|don't allow|do not allow|never allow|拒绝|不允许|驳回)$/i.test(txt)) continue;
-        if (el.closest?.(excludedSelector) || !visible(el)) continue;
+        if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector) || isInOverlay(el) || !visible(el)) continue;
         let curr = el.parentElement;
         for (let depth = 0; depth < 6 && curr && curr !== document.body && curr !== document.documentElement; depth++, curr = curr.parentElement) {
-          if (curr.closest?.(excludedSelector)) break;
+          if (curr.closest?.(excludedSelector) || curr.closest?.(sidebarSelector) || isInOverlay(curr)) break;
           if ((curr.textContent || '').length > 1500) break;
           if (curr.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) break;
           if (!roots.includes(curr) && !roots.some(r => r.contains(curr)) && curr.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]').length >= 2) {
@@ -878,7 +1002,7 @@ export async function pageAction(args) {
         }
       }
     }
-    for (const root of roots) scanRoot(root);
+    for (const root of roots) scanRoot(root, dialogSet.has(root));
     if (!rawMatched.length) return returnDetails ? null : false;
 
     // Collapse nested parent-child chains that represent a single option pill/button.
@@ -1006,6 +1130,8 @@ export async function pageAction(args) {
 
       if (groupAll.some(isOptionDisabledOrBusy) || hasAsymmetricSvgCheckmark) continue;
       const standaloneDotPair = isDot && Boolean(pairedDeny)
+        && !isInOverlay(groupContainer)
+        && !groupContainer.closest?.(sidebarSelector)
         && !groupContainer.closest?.(excludedSelector)
         && groupContainer.querySelectorAll('article.message-row, [data-message-author-role]').length <= 1
         && extractOptionText(groupContainer).length <= 1200;

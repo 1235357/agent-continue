@@ -4,13 +4,14 @@
 
 向一个已有的 ChatGPT 或 Your dot 会话定时发送自定义提示词。Windows 版本还提供需单独安装、明确授权的文件、Shell 与进程工具。
 
-**3.6.4 替换旧安装入口：漂移审计一键复制补救命令 · Manifest V3 · 免费 · MIT 开源**
+**3.6.5 观察器可靠性、取消诊断归因、事故遥测完整性与受保护官方连接基线 · Manifest V3 · 免费 · MIT 开源**
 
 [Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga) · [GitHub Releases](https://github.com/1235357/agent-continue/releases) · [源码](https://github.com/1235357/agent-continue) · [更新记录](CHANGELOG.md) · [隐私说明（英文）](PRIVACY.md)
 
 ## 技术文档与底层架构
 
 底层原理：
+* [观察器可靠性、取消诊断与事故遥测设计 (v3.4.3 / v3.6.5)](https://github.com/1235357/agent-continue/blob/main/docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md) — `isVisibleBlockingDialog()` 与 `display: contents` 可见性对齐、`forceMount`/常驻登录弹窗 token 状态机、`syncAlarm()` 短重试 `job.nextAt` 相位对齐、`checkRun()` 取消子原因追踪与 `incidentDeliveries` 有界修复。
 * [持续自治、恢复与 Windows SSH 预检架构设计 (v3.3.0)](https://github.com/1235357/agent-continue/blob/main/docs/DESIGN-v3.3.0-CONTINUOUS-AUTONOMY-AND-RECOVERY.md) — 重启后唯一标签自动重绑、`preDispatch` 安全恢复、Dot 会话身份稳定性、可选常规工具自动允许（OAuth 自动暂停）、可选 Dot 接管与登录授权自动回复（CAPTCHA/2FA 自动暂停），以及 `ssh-preflight`。
 * [Windows 设备控制与官方隧道架构](https://github.com/1235357/agent-continue/blob/main/docs/WINDOWS-DIRECT-TUNNEL-SSH-ARCHITECTURE.md) — OpenAI 隧道数据路径、各层授权、`ssh-preflight` 预检诊断及 Windows 运行时验收。
 * [稳定性、暂停感知与防抖动引擎设计 (Stability & Anti-Thrashing Design)](https://github.com/1235357/agent-continue/blob/main/docs/DESIGN-v3.2.0-STABILITY-AND-PAUSE-DETECTION.md) — Dot 暂停状态识别与调度器防高频注入设计。

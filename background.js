@@ -92,6 +92,8 @@ let diagnosticClearBarrier = Promise.resolve();
 let diagnosticHealthWrite = Promise.resolve();
 let diagnosticStorageWrite = Promise.resolve();
 let diagnosticDiscardPrevious = false;
+let incidentDeliveriesCleaned = false;
+let incidentDiscardPrevious = false;
 let diagnosticReportedClearFailure = null;
 let diagnosticHealthDraining = false;
 let diagnosticHealthPending = null;
@@ -107,6 +109,7 @@ const invalidation = () => {
   let invalidated = false;
   const listeners = new Set();
   return {
+    get aborted() { return invalidated; },
     subscribe(listener) {
       if (invalidated) { listener(); return () => {}; }
       listeners.add(listener);
@@ -197,7 +200,7 @@ function jobLogContext(job, trace = null, extra = {}) {
   return { ...ctx, ...extra };
 }
 function isIncidentTrace(trace) {
-  if (!trace || typeof trace !== 'object') return false;
+  if (!trace || typeof trace !== 'object' || Array.isArray(trace) || trace.state === 'running') return false;
   if (trace.state !== 'sent') return true;
   if (trace.reason === 'takeover-replied') return true;
   const c = trace.counters;
@@ -209,6 +212,8 @@ function clearDeliveryDiagnostics() {
   diagnosticEpoch++;
   const epoch = diagnosticEpoch;
   diagnosticDiscardPrevious = true;
+  incidentDiscardPrevious = true;
+  incidentDeliveriesCleaned = false;
   diagnosticReportedClearFailure = null;
   diagnosticReadInvalidation.invalidate();
   diagnosticReadInvalidation = invalidation();
@@ -223,7 +228,10 @@ function clearDeliveryDiagnostics() {
     .then(async () => {
       await chrome.storage.local.remove(['deliveryDiagnostics', 'incidentDeliveries', 'diagnosticsHealth']);
       await chrome.storage.session.remove('diagnosticsHealth');
-      if (epoch === diagnosticEpoch) diagnosticDiscardPrevious = false;
+      if (epoch === diagnosticEpoch) {
+        diagnosticDiscardPrevious = false;
+        incidentDiscardPrevious = false;
+      }
     });
   return diagnosticClearBarrier;
 }
@@ -263,23 +271,45 @@ function persistDeliveryTrace(trace, epoch = diagnosticEpoch) {
         const traces = previous.map(sanitizeDeliveryDiagnostics).filter(Boolean).filter(item => !ids.has(item.sequence));
         const freshIncidents = fresh.filter(isIncidentTrace);
         let incidentUpdate = {};
-        if (freshIncidents.length) {
+        let markIncCleaned = false;
+        if (currentEpoch === diagnosticEpoch && (freshIncidents.length > 0 || !incidentDeliveriesCleaned || incidentDiscardPrevious)) {
+          if (!incidentDeliveriesCleaned || incidentDiscardPrevious) {
+            await diagnosticStorageWrite.catch(() => undefined);
+            if (signal.aborted || currentEpoch !== diagnosticEpoch) continue;
+          }
           try {
             const incResult = await readUntilInvalidated(() => chrome.storage.local.get('incidentDeliveries'), signal);
-            if (!incResult.invalidated && currentEpoch === diagnosticEpoch && !incResult.error) {
-              const prevInc = !diagnosticDiscardPrevious && Array.isArray(incResult.value?.incidentDeliveries) ? incResult.value.incidentDeliveries : [];
-              const incIds = new Set(freshIncidents.map(item => item.sequence));
-              const keptInc = prevInc.map(sanitizeDeliveryDiagnostics).filter(Boolean).filter(item => !incIds.has(item.sequence));
-              incidentUpdate = { incidentDeliveries: [...keptInc, ...freshIncidents].sort((a, b) => a.sequence - b.sequence).slice(-20) };
+            if (incResult.error) {
+              diagnosticFailure(currentEpoch);
+            } else if (!incResult.invalidated && currentEpoch === diagnosticEpoch) {
+              const rawStored = incResult.value?.incidentDeliveries;
+              const prevInc = !incidentDiscardPrevious && Array.isArray(rawStored) ? rawStored : [];
+              const sanitizedPrev = prevInc.map(sanitizeDeliveryDiagnostics).filter(Boolean).filter(isIncidentTrace);
+              const freshIncKeys = new Set(freshIncidents.map(item => `${item.sequence}:${item.startedAt}`));
+              const keptInc = sanitizedPrev.filter(item => !freshIncKeys.has(`${item.sequence}:${item.startedAt}`));
+              const nextInc = [...keptInc, ...freshIncidents].sort((a, b) => a.startedAt - b.startedAt || a.sequence - b.sequence).slice(-20);
+              const rawChanged = rawStored === undefined
+                ? nextInc.length > 0
+                : (!Array.isArray(rawStored) || JSON.stringify(nextInc) !== JSON.stringify(rawStored));
+              if (incidentDiscardPrevious || freshIncidents.length > 0 || rawChanged) {
+                incidentUpdate = { incidentDeliveries: nextInc };
+              }
+              markIncCleaned = true;
             }
-          } catch { /* Incident delivery persistence is supplemental only. */ }
+          } catch { diagnosticFailure(currentEpoch); }
         }
         const write = chrome.storage.local.set({ deliveryDiagnostics: [...traces, ...fresh].sort((a, b) => a.sequence - b.sequence).slice(-20),
           ...incidentUpdate,
           diagnosticsHealth: { persistence: diagnosticWriteFailures ? 'degraded' : 'available', writeFailures: diagnosticWriteFailures } });
         diagnosticStorageWrite = write;
         await write;
-        if (currentEpoch === diagnosticEpoch) diagnosticDiscardPrevious = false;
+        if (currentEpoch === diagnosticEpoch) {
+          diagnosticDiscardPrevious = false;
+          if (markIncCleaned) {
+            incidentDeliveriesCleaned = true;
+            incidentDiscardPrevious = false;
+          }
+        }
       } catch { diagnosticFailure(currentEpoch); }
       finally { clearTimeout(healthTimer); }
     } } finally {
@@ -292,6 +322,15 @@ function persistDeliveryTrace(trace, epoch = diagnosticEpoch) {
     }
   })();
   return diagnosticQueue;
+}
+async function raceWithTimeout(promise, ms = 250) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve(promise).then(value => ({ timedOut: false, value, error: null }), error => ({ timedOut: false, error })),
+      new Promise(resolve => { timer = setTimeout(() => resolve({ timedOut: true }), ms); }),
+    ]);
+  } finally { clearTimeout(timer); }
 }
 async function newDeliveryTrace() {
   let timer;
@@ -493,7 +532,7 @@ async function logEvent(event, message, diagnostic = null, epoch = activityEpoch
   const triggers = ['user', 'command', 'alarm', 'startup', 'rebind', 'observer', 'round', 'initialize', 'tab-removed', 'tab-updated', 'clear-data', 'manual-send'];
   const surfaces = ['modal', 'inline-card', 'assistant-turn', 'page', 'composer'];
   const optionKinds = ['always-allow', 'allow-conversation', 'allow-once', 'allow', 'authorize', 'confirm', 'sign-in', 'close', 'give-control-back', 'return-control', 'done', 'other'];
-  const evidenceFlags = ['role-dialog', 'role-alertdialog', 'aria-modal', 'html-dialog', 'sign-in-card', 'approval-card', 'oauth-text', 'auth-form', 'external-oauth-link', 'session-expired-title', 'captcha-widget', 'turnstile-iframe', 'recaptcha-iframe', 'hcaptcha-iframe', 'no-composer', 'composer-present', 'assistant-busy', 'agent-paused', 'dot-paused-badge', 'takeover-phrase', '2fa-text', 'allow-options', 'close-button', 'inline-oauth', 'popup-oauth', 'suppressed-modal'];
+  const evidenceFlags = ['role-dialog', 'role-alertdialog', 'aria-modal', 'html-dialog', 'sign-in-card', 'approval-card', 'oauth-text', 'auth-form', 'external-oauth-link', 'session-expired-title', 'captcha-widget', 'turnstile-iframe', 'recaptcha-iframe', 'hcaptcha-iframe', 'no-composer', 'composer-present', 'multiple-composers', 'assistant-busy', 'agent-paused', 'dot-paused-badge', 'takeover-phrase', '2fa-text', 'allow-options', 'close-button', 'inline-oauth', 'popup-oauth', 'suppressed-modal'];
   const detail = diagnostic && codes.includes(diagnostic.code)
     ? { diagnostic: { code: diagnostic.code, ...(Number.isFinite(diagnostic.durationMs)
       ? { durationMs: Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, diagnostic.durationMs)) } : {}) } } : {};
@@ -670,14 +709,21 @@ async function syncAlarm(job) {
   const desiredIsLong = Boolean(desiredWhen && desiredWhen > now + RETRY_MS + 500);
   const knownScheduled = Number.isFinite(existing?.scheduledTime) ? existing.scheduledTime
     : Number.isFinite(existing?.when) ? existing.when : null;
+  const earlyShortRetry = Boolean(
+    !desiredIsLong
+    && Number.isFinite(knownScheduled)
+    && Number.isFinite(job.nextAt)
+    && knownScheduled < job.nextAt
+    && (knownScheduled <= now || (desiredWhen && desiredWhen - knownScheduled < RETRY_MS - 500))
+  );
   const phaseLag = Number.isFinite(knownScheduled) && desiredIsLong
     ? ((desiredWhen - knownScheduled) % RETRY_MS + RETRY_MS) % RETRY_MS
     : 0;
   const misaligned = Number.isFinite(knownScheduled) && desiredWhen
-    ? (knownScheduled > desiredWhen + 5000 || (desiredIsLong && phaseLag > 0 && phaseLag < RETRY_MS - 500))
+    ? (knownScheduled > desiredWhen + 5000 || earlyShortRetry || (desiredIsLong && phaseLag > 0 && phaseLag < RETRY_MS - 500))
     : Boolean(desiredIsLong && existing?.delayInMinutes === 1);
   if (!periodic(existing) || misaligned) {
-    const schedule = desiredIsLong
+    const schedule = desiredIsLong || earlyShortRetry
       ? { when: desiredWhen, periodInMinutes: 1 }
       : { delayInMinutes: 1, periodInMinutes: 1 };
     await chrome.alarms.create(ALARM_NAME, schedule);
@@ -745,7 +791,7 @@ async function pauseLocked(job, message, event = 'paused', diagnostic = null, in
   const makePaused = () => {
     receipt = job.enabled && job.phase === 'sending' && !ambiguousRecovery()
       ? pendingForRun.find(pending => pending.confirmedReceipt && !pending.receiptAccounted) : null;
-    const paused = { ...job, enabled: false, runId: pausedRunId, runDeadline: null, preDispatch: undefined, phase: 'idle', nextAt: null, statusText: message, discardProtection: 'paused', systemAwake: false, needsAttention: event === 'unconfirmed' || diagnostic?.code === 'composer-slow-write' };
+    const paused = { ...job, enabled: false, runId: pausedRunId, runDeadline: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, phase: 'idle', nextAt: null, statusText: message, discardProtection: 'paused', systemAwake: false, needsAttention: event === 'unconfirmed' || diagnostic?.code === 'composer-slow-write' };
     manualUnconfirmed = job.enabled && job.phase === 'sending'
       && (job.manualSubmissionPending || pendingForRun.some(pending => pending.manualSubmission || pending.confirmedReceipt?.diagnosticProgress?.observations?.manualPending))
       && receipt?.confirmedReceipt?.status !== 'manual-sent';
@@ -1108,6 +1154,10 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
     const result = pending?.confirmedReceipt ? await redundantResult : observedResult;
     if (result?.diagnosticProgress) pageProgress(pending, result.diagnosticProgress, 'adapter');
     const value = translatePageResult(result);
+    if (value?.status === 'cancelled' && pending?.lastCheckDenyReason) {
+      deliveryProgress(pending, { reason: pending.lastCheckDenyReason });
+      if (pending.delivery) pending.delivery.cancelReason = pending.lastCheckDenyReason;
+    }
     deliveryProgress(pending, { resultChannel });
     const manualSubmission = pending?.manualSubmission === true || value?.diagnosticProgress?.observations?.manualPending === true;
     if (!value || !RESULT_STATUSES.has(value.status)
@@ -1209,6 +1259,7 @@ async function receivePageResult(message, sender) {
       } catch (error) { pending.receiptFailed = true; throw error; }
     }
     if (!evidenceMatchesJob(pending, job)) return { ok: false };
+    let receiptSettlement = null;
     if (confirmed) {
       const value = pending.confirmedReceipt;
       pending.receiptBaselineJob ??= job;
@@ -1216,13 +1267,15 @@ async function receivePageResult(message, sender) {
       try {
         if (pending.delivery?.ambiguousRecovery) {
           await pauseLocked(job, t('提交结果未确认；已暂停，请检查会话后再继续。'), 'unconfirmed', { code: 'document-replaced' });
-        } else await finishRoundLocked(job, {
-          status: value.status,
-          identity: typeof value.identity === 'string' ? value.identity.slice(0, 500) : null,
-          assistantToken: typeof value.assistantToken === 'string' ? value.assistantToken.slice(0, 500) : null,
-          assistantCount: Number(value.assistantCount) || 0,
-          manualSubmission: pending.manualSubmission === true || value.diagnosticProgress?.observations?.manualPending === true,
-        }, pending.delivery);
+        } else {
+          receiptSettlement = await finishRoundLocked(job, {
+            status: value.status,
+            identity: typeof value.identity === 'string' ? value.identity.slice(0, 500) : null,
+            assistantToken: typeof value.assistantToken === 'string' ? value.assistantToken.slice(0, 500) : null,
+            assistantCount: Number(value.assistantCount) || 0,
+            manualSubmission: pending.manualSubmission === true || value.diagnosticProgress?.observations?.manualPending === true,
+          }, pending.delivery);
+        }
         pending.receiptAccounted = true;
         if (pending.retiredForReplacement && job.runId !== pending.runId) {
           for (const next of pendingPageResults.values()) {
@@ -1240,9 +1293,12 @@ async function receivePageResult(message, sender) {
       } finally { pending.accountingReceipt = false; }
     }
     pending.resolve(receiptResult());
-    return { ok: true };
+    return { ok: true, receiptSettlement };
   });
-  return accounting.catch(error => {
+  return accounting.then(outcome => {
+    if (outcome?.receiptSettlement) maybePingObserverAfterSettlement(outcome.receiptSettlement);
+    return { ok: Boolean(outcome?.ok) };
+  }).catch(error => {
     if (confirmed && !pending.receiptAccounted) {
       pending.receiptFailed = true;
       if (!pending.receiptRetryTimer) {
@@ -1473,7 +1529,7 @@ async function start(configInput, version, tabId, expectedUrl) {
   });
   if (result?.status === 'busy' && result?.diagnosticCode === 'takeover-needed' && response?.job?.enabled
       && response.job.autoAuthorizeTakeover === true && version === intentVersion) {
-    await runTakeoverReplyRound(result.takeoverAssistantToken, response.job.id, version, result.takeoverLanguage ?? null);
+    await runTakeoverReplyRound(result.takeoverAssistantToken, response.job.id, version, result.takeoverLanguage ?? null, 'round');
   } else if (config.startImmediately && !['approval-required', 'auto-allowed-prompt', 'takeover-needed'].includes(result.diagnosticCode)) {
     return runRound(true, response.job.id, version);
   }
@@ -1522,7 +1578,7 @@ async function resume(version) {
         }
       }
     } catch { /* Wait for original page. */ }
-    const job = { ...current, ...protection, enabled: true, runId: token(), runDeadline: null, phase: 'idle', manualSubmissionPending: false, consecutiveTakeoverReplies: 0, nextAt: Date.now() + current.intervalMinutes * 60_000, needsAttention: false, statusText: t`已继续原任务；约 ${current.intervalMinutes} 分钟后检查。` };
+    const job = { ...current, ...protection, enabled: true, runId: token(), runDeadline: null, phase: 'idle', pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, manualSubmissionPending: false, consecutiveTakeoverReplies: 0, nextAt: Date.now() + current.intervalMinutes * 60_000, needsAttention: false, statusText: t`已继续原任务；约 ${current.intervalMinutes} 分钟后检查。` };
     job.systemAwake = await syncPower(job);
     try { await persistActivation(job); await syncAlarm(job); }
     catch {
@@ -1542,12 +1598,25 @@ async function checkRun(runId, sender, renew = true) {
     const job = await getJob();
     const now = Date.now();
     const pending = [...pendingPageResults.values()].find(item => item.runId === runId);
+    if (pending?.retiredForReplacement === true || sender.id !== chrome.runtime.id) {
+      return { ok: true, allowed: false };
+    }
     const allowed = Boolean(!revokedRuns.has(runId) && pendingRunAllowed(pending)
-      && sender.id === chrome.runtime.id && job?.enabled && job.phase === 'sending' && job.runId === runId
+      && job?.enabled && job.phase === 'sending' && job.runId === runId
       && (now < job.runDeadline || pending) && sender.tab?.id === job.tabId
       && sender.frameId === 0 && normalizeUrl(sender.url || sender.tab?.url) === job.url);
-    if (!allowed) return { ok: true, allowed: false };
-    if (pending?.documentId && sender.documentId !== pending.documentId) return { ok: true, allowed: false };
+    const docMismatch = Boolean(pending?.documentId && sender.documentId !== pending.documentId);
+    if (!allowed || docMismatch) {
+      if (pending) {
+        const cancelReason = revokedRuns.has(runId) ? 'cancelled'
+          : (!pendingRunAllowed(pending) || !job?.enabled || job.phase !== 'sending' || job.runId !== runId) ? 'invalid-phase'
+          : (docMismatch || sender.frameId !== 0 || normalizeUrl(sender.url || sender.tab?.url) !== job.url) ? 'page-mismatch'
+          : (sender.tab?.id !== job.tabId) ? 'target-mismatch'
+          : 'cancelled';
+        pending.lastCheckDenyReason ??= cancelReason;
+      }
+      return { ok: true, allowed: false };
+    }
     if (pending && sender.documentId) pending.documentId ??= sender.documentId;
     deliveryCounter(pending, 'authorizationChecks');
     if ((renew || (pending && now >= job.runDeadline)) && job.runDeadline - now <= EXECUTION_MS / 2) {
@@ -1846,26 +1915,40 @@ async function resolveTarget(snapshot) {
   }
   return { tab };
 }
+function maybePingObserverAfterSettlement(res) {
+  const job = res?.job;
+  if (res?.transitioned === true
+      && job?.enabled === true
+      && job.phase === 'idle'
+      && (job.autoAuthorizeTakeover === true || job.autoAllow === true)
+      && Number.isInteger(job.tabId)
+      && [job.lastDiagnosticCode, job.lastResult].some(v => ['sent', 'manual-sent', 'takeover-replied', 'reply-complete', 'auto-allowed-prompt'].includes(v))) {
+    pingDialogObserver(job.tabId, false);
+  }
+}
 async function finishRound(snapshot, result, delivery = null) {
-  return transact(() => finishRoundLocked(snapshot, result, delivery));
+  const res = await transact(() => finishRoundLocked(snapshot, result, delivery));
+  maybePingObserverAfterSettlement(res);
+  return { ok: Boolean(res?.ok), job: res?.job };
 }
 async function finishRoundLocked(snapshot, result, delivery = null) {
     const current = await getJob();
-    if (!current || current.id !== snapshot.id || current.runId !== snapshot.runId || !current.enabled || current.phase !== 'sending') return { ok: true, job: current };
+    if (!current || current.id !== snapshot.id || current.runId !== snapshot.runId || !current.enabled || current.phase !== 'sending') return { ok: true, job: current, transitioned: false };
+    const takeoverTrigger = current.runKind === 'takeover-reply' && current.pendingTakeoverTrigger === 'observer' ? 'observer' : 'round';
     const confirmed = ['sent', 'manual-sent'].includes(result.status);
     // Validated old-document evidence can arrive while receipt persistence
     // yields. Reconcile from the pre-count snapshot, never from provisional idle counts.
     const ambiguous = () => confirmed && delivery?.ambiguousRecovery === true;
     const pauseAmbiguous = async () => ({ ok: true, job: await pauseLocked(current,
-      t('提交结果未确认；已暂停，请检查会话后再继续。'), 'unconfirmed', jobLogContext(current, delivery?.traceSummary, { code: 'document-replaced', trigger: 'round' })) });
+      t('提交结果未确认；已暂停，请检查会话后再继续。'), 'unconfirmed', jobLogContext(current, delivery?.traceSummary, { code: 'document-replaced', trigger: takeoverTrigger })) });
     if (ambiguous()) return pauseAmbiguous();
     const now = Date.now();
     const roundDurationMs = Number.isFinite(snapshot.lastRunAt) ? Math.max(0, now - snapshot.lastRunAt) : undefined;
     const manualUnconfirmed = (current.manualSubmissionPending || result.manualSubmission) && result.status !== 'manual-sent';
-    const job = { ...current, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, runDeadline: null, needsAttention: false };
+    const job = { ...current, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, runDeadline: null, needsAttention: false };
     const traceInfo = delivery?.traceSummary ?? null;
     const buildRoundDiag = (code, targetJob = job, extra = {}) => ({
-      ...jobLogContext({ ...targetJob, runKind: current.runKind ?? targetJob.runKind }, traceInfo, extra),
+      ...jobLogContext({ ...targetJob, runKind: current.runKind ?? targetJob.runKind }, traceInfo, { trigger: takeoverTrigger, ...extra }),
       ...(roundDurationMs !== undefined ? { durationMs: roundDurationMs } : {}),
       ...result.executionDiagnostic,
       ...(typeof result.surface === 'string' ? { surface: result.surface } : {}),
@@ -1890,7 +1973,7 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
         : result.diagnosticCode === 'chunk-attachment' ? t('分段输入时页面出现附件；已暂停并保留附件，未点击发送。')
         : result.diagnosticCode === 'chunk-mismatch' ? t('分段文字与原文不一致；已暂停且未点击发送，请检查输入框。')
         : t('输入框写入耗时过长；已暂停，请检查页面后再继续。');
-      return { ok: true, job: await pauseLocked(job, message, 'blocked', buildRoundDiag(result.diagnosticCode, job, { trigger: 'round' })) };
+      return { ok: true, job: await pauseLocked(job, message, 'blocked', buildRoundDiag(result.diagnosticCode, job)) };
     }
     if (result.status === 'unknown' && ['paste-unconfirmed', 'paste-attachment-unconfirmed', 'receipt-ambiguous', 'receipt-mismatch', 'composer-slow-write'].includes(result.diagnosticCode)) {
       job.unknownCount = (job.unknownCount || 0) + 1;
@@ -1902,7 +1985,7 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
         : result.diagnosticCode === 'receipt-ambiguous' ? t('消息回执与提示词存在无法确认的空格差异；已暂停，请检查会话。')
         : result.diagnosticCode === 'receipt-mismatch' ? t('新消息与配置的提示词不同；已暂停，请检查会话后再继续。')
         : t('写入耗时过长且提交结果未确认；已暂停，请检查会话后再继续。');
-      return { ok: true, job: await pauseLocked(job, message, 'unconfirmed', buildRoundDiag(result.diagnosticCode, job, { trigger: 'round' })) };
+      return { ok: true, job: await pauseLocked(job, message, 'unconfirmed', buildRoundDiag(result.diagnosticCode, job)) };
     }
     if (['sent', 'manual-sent'].includes(result.status) && current.runKind === 'takeover-reply') {
       job.lastTakeoverToken = current.pendingTakeoverToken ?? result.assistantToken ?? job.lastTakeoverToken ?? null;
@@ -1913,7 +1996,7 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
       job.nextAt = now + (job.awaitingReply ? RETRY_MS : job.intervalMinutes * 60_000);
       job.statusText = t('已自动发送接管与登录授权回复，等待 Dot 继续执行。');
       await recordActivityEvent('takeover-replied', t('已自动发送接管与登录授权回复，等待 Dot 继续执行。'),
-        buildRoundDiag('takeover-replied', job, { trigger: 'round' }));
+        buildRoundDiag('takeover-replied', job));
     } else if (['sent', 'manual-sent'].includes(result.status)) {
       if (result.status === 'sent') job.sentCount += 1;
       else job.manualSentCount = (job.manualSentCount || 0) + 1;
@@ -1922,12 +2005,12 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
       if (job.mode !== 'repeat') job.queueIndex += 1;
       if (job.maxSends > 0 && job.sentCount + (job.manualSentCount || 0) >= job.maxSends) {
         const paused = await pauseLocked(job, t`已确认发送 ${job.sentCount + (job.manualSentCount || 0)} 次，达到你设置的上限。`, 'limit-reached',
-          buildRoundDiag('limit-reached', job, { trigger: 'round' }));
+          buildRoundDiag('limit-reached', job));
         return ambiguous() ? pauseAmbiguous() : { ok: true, job: paused };
       }
       if (job.mode === 'queue-once' && job.queueIndex >= job.queue.length) {
         const paused = await pauseLocked(job, t('队列已全部发送，按单次队列设置结束。'), 'queue-complete',
-          buildRoundDiag('queue-complete', job, { trigger: 'round' }));
+          buildRoundDiag('queue-complete', job));
         return ambiguous() ? pauseAmbiguous() : { ok: true, job: paused };
       }
       if (job.mode === 'queue-loop') job.queueIndex %= job.queue.length;
@@ -1938,51 +2021,54 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
       job.statusText = result.status === 'manual-sent' ? t('已确认手动提交本轮提示词；停止重复填写，按原间隔继续。')
         : job.awaitingReply ? t('已确认发送，等待 Agent 回复完成后开始下一间隔。') : t`已确认发送 ${job.sentCount} 次；约 ${job.intervalMinutes} 分钟后继续。`;
       await recordActivityEvent(result.status, result.status === 'manual-sent' ? t('已确认手动提交本轮提示词；停止重复填写，按原间隔继续。') : t('已在目标会话确认新消息。'),
-        buildRoundDiag(result.diagnosticCode || 'adapter-result', job, { trigger: result.status === 'manual-sent' ? 'manual-send' : 'round' }));
+        buildRoundDiag(result.diagnosticCode || 'adapter-result', job, result.status === 'manual-sent' ? { trigger: 'manual-send' } : {}));
     } else if (result.status === 'reply-complete') {
       job.awaitingReply = false;
       job.nextAt = now + job.intervalMinutes * 60_000;
       job.statusText = t`检测到新的回复已结束；约 ${job.intervalMinutes} 分钟后发送下一条。`;
       await recordActivityEvent('reply-complete', t('新的回复已结束，开始下一发送间隔。'),
-        buildRoundDiag('reply-check-complete', job, { trigger: 'round' }));
+        buildRoundDiag('reply-check-complete', job));
     } else if (result.status === 'blocked' && result.diagnosticCode === 'oauth-required') {
       job.lastResult = result.status;
       job.lastDiagnosticCode = result.diagnosticCode;
       return { ok: true, job: await pauseLocked(job, t('检测到需要手动登录或 OAuth 授权的弹窗；已暂停，请手动完成后再继续。'), 'paused',
-        buildRoundDiag('oauth-required', job, { trigger: 'round' })) };
+        buildRoundDiag('oauth-required', job)) };
     } else if (result.status === 'blocked' && result.diagnosticCode === 'captcha-required') {
       job.lastResult = result.status;
       job.lastDiagnosticCode = result.diagnosticCode;
       return { ok: true, job: await pauseLocked(job, t('检测到需要人工完成人机验证或密码/验证码；已暂停，请手动完成后再继续。'), 'paused',
-        buildRoundDiag('captcha-required', job, { trigger: 'round' })) };
+        buildRoundDiag('captcha-required', job)) };
     } else if (result.status === 'busy' && result.diagnosticCode === 'auto-allowed-prompt') {
       job.nextAt = now + RETRY_MS;
       job.statusText = t('已自动确认常规工具权限，等待 Agent 继续执行。');
       await recordActivityEvent('auto-allowed', t('已自动确认常规工具权限，等待 Agent 继续执行。'),
-        buildRoundDiag('auto-allowed-prompt', job, { trigger: 'round' }));
+        buildRoundDiag('auto-allowed-prompt', job));
     } else if (result.status === 'busy' && result.diagnosticCode === 'takeover-needed') {
       if ((job.consecutiveTakeoverReplies || 0) >= 3) {
         job.lastResult = 'blocked';
         job.lastDiagnosticCode = 'takeover-needed';
         return { ok: true, job: await pauseLocked(job, t('已连续自动发送 3 次接管授权回复，请手动检查页面后再继续。'), 'paused',
-          buildRoundDiag('takeover-needed', job, { trigger: 'round' })) };
+          buildRoundDiag('takeover-needed', job)) };
       }
       job.nextAt = now + RETRY_MS;
       job.statusText = t('检测到 Dot 请求接管或登录授权，准备自动发送授权回复。');
       if (current.lastDiagnosticCode !== 'takeover-needed') {
         await recordActivityEvent('busy', t('检测到 Dot 请求接管或登录授权，准备自动发送授权回复。'),
-          buildRoundDiag('takeover-needed', job, { trigger: 'round' }));
+          buildRoundDiag('takeover-needed', job));
       }
     } else if (result.status === 'cancelled') {
       job.nextAt = now + RETRY_MS;
       job.statusText = t('本轮检查已取消，一分钟后再试，任务仍保持启用。');
+      if (current.lastResult !== 'cancelled') {
+        await recordActivityEvent('cancelled', job.statusText, buildRoundDiag('adapter-result', job));
+      }
     } else if (result.status === 'busy' && result.diagnosticCode === 'approval-required') {
       job.nextAt = now + RETRY_MS;
       job.needsAttention = true;
       job.statusText = t('目标页面请求权限确认；请在页面中决定。一分钟后再检查。');
       if (current.lastDiagnosticCode !== 'approval-required') {
         await recordActivityEvent('busy', t('目标页面请求权限确认；请在页面中决定。'),
-          buildRoundDiag('approval-required', job, { trigger: 'round' }));
+          buildRoundDiag('approval-required', job));
       }
     } else if (['busy', 'draft', 'blocked', 'error'].includes(result.status)) {
       job.nextAt = now + (result.diagnosticCode === 'composer-unstable' ? job.intervalMinutes * 60_000 : RETRY_MS);
@@ -1991,18 +2077,18 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
         ? t(' 按原间隔再次检查，任务仍保持启用。') : t(' 一分钟后再检查，任务仍保持启用。'));
       if (current.lastResult !== result.status || (current.lastDiagnosticCode ?? null) !== (result.diagnosticCode ?? null)) {
         await recordActivityEvent(result.status, result.status === 'draft' ? t('保留附件，等待附件移除后再检查。') : result.status === 'busy' ? t('目标暂忙或未就绪，延后检查。') : t('页面暂不可用，保持启用并等待恢复。'),
-          result.diagnosticCode ? buildRoundDiag(result.diagnosticCode, job, { trigger: 'round' }) : null);
+          result.diagnosticCode ? buildRoundDiag(result.diagnosticCode, job) : null);
       }
     } else if (result.status === 'done') {
       return { ok: true, job: await pauseLocked(job, t('检测到你设置的停止标记，按设置暂停。'), 'marker-reached',
-        buildRoundDiag('marker-reached', job, { trigger: 'round' })) };
+        buildRoundDiag('marker-reached', job)) };
     } else {
       job.unknownCount = (job.unknownCount || 0) + 1;
       job.awaitingReply = false;
       job.lastResult = 'unknown';
       job.lastDiagnosticCode = result.diagnosticCode ?? null;
       return { ok: true, job: await pauseLocked(job, t('提交结果未确认；已暂停，请检查会话后再继续。'), 'unconfirmed',
-        buildRoundDiag(result.diagnosticCode || 'adapter-result', job, { trigger: 'round' })) };
+        buildRoundDiag(result.diagnosticCode || 'adapter-result', job)) };
     }
     job.lastResult = result.status;
     job.lastDiagnosticCode = result.diagnosticCode ?? null;
@@ -2013,7 +2099,7 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
     if (ambiguous()) return pauseAmbiguous();
     await updateBadge(job);
     if (ambiguous()) return pauseAmbiguous();
-    return { ok: true, job };
+    return { ok: true, job, transitioned: true };
 }
 const TRACE_BUSY_REASONS = ['approval-required', 'auto-allowed-prompt', 'takeover-needed', 'agent-paused', 'agent-busy'];
 const TRACE_BLOCKED_REASONS = ['composer-unavailable', 'oauth-required', 'captcha-required', 'pre-dispatch-storage', 'composer-slow-write', 'chunk-unconfirmed', 'chunk-attachment', 'chunk-mismatch'];
@@ -2099,7 +2185,7 @@ async function executeActiveSendLifecycle(initialSnapshot, version, delivery, tr
     state: ['sent', 'manual-sent', 'cancelled', 'unknown', 'blocked', 'error'].includes(result?.status) ? result.status : 'blocked',
     reason: result?.status === 'sent' ? (snapshot.runKind === 'takeover-reply' ? 'takeover-replied' : 'receipt-confirmed')
       : result?.status === 'manual-sent' ? (snapshot.runKind === 'takeover-reply' ? 'takeover-replied' : 'manual-receipt-confirmed')
-      : result?.status === 'cancelled' ? 'cancelled'
+      : result?.status === 'cancelled' ? (delivery?.cancelReason || 'cancelled')
       : result?.status === 'busy' && TRACE_BUSY_REASONS.includes(result?.diagnosticCode) ? result.diagnosticCode
       : result?.status === 'blocked' && TRACE_BLOCKED_REASONS.includes(result?.diagnosticCode) ? result.diagnosticCode
       : result?.status === 'unknown' && TRACE_UNKNOWN_REASONS.includes(result?.diagnosticCode) ? result.diagnosticCode : undefined,
@@ -2127,7 +2213,8 @@ async function executeActiveSendLifecycle(initialSnapshot, version, delivery, tr
     }
   }
 }
-async function runTakeoverReplyRound(assistantToken, expectedJobId = null, expectedIntentVersion = null, assistantLang = null) {
+async function runTakeoverReplyRound(assistantToken, expectedJobId = null, expectedIntentVersion = null, assistantLang = null, trigger = 'round') {
+  const normalizedTrigger = trigger === 'observer' ? 'observer' : 'round';
   const claim = await transact(async () => {
     const job = await getJob();
     if (pendingStopIntents > 0 || failedStopVersion === intentVersion || expectedIntentVersion !== null && expectedIntentVersion !== intentVersion) return { job, claimed: false };
@@ -2135,7 +2222,7 @@ async function runTakeoverReplyRound(assistantToken, expectedJobId = null, expec
     if (expectedJobId && job?.id !== expectedJobId) return { job, claimed: false };
     if (!job?.enabled || job.phase !== 'idle' || job.autoAuthorizeTakeover !== true) return { job, claimed: false };
     if ((job.consecutiveTakeoverReplies || 0) >= 3) {
-      return { job: await pauseLocked(job, t('已连续自动发送 3 次接管授权回复，请手动检查页面后再继续。'), 'paused', { code: 'takeover-needed' }), claimed: false };
+      return { job: await pauseLocked(job, t('已连续自动发送 3 次接管授权回复，请手动检查页面后再继续。'), 'paused', jobLogContext(job, null, { code: 'takeover-needed', trigger: normalizedTrigger })), claimed: false };
     }
     if (assistantToken && job.lastTakeoverToken === assistantToken) return { job, claimed: false };
     const text = resolvedTakeoverPrompt({ ...job, pendingTakeoverLanguage: assistantLang ?? null }, effectiveTakeoverLanguage({ ...job, pendingTakeoverLanguage: assistantLang ?? null }));
@@ -2150,6 +2237,7 @@ async function runTakeoverReplyRound(assistantToken, expectedJobId = null, expec
       preDispatch: true,
       pendingTakeoverToken: assistantToken ?? null,
       pendingTakeoverLanguage: assistantLang ?? null,
+      pendingTakeoverTrigger: normalizedTrigger,
       runId: token(),
       runDeadline: Date.now() + EXECUTION_MS,
       lastRunAt: Date.now(),
@@ -2266,7 +2354,7 @@ async function runRound(force = false, expectedJobId = null, expectedIntentVersi
   });
   if (result?.status === 'busy' && result?.diagnosticCode === 'takeover-needed' && finished?.job?.enabled
       && (finished.job.consecutiveTakeoverReplies || 0) < 3 && claim.version === intentVersion) {
-    return runTakeoverReplyRound(result.takeoverAssistantToken, finished.job.id, claim.version, result.takeoverLanguage ?? null);
+    return runTakeoverReplyRound(result.takeoverAssistantToken, finished.job.id, claim.version, result.takeoverLanguage ?? null, 'round');
   }
   return finished;
 }
@@ -2340,11 +2428,11 @@ async function initialize() {
     }
     if (job?.phase === 'sending') {
       if (job.runKind === 'approval-check') {
-        job = { ...job, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, runId: token(), runDeadline: null,
+        job = { ...job, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, runId: token(), runDeadline: null,
           nextAt: job.enabled ? Math.max(job.nextAt || 0, Date.now() + RETRY_MS) : null };
       } else if (job.preDispatch === true && ['send', 'takeover-reply'].includes(job.runKind)) {
         const preDispatchRunKind = job.runKind;
-        job = { ...job, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, runId: token(), runDeadline: null,
+        job = { ...job, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, runId: token(), runDeadline: null,
           needsAttention: false, nextAt: job.enabled ? Math.max(job.nextAt || 0, Date.now() + 3000) : null,
           statusText: job.enabled ? t('发送启动前后台中断；任务保持启用并自动恢复。') : job.statusText };
         await recordActivityEvent('interrupted', t('发送启动前后台中断；任务保持启用并自动恢复。'),
@@ -2356,7 +2444,7 @@ async function initialize() {
         const deadline = job.runDeadline;
         const submissionFenceUntil = !readOnly && Number.isFinite(deadline) && deadline > Date.now()
           ? Math.max(Number.isFinite(job.submissionFenceUntil) ? job.submissionFenceUntil : 0, deadline) : job.submissionFenceUntil;
-        job = { ...job, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, runId: token(), runDeadline: null, submissionFenceUntil, awaitingReply: readOnly ? job.awaitingReply : false, unknownCount: (job.unknownCount || 0) + (readOnly ? 0 : 1), nextAt: readOnly ? Date.now() + RETRY_MS : null, enabled: readOnly ? job.enabled : false, manualSubmissionPending: false, statusText: manualUnconfirmed ? t('手动提交结果未确认；已暂停，请检查会话后再继续。') : readOnly ? t('回复检查被中断；恢复后继续等待新回复。') : t('发送期间后台中断；已暂停，请检查会话后再继续。'), needsAttention: !readOnly };
+        job = { ...job, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, runId: token(), runDeadline: null, submissionFenceUntil, awaitingReply: readOnly ? job.awaitingReply : false, unknownCount: (job.unknownCount || 0) + (readOnly ? 0 : 1), nextAt: readOnly ? Date.now() + RETRY_MS : null, enabled: readOnly ? job.enabled : false, manualSubmissionPending: false, statusText: manualUnconfirmed ? t('手动提交结果未确认；已暂停，请检查会话后再继续。') : readOnly ? t('回复检查被中断；恢复后继续等待新回复。') : t('发送期间后台中断；已暂停，请检查会话后再继续。'), needsAttention: !readOnly };
         await recordActivityEvent('interrupted', readOnly ? t('只读回复检查被中断；仍等待新回复。') : t('发送期间后台中断；已暂停，请检查会话后再继续。'),
           jobLogContext({ ...job, runKind: interruptedRunKind }, null, { code: 'worker-interrupted', trigger: 'initialize' }));
       }
@@ -2371,6 +2459,48 @@ async function initialize() {
         .filter(value => Number.isFinite(value) && value > Date.now());
       if (deadlines.length) job = { ...job, submissionFenceUntil: Math.max(...deadlines) };
     }
+    await (async () => {
+      const initDiagnosticEpoch = diagnosticEpoch;
+      try {
+        const barrierRes = await raceWithTimeout(diagnosticClearBarrier.catch(() => undefined), 250);
+        if (barrierRes.timedOut || barrierRes.error || initDiagnosticEpoch !== diagnosticEpoch || incidentDiscardPrevious) {
+          if (barrierRes.timedOut) diagnosticFailure(initDiagnosticEpoch);
+          return;
+        }
+        const readRes = await raceWithTimeout(readUntilInvalidated(() => chrome.storage.local.get('incidentDeliveries'), diagnosticReadInvalidation), 250);
+        if (readRes.timedOut || readRes.error || readRes.value?.invalidated || readRes.value?.error || initDiagnosticEpoch !== diagnosticEpoch || incidentDiscardPrevious) {
+          if (readRes.timedOut || readRes.error || readRes.value?.error) diagnosticFailure(initDiagnosticEpoch);
+          return;
+        }
+        const rawInit = readRes.value?.value?.incidentDeliveries;
+        if (rawInit === undefined) {
+          if (initDiagnosticEpoch === diagnosticEpoch && !incidentDiscardPrevious) incidentDeliveriesCleaned = true;
+          return;
+        }
+        const cleanedInit = (Array.isArray(rawInit) ? rawInit : [])
+          .map(sanitizeDeliveryDiagnostics)
+          .filter(Boolean)
+          .filter(item => item.state !== 'running' && isIncidentTrace(item))
+          .sort((a, b) => a.startedAt - b.startedAt || a.sequence - b.sequence)
+          .slice(-20);
+        if (!Array.isArray(rawInit) || JSON.stringify(cleanedInit) !== JSON.stringify(rawInit)) {
+          if (initDiagnosticEpoch !== diagnosticEpoch || incidentDiscardPrevious) return;
+          const initWrite = chrome.storage.local.set({ incidentDeliveries: cleanedInit });
+          diagnosticStorageWrite = initWrite;
+          const writeRes = await raceWithTimeout(initWrite, 250);
+          if (writeRes.timedOut || writeRes.error) {
+            throw writeRes.error || new Error('init-incident-prune-timeout');
+          }
+          if (initDiagnosticEpoch === diagnosticEpoch && !incidentDiscardPrevious) {
+            incidentDeliveriesCleaned = true;
+          }
+        } else if (initDiagnosticEpoch === diagnosticEpoch && !incidentDiscardPrevious) {
+          incidentDeliveriesCleaned = true;
+        }
+      } catch {
+        diagnosticFailure(initDiagnosticEpoch);
+      }
+    })();
     if (typeof activationRun === 'string') {
       if (job?.enabled && job.runId === activationRun &&
           !(saved?.enabled && saved.id === job.id && saved.runId === activationRun)) {
@@ -2386,7 +2516,7 @@ async function initialize() {
         jobLogContext(job, null, { code: 'pause-restored', trigger: 'initialize' }));
       return;
     }
-    if (job) { job.systemAwake = await syncPower(job); await setJob(job); if (job.enabled && Number.isInteger(job.tabId)) pingDialogObserver(job.tabId); }
+    if (job) { job.systemAwake = await syncPower(job); await setJob(job); if (job.enabled && Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true); }
     else await syncPower(null);
     try { await syncAlarm(job); }
     catch {
@@ -2505,8 +2635,7 @@ async function handleDialogException(message, sender) {
     return { ok: true };
   });
   if (outcome?.delegateTakeover && version === intentVersion) {
-    await handlePagePromptObserved(sender, 'takeover');
-    return { ok: true };
+    return await handlePagePromptObserved(sender, 'takeover');
   }
   return outcome;
 }
@@ -2514,16 +2643,23 @@ async function handleDialogException(message, sender) {
 async function handlePagePromptObserved(sender, mode) {
   if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id)
       || typeof sender.url !== 'string') return { ok: false };
-  const claim = await transact(async () => {
+  const claimResult = await transact(async () => {
     const job = await getJob();
-    if (!job?.enabled || job.phase !== 'idle' || job.tabId !== sender.tab.id
-        || normalizeUrl(sender.url) !== job.url || normalizeUrl(sender.tab.url ?? '') !== job.url) return null;
-    if (mode === 'approval' && job.autoAllow !== true) return null;
-    if (mode === 'takeover' && (job.autoAuthorizeTakeover !== true || (job.consecutiveTakeoverReplies || 0) >= 3)) return null;
+    if (!job?.enabled) return { claim: null, transient: false };
+    if (job.tabId !== sender.tab.id || normalizeUrl(sender.url) !== job.url || normalizeUrl(sender.tab.url ?? '') !== job.url) {
+      return { claim: null, transient: false };
+    }
+    if (mode === 'approval' && job.autoAllow !== true) return { claim: null, transient: false };
+    if (mode === 'takeover' && (job.autoAuthorizeTakeover !== true || (job.consecutiveTakeoverReplies || 0) >= 3)) {
+      return { claim: null, transient: false };
+    }
+    if (job.phase !== 'idle') return { claim: null, transient: true };
     const claimed = { ...job, phase: 'sending', runKind: 'approval-check', runId: token(), runDeadline: Date.now() + EXECUTION_MS };
     await setJob(claimed);
-    return { claimed, version: intentVersion };
+    return { claim: { claimed, version: intentVersion }, transient: false };
   });
+  if (claimResult.transient) return { ok: false, transient: true, handled: false };
+  const claim = claimResult.claim;
   if (!claim) return { ok: false };
   const observedStartedAt = Date.now();
   let res = null;
@@ -2537,8 +2673,8 @@ async function handlePagePromptObserved(sender, mode) {
   const settlement = await transact(async () => {
     const current = await getJob();
     if (!current || current.id !== claim.claimed.id || current.runId !== claim.claimed.runId
-        || !current.enabled || current.phase !== 'sending') return { ok: false };
-    const cleared = { ...current, phase: 'idle', runKind: null, preDispatch: undefined, runDeadline: null };
+        || !current.enabled || current.phase !== 'sending') return { ok: false, handled: true };
+    const cleared = { ...current, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, runDeadline: null };
     const obsDiag = (code, extra = {}) => ({
       ...jobLogContext({ ...cleared, runKind: 'approval-check' }, null, extra),
       durationMs: Math.max(0, Date.now() - observedStartedAt),
@@ -2553,13 +2689,13 @@ async function handlePagePromptObserved(sender, mode) {
       cleared.lastResult = res.status;
       cleared.lastDiagnosticCode = 'oauth-required';
       await pauseLocked(cleared, t('检测到需要手动登录或 OAuth 授权的弹窗；已暂停，请手动完成后再继续。'), 'paused', obsDiag('oauth-required'));
-      return { ok: true };
+      return { ok: true, handled: true };
     }
     if (res?.status === 'blocked' && res.diagnosticCode === 'captcha-required') {
       cleared.lastResult = res.status;
       cleared.lastDiagnosticCode = 'captcha-required';
       await pauseLocked(cleared, t('检测到需要人工完成人机验证或密码/验证码；已暂停，请手动完成后再继续。'), 'paused', obsDiag('captcha-required'));
-      return { ok: true };
+      return { ok: true, handled: true };
     }
     if (res?.status === 'busy' && res.diagnosticCode === 'auto-allowed-prompt') {
       const next = { ...cleared, nextAt: Date.now() + RETRY_MS, needsAttention: false, lastResult: 'busy', lastDiagnosticCode: 'auto-allowed-prompt',
@@ -2568,7 +2704,7 @@ async function handlePagePromptObserved(sender, mode) {
       await syncAlarm(next);
       await recordActivityEvent('auto-allowed', next.statusText, obsDiag('auto-allowed-prompt'));
       await updateBadge(next);
-      return { ok: true };
+      return { ok: true, handled: mode !== 'takeover' || ['give-control-back', 'return-control', 'close'].includes(res?.optionKind) };
     }
     if (mode === 'takeover' && res?.status === 'busy' && res.diagnosticCode === 'takeover-needed'
         && res.takeoverAssistantToken && res.takeoverAssistantToken !== cleared.lastTakeoverToken) {
@@ -2580,7 +2716,7 @@ async function handlePagePromptObserved(sender, mode) {
         await recordActivityEvent('busy', next.statusText, obsDiag('takeover-needed'));
       }
       await updateBadge(next);
-      return { ok: true, triggerTakeover: true, token: res.takeoverAssistantToken, language: res.takeoverLanguage ?? null, jobId: next.id, version: claim.version };
+      return { ok: true, handled: true, triggerTakeover: true, token: res.takeoverAssistantToken, language: res.takeoverLanguage ?? null, jobId: next.id, version: claim.version };
     }
     if (res?.status === 'busy' && res.diagnosticCode === 'approval-required') {
       const next = { ...cleared, nextAt: Date.now() + RETRY_MS, needsAttention: true, lastResult: 'busy', lastDiagnosticCode: 'approval-required',
@@ -2588,16 +2724,17 @@ async function handlePagePromptObserved(sender, mode) {
       await setJob(next);
       await syncAlarm(next);
       await updateBadge(next);
-      return { ok: true };
+      return { ok: true, handled: true };
     }
     await setJob(cleared);
     await updateBadge(cleared);
-    return { ok: true };
+    return { ok: true, handled: true };
   });
   if (settlement?.triggerTakeover && settlement.version === intentVersion) {
-    await runTakeoverReplyRound(settlement.token, settlement.jobId, settlement.version, settlement.language);
+    await runTakeoverReplyRound(settlement.token, settlement.jobId, settlement.version, settlement.language, 'observer');
+    return { ok: true, handled: true };
   }
-  return { ok: Boolean(settlement?.ok) };
+  return { ok: Boolean(settlement?.ok), ...(settlement?.handled === undefined ? {} : { handled: settlement.handled }) };
 }
 
 async function rebindOrphanedJobIfUnique(version, expectedTabId = null) {
@@ -2634,7 +2771,7 @@ async function rebindOrphanedJobIfUnique(version, expectedTabId = null) {
     await syncAlarm(rebound);
     await recordActivityEvent('restored', rebound.statusText, jobLogContext(rebound, null, { code: 'rebound-tab', trigger: 'rebind' }));
     await updateBadge(rebound);
-    pingDialogObserver(tab.id);
+    pingDialogObserver(tab.id, true);
     return true;
   });
 }
@@ -2845,7 +2982,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
       await setJob({ ...paused, tabId: null, runKind: null, preDispatch: undefined, autoDiscardableChanged: false, discardProtection: 'pending' });
       return;
     }
-    const waiting = { ...job, tabId: null, runId: token(), runDeadline: null, phase: 'idle', runKind: null, preDispatch: undefined, nextAt: job.enabled ? Math.max(job.nextAt || 0, Date.now() + RETRY_MS) : null, autoDiscardableChanged: false, discardProtection: 'pending', statusText: t('目标标签已关闭；任务保持原启用状态，等待原页面重新打开。') };
+    const waiting = { ...job, tabId: null, runId: token(), runDeadline: null, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, nextAt: job.enabled ? Math.max(job.nextAt || 0, Date.now() + RETRY_MS) : null, autoDiscardableChanged: false, discardProtection: 'pending', statusText: t('目标标签已关闭；任务保持原启用状态，等待原页面重新打开。') };
     await setJob(waiting);
     if (job.enabled) {
       await recordActivityEvent('target-closed', waiting.statusText,
@@ -2875,7 +3012,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
           return true;
         }
         await restoreDiscard(job);
-        const waiting = { ...job, tabId: null, runId: token(), runDeadline: null, phase: 'idle', runKind: null, preDispatch: undefined, nextAt: Math.max(job.nextAt || 0, Date.now() + RETRY_MS), autoDiscardableChanged: false, discardProtection: 'pending', statusText: t('原目标页面已离开；等待原地址重新打开，不会给其他会话发送。') };
+        const waiting = { ...job, tabId: null, runId: token(), runDeadline: null, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, nextAt: Math.max(job.nextAt || 0, Date.now() + RETRY_MS), autoDiscardableChanged: false, discardProtection: 'pending', statusText: t('原目标页面已离开；等待原地址重新打开，不会给其他会话发送。') };
         await setJob(waiting);
         await recordActivityEvent('target-closed', waiting.statusText,
           jobLogContext(waiting, null, { code: 'target-changed', trigger: 'tab-updated' }));

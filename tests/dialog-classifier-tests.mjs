@@ -38,12 +38,36 @@ class FakeElement {
     return null;
   }
 
-  matches(selector) {
-    if (selector.includes('[role="dialog"]') && this.getAttribute('role') === 'dialog') return true;
-    if (selector.includes('[aria-modal="true"]') && this.getAttribute('aria-modal') === 'true') return true;
-    if (selector.includes('article.message-row') && this.attributes.class?.includes('message-row')) return true;
-    if (selector.includes('[data-message-author-role="assistant"]') && this.getAttribute('data-message-author-role') === 'assistant') return true;
+  matchesSingle(part) {
+    const s = part.trim();
+    if (!s) return false;
+    if (s === '*') return true;
+    if (s === 'dialog[open]') return this.tagName === 'DIALOG' && this.hasAttribute('open');
+    if (s === 'img[alt]') return this.tagName === 'IMG' && this.hasAttribute('alt');
+    if (['svg', 'canvas', 'input', 'textarea', 'select', 'a', 'iframe', 'nav', 'aside', 'header', 'footer', 'button', 'label', 'form'].includes(s)) {
+      return this.tagName === s.toUpperCase();
+    }
+    if (s === '#prompt-textarea') return this.getAttribute('id') === 'prompt-textarea';
+    if (s === 'article.message-row') return this.tagName === 'ARTICLE' && (this.attributes.class || '').split(/\s+/).includes('message-row');
+    if (s === 'form[action*="login"]') return this.tagName === 'FORM' && (this.getAttribute('action') || '').includes('login');
+    const eqAttr = s.match(/^\[([a-zA-Z0-9_-]+)="([^"]*)"\]$/);
+    if (eqAttr) return this.getAttribute(eqAttr[1]) === eqAttr[2];
+    const hasAttr = s.match(/^\[([a-zA-Z0-9_-]+)\]$/);
+    if (hasAttr) return this.hasAttribute(hasAttr[1]);
+    const starAttr = s.match(/^(?:([a-z]+))?\[([a-zA-Z0-9_-]+)\*="([^"]*)"\]$/);
+    if (starAttr) {
+      if (starAttr[1] && this.tagName !== starAttr[1].toUpperCase()) return false;
+      return (this.getAttribute(starAttr[2]) || '').includes(starAttr[3]);
+    }
+    const endAttr = s.match(/^\[([a-zA-Z0-9_-]+)\$="([^"]*)"\]$/);
+    if (endAttr) return (this.getAttribute(endAttr[1]) || '').endsWith(endAttr[2]);
     return false;
+  }
+
+  matches(selector) {
+    return String(selector || '')
+      .split(',')
+      .some(part => this.matchesSingle(part));
   }
 
   querySelector(selector) {
@@ -53,14 +77,8 @@ class FakeElement {
   querySelectorAll(selector) {
     const results = [];
     const walk = node => {
-      for (const child of node.children) {
+      for (const child of node.children || []) {
         if (child.matches && child.matches(selector)) {
-          results.push(child);
-        } else if (selector.includes('a[href*="accounts.google.com"]') && child.tagName === 'A' && (child.getAttribute('href') || '').includes('accounts.google.com')) {
-          results.push(child);
-        } else if (selector.includes('data-href') && (child.getAttribute('data-href') || '').includes('accounts.google.com')) {
-          results.push(child);
-        } else if (!selector.includes('data-href') && (selector.includes('button') || selector.includes('[role="button"]')) && (child.tagName === 'BUTTON' || child.getAttribute('role') === 'button')) {
           results.push(child);
         }
         walk(child);
@@ -87,25 +105,7 @@ class FakeDocument {
   }
 
   querySelectorAll(selector) {
-    const results = [];
-    const walk = node => {
-      for (const child of node.children) {
-        if (selector.includes('[role="dialog"]') && child.getAttribute('role') === 'dialog') {
-          results.push(child);
-        } else if (selector.includes('[role="alertdialog"]') && child.getAttribute('role') === 'alertdialog') {
-          results.push(child);
-        } else if (selector.includes('[aria-modal="true"]') && child.getAttribute('aria-modal') === 'true') {
-          results.push(child);
-        } else if (selector.includes('[data-testid="login-button"]') && child.getAttribute('data-testid') === 'login-button') {
-          results.push(child);
-        } else if (selector.includes('form[action*="login"]') && child.tagName === 'FORM' && (child.getAttribute('action') || '').includes('login')) {
-          results.push(child);
-        }
-        walk(child);
-      }
-    };
-    walk(this.body);
-    return results;
+    return this.body.querySelectorAll(selector);
   }
 }
 
@@ -121,6 +121,8 @@ globalThis.window = {
 globalThis.getComputedStyle = el => ({
   display: el.getAttribute('data-display') || 'block',
   visibility: el.getAttribute('data-visibility') || 'visible',
+  opacity: el.getAttribute('data-opacity') || '1',
+  pointerEvents: el.getAttribute('data-pointer-events') || 'auto',
 });
 
 // Import the classifier script
@@ -327,4 +329,240 @@ test('TC-10: Citation/quote-reply dialog containing a composer is ignored by det
   const res = classifyDialogContext();
   assert.equal(res.safe, true);
   assert.equal(res.kind, 'none');
+});
+
+test('TC-11: isVisibleBlockingDialog rejects hidden/closed/inert/sidebar/banner/opacity:0/collapse/dialog-pointer-none while allowing ancestor pointer-events:none and hidden-tab fast path', () => {
+  doc.title = 'ChatGPT';
+  doc.body = new FakeElement('body');
+  doc.elementsById.clear();
+  window.location.hostname = 'chatgpt.com';
+  window.location.pathname = '/c/test-chat';
+  const textarea = new FakeElement('textarea', { id: 'prompt-textarea' });
+  doc.body.appendChild(textarea);
+  doc.elementsById.set('prompt-textarea', textarea);
+  const aged = () => performance.now() - 8000;
+
+  try {
+    // Ancestors & attributes that must suppress unknown-modal and oauth-popup
+    const suppressedCases = [
+      () => {
+        const wrap = new FakeElement('div', { 'data-opacity': '0' });
+        const dlg = new FakeElement('div', { role: 'dialog' }, 'Hidden opacity modal');
+        dlg.appendChild(new FakeElement('button', {}, 'Got it'));
+        wrap.appendChild(dlg);
+        return { root: wrap, dlg };
+      },
+      () => {
+        const dlg = new FakeElement('div', { role: 'dialog', 'data-visibility': 'collapse' }, 'Collapsed modal');
+        dlg.appendChild(new FakeElement('button', {}, 'Got it'));
+        return { root: dlg, dlg };
+      },
+      () => {
+        const dlg = new FakeElement('div', { role: 'dialog', 'data-pointer-events': 'none' }, 'Non-interactive dialog');
+        dlg.appendChild(new FakeElement('button', {}, 'Got it'));
+        return { root: dlg, dlg };
+      },
+      () => {
+        const wrap = new FakeElement('div', { inert: '' });
+        const dlg = new FakeElement('div', { role: 'dialog' }, 'Inert portal');
+        dlg.appendChild(new FakeElement('button', {}, 'Got it'));
+        wrap.appendChild(dlg);
+        return { root: wrap, dlg };
+      },
+      () => {
+        const wrap = new FakeElement('div', { 'data-state': 'closed' });
+        const dlg = new FakeElement('div', { role: 'dialog' }, 'Radix closed');
+        dlg.appendChild(new FakeElement('button', {}, 'Got it'));
+        wrap.appendChild(dlg);
+        return { root: wrap, dlg };
+      },
+      () => {
+        const wrap = new FakeElement('div', { 'data-open': 'false' });
+        const dlg = new FakeElement('div', { role: 'dialog' }, 'Headless closed');
+        dlg.appendChild(new FakeElement('button', {}, 'Got it'));
+        wrap.appendChild(dlg);
+        return { root: wrap, dlg };
+      },
+      () => {
+        const wrap = new FakeElement('div', { role: 'banner' });
+        const dlg = new FakeElement('div', { role: 'dialog' }, 'Banner notice');
+        dlg.appendChild(new FakeElement('button', {}, 'Got it'));
+        wrap.appendChild(dlg);
+        return { root: wrap, dlg };
+      },
+      () => {
+        const wrap = new FakeElement('aside', { 'data-testid': 'left-sidebar' });
+        const dlg = new FakeElement('div', { role: 'dialog' }, 'Sidebar notice');
+        dlg.appendChild(new FakeElement('button', {}, 'Got it'));
+        wrap.appendChild(dlg);
+        return { root: wrap, dlg };
+      },
+      () => {
+        const dlg = new FakeElement('div', { role: 'dialog' }, 'Detached dialog');
+        dlg.isConnected = false;
+        dlg.appendChild(new FakeElement('button', {}, 'Got it'));
+        return { root: dlg, dlg };
+      },
+    ];
+    for (const make of suppressedCases) {
+      doc.body = new FakeElement('body');
+      doc.body.appendChild(textarea);
+      const { root, dlg } = make();
+      doc.body.appendChild(root);
+      globalThis.__agentContinueFirstSeenMap.set(dlg, aged());
+      assert.equal(classifyDialogContext().kind, 'none');
+    }
+
+    // Inherited pointer-events: none on ancestor wrapper with auto on dialog MUST detect
+    doc.body = new FakeElement('body');
+    doc.body.appendChild(textarea);
+    const peWrap = new FakeElement('div', { 'data-pointer-events': 'none' });
+    const peDlg = new FakeElement('div', { role: 'dialog', 'data-pointer-events': 'auto' }, 'Interactive blocking modal');
+    peDlg.appendChild(new FakeElement('button', {}, 'Got it'));
+    peWrap.appendChild(peDlg);
+    doc.body.appendChild(peWrap);
+    globalThis.__agentContinueFirstSeenMap.set(peDlg, aged());
+    assert.equal(classifyDialogContext().kind, 'unknown-modal');
+
+    // Hidden tab skips zero-rect rejection when ancestor chain is visible, still rejects opacity:0 ancestor
+    doc.visibilityState = 'hidden';
+    doc.body = new FakeElement('body');
+    doc.body.appendChild(textarea);
+    const hiddenTabDlg = new FakeElement('div', { role: 'dialog' }, 'Blocking modal in background tab');
+    hiddenTabDlg.appendChild(new FakeElement('button', {}, 'Got it'));
+    hiddenTabDlg.getBoundingClientRect = () => ({ width: 0, height: 0 });
+    doc.body.appendChild(hiddenTabDlg);
+    globalThis.__agentContinueFirstSeenMap.set(hiddenTabDlg, aged());
+    assert.equal(classifyDialogContext().kind, 'unknown-modal');
+
+    const hiddenTabOpacity = new FakeElement('div', { 'data-opacity': '0' });
+    hiddenTabOpacity.appendChild(hiddenTabDlg);
+    doc.body = new FakeElement('body');
+    doc.body.appendChild(textarea);
+    doc.body.appendChild(hiddenTabOpacity);
+    globalThis.__agentContinueFirstSeenMap.set(hiddenTabDlg, aged());
+    assert.equal(classifyDialogContext().kind, 'none');
+
+    // OAuth popup inside hidden/closed ancestor or dialog[open] filtering
+    delete doc.visibilityState;
+    doc.body = new FakeElement('body');
+    doc.body.appendChild(textarea);
+    const hiddenOauthWrap = new FakeElement('div', { 'data-state': 'closed' });
+    const hiddenOauthDlg = new FakeElement('dialog', { open: '' }, 'Sign in with Google');
+    hiddenOauthWrap.appendChild(hiddenOauthDlg);
+    doc.body.appendChild(hiddenOauthWrap);
+    assert.equal(classifyDialogContext().kind, 'none');
+  } finally {
+    delete doc.visibilityState;
+  }
+});
+
+test('TC-12: display: contents rect checks, empty-shell filter, forceMount dwell timer reset, and __agentContinueResetDialogTimers', () => {
+  doc.title = 'ChatGPT';
+  doc.body = new FakeElement('body');
+  doc.elementsById.clear();
+  window.location.hostname = 'chatgpt.com';
+  window.location.pathname = '/c/test-chat';
+  const aged = () => performance.now() - 8000;
+
+  try {
+    // 1. 0x0 non-contents portal rejected
+    const zeroDlg = new FakeElement('div', { role: 'dialog' }, 'Zero rect portal');
+    zeroDlg.appendChild(new FakeElement('button', {}, 'Got it'));
+    zeroDlg.getBoundingClientRect = () => ({ width: 0, height: 0 });
+    doc.body.appendChild(zeroDlg);
+    globalThis.__agentContinueFirstSeenMap.set(zeroDlg, aged());
+    assert.equal(classifyDialogContext().kind, 'none');
+
+    // 2. display: contents with visible descendant box >= 2x2 accepted
+    doc.body = new FakeElement('body');
+    const dcDlg = new FakeElement('div', { role: 'dialog', 'data-display': 'contents' }, 'Contents modal');
+    const dcBtn = new FakeElement('button', {}, 'Got it');
+    dcBtn.getBoundingClientRect = () => ({ width: 80, height: 32 });
+    dcDlg.getBoundingClientRect = () => ({ width: 0, height: 0 });
+    dcDlg.appendChild(dcBtn);
+    doc.body.appendChild(dcDlg);
+    globalThis.__agentContinueFirstSeenMap.set(dcDlg, aged());
+    assert.equal(classifyDialogContext().kind, 'unknown-modal');
+
+    // 3. display: contents with opacity: 0 text wrapper MUST NOT leak Range box; visible text child MUST detect
+    const textWrapHidden = new FakeElement('span', { 'data-opacity': '0' });
+    const hiddenTextNode = { nodeType: 3, nodeValue: 'Invisible banner', parentElement: textWrapHidden };
+    textWrapHidden.children.push(hiddenTextNode);
+    const dcTextDlg = new FakeElement('div', { role: 'dialog', 'data-display': 'contents' }, 'Text contents');
+    dcTextDlg.getBoundingClientRect = () => ({ width: 0, height: 0 });
+    dcTextDlg.appendChild(textWrapHidden);
+    doc.body = new FakeElement('body');
+    doc.body.appendChild(dcTextDlg);
+    doc.createRange = () => ({
+      node: null,
+      selectNodeContents(n) { this.node = n; },
+      getBoundingClientRect() { return this.node?.nodeType === 3 ? { width: 120, height: 24 } : { width: 0, height: 0 }; },
+    });
+    doc.createTreeWalker = (root, whatToShow) => {
+      const nodes = [];
+      const walk = cur => {
+        for (const c of cur.children || []) {
+          if (c.nodeType === 3 && (whatToShow & 4)) nodes.push(c);
+          else walk(c);
+        }
+      };
+      walk(root);
+      let idx = 0;
+      return { nextNode: () => nodes[idx++] ?? null };
+    };
+    globalThis.__agentContinueFirstSeenMap.set(dcTextDlg, aged());
+    assert.equal(classifyDialogContext().kind, 'none', 'opacity:0 text wrapper must block TreeWalker Range fallback');
+    textWrapHidden.attributes['data-opacity'] = '1';
+    globalThis.__agentContinueFirstSeenMap.set(dcTextDlg, aged());
+    assert.equal(classifyDialogContext().kind, 'unknown-modal', 'visible text node inside display:contents must trigger');
+
+    // 4. Empty non-interactive shell vs graphic svg/img[alt]
+    doc.body = new FakeElement('body');
+    const emptyShell = new FakeElement('div', { role: 'dialog' }, '   ');
+    doc.body.appendChild(emptyShell);
+    globalThis.__agentContinueFirstSeenMap.set(emptyShell, aged());
+    assert.equal(classifyDialogContext().kind, 'none');
+    assert.equal(globalThis.__agentContinueFirstSeenMap.has(emptyShell), false);
+
+    const svgShell = new FakeElement('div', { role: 'dialog' }, '');
+    svgShell.appendChild(new FakeElement('svg', {}));
+    doc.body.appendChild(svgShell);
+    globalThis.__agentContinueFirstSeenMap.set(svgShell, aged());
+    assert.equal(classifyDialogContext().kind, 'unknown-modal');
+
+    // 5. forceMount hidden->reopen (even while oauth-popup returns early!) clears firstSeenMap timer
+    doc.body = new FakeElement('body');
+    const forceMountDlg = new FakeElement('div', { role: 'dialog', 'data-state': 'open' }, 'Modal notice');
+    forceMountDlg.appendChild(new FakeElement('button', {}, 'Got it'));
+    doc.body.appendChild(forceMountDlg);
+    classifyDialogContext();
+    globalThis.__agentContinueFirstSeenMap.set(forceMountDlg, aged());
+    forceMountDlg.setAttribute('data-state', 'closed');
+    const authOverlay = new FakeElement('div', { role: 'dialog' }, 'Sign in with Google');
+    doc.body.appendChild(authOverlay);
+    const whileAuth = classifyDialogContext();
+    assert.equal(whileAuth.kind, 'oauth-popup');
+    assert.equal(globalThis.__agentContinueFirstSeenMap.has(forceMountDlg), false, 'pruneHiddenDialogTimers must run before oauth early return');
+    authOverlay.setAttribute('hidden', '');
+    forceMountDlg.setAttribute('data-state', 'open');
+    const reopened = classifyDialogContext();
+    assert.equal(reopened.kind, 'none', 'reopened forceMount modal must restart 5s dwell timer');
+
+    // 6. __agentContinueResetDialogTimers & classifyDialogContext({ reset: true }) preserve WeakMap identity
+    const mapBefore = globalThis.__agentContinueFirstSeenMap;
+    globalThis.__agentContinueFirstSeenMap.set(forceMountDlg, aged());
+    const resetRes = classifyDialogContext({ reset: true });
+    assert.equal(resetRes.kind, 'none');
+    assert.equal(resetRes.recheckAfterMs, 5000);
+    assert.equal(globalThis.__agentContinueFirstSeenMap, mapBefore);
+    globalThis.__agentContinueFirstSeenMap.set(forceMountDlg, aged());
+    globalThis.__agentContinueResetDialogTimers();
+    assert.equal(globalThis.__agentContinueFirstSeenMap.has(forceMountDlg), false);
+    assert.equal(globalThis.__agentContinueFirstSeenMap, mapBefore);
+  } finally {
+    delete doc.visibilityState;
+    delete doc.createRange;
+    delete doc.createTreeWalker;
+  }
 });

@@ -48,9 +48,9 @@ async function harness(seed={}) {
     injections:[],tabUpdates:[],
   };
   const area=name=>({
-    async get(key){return Object.fromEntries((Array.isArray(key)?key:[key]).map(item=>[item,copy(state[name][item])]));},
-    async set(value){Object.assign(state[name],copy(value));},
-    async remove(key){for(const item of Array.isArray(key)?key:[key])delete state[name][item];},
+    async get(key){if(seed.beforeStorageGet) await seed.beforeStorageGet(key,state,name);return Object.fromEntries((Array.isArray(key)?key:[key]).map(item=>[item,copy(state[name][item])]));},
+    async set(value){if(seed.beforeStorageSet) await seed.beforeStorageSet(value,state,name);Object.assign(state[name],copy(value));},
+    async remove(key){if(seed.beforeStorageRemove) await seed.beforeStorageRemove(key,state,name);for(const item of Array.isArray(key)?key:[key])delete state[name][item];},
   });
   const chrome={
     storage:{session:area('session'),local:area('local')},
@@ -98,7 +98,7 @@ async function harness(seed={}) {
   // Use the actual shared translator; legacy assertions intentionally use Chinese.
   await setLanguage(seed.language || 'zh_CN');
   await import(pathToFileURL(path.join(root,'background.js')).href+`?test=${++importId}`);
-  await h.message({type:'GET_STATE'});
+  if(!seed.skipReady) await h.message({type:'GET_STATE'});
   return h;
 }
 async function scenario(name,body){
@@ -1542,6 +1542,261 @@ await scenario('Alarm phase syncs to interval nextAt without 1-minute slip and r
   } finally {
     Date.now = realNow;
   }
+});
+
+await scenario('syncAlarm realigns early and overdue 1-minute retries to job.nextAt without pushing SW-aligned alarms forward', async () => {
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    const h = await harness();
+    let createCalls = 0;
+    const origCreate = h.chrome.alarms.create.bind(h.chrome.alarms);
+    h.chrome.alarms.create = async (name, value) => { createCalls++; return origCreate(name, value); };
+    h.pageResult = async args => (args.mode === 'check'
+      ? { status: 'ready' }
+      : { status: 'busy', diagnosticCode: 'agent-busy', retryable: true, diagnosticProgress: { counters: { dispatchAttempts: 0, manualIntents: 0 } } });
+    await h.start({ prompt: 'SYNTHETIC', intervalMinutes: 10 });
+
+    // 1. Simulate periodic alarm scheduled 150 ms BEFORE job.nextAt (e.g. anchored at round start)
+    h.state.alarms.set('agent-continue-heartbeat', {
+      name: 'agent-continue-heartbeat',
+      periodInMinutes: 1,
+      scheduledTime: clock + 60_000 - 150,
+    });
+    const busyRun = await h.message({ type: 'SEND_NOW' });
+    assert.equal(busyRun.ok, true);
+    const aligned = h.state.alarms.get('agent-continue-heartbeat');
+    assert.equal(aligned.when, busyRun.job.nextAt, 'early short retry must align directly to nextAt instead of skipping 120s');
+    assert.equal(aligned.delayInMinutes, undefined);
+
+    // 2. Simulate overdue short-retry alarm (scheduledTime <= now < job.nextAt)
+    clock += 10_000;
+    h.state.alarms.set('agent-continue-heartbeat', {
+      name: 'agent-continue-heartbeat',
+      periodInMinutes: 1,
+      scheduledTime: clock - 100,
+    });
+    const busyRun2 = await h.message({ type: 'SEND_NOW' });
+    assert.equal(busyRun2.ok, true);
+    const alignedOverdue = h.state.alarms.get('agent-continue-heartbeat');
+    assert.equal(alignedOverdue.when, busyRun2.job.nextAt, 'overdue short retry must realign to nextAt');
+
+    // 3. On idle SW wake when existing alarm is already aligned (>= job.nextAt, within short retry), do not recreate
+    const jobNow = copy(h.state.session.job);
+    h.state.alarms.set('agent-continue-heartbeat', {
+      name: 'agent-continue-heartbeat',
+      periodInMinutes: 1,
+      scheduledTime: jobNow.nextAt + 25,
+    });
+    const beforeResume = createCalls;
+    const resumedCheck = await h.message({ type: 'RESUME' });
+    assert.equal(resumedCheck.ok, true);
+    assert.equal(createCalls, beforeResume, 'already-aligned short retry alarm must not be recreated on wake');
+    await h.message({ type: 'PAUSE' });
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+await scenario('incidentDeliveries excludes running snapshots, prunes legacy running/corrupt records across early returns, avoids redundant writes, and prevents initWrite resurrection', async () => {
+  // 1. Clean normal send leaves zero 'running' / 'unsupported-view' in incidentDeliveries; blocked is retained
+  {
+    const h = await harness();
+    const job = await h.start({ intervalMinutes: 10 });
+    h.pageResult = async args => {
+      await h.message({
+        type: 'PAGE_PROGRESS',
+        runId: args.runId,
+        resultToken: args.resultToken,
+        diagnosticProgress: { stage: 'dispatch', reason: 'unsupported-view' },
+      }, h.sender());
+      return { status: 'sent', assistantToken: 'a-1', assistantCount: 1 };
+    };
+    const sent = await h.message({ type: 'SEND_NOW' });
+    assert.equal(sent.ok, true);
+    await until(() => (h.state.local.deliveryDiagnostics || []).some(d => d.state === 'sent'));
+    assert.equal((h.state.local.incidentDeliveries || []).length, 0, 'clean sent must never leave running/unsupported-view in incidentDeliveries');
+
+    h.pageResult = async () => ({ status: 'blocked', diagnosticCode: 'composer-unavailable', retryable: true, diagnosticProgress: { counters: { dispatchAttempts: 0, manualIntents: 0 } } });
+    const blocked = await h.message({ type: 'SEND_NOW' });
+    assert.equal(blocked.ok, true);
+    await until(() => (h.state.local.incidentDeliveries || []).some(d => d.reason === 'composer-unavailable'));
+    assert.equal(h.state.local.incidentDeliveries.some(d => d.state === 'running'), false);
+    await h.message({ type: 'PAUSE' });
+  }
+
+  // 2. initialize() prunes legacy 'running' + corrupt entries even on recoverPause & activation-interrupted early returns
+  for (const earlyKind of ['recoverPause', 'activation']) {
+    const staleRunning = { sequence: 1, startedAt: 100, updatedAt: 101, state: 'running', reason: 'unsupported-view', stage: 'dispatch', resultChannel: 'none', counters: {}, timings: {}, history: [] };
+    const realBlocked = { sequence: 2, startedAt: 200, updatedAt: 201, state: 'blocked', reason: 'composer-unavailable', stage: 'readiness', resultChannel: 'execute-script', counters: {}, timings: {}, history: [] };
+    const seedJob = { id: 'job-legacy', enabled: true, runId: 'run-legacy-1', tabId: 7, url, intervalMinutes: 10, mode: 'repeat', prompt: 'SYNTHETIC', queue: [], queueIndex: 0 };
+    const h = await harness({
+      local: {
+        resumeJob: earlyKind === 'recoverPause' ? seedJob : undefined,
+        ...(earlyKind === 'recoverPause' ? { 'pause-marker': 'run-legacy-1' } : {}),
+        incidentDeliveries: [null, {}, staleRunning, realBlocked],
+      },
+      session: earlyKind === 'activation'
+        ? { job: seedJob, 'activation-marker': 'run-legacy-1' }
+        : { job: seedJob },
+    });
+    assert.equal((h.state.local.incidentDeliveries || []).length, 1, `(${earlyKind}) initialize must prune running and corrupt entries`);
+    assert.equal(h.state.local.incidentDeliveries[0].state, 'blocked');
+  }
+
+  // 3. Absent incidentDeliveries triggers ZERO unnecessary set({ incidentDeliveries }) during initialize()
+  {
+    const incWrites = [];
+    const h = await harness({
+      beforeStorageSet: async (value, _st, areaName) => {
+        if (areaName === 'local' && Object.hasOwn(value, 'incidentDeliveries')) incWrites.push(value.incidentDeliveries);
+      },
+    });
+    assert.equal(incWrites.length, 0, 'initialize must not write incidentDeliveries when absent');
+    assert.equal(h.state.local.incidentDeliveries, undefined);
+  }
+
+  // 4. Hung 250ms read timeout or initWrite rejection degrades cleanly without blocking initialize();
+  //    AND slow >250ms initWrite tracked in diagnosticStorageWrite cannot resurrect cleared entries after CLEAR_LOGS
+  {
+    let hangInitReadOnce = true;
+    const hTimeout = await harness({
+      skipReady: true,
+      local: { incidentDeliveries: [{ sequence: 1, startedAt: 10, updatedAt: 11, state: 'running', reason: 'starting' }] },
+      beforeStorageGet: async (key, _st, areaName) => {
+        if (hangInitReadOnce && areaName === 'local' && (key === 'incidentDeliveries' || (Array.isArray(key) && key.includes('incidentDeliveries')))) {
+          hangInitReadOnce = false;
+          await delay(320);
+        }
+      },
+    });
+    const ready = await hTimeout.message({ type: 'GET_STATE' });
+    assert.equal(ready.ok, true, '250ms init-prune timeout must not block initialize()');
+    await delay(100);
+    await hTimeout.start({ intervalMinutes: 10, prompt: 'SYNTHETIC' });
+    hTimeout.pageResult = async () => ({ status: 'sent', assistantToken: 'ok', assistantCount: 1 });
+    await hTimeout.message({ type: 'SEND_NOW' });
+    await until(() => (hTimeout.state.local.incidentDeliveries || []).length === 0 && (hTimeout.state.local.deliveryDiagnostics || []).length > 0);
+    await hTimeout.message({ type: 'PAUSE' });
+
+    const setGate = deferred();
+    let seenInitWrite = false;
+    const hRace = await harness({
+      skipReady: true,
+      local: { incidentDeliveries: [{ sequence: 1, startedAt: 10, updatedAt: 11, state: 'running', reason: 'starting' }, { sequence: 2, startedAt: 20, updatedAt: 21, state: 'blocked', reason: 'composer-unavailable', stage: 'page', resultChannel: 'execute-script', counters: {}, timings: {}, history: [] }] },
+      beforeStorageSet: async (value, _st, areaName) => {
+        if (areaName === 'local' && Object.hasOwn(value, 'incidentDeliveries') && !seenInitWrite) {
+          seenInitWrite = true;
+          await setGate.promise;
+        }
+      },
+    });
+    const initDone = await hRace.message({ type: 'GET_STATE' });
+    assert.equal(initDone.ok, true);
+    assert.equal(seenInitWrite, true);
+    const clearPromise = hRace.message({ type: 'CLEAR_LOGS' });
+    await delay(20);
+    setGate.resolve();
+    const cleared = await clearPromise;
+    assert.equal(cleared.ok, true);
+    assert.equal(hRace.state.local.incidentDeliveries, undefined, 'CLEAR_LOGS waiting on diagnosticStorageWrite must prevent initWrite resurrection');
+  }
+});
+
+await scenario('persistDeliveryTrace preserves historical incidents across resets and sequence-1 collisions with chronological sort and failed CLEAR_LOGS safety', async () => {
+  const historical = {
+    sequence: 1,
+    startedAt: 1000,
+    updatedAt: 1005,
+    state: 'blocked',
+    reason: 'composer-unavailable',
+    stage: 'readiness',
+    resultChannel: 'execute-script',
+    counters: {},
+    timings: {},
+    history: [],
+  };
+  let failRemoveOnce = false;
+  let failIncGetOnce = false;
+  const h = await harness({
+    local: { deliveryDiagnostics: [], incidentDeliveries: [historical] },
+    beforeStorageRemove: async (key, _st, areaName) => {
+      if (areaName === 'local' && failRemoveOnce) {
+        failRemoveOnce = false;
+        throw new Error('mock remove error');
+      }
+    },
+    beforeStorageGet: async (key, _st, areaName) => {
+      if (areaName === 'local' && failIncGetOnce && (key === 'incidentDeliveries' || (Array.isArray(key) && key.includes('incidentDeliveries')))) {
+        failIncGetOnce = false;
+        throw new Error('mock inc read error');
+      }
+    },
+  });
+  await h.start({ intervalMinutes: 10 });
+  h.pageResult = async () => ({ status: 'blocked', diagnosticCode: 'oauth-required', retryable: false, diagnosticProgress: { counters: { dispatchAttempts: 0, manualIntents: 0 } } });
+  await h.message({ type: 'SEND_NOW' });
+  await until(() => (h.state.local.incidentDeliveries || []).length === 2);
+  assert.equal(h.state.local.incidentDeliveries[0].startedAt, 1000);
+  assert.equal(h.state.local.incidentDeliveries[0].reason, 'composer-unavailable');
+  assert.equal(h.state.local.incidentDeliveries[1].sequence, 1);
+  assert.equal(h.state.local.incidentDeliveries[1].reason, 'oauth-required');
+  assert.ok(h.state.local.incidentDeliveries[1].startedAt > h.state.local.incidentDeliveries[0].startedAt);
+
+  // Failed CLEAR_LOGS + failed incResult.error preserves discard and sets degraded health
+  h.pageResult = async args => (args.mode === 'check' ? { status: 'ready' } : { status: 'sent', assistantToken: 'ok', assistantCount: 1 });
+  await h.start({ intervalMinutes: 10, prompt: 'SYNTHETIC' });
+  failRemoveOnce = true;
+  await h.message({ type: 'CLEAR_LOGS' });
+  failIncGetOnce = true;
+  await h.message({ type: 'SEND_NOW' });
+  await until(() => h.state.local.diagnosticsHealth?.persistence === 'degraded');
+  assert.equal(h.state.local.incidentDeliveries.length, 2, 'failed CLEAR_LOGS + failed incResult must not overwrite/re-admit old incidentDeliveries');
+  await h.message({ type: 'PAUSE' });
+});
+
+await scenario('checkRun foreign/subframe denials do not pollute live sent traces, while settled cancelled records deny reason and transition-deduped cancelled log', async () => {
+  const h = await harness();
+  await h.start({ intervalMinutes: 10 });
+
+  // Part 1: Foreign extension & subframe CHECK_RUN probes rejected cleanly without polluting settled 'sent' trace
+  h.pageResult = async args => {
+    const foreign = await h.message({ type: 'CHECK_RUN', runId: args.runId }, { id: 'other-ext', tab: { id: 7, url }, frameId: 0, url });
+    const subframe = await h.message({ type: 'CHECK_RUN', runId: args.runId }, { ...h.sender(), frameId: 2 });
+    assert.equal(foreign.allowed, false);
+    assert.equal(subframe.allowed, false);
+    return { status: 'sent', assistantToken: 'ok-1', assistantCount: 1 };
+  };
+  const cleanSent = await h.message({ type: 'SEND_NOW' });
+  assert.equal(cleanSent.ok, true);
+  await until(() => (h.state.local.deliveryDiagnostics || []).some(d => d.state === 'sent'));
+  const sentTrace = h.state.local.deliveryDiagnostics.at(-1);
+  assert.equal(sentTrace.reason, 'receipt-confirmed');
+  assert.equal(sentTrace.history.some(e => e.reason === 'page-mismatch' || e.reason === 'target-mismatch'), false);
+  assert.equal((h.state.local.logs || []).some(l => l.event === 'cancelled'), false);
+
+  // Part 2: Mismatched top-frame CHECK_RUN + settled cancelled records page-mismatch & transition-deduped cancelled log
+  h.pageResult = async args => {
+    const deny = await h.message({ type: 'CHECK_RUN', runId: args.runId }, { ...h.sender(), url: 'https://chatgpt.com/c/other-thread' });
+    assert.equal(deny.allowed, false);
+    return { status: 'cancelled', message: 'cancelled after checkRun' };
+  };
+  const cancel1 = await h.message({ type: 'SEND_NOW' });
+  assert.equal(cancel1.ok, true);
+  await until(() => (h.state.local.deliveryDiagnostics || []).some(d => d.state === 'cancelled'));
+  const cancelTrace = h.state.local.deliveryDiagnostics.at(-1);
+  assert.equal(cancelTrace.state, 'cancelled');
+  assert.equal(cancelTrace.reason, 'page-mismatch');
+  const cancelLogs1 = (h.state.local.logs || []).filter(l => l.event === 'cancelled');
+  assert.equal(cancelLogs1.length, 1);
+  assert.equal(cancelLogs1[0].diagnostic?.code, 'adapter-result');
+
+  // Consecutive second cancelled round stays deduplicated (still 1 cancelled log)
+  const cancel2 = await h.message({ type: 'SEND_NOW' });
+  assert.equal(cancel2.ok, true);
+  assert.equal((h.state.local.logs || []).filter(l => l.event === 'cancelled').length, 1);
+  await h.message({ type: 'PAUSE' });
 });
 const failed=results.filter(x=>x.status==='FAIL').length;
 console.log(`RESULT ${results.length-failed}/${results.length} passed`);

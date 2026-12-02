@@ -10,6 +10,129 @@
 (() => {
   const firstSeenMap = new WeakMap();
 
+  function isNodeHiddenOrClosed(node, { checkAriaHidden = false } = {}) {
+    if (!node) return true;
+    if (node.hasAttribute?.('hidden') || node.hasAttribute?.('inert')) return true;
+    if (checkAriaHidden && node.getAttribute?.('aria-hidden') === 'true') return true;
+    if (node.getAttribute?.('data-state') === 'closed' || node.getAttribute?.('data-open') === 'false') return true;
+    try {
+      const st = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
+      if (st && (st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse' || st.opacity === '0')) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+    return false;
+  }
+
+  function isChainVisibleUpTo(node, boundary, options) {
+    for (let cur = node; cur && cur !== boundary; cur = cur.parentElement) {
+      if (isNodeHiddenOrClosed(cur, options)) return false;
+    }
+    return true;
+  }
+
+  function hasVisibleDescendantOrTextRect(root, { checkAriaHidden = true, minWidth = 2, minHeight = 2 } = {}) {
+    const options = { checkAriaHidden };
+    try {
+      const descendants = root.querySelectorAll?.('*') || [];
+      for (let i = 0; i < descendants.length; i++) {
+        const desc = descendants[i];
+        if (!isChainVisibleUpTo(desc, root, options)) continue;
+        try {
+          const dRect = desc.getBoundingClientRect?.();
+          if (dRect && dRect.width >= minWidth && dRect.height >= minHeight) return true;
+        } catch {}
+      }
+    } catch {}
+    if (typeof document !== 'undefined'
+        && typeof document.createRange === 'function'
+        && typeof document.createTreeWalker === 'function') {
+      try {
+        const showText = typeof NodeFilter !== 'undefined' && NodeFilter.SHOW_TEXT ? NodeFilter.SHOW_TEXT : 4;
+        const walker = document.createTreeWalker(root, showText);
+        let textNode = walker?.nextNode?.();
+        while (textNode) {
+          if (String(textNode.nodeValue || '').trim().length > 0
+              && isChainVisibleUpTo(textNode.parentElement, root, options)) {
+            const range = document.createRange();
+            range.selectNodeContents(textNode);
+            const tRect = range.getBoundingClientRect?.();
+            if (tRect && tRect.width >= minWidth && tRect.height >= minHeight) return true;
+          }
+          textNode = walker.nextNode();
+        }
+      } catch {}
+    }
+    return false;
+  }
+
+  function isVisibleBlockingDialog(dialog) {
+    if (!dialog || dialog.isConnected === false) return false;
+    if (dialog.closest?.('article.message-row, [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"]')) {
+      return false;
+    }
+    if (dialog.closest?.('nav, aside, header, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]')) {
+      return false;
+    }
+    let dialogStyle = null;
+    for (let node = dialog; node; node = node.parentElement) {
+      if (node.hasAttribute?.('hidden')
+          || node.hasAttribute?.('inert')
+          || node.getAttribute?.('aria-hidden') === 'true'
+          || node.getAttribute?.('data-state') === 'closed'
+          || node.getAttribute?.('data-open') === 'false') {
+        return false;
+      }
+      try {
+        const st = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
+        if (st && (st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse' || st.opacity === '0')) {
+          return false;
+        }
+        if (node === dialog) {
+          dialogStyle = st;
+          if (st?.pointerEvents === 'none') return false;
+        }
+      } catch {
+        return false;
+      }
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return true;
+    }
+    if (typeof dialog.getBoundingClientRect === 'function') {
+      try {
+        const rect = dialog.getBoundingClientRect();
+        if (rect && (rect.width < 2 || rect.height < 2)) {
+          if (dialogStyle?.display === 'contents') {
+            return hasVisibleDescendantOrTextRect(dialog, { checkAriaHidden: true, minWidth: 2, minHeight: 2 });
+          }
+          return false;
+        }
+      } catch {}
+    }
+    return true;
+  }
+
+  function pruneHiddenDialogTimers() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+    for (let i = 0; i < dialogs.length; i++) {
+      if (!isVisibleBlockingDialog(dialogs[i])) {
+        firstSeenMap.delete(dialogs[i]);
+      }
+    }
+  }
+
+  function resetDialogTimers() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+    for (let i = 0; i < dialogs.length; i++) {
+      firstSeenMap.delete(dialogs[i]);
+    }
+  }
+
   function classifyButtonText(rawInput) {
     const raw = String(rawInput ?? '').replace(/[\s✓✔☑→›↗]+$/g, '').trim();
     if (!raw || raw.length > 56) return null;
@@ -130,12 +253,7 @@
     ];
 
     for (const dialog of dialogs) {
-      if (dialog.hasAttribute('hidden') || dialog.getAttribute('aria-hidden') === 'true') continue;
-      if (dialog.closest?.('article.message-row, [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"]')) continue;
-      try {
-        const st = getComputedStyle(dialog);
-        if (st.display === 'none' || st.visibility === 'hidden') continue;
-      } catch {}
+      if (!isVisibleBlockingDialog(dialog)) continue;
 
       const dialogFlags = [
         dialog.getAttribute('role') === 'alertdialog' ? 'role-alertdialog' : dialog.getAttribute('role') === 'dialog' ? 'role-dialog' : 'aria-modal',
@@ -177,13 +295,15 @@
     let recheckAfterMs = Infinity;
 
     for (const dialog of dialogs) {
-      if (dialog.hasAttribute('hidden') || dialog.getAttribute('aria-hidden') === 'true') continue;
-      // If dialog has ChatGPT tool-use context or assistant turn ancestor, not an unknown modal
-      if (dialog.closest?.('article.message-row, [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"]')) continue;
-      try {
-        const st = getComputedStyle(dialog);
-        if (st.display === 'none' || st.visibility === 'hidden') continue;
-      } catch {}
+      if (!isVisibleBlockingDialog(dialog)) {
+        firstSeenMap.delete(dialog);
+        continue;
+      }
+      if (!String(dialog.textContent || '').trim()
+          && !dialog.querySelector?.('button, [role="button"], [role="option"], [role="radio"], input, textarea, select, [contenteditable="true"], [role="textbox"], a, label, iframe, img[alt], svg, canvas')) {
+        firstSeenMap.delete(dialog);
+        continue;
+      }
 
       // Check if dialog contains an allow-family option button
       const buttons = dialog.querySelectorAll?.('button, [role="button"], [role="option"], [role="radio"], a, label');
@@ -197,17 +317,22 @@
           }
         }
       }
-      if (hasAllowButton) continue;
+      if (hasAllowButton) {
+        firstSeenMap.delete(dialog);
+        continue;
+      }
 
       if (isDot) {
         const dlgText = dialog.textContent || '';
         if (/(?:sign-in request|take over browser|your dot has control|give control back|return control|接管浏览器|登录请求|归还控制权|交回控制权)/i.test(dlgText)
             && !/(?:recaptcha|hcaptcha|turnstile|captcha|verify you are human|人机验证|图形验证码)/i.test(dlgText)) {
+          firstSeenMap.delete(dialog);
           continue;
         }
       }
       if (dialog.querySelector?.('[data-composer-input], [data-composer-markdown], #prompt-textarea, [role="textbox"][contenteditable="true"]')
           && !/(?:sign\s*in|log\s*in|session\s*expired|oauth|recaptcha|hcaptcha|turnstile|captcha|verify\s+you\s+are\s+human|登录|会话已过期|人机验证)/i.test(dialog.textContent || '')) {
+        firstSeenMap.delete(dialog);
         continue;
       }
 
@@ -238,8 +363,13 @@
       : null;
   }
 
-  function classifyDialogContext() {
+  function classifyDialogContext(options) {
     try {
+      if (options?.reset === true) {
+        resetDialogTimers();
+      }
+      pruneHiddenDialogTimers();
+
       const sessionCtx = detectSessionExpired();
       if (sessionCtx) return sessionCtx;
 
@@ -258,4 +388,5 @@
   globalThis.__agentContinueClassifyDialog = classifyDialogContext;
   globalThis.__agentContinueFirstSeenMap = firstSeenMap;
   globalThis.__agentContinueClassifyButtonText = classifyButtonText;
+  globalThis.__agentContinueResetDialogTimers = resetDialogTimers;
 })();

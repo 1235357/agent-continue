@@ -665,3 +665,424 @@ test('background handles ROUTINE_APPROVAL_OBSERVED and TAKEOVER_PROMPT_OBSERVED 
   assert.equal(takeoverArgs.length, 5);
   assert.equal(takeoverArgs.at(-1).prompt, DEFAULT_TAKEOVER_REPLY_ZH);
 });
+
+test('content.js + adapter.js Revision 10 observer, overlay isolation, display:contents, and forceMount modal token tests', async () => {
+  const browser = await playwright.chromium.launch({
+    headless: true,
+    executablePath: process.env.TEST_CHROMIUM_PATH || undefined,
+    args: ['--no-sandbox'],
+  });
+  const classifierSrc = fs.readFileSync(path.join(root, 'dialog-classifier.js'), 'utf8');
+  const contentSrc = fs.readFileSync(path.join(root, 'content.js'), 'utf8');
+  const waitUntil = async (fn, timeoutMs = 4500) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const val = await fn();
+      if (val) return val;
+      await new Promise(r => setTimeout(r, 80));
+    }
+    return null;
+  };
+  const mountObserver = async (page, initialReply) => {
+    await page.evaluate(({ classifierSrc: cSrc, contentSrc: sSrc, initReply }) => {
+      window.__sentMessages = [];
+      window.__onMessageListeners = [];
+      window.__nextReply = initReply ?? { ok: true, handled: true };
+      window.chrome = {
+        runtime: {
+          id: 'ext-test-id',
+          connect: () => ({ onDisconnect: { addListener() {} } }),
+          onMessage: { addListener: fn => window.__onMessageListeners.push(fn) },
+          sendMessage: async msg => {
+            window.__sentMessages.push(msg);
+            if (typeof window.__dynamicReply === 'function') return window.__dynamicReply(msg);
+            return window.__nextReply;
+          },
+        },
+      };
+      delete globalThis.__agentContinueContentRuntimeId;
+      new Function(cSrc)();
+      new Function(sSrc)();
+    }, { classifierSrc, contentSrc, initReply: initialReply });
+  };
+
+  try {
+    // (a) >4500 char turn with row-level data-message-id + (b) Dot .typing-indicator + footer disabled/enabled composer Send + #__next[aria-hidden="true"]
+    {
+      const ctx = await browser.newContext();
+      const url = 'https://chatgpt.com/dots/home';
+      await ctx.route('**/*', route => route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><body>
+<div id="__next" aria-hidden="true">
+  <main id="conversation">
+    <article class="message-row self" data-message-id="acct~dot~Msg~u1"><div class="message-body">Start</div></article>
+    <article class="message-row" data-message-id="acct~dot~Msg~long1"><div class="message-body">${'Detail segment. '.repeat(350)}Please confirm whether I should proceed with the merge.</div></article>
+  </main>
+  <div class="typing-indicator">Dot Thinking</div>
+  <footer>
+    <div data-composer-root><div data-composer-input><div data-composer-markdown contenteditable="true" role="textbox" aria-label="Message"></div></div><button type="submit" disabled>Send</button></div>
+  </footer>
+</div></body></html>`,
+      }));
+      const page = await ctx.newPage();
+      await page.goto(url);
+      await mountObserver(page);
+      const tk = await waitUntil(() => page.evaluate(() => window.__sentMessages.find(m => m?.type === 'TAKEOVER_PROMPT_OBSERVED')));
+      assert.ok(tk, 'long >4500-char Dot turn with footer composer Send + typing-indicator + #__next[aria-hidden=true] must fire');
+      assert.equal(tk.assistantToken, 'acct~dot~Msg~long1');
+
+      // Same DOM on non-Dot /c/test must stay busy (null) due to .typing-indicator
+      await ctx.route('**/*', route => route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><body>
+<main id="conversation"><div data-message-author-role="assistant" data-message-id="chat-msg-1">Please confirm whether I should proceed.</div></main>
+<div class="typing-indicator">Typing</div>
+<footer><div class="ProseMirror" contenteditable="true"></div><button type="submit">Send</button></footer>
+</body></html>`,
+      }));
+      const chatPage = await ctx.newPage();
+      await chatPage.goto('https://chatgpt.com/c/test-chat');
+      await mountObserver(chatPage);
+      await new Promise(r => setTimeout(r, 800));
+      const chatSends = await chatPage.evaluate(() => window.__sentMessages.filter(m => m?.type === 'TAKEOVER_PROMPT_OBSERVED'));
+      assert.equal(chatSends.length, 0, 'non-Dot /c/... page with visible .typing-indicator must not fire takeover');
+      await ctx.close();
+    }
+
+    // (c) adapter.js waitForIdle: true + .typing-indicator + Send + lazy-Send idle + strictCaptchaPattern on 2FA modal + display:contents
+    {
+      const ctx = await browser.newContext();
+      const url = 'https://chatgpt.com/dots/home';
+      await ctx.route('**/*', route => route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><body>
+<main id="conversation">
+  <article class="message-row self" data-message-id="acct~dot~Msg~u1"><div class="message-body">Start</div></article>
+  <article class="message-row" data-message-id="acct~dot~Msg~a1"><div class="message-body">Working silently...</div></article>
+</main>
+<div class="typing-indicator">Dot Thinking</div>
+<div data-composer-root><div data-composer-input><div data-composer-markdown contenteditable="true" role="textbox" aria-label="Message"></div></div><button type="button" aria-label="Send" style="display: contents"><span>Send</span></button></div>
+</body></html>`,
+      }));
+      const page = await ctx.newPage();
+      await page.goto(url);
+      // Without takeover phrase: waitForIdle: true returns agent-busy
+      const busyRes = await page.evaluate(pageAction, {
+        mode: 'check', expectedUrl: url, waitForIdle: true, autoAuthorizeTakeover: true, detectTakeover: true, runId: 'r-busy', runDeadline: Date.now() + 10_000, stopMarkers: [],
+      });
+      assert.equal(busyRes.diagnosticCode, 'agent-busy');
+
+      // Add takeover phrase alongside display:contents Send + typing-indicator -> waitForIdle: true MUST return takeover-needed
+      await page.evaluate(() => {
+        document.querySelector('article:not(.self) .message-body').textContent = '请确认我是否可以继续提交 PR？';
+      });
+      const tkRes = await page.evaluate(pageAction, {
+        mode: 'check', expectedUrl: url, waitForIdle: true, autoAuthorizeTakeover: true, detectTakeover: true, runId: 'r-tk', runDeadline: Date.now() + 10_000, stopMarkers: [],
+      });
+      assert.equal(tkRes.diagnosticCode, 'takeover-needed');
+      assert.equal(tkRes.takeoverAssistantToken, 'acct~dot~Msg~a1');
+
+      // Lazy-Send idle (no typing-indicator, no Send button yet) under waitForIdle: true still returns takeover-needed
+      await page.evaluate(() => {
+        document.querySelector('.typing-indicator')?.remove();
+        document.querySelector('button[aria-label="Send"]')?.remove();
+      });
+      const lazyRes = await page.evaluate(pageAction, {
+        mode: 'check', expectedUrl: url, waitForIdle: true, autoAuthorizeTakeover: true, detectTakeover: true, runId: 'r-lazy', runDeadline: Date.now() + 10_000, stopMarkers: [],
+      });
+      assert.equal(lazyRes.diagnosticCode, 'takeover-needed');
+
+      // Dot sign-in modal mentioning 2FA code MUST still match takeover-needed under strictCaptchaPattern (not fall through to ready)
+      await page.evaluate(() => {
+        const dlg = document.createElement('div');
+        dlg.id = 'lingering-signin';
+        dlg.setAttribute('role', 'dialog');
+        dlg.setAttribute('data-state', 'open');
+        dlg.textContent = 'Sign-in request: please take over the browser and complete 2FA code verification.';
+        document.body.append(dlg);
+      });
+      const modal2fa = await page.evaluate(pageAction, {
+        mode: 'check', expectedUrl: url, waitForIdle: false, autoAuthorizeTakeover: true, detectTakeover: true, runId: 'r-2fa', runDeadline: Date.now() + 10_000, stopMarkers: [],
+      });
+      assert.equal(modal2fa.diagnosticCode, 'takeover-needed');
+      assert.ok(modal2fa.takeoverAssistantToken.startsWith('card:1:'), modal2fa.takeoverAssistantToken);
+
+      // (d) Lingering Dot sign-in modal WITHOUT Close button keeps the SAME card token even as background userCount grows, avoiding 3x false pause
+      await page.evaluate(() => {
+        const u2 = document.createElement('article');
+        u2.className = 'message-row self';
+        u2.dataset.messageId = 'acct~dot~Msg~u2';
+        u2.innerHTML = '<div class="message-body">Authorized takeover reply</div>';
+        document.querySelector('#conversation').append(u2);
+      });
+      const sameLingering = await page.evaluate(pageAction, {
+        mode: 'check', expectedUrl: url, waitForIdle: false, autoAuthorizeTakeover: true, detectTakeover: true,
+        lastTakeoverToken: modal2fa.takeoverAssistantToken, runId: 'r-linger', runDeadline: Date.now() + 10_000, stopMarkers: [],
+      });
+      assert.notEqual(sameLingering.diagnosticCode, 'takeover-needed', 'continuously open Dot sign-in dialog must retain its card token');
+
+      // Closed -> reopened forceMount on SAME DOM element MUST advance card:{userCount}: token in BOTH adapter.js and content.js
+      await page.evaluate(() => {
+        document.querySelector('#lingering-signin').setAttribute('data-state', 'closed');
+      });
+      await page.evaluate(pageAction, {
+        mode: 'check', expectedUrl: url, waitForIdle: false, autoAuthorizeTakeover: true, detectTakeover: true, runId: 'r-closed', runDeadline: Date.now() + 10_000, stopMarkers: [],
+      });
+      await page.evaluate(() => {
+        document.querySelector('#lingering-signin').setAttribute('data-state', 'open');
+      });
+      const reopenedModal = await page.evaluate(pageAction, {
+        mode: 'check', expectedUrl: url, waitForIdle: false, autoAuthorizeTakeover: true, detectTakeover: true,
+        lastTakeoverToken: modal2fa.takeoverAssistantToken, runId: 'r-reopen', runDeadline: Date.now() + 10_000, stopMarkers: [],
+      });
+      assert.equal(reopenedModal.diagnosticCode, 'takeover-needed');
+      assert.ok(reopenedModal.takeoverAssistantToken.startsWith('card:2:'), reopenedModal.takeoverAssistantToken);
+
+      // display: contents wrapper in content.js isElementVisible + standalone Dot approval card inside fixed overlay ignored by adapter
+      await page.evaluate(() => {
+        document.querySelector('#lingering-signin')?.remove();
+        document.querySelector('article[data-message-id="acct~dot~Msg~u2"]')?.remove();
+        const body = document.querySelector('article:not(.self) .message-body');
+        body.style.display = 'contents';
+        body.innerHTML = '<span>Please confirm I can continue with deployment.</span>';
+
+        const fixedOverlay = document.createElement('div');
+        fixedOverlay.style.position = 'fixed';
+        fixedOverlay.style.inset = '0';
+        fixedOverlay.innerHTML = '<div data-composer-root><div data-composer-markdown contenteditable="true"></div></div><div><p>Allow ChatGPT to run external script?</p><button>Allow</button><button>Deny</button></div>';
+        document.body.append(fixedOverlay);
+      });
+      await mountObserver(page);
+      const dcObs = await waitUntil(() => page.evaluate(() => window.__sentMessages.find(m => m?.type === 'TAKEOVER_PROMPT_OBSERVED')));
+      assert.ok(dcObs, 'content.js display:contents assistant body text must pass isElementVisible');
+      const fixedOverlayApproval = await page.evaluate(pageAction, {
+        mode: 'check', expectedUrl: url, waitForIdle: false, autoAllow: true, runId: 'r-ovapp', runDeadline: Date.now() + 10_000, stopMarkers: [],
+      });
+      assert.notEqual(fixedOverlayApproval.diagnosticCode, 'auto-allowed-prompt', 'findApprovalPrompt must ignore fixed Citation overlay inline cards');
+      await ctx.close();
+    }
+
+    // (e) Negative assertions & (f) decoupled ROUTINE_APPROVAL + bounded <=3 retry + (g) reset/epoch/MutationObserver composer suppression
+    {
+      const ctx = await browser.newContext();
+      const url = 'https://chatgpt.com/dots/home';
+      await ctx.route('**/*', route => route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><body>
+<div style="position: fixed; inset: 0;">
+  <main id="conversation">
+    <article class="message-row self" data-message-id="acct~dot~Msg~u1"><div class="message-body">Start</div></article>
+    <article class="message-row" data-message-id="acct~dot~Msg~neg1"><div class="message-body">Sign-in request closed\n${'filler '.repeat(5500)}Please confirm whether I can push.</div></article>
+  </main>
+  <div class="typing-indicator">Thinking</div>
+  <div data-composer-root><div data-composer-input><div data-composer-markdown contenteditable="true" role="textbox" aria-label="Message"></div></div>
+    <button type="submit" aria-label="Send feedback">Send feedback</button>
+    <form><button type="submit">Upload</button></form>
+  </div>
+</div></body></html>`,
+      }));
+      const page = await ctx.newPage();
+      await page.goto(url);
+      await mountObserver(page);
+      await new Promise(r => setTimeout(r, 700));
+      assert.equal(await page.evaluate(() => window.__sentMessages.filter(m => m?.type === 'TAKEOVER_PROMPT_OBSERVED').length), 0,
+        '"Send feedback" + generic submit must not bypass .typing-indicator');
+
+      // Trailing userTurn blocks even with valid Send
+      await page.evaluate(() => {
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.setAttribute('aria-label', 'Send'); btn.textContent = 'Send';
+        document.querySelector('[data-composer-root]').append(btn);
+        const u2 = document.createElement('article');
+        u2.className = 'message-row self'; u2.dataset.messageId = 'acct~dot~Msg~u2';
+        u2.innerHTML = '<div class="message-body">Already replied</div>';
+        document.querySelector('#conversation').append(u2);
+      });
+      await new Promise(r => setTimeout(r, 700));
+      assert.equal(await page.evaluate(() => window.__sentMessages.filter(m => m?.type === 'TAKEOVER_PROMPT_OBSERVED').length), 0,
+        'trailing user turn must suppress old assistant takeover phrase');
+
+      // Leading captcha before >32KB tail slice must suppress takeover
+      await page.evaluate(() => {
+        document.querySelector('article.message-row.self[data-message-id="acct~dot~Msg~u2"]')?.remove();
+        document.querySelector('article:not(.self) .message-body').textContent = 'Please solve captcha first. ' + 'x '.repeat(20000) + 'Please confirm whether I can proceed.';
+      });
+      await new Promise(r => setTimeout(r, 2200));
+      assert.equal(await page.evaluate(() => window.__sentMessages.filter(m => m?.type === 'TAKEOVER_PROMPT_OBSERVED').length), 0,
+        'captcha before 32KB tail must suppress takeover');
+
+      // Coexisting routine card rejected ({ok:false}) does NOT starve observeIdleTakeoverPrompt in same tick; handled:false stops at 3 attempts (1 + 3 retries max -> actually initial send increments count=1, 2, 3, 4th stays latched)
+      await page.evaluate(() => {
+        document.querySelector('article:not(.self) .message-body').textContent = 'Please confirm whether I can accept the collaborator invite.';
+        const card = document.createElement('div');
+        card.id = 'upload-card';
+        card.innerHTML = '<p>Allow upload to tool?</p><button>Allow once</button><button>Deny</button>';
+        document.querySelector('article:not(.self)').append(card);
+        window.__dynamicReply = msg => {
+          if (msg.type === 'ROUTINE_APPROVAL_OBSERVED') return { ok: false };
+          if (msg.type === 'TAKEOVER_PROMPT_OBSERVED') return { ok: true, handled: false };
+          return { ok: true };
+        };
+        for (const fn of window.__onMessageListeners) fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, () => {});
+      });
+      await new Promise(r => setTimeout(r, 8500));
+      const summary = await page.evaluate(() => ({
+        approvals: window.__sentMessages.filter(m => m?.type === 'ROUTINE_APPROVAL_OBSERVED').length,
+        takeovers: window.__sentMessages.filter(m => m?.type === 'TAKEOVER_PROMPT_OBSERVED').length,
+      }));
+      assert.ok(summary.approvals >= 1, 'routine approval observed');
+      assert.equal(summary.takeovers, 4, `handled:false must cap retries cleanly at 1 initial + 3 retries = 4 total (got ${summary.takeovers})`);
+
+      // Settled {ok:true, handled:true} after reset has ZERO 2s loop, and composer typing ignores MutationObserver
+      await page.evaluate(() => {
+        document.querySelector('#upload-card')?.remove();
+        window.__sentMessages = [];
+        window.__dynamicReply = () => ({ ok: true, handled: true });
+        for (const fn of window.__onMessageListeners) fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, () => {});
+      });
+      await new Promise(r => setTimeout(r, 2600));
+      const afterSettled = await page.evaluate(() => {
+        const count1 = window.__sentMessages.filter(m => m?.type === 'TAKEOVER_PROMPT_OBSERVED').length;
+        const ed = document.querySelector('[data-composer-markdown]');
+        ed.textContent = 'user draft keystroke';
+        return count1;
+      });
+      await new Promise(r => setTimeout(r, 2200));
+      assert.equal(afterSettled, 1, 'settled handled:true must send exactly once across 2.6s with zero 2s loop');
+      assert.equal(await page.evaluate(() => window.__sentMessages.filter(m => m?.type === 'TAKEOVER_PROMPT_OBSERVED').length), 1,
+        'composer-internal typing must not trigger additional observer scans');
+      await ctx.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('background Revision 10 observer trigger, transient retries, single-ping settlement, handover handled:true, and takeover cleanup tests', async () => {
+  const url = 'https://chatgpt.com/dots/home';
+  const listeners = { onMessage: [], onAlarm: [], onRemoved: [], onUpdated: [], onStartup: [], onCommand: [], onInstalled: [], onConnect: [] };
+  const state = {
+    session: {},
+    local: {},
+    alarms: new Map(),
+    tabs: new Map([[7, { id: 7, url, title: 'Your dot', status: 'complete', active: true, autoDiscardable: true }]]),
+    injections: [],
+    tabMessages: [],
+  };
+  let probeHandler = async () => ({ status: 'ready', identity: 'acct~dot', assistantToken: 'acct~dot~Msg~a1', assistantCount: 1 });
+  let sendHandler = async () => ({ status: 'sent', assistantToken: 'acct~dot~Msg~a2', assistantCount: 2, identity: 'acct~dot' });
+  const copy = v => v === undefined ? undefined : structuredClone(v);
+  const mkArea = area => ({
+    async get(k) { return Object.fromEntries((Array.isArray(k) ? k : [k]).map(key => [key, copy(state[area][key])])); },
+    async set(v) { Object.assign(state[area], copy(v)); },
+    async remove(k) { for (const key of Array.isArray(key) ? k : [k]) delete state[area][key]; },
+    async setAccessLevel() {},
+  });
+  globalThis.chrome = {
+    storage: { session: mkArea('session'), local: mkArea('local') },
+    action: { async setBadgeText() {}, async setBadgeBackgroundColor() {}, async setTitle() {} },
+    alarms: { async get(n) { return state.alarms.get(n); }, async clear(n) { return state.alarms.delete(n); }, async create(n, v) { state.alarms.set(n, { name: n, ...v }); }, onAlarm: { addListener: fn => listeners.onAlarm.push(fn) } },
+    permissions: { async contains() { return false; } },
+    power: { requestKeepAwake() {}, releaseKeepAwake() {} },
+    tabs: {
+      async query(q = {}) { return [...state.tabs.values()].filter(t => !q.url || t.url.startsWith('https://chatgpt.com/')).map(copy); },
+      async get(id) { if (!state.tabs.has(id)) throw new Error('missing'); return copy(state.tabs.get(id)); },
+      async sendMessage(tabId, message) {
+        state.tabMessages.push({ tabId, message: copy(message) });
+        if (message?.type === 'CANCEL_RUN') return { revoked: true, runId: message.runId, resultToken: message.resultToken };
+        return { ok: true };
+      },
+      async update(id, upd) { Object.assign(state.tabs.get(id), upd); return copy(state.tabs.get(id)); },
+      onRemoved: { addListener: fn => listeners.onRemoved.push(fn) },
+      onUpdated: { addListener: fn => listeners.onUpdated.push(fn) },
+    },
+    scripting: {
+      async executeScript(req) {
+        state.injections.push(req);
+        const arg = req.args?.[0];
+        const res = arg?.mode === 'check' ? await probeHandler(arg) : await sendHandler(arg);
+        return [{ frameId: 0, result: res }];
+      },
+    },
+    runtime: {
+      id: 'ext-test-id',
+      getURL: p => 'chrome-extension://ext-test-id/' + p,
+      onMessage: { addListener: fn => listeners.onMessage.push(fn) },
+      onStartup: { addListener: fn => listeners.onStartup.push(fn) },
+      onInstalled: { addListener: fn => listeners.onInstalled.push(fn) },
+      onConnect: { addListener: fn => listeners.onConnect.push(fn) },
+      async sendMessage() {},
+    },
+    commands: { onCommand: { addListener: fn => listeners.onCommand.push(fn) } },
+  };
+  await setLanguage('en');
+  await import(pathToFileURL(path.join(root, 'background.js')).href + '?optin-r10=1');
+  const panel = { id: 'ext-test-id', url: 'chrome-extension://ext-test-id/popup.html' };
+  const pageSender = { id: 'ext-test-id', tab: copy(state.tabs.get(7)), frameId: 0, url };
+  const msg = (m, s = panel) => new Promise(resolve => listeners.onMessage[0](m, s, resolve));
+
+  assert.equal((await msg({ type: 'GET_STATE' })).ok, true);
+  await msg({
+    type: 'START', tabId: 7, targetUrl: url,
+    config: { prompt: 'Keep going', autoAllow: false, autoAuthorizeTakeover: true },
+  });
+
+  // Check ordering: opt-out happens BEFORE transient phase check!
+  let sendGateResolve;
+  const sendGate = new Promise(r => { sendGateResolve = r; });
+  sendHandler = async () => { await sendGate; return { status: 'sent', assistantToken: 'acct~dot~Msg~s1', assistantCount: 2, identity: 'acct~dot' }; };
+  const inFlightSend = msg({ type: 'SEND_NOW' });
+  await new Promise(r => setTimeout(r, 30));
+  const optOutDuringSend = await msg({ type: 'ROUTINE_APPROVAL_OBSERVED' }, pageSender);
+  assert.deepEqual(optOutDuringSend, { ok: false }, 'autoAllow:false must return non-transient ok:false even while phase===sending');
+  const transientTakeover = await msg({ type: 'TAKEOVER_PROMPT_OBSERVED' }, pageSender);
+  assert.deepEqual(transientTakeover, { ok: false, transient: true, handled: false });
+  const transientDialog = await msg({ type: 'DIALOG_EXCEPTION', kind: 'oauth-popup' }, pageSender);
+  assert.deepEqual(transientDialog, { ok: false, transient: true, handled: false });
+  const pingsBeforeSendSettle = state.tabMessages.filter(m => m.message?.type === 'SCAN_DIALOG_CONTEXT').length;
+  sendGateResolve();
+  await inFlightSend;
+  // Exactly ONE idle non-reset wake ping on settled healthy send (even when settled via execute-script)
+  const pingsAfterSendSettle = state.tabMessages.filter(m => m.message?.type === 'SCAN_DIALOG_CONTEXT');
+  assert.equal(pingsAfterSendSettle.length - pingsBeforeSendSettle, 1);
+  assert.equal(pingsAfterSendSettle.at(-1).message.reset, false);
+
+  // DIALOG_EXCEPTION oauth-popup: handover close optionKind returns handled:true; non-handover auto-allowed-prompt returns handled:false; settled ready/approval-required return handled:true
+  probeHandler = async () => ({ status: 'busy', diagnosticCode: 'auto-allowed-prompt', optionKind: 'close', assistantToken: 'acct~dot~Msg~s1', assistantCount: 2 });
+  assert.deepEqual(await msg({ type: 'DIALOG_EXCEPTION', kind: 'oauth-popup' }, pageSender), { ok: true, handled: true });
+  probeHandler = async () => ({ status: 'busy', diagnosticCode: 'auto-allowed-prompt', optionKind: 'allow-once', assistantToken: 'acct~dot~Msg~s1', assistantCount: 2 });
+  assert.deepEqual(await msg({ type: 'DIALOG_EXCEPTION', kind: 'oauth-popup' }, pageSender), { ok: true, handled: false });
+  probeHandler = async () => ({ status: 'busy', diagnosticCode: 'approval-required', assistantToken: 'acct~dot~Msg~s1', assistantCount: 2 });
+  assert.deepEqual(await msg({ type: 'DIALOG_EXCEPTION', kind: 'oauth-popup' }, pageSender), { ok: true, handled: true });
+  probeHandler = async () => ({ status: 'ready', assistantToken: 'acct~dot~Msg~s1', assistantCount: 2 });
+  assert.deepEqual(await msg({ type: 'DIALOG_EXCEPTION', kind: 'oauth-popup' }, pageSender), { ok: true, handled: true });
+
+  // No wake ping after pre-dispatch blocked, and observer takeover records trigger:'observer'
+  probeHandler = async () => ({ status: 'busy', diagnosticCode: 'takeover-needed', takeoverAssistantToken: 'acct~dot~Msg~obs1', assistantCount: 3 });
+  sendHandler = async () => ({ status: 'blocked', diagnosticCode: 'composer-unavailable', retryable: true, diagnosticProgress: { counters: { dispatchAttempts: 0, manualIntents: 0 } } });
+  const pingsBeforeBlocked = state.tabMessages.filter(m => m.message?.type === 'SCAN_DIALOG_CONTEXT').length;
+  const obsBlocked = await msg({ type: 'TAKEOVER_PROMPT_OBSERVED' }, pageSender);
+  assert.deepEqual(obsBlocked, { ok: true, handled: true });
+  assert.equal(state.tabMessages.filter(m => m.message?.type === 'SCAN_DIALOG_CONTEXT').length, pingsBeforeBlocked, 'blocked round must not wake observer');
+  assert.equal(state.local.logs.at(-1).diagnostic.trigger, 'observer', 'takeover round from observer must attribute trigger:observer');
+  assert.equal(state.session.job.pendingTakeoverTrigger, undefined);
+
+  // Trigger:'round' from SEND_NOW and cleanup on PAUSE / RESUME / onRemoved
+  sendHandler = async () => ({ status: 'busy', diagnosticCode: 'takeover-needed', takeoverAssistantToken: 'acct~dot~Msg~rnd1', assistantCount: 3, diagnosticProgress: { counters: { dispatchAttempts: 0, manualIntents: 0 } } });
+  const roundGatePromise = msg({ type: 'SEND_NOW' });
+  await roundGatePromise;
+  assert.equal(state.local.logs.at(-1).diagnostic.trigger, 'round');
+  await msg({ type: 'PAUSE' });
+  assert.equal(state.session.job.pendingTakeoverTrigger, undefined);
+  await msg({ type: 'RESUME' });
+  assert.equal(state.session.job.pendingTakeoverTrigger, undefined);
+  for (const fn of listeners.onRemoved) fn(7);
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(state.session.job.tabId, null);
+  assert.equal(state.session.job.pendingTakeoverTrigger, undefined);
+});
