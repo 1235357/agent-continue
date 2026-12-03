@@ -311,7 +311,7 @@ try {
         if ($handler.Count -ne 1) { throw 'installer_failure_handler_ambiguous' }
         $classifier = ($definitions | Where-Object Name -CEQ 'Get-InstallFailureCode').Extent.Text
         $failure = "throw 'existing_install_connection_state'"
-        $hostPath = Join-Path $PSHOME 'powershell.exe'
+        $hostPath = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
         $errorLine = 'agent_continue_install_failed: existing_install_connection_state'
         $guidance = 'Your existing connection settings were kept. Open Agent Continue Devices to check the current connection.'
         foreach ($guided in @('$true', '$false')) {
