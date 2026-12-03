@@ -1,5 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+test('the content observer reports a dialog without opening a keepalive port', async () => {
+  const timers = new Map(), idle = [], sent = [], listeners = [];
+  let portAttempts = 0, nextTimer = 0;
+  const source = readFileSync(new URL('../content.js', import.meta.url), 'utf8');
+  runInNewContext(source, {
+    chrome: { runtime: {
+      id: 'fixture',
+      connect() { portAttempts++; throw new Error('service worker unavailable'); },
+      sendMessage: async ({ type, kind }) => { sent.push([type, kind]); return { handled: true }; },
+      onMessage: { addListener: listener => listeners.push(listener) },
+    } },
+    document: { querySelectorAll: () => [] },
+    window: { addEventListener() {} },
+    setTimeout(fn) { const id = ++nextTimer; timers.set(id, fn); return id; },
+    clearTimeout: id => timers.delete(id),
+    requestIdleCallback: fn => idle.push(fn),
+    __agentContinueClassifyDialog: () => ({ safe: false, kind: 'oauth-popup' }),
+  });
+
+  assert.equal(portAttempts, 0, 'opening an idle tab must not connect or start a port retry');
+  assert.equal(listeners.length, 1);
+  let acknowledged = false;
+  listeners[0]({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, response => { acknowledged = response.ok; });
+  assert.equal(acknowledged, true);
+  assert.equal(timers.size, 1);
+  const [id, callback] = timers.entries().next().value;
+  timers.delete(id);
+  callback();
+  assert.equal(idle.length, 1);
+  await idle[0]();
+  assert.deepEqual(sent, [['DIALOG_EXCEPTION', 'oauth-popup']]);
+  assert.equal(timers.size, 0);
+});
 
 // Helper to simulate a browser-like DOM environment in Node.js
 class FakeElement {

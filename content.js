@@ -1,6 +1,5 @@
 // Agent Continue Content Script
-// Keeps the chat tab active against background discarding/freezing in Chrome/Edge,
-// reports dialog exceptions, and performs zero-lag idle observation of routine tool approval & takeover requests.
+// Observes dialog exceptions, routine tool approvals, and takeover requests.
 
 (() => {
   const runtimeId = typeof chrome !== 'undefined' && chrome.runtime?.id ? chrome.runtime.id : 'default';
@@ -20,28 +19,6 @@
   const scheduleIdle = typeof globalThis.requestIdleCallback === 'function'
     ? (fn, opts) => globalThis.requestIdleCallback(fn, opts)
     : fn => scheduleTimer(fn, 0);
-
-  let keepalivePort = null;
-
-  function connectKeepalive() {
-    if (keepalivePort) return;
-    if (typeof chrome === 'undefined' || !chrome.runtime?.id) return;
-    try {
-      keepalivePort = chrome.runtime.connect({ name: 'agent-continue-keepalive' });
-      keepalivePort.onDisconnect.addListener(() => {
-        keepalivePort = null;
-        if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
-          scheduleTimer(connectKeepalive, 3000);
-        }
-      });
-    } catch {
-      if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
-        scheduleTimer(connectKeepalive, 5000);
-      }
-    }
-  }
-
-  connectKeepalive();
 
   let lastScrollAt = 0;
   try {

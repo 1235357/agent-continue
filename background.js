@@ -3083,9 +3083,3 @@ chrome.runtime.onInstalled?.addListener?.(() => {
     }
   }).catch(() => undefined);
 });
-
-chrome.runtime.onConnect?.addListener?.(port => {
-  if (port.name === 'agent-continue-keepalive') {
-    port.onMessage.addListener(() => {});
-  }
-});
