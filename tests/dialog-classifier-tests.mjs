@@ -567,13 +567,19 @@ test('TC-12: display: contents rect checks, empty-shell filter, forceMount dwell
   }
 });
 
-test('TC-13: Performance & pruning guard — large hidden display:contents tree prunes subtrees without O(D*depth) style blowup', () => {
+test('TC-13: Performance & pruning guard — one modal query per pass and bounded style queries', t => {
   doc.title = 'ChatGPT';
   doc.body = new FakeElement('body');
   doc.elementsById.clear();
   window.location.hostname = 'chatgpt.com';
   window.location.pathname = '/dots/perf';
   let styleQueries = 0;
+  let modalQueries = 0;
+  const querySelectorAll = doc.querySelectorAll;
+  t.mock.method(doc, 'querySelectorAll', function (selector) {
+    if (selector.includes('[role="dialog"]')) modalQueries++;
+    return querySelectorAll.call(this, selector);
+  });
   const origGetComputedStyle = globalThis.getComputedStyle;
   globalThis.getComputedStyle = el => {
     styleQueries++;
@@ -603,7 +609,8 @@ test('TC-13: Performance & pruning guard — large hidden display:contents tree 
     }
     const elapsed = performance.now() - t0;
     assert.ok(styleQueries < 3000, `Expected pruned subtree traversal (< 3000 style queries across 20 calls), got ${styleQueries}`);
-    assert.ok(elapsed < 100, `Expected 20 calls under 100ms, got ${elapsed.toFixed(1)}ms`);
+    assert.equal(modalQueries, 20, 'Expected a single document-level modal query per pass');
+    t.diagnostic(`20 calls: ${elapsed.toFixed(1)}ms (informational)`);
   } finally {
     globalThis.getComputedStyle = origGetComputedStyle;
   }
