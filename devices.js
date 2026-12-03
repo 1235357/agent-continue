@@ -1,5 +1,5 @@
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
-import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown } from './device-control.js';
+import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
@@ -132,6 +132,7 @@ const catalog = {
     'Sign-in recovery was disabled; the matching scheduled task was disabled and only the app-owned exact Startup shortcut was removed. Device access or prompt scheduling was not changed.',
   '未执行登录恢复变更。': 'The sign-in recovery change was not executed.',
   '登录恢复操作结果未知；不会自动重试。': 'The sign-in recovery outcome is unknown; there is no automatic retry.',
+  '登录恢复操作记录不可用或已变化；未发送新的操作。': 'The sign-in recovery operation record is unavailable or changed. No new operation was sent.',
   '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。':
     'A read-only check verified the current configuration. The previous operation remains unconfirmed and was not retried.',
   '登录恢复请求被拒绝；结果未确认，不会自动重试。':
@@ -496,6 +497,7 @@ const officialActionRisk = {
 };
 let officialStartupDiagnostic = null, officialStartupDiagnosticBusy = false, officialStartupDiagnosticSequence = 0, officialStartupDiagnosticStale = false;
 let officialStartupControlBusy = false, officialStartupControlSequence = 0, officialStartupOperation = null;
+let officialStartupJournalReady = false, officialStartupJournalSequence = 0;
 let officialStartupControlFeedback = '尚未检查登录恢复。', pendingOfficialStartupAction = null;
 const officialStartupActionLabels = { enable: '启用登录恢复', disable: '停用登录恢复' };
 const officialStartupActionRisk = {
@@ -550,6 +552,7 @@ const controller = createDeviceController({ runtime: validSelection ? globalThis
   permissions: globalThis.chrome?.permissions, storage: validSelection ? globalThis.chrome?.storage?.local : undefined,
   locks: navigator.locks, target, browserManaged, onChange: () => render() });
 const adminStorage = globalThis.chrome?.storage?.local;
+const officialStartupJournal = createOfficialStartupJournal({ storage: adminStorage, locks: navigator.locks });
 let adminStatus, adminReadBusy = false, adminRestore, adminSaveBusy = false, adminSaveFailed = false;
 let adminRevision = 0, adminPermissionRefreshing = false, adminPermissionUnverified = false;
 let adminStatusReadRevision = 0;
@@ -1392,13 +1395,24 @@ function renderOfficialTunnelDiagnostics(state = controller.getState()) {
 }
 
 function officialStartupOutcomeUnresolved() {
-  return officialStartupOperation?.status === 'unknown' && officialStartupOperation.readbackConfirmed !== true;
+  return unresolvedOfficialStartup(officialStartupOperation);
+}
+
+async function refreshOfficialStartupJournal() {
+  const revision = ++officialStartupJournalSequence;
+  const snapshot = await officialStartupJournal.read();
+  if (revision !== officialStartupJournalSequence) return null;
+  officialStartupJournalReady = snapshot.ok;
+  if (snapshot.ok) officialStartupOperation = snapshot.record;
+  return snapshot;
 }
 
 function officialStartupActionPermitted(action, state = controller.getState()) {
   const value = officialStartupDiagnostic?.state;
   if (!runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupDiagnosticStale || officialStartupControlBusy ||
       officialControlBusy || officialOperation?.status === 'in-progress' || !value ||
+      !officialStartupJournal.supported || !officialStartupJournalReady ||
+      !sameStartupReceipt(officialStartupDiagnostic.journalReceipt, officialStartupOperation) ||
       officialStartupOutcomeUnresolved() || pendingAction || pendingOfficialAction) return false;
   if (action === 'disable') return ['enabled', 'disabled'].includes(value.enabled) &&
     (['ready', 'disabled'].includes(value.task) || value.entry === 'ready') &&
@@ -1441,25 +1455,40 @@ async function checkOfficialStartupStatus() {
   try {
     const runtime = globalThis.chrome?.runtime;
     const stillEligible = () => revision === officialStartupDiagnosticSequence && runtimeDiagnosticEligible();
-    const pinnedHost = officialStartupOutcomeUnresolved() ? officialStartupOperation.host : null;
+    const snapshot = await refreshOfficialStartupJournal();
+    if (!stillEligible()) return;
+    if (!snapshot?.ok) {
+      officialStartupDiagnosticStale = true;
+      officialStartupControlFeedback = '登录恢复操作记录不可用或已变化；未发送新的操作。';
+      return;
+    }
+    const pending = unresolvedOfficialStartup(snapshot.record) ? snapshot.record : null;
+    const pinnedHost = pending?.host;
     const result = pinnedHost
       ? { ...await readOfficialStartupStatus(runtime, undefined, 5000, pinnedHost), host: pinnedHost }
       : await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged && stillEligible() });
     if (!stillEligible()) return;
     if (result.kind === 'observed') {
       let tunnelForFirstEnable = null;
-      if (result.state.enabled === 'not-configured' && !officialStartupOutcomeUnresolved()) {
+      if (result.state.enabled === 'not-configured' && !pending) {
         const official = await readOfficialTunnelStatus(runtime, undefined, 5000, result.host);
         if (!stillEligible()) return;
         if (official.kind === 'observed') tunnelForFirstEnable = official.state;
       }
-      officialStartupDiagnostic = { ...result, tunnelForFirstEnable };
+      let journalReceipt = snapshot.record;
+      const readbackConfirmed = pending?.host === result.host && canResolveOfficialStartupUnknown(pending, result.state)
+        ? await officialStartupJournal.confirmReadback(pending, result.host, result.state) : null;
+      if (!stillEligible()) return;
+      if (readbackConfirmed) {
+        journalReceipt = readbackConfirmed;
+        await refreshOfficialStartupJournal();
+        if (!stillEligible()) return;
+      }
+      officialStartupDiagnostic = { ...result, tunnelForFirstEnable, journalReceipt };
       officialStartupDiagnosticStale = false;
       const { enabled, helper } = result.state;
       const helperUnavailable = ['enabled', 'disabled'].includes(enabled) && ['invalid', 'missing'].includes(helper);
-      if (officialStartupOutcomeUnresolved() && officialStartupOperation.host === result.host &&
-          canResolveOfficialStartupUnknown(officialStartupOperation, result.state)) {
-        officialStartupOperation.readbackConfirmed = true;
+      if (readbackConfirmed) {
         officialStartupControlFeedback = '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。';
       } else {
         officialStartupControlFeedback = officialStartupOutcomeUnresolved() ?
@@ -1487,19 +1516,37 @@ async function checkOfficialStartupStatus() {
 async function executeOfficialStartupControl(action) {
   if (!officialStartupActionPermitted(action)) return;
   const revision = ++officialStartupControlSequence, id = crypto.randomUUID();
-  const host = officialStartupDiagnostic.host;
-  officialStartupOperation = { id, action, host, status: 'unknown' };
+  const { host, journalReceipt } = officialStartupDiagnostic;
   officialStartupControlBusy = true;
   officialStartupControlFeedback = action === 'enable' ? '正在启用登录恢复。' : '正在停用登录恢复。';
   render();
   try {
-    const result = await controlOfficialStartup(globalThis.chrome?.runtime, action, id, 45000, host);
-    if (officialStartupOperation?.id === id && result.kind === 'observed') {
-      officialStartupOperation = { ...result.operation, host, replyObserved: true };
+    const stillEligible = () => revision === officialStartupControlSequence && runtimeDiagnosticEligible();
+    const permit = async () => stillEligible() &&
+      await globalThis.chrome?.permissions?.contains({ permissions: ['nativeMessaging'] }) === true && stillEligible();
+    const pending = await officialStartupJournal.begin(journalReceipt, { id, action, host }, permit);
+    if (!pending) {
+      await refreshOfficialStartupJournal();
+      if (stillEligible()) {
+        officialStartupDiagnosticStale = true;
+        officialStartupControlFeedback = officialStartupOutcomeUnresolved() ? '登录恢复操作结果未知；不会自动重试。' :
+          '登录恢复操作记录不可用或已变化；未发送新的操作。';
+      }
+      return;
     }
-    if (revision !== officialStartupControlSequence || !runtimeDiagnosticEligible()) return;
-    if (result.kind === 'observed') {
-      officialStartupDiagnostic = { ...result, host };
+    let permitted = false;
+    try { permitted = await permit(); } catch {}
+    if (!permitted || !stillEligible()) {
+      await officialStartupJournal.cancelUnsent(pending);
+      await refreshOfficialStartupJournal();
+      return;
+    }
+    const result = await controlOfficialStartup(globalThis.chrome?.runtime, action, id, 45000, host);
+    const saved = result.kind === 'observed' ? await officialStartupJournal.recordReply(pending, result.operation) : null;
+    await refreshOfficialStartupJournal();
+    if (!stillEligible()) return;
+    if (result.kind === 'observed' && saved) {
+      officialStartupDiagnostic = { ...result, host, journalReceipt: saved };
       officialStartupControlFeedback = result.operation.status === 'unknown' ? '登录恢复操作结果未知；不会自动重试。' :
         result.operation.status === 'not-executed' ? '未执行登录恢复变更。' :
         action === 'enable' ? '登录恢复已启用；需在一次自然登录后验证，不代表隧道或调用已成功。' :
@@ -2236,6 +2283,9 @@ globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
   if (area === 'local' && Object.hasOwn(changes, OFFICIAL_REPAIR_BLOCK_KEY)) {
     void loadOfficialRepairBlock();
   }
+  if (area === 'local' && Object.hasOwn(changes, OFFICIAL_STARTUP_OPERATION_KEY) && validSelection && !target) {
+    void refreshOfficialStartupJournal().then(() => render());
+  }
   if (adminPauseRoute() && area === 'local' && Object.hasOwn(changes, ADMIN_BROWSER_PAUSE_LAST)) {
     cancelAdministratorStartupFollowup();
     cancelAdministratorPauseFollowup();
@@ -2370,6 +2420,7 @@ await controller.initialize();
 await loadRuntimeRepairPreference();
 await loadOfficialRepairPreference();
 await loadOfficialRepairBlock();
+if (validSelection && !target) await refreshOfficialStartupJournal();
 if (browserManaged) await loadAdministratorPreference();
 if (browserManaged && !accountHint && !accountSelectionMade && (adminRestore === true || adminStatus?.state === 'ready')) {
   selectedAccount = 'administrator';

@@ -5,7 +5,9 @@ export const HOST = 'com.agentcontinue.device_control';
 export const PENDING_KEY = 'deviceControlPendingV1';
 export const PRIORITY_PAUSE_KEY = 'deviceControlPriorityPauseV1';
 export const REVISION_KEY = 'deviceControlRevisionV1';
+export const OFFICIAL_STARTUP_OPERATION_KEY = 'officialStartupOperationV1';
 const LOCK = 'agent-continue-device-control-v1';
+const STARTUP_LOCK = 'agent-continue-official-startup-v1';
 const browserScope = ':browser-managed';
 const validTarget = value => value === null || typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const actions = new Set(['status', 'disconnect-and-pause', 'reconnect', 'repair-saved-connection']);
@@ -318,6 +320,64 @@ export function canResolveOfficialStartupUnknown(operation, state) {
   if (operation.action !== 'enable' || state.enabled !== 'enabled' || state.helper !== 'valid' || state.profile !== 'bound') return false;
   return state.mechanism === 'task-scheduler' && state.task === 'ready' && state.entry === 'not-observed' ||
     state.mechanism === 'startup-folder' && taskInactive && state.entry === 'ready';
+}
+
+const startupReceiptKeys = ['id', 'action', 'host', 'status', 'replyObserved', 'readbackConfirmed'];
+export const sameStartupReceipt = (left, right) => left === right || Boolean(left && right &&
+  startupReceiptKeys.every(key => left[key] === right[key]));
+const validStartupReceipt = value => exactKeys(value, startupReceiptKeys) && validID(value.id) &&
+  ['enable', 'disable'].includes(value.action) && [HOST, BROWSER_WAKE_HOST].includes(value.host) &&
+  ['unknown', 'settled', 'not-executed'].includes(value.status) && typeof value.replyObserved === 'boolean' &&
+  typeof value.readbackConfirmed === 'boolean' && (!value.readbackConfirmed || value.replyObserved && value.status === 'unknown') &&
+  (value.status !== 'settled' || value.replyObserved);
+export const unresolvedOfficialStartup = receipt => receipt?.status === 'unknown' && !receipt.readbackConfirmed;
+
+export function createOfficialStartupJournal({ storage, locks }) {
+  const supported = typeof locks?.request === 'function' && typeof storage?.get === 'function' &&
+    typeof storage?.set === 'function';
+  async function read() {
+    try {
+      const value = (await storage.get([OFFICIAL_STARTUP_OPERATION_KEY]))[OFFICIAL_STARTUP_OPERATION_KEY] ?? null;
+      return value === null || validStartupReceipt(value) ? { ok: true, record: value } : { ok: false };
+    } catch { return { ok: false }; }
+  }
+  async function change(expected, next, permit = () => true) {
+    if (!supported || !validStartupReceipt(next)) return null;
+    try {
+      return await locks.request(STARTUP_LOCK, async () => {
+        const before = await read();
+        if (!before.ok || !sameStartupReceipt(before.record, expected) || !await permit()) return null;
+        await storage.set({ [OFFICIAL_STARTUP_OPERATION_KEY]: next });
+        const after = await read();
+        return after.ok && sameStartupReceipt(after.record, next) ? after.record : null;
+      });
+    } catch { return null; }
+  }
+  const cancelUnsent = pending => pending && unresolvedOfficialStartup(pending) && !pending.replyObserved
+    ? change(pending, { ...pending, status: 'not-executed' }) : null;
+  return Object.freeze({
+    supported,
+    read,
+    async begin(expected, { id, action, host }, permit) {
+      if (unresolvedOfficialStartup(expected)) return null;
+      const pending = { id, action, host, status: 'unknown', replyObserved: false, readbackConfirmed: false };
+      const admitted = await change(expected, pending, permit);
+      // Only this live admission knows it did not dispatch if persistence was not verified.
+      if (!admitted) await cancelUnsent(pending);
+      return admitted;
+    },
+    recordReply(pending, operation) {
+      if (!pending || !unresolvedOfficialStartup(pending) || pending.replyObserved ||
+          operation?.id !== pending.id || operation?.action !== pending.action) return null;
+      return change(pending, { ...pending, status: operation.status, replyObserved: true });
+    },
+    cancelUnsent,
+    confirmReadback(pending, host, state) {
+      if (!unresolvedOfficialStartup(pending) || pending.host !== host ||
+          !canResolveOfficialStartupUnknown(pending, state)) return null;
+      return change(pending, { ...pending, readbackConfirmed: true });
+    },
+  });
 }
 
 export async function controlOfficialStartup(runtime, action, id = crypto.randomUUID(), timeoutMs = 45000, host = HOST) {

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 const clientURL = new URL('../device-control.js', import.meta.url);
 test('device client exists in canonical repository', () => assert.ok(fs.existsSync(clientURL)));
 const client = fs.existsSync(clientURL) ? await import(clientURL) : {};
-const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, decodeResponse, createDeviceController } = client;
+const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, decodeResponse, createDeviceController } = client;
 const reply = (request, state = { paused: false, connection: 'ready' }) => ({ ...request, ok: true, state });
 const operation = (id, action = 'reconnect', status = 'in-progress') => ({ id, action, status });
 const envelope = state => reply({ version: 1, id: 'fixture', action: 'status' }, state);
@@ -417,6 +417,76 @@ test('a fresh startup readback clears only a replied unknown operation with veri
   assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, task: 'ready' }), false);
   assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, entry: 'ready' }), false);
   assert.equal(canResolveOfficialStartupUnknown(disable, enabled), false);
+});
+
+test('startup journal serializes tabs, rejects a stale baseline and retains the exact received outcome', async () => {
+  let saved, queue = Promise.resolve();
+  const storage = {
+    async get() { return { [OFFICIAL_STARTUP_OPERATION_KEY]: structuredClone(saved) }; },
+    async set(values) { saved = structuredClone(values[OFFICIAL_STARTUP_OPERATION_KEY]); },
+  };
+  const locks = { request(name, callback) {
+    assert.equal(name, 'agent-continue-official-startup-v1');
+    const work = queue.then(callback);
+    queue = work.catch(() => {});
+    return work;
+  } };
+  const first = createOfficialStartupJournal({ storage, locks });
+  const second = createOfficialStartupJournal({ storage, locks });
+  const a = { id: 'one', action: 'enable', host: HOST };
+  const b = { id: 'two', action: 'disable', host: 'com.agentcontinue.device_wake' };
+  const [sent, rejected] = await Promise.all([first.begin(null, a), second.begin(null, b)]);
+  assert.deepEqual(sent, { ...a, status: 'unknown', replyObserved: false, readbackConfirmed: false });
+  assert.equal(rejected, null);
+  assert.deepEqual(await second.read(), { ok: true, record: sent });
+  assert.equal(await second.recordReply(sent, operation('other', 'enable', 'settled')), null);
+  const enabled = { enabled: 'enabled', task: 'ready', entry: 'not-observed', mechanism: 'task-scheduler',
+    helper: 'valid', profile: 'bound', user: 'current' };
+  assert.equal(await second.confirmReadback(sent, HOST, enabled), null);
+  const received = await first.recordReply(sent, operation('one', 'enable', 'unknown'));
+  assert.equal(received.replyObserved, true);
+  assert.equal(await second.confirmReadback(received, b.host, enabled), null);
+  const confirmed = await second.confirmReadback(received, HOST, enabled);
+  assert.deepEqual(confirmed, { ...received, readbackConfirmed: true });
+  assert.equal(await second.begin(null, b), null);
+  assert.equal(await first.begin(received, b), null);
+  assert.equal(await second.begin(confirmed, b, () => false), null);
+  assert.deepEqual(await second.begin(confirmed, b), { ...b, status: 'unknown', replyObserved: false, readbackConfirmed: false });
+  assert.equal(await first.recordReply(sent, operation('one', 'enable', 'settled')), null);
+  assert.equal((await first.read()).record.id, 'two');
+});
+
+test('startup journal never grants dispatch without an observed write or a usable shared lock', async () => {
+  let saved, mode = 'drops';
+  const storage = {
+    async get() {
+      if (mode === 'readback-down') throw new Error('unreadable journal');
+      return { [OFFICIAL_STARTUP_OPERATION_KEY]: structuredClone(saved) };
+    },
+    async set(values) {
+      if (mode === 'drops') return;
+      saved = structuredClone(values[OFFICIAL_STARTUP_OPERATION_KEY]);
+      if (mode === 'throws-after-write') { mode = 'normal'; throw new Error('lost acknowledgment'); }
+      if (mode === 'fails-readback') mode = 'readback-down';
+    },
+  };
+  const locks = { request: (_, callback) => callback() };
+  const journal = createOfficialStartupJournal({ storage, locks });
+  const request = { id: 'persist', action: 'enable', host: HOST };
+  assert.equal(await createOfficialStartupJournal({ storage }).begin(null, request), null);
+  assert.equal(await journal.begin(null, request), null);
+  mode = 'throws-after-write';
+  assert.equal(await journal.begin(null, request), null);
+  const unsent = (await journal.read()).record;
+  assert.equal(unsent.status, 'not-executed');
+  mode = 'fails-readback';
+  assert.equal(await journal.begin(unsent, { ...request, id: 'unreadable' }), null);
+  mode = 'normal';
+  assert.equal((await journal.read()).record.status, 'unknown');
+  assert.equal(await journal.begin(null, { ...request, id: 'retry' }), null);
+  saved = { ...saved, token: 'malformed' };
+  assert.deepEqual(await journal.read(), { ok: false });
+  assert.equal(await journal.begin(null, request), null);
 });
 
 test('runtime diagnostics reject bad requests and sanitize transport failures', async () => {
