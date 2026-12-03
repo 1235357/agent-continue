@@ -1,6 +1,5 @@
 // Agent Continue Content Script
-// Keeps the chat tab active against background discarding/freezing in Chrome/Edge,
-// reports dialog exceptions, and performs zero-lag idle observation of routine tool approval & takeover requests.
+// Observes dialog exceptions, routine tool approvals, and takeover requests.
 
 (() => {
   const runtimeId = typeof chrome !== 'undefined' && chrome.runtime?.id ? chrome.runtime.id : 'default';
@@ -20,28 +19,6 @@
   const scheduleIdle = typeof globalThis.requestIdleCallback === 'function'
     ? (fn, opts) => globalThis.requestIdleCallback(fn, opts)
     : fn => scheduleTimer(fn, 0);
-
-  let keepalivePort = null;
-
-  function connectKeepalive() {
-    if (keepalivePort) return;
-    if (typeof chrome === 'undefined' || !chrome.runtime?.id) return;
-    try {
-      keepalivePort = chrome.runtime.connect({ name: 'agent-continue-keepalive' });
-      keepalivePort.onDisconnect.addListener(() => {
-        keepalivePort = null;
-        if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
-          scheduleTimer(connectKeepalive, 3000);
-        }
-      });
-    } catch {
-      if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
-        scheduleTimer(connectKeepalive, 5000);
-      }
-    }
-  }
-
-  connectKeepalive();
 
   let lastScrollAt = 0;
   try {
@@ -598,6 +575,7 @@
   let lastTakeoverIsModal = false;
   let lastExceptionMaskToken = null;
   let lastExceptionMaskCount = 0;
+  let initializationRetryKind = null;
   let lastTakeoverMaskToken = null;
   let lastTakeoverMaskCount = 0;
 
@@ -637,6 +615,7 @@
           let context = runClassifyDialogContext();
           if (context.recheckAfterMs) scheduleDialogCheck(context.recheckAfterMs);
           const kind = context.safe ? null : context.kind;
+          if (!kind) initializationRetryKind = null;
           if (kind !== lastKind) {
             lastKind = kind;
             if (!kind) {
@@ -651,7 +630,13 @@
                 ...(typeof context?.composerPresent === 'boolean' ? { composerPresent: context.composerPresent } : {}),
               });
               if (scanCtxEpoch !== scanEpoch || myScanId !== activeScanId) return;
-              if (exReply === null || exReply?.transient === true) {
+              if (exReply?.initializationPending === true) {
+                if (lastKind === kind && initializationRetryKind !== kind) {
+                  initializationRetryKind = kind;
+                  lastKind = null;
+                  scheduleDialogCheck(1500);
+                }
+              } else if (exReply === null || exReply?.transient === true) {
                 if (lastKind === kind) {
                   lastKind = null;
                   scheduleDialogCheck(1500);
@@ -766,6 +751,7 @@
         lastTakeoverIsModal = false;
         lastExceptionMaskToken = null;
         lastExceptionMaskCount = 0;
+        initializationRetryKind = null;
         lastTakeoverMaskToken = null;
         lastTakeoverMaskCount = 0;
         lastScanAt = 0;

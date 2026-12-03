@@ -1,5 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+for (const [name, replies, expectedReports] of [
+  ['reports a dialog', [{ handled: true }], 1],
+  ['recovers from pre-dispatch initialization failure', [{ ok: false, initializationPending: true }, { handled: true }], 2],
+  ['bounds repeated initialization failure', [{ ok: false, initializationPending: true }, { ok: false, initializationPending: true }], 2],
+  ['does not retry an unclassified worker error', [{ ok: false, error: 'unknown outcome' }], 1],
+]) test(`content observer ${name} without opening a keepalive port`, async () => {
+  const timers = new Map(), idle = [], sent = [], listeners = [];
+  let portAttempts = 0, nextTimer = 0;
+  let now = 10000;
+  const source = readFileSync(new URL('../content.js', import.meta.url), 'utf8');
+  runInNewContext(source, {
+    chrome: { runtime: {
+      id: 'fixture',
+      connect() { portAttempts++; throw new Error('service worker unavailable'); },
+      sendMessage: async ({ type, kind }) => { sent.push([type, kind]); return replies[sent.length - 1]; },
+      onMessage: { addListener: listener => listeners.push(listener) },
+    } },
+    document: { querySelectorAll: () => [] },
+    window: { addEventListener() {} },
+    Date: class extends Date { static now() { return now; } },
+    setTimeout(fn, delay) { const id = ++nextTimer; timers.set(id, { fn, delay }); return id; },
+    clearTimeout: id => timers.delete(id),
+    requestIdleCallback: fn => idle.push(fn),
+    __agentContinueClassifyDialog: () => ({ safe: false, kind: 'oauth-popup' }),
+  });
+
+  assert.equal(portAttempts, 0, 'opening an idle tab must not connect or start a port retry');
+  assert.equal(listeners.length, 1);
+  let acknowledged = false;
+  listeners[0]({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, response => { acknowledged = response.ok; });
+  assert.equal(acknowledged, true);
+  assert.equal(timers.size, 1);
+  for (let i = 0; i < expectedReports; i++) {
+    const [id, { fn, delay }] = timers.entries().next().value;
+    timers.delete(id);
+    now += delay;
+    fn();
+    assert.equal(idle.length, 1);
+    await idle.shift()();
+  }
+  assert.deepEqual(sent, Array.from({ length: expectedReports }, () => ['DIALOG_EXCEPTION', 'oauth-popup']));
+  assert.equal(timers.size, 0);
+});
 
 // Helper to simulate a browser-like DOM environment in Node.js
 class FakeElement {
