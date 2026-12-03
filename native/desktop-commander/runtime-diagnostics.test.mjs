@@ -215,9 +215,9 @@ async function hostFixture(t) {
   return { base, app, state, origin: 'chrome-extension://' + extensionId + '/' };
 }
 
-function runHost(fixture, request, origin = fixture.origin, extraArgs = [], env = {}) {
+function runHost(fixture, request, origin = fixture.origin, extraArgs = [], env = {}, nodeArgs = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(fixture.app, 'device-native-host.mjs'), ...extraArgs, origin],
+    const child = spawn(process.execPath, [...nodeArgs, path.join(fixture.app, 'device-native-host.mjs'), ...extraArgs, origin],
       { cwd: fixture.base, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
     const out = [], error = [];
     const timer = setTimeout(() => { child.kill(); reject(new Error('diagnostic_host_timeout')); }, 10000);
@@ -409,7 +409,9 @@ test('native hosts expose bounded startup status without creating tasks or runti
 
 test('native status reports an unknown startup binding after the saved profile changes', { skip: process.platform !== 'win32' }, async t => {
   const fixture = await hostFixture(t), env = officialHostFixture(fixture);
-  env.SystemRoot = path.join(fixture.base, 'isolated-system-root');
+  const systemRoot = path.join(fixture.base, 'isolated-system-root');
+  // Node initializes Windows cryptography before the fixture redirects native probes.
+  const preload = 'data:text/javascript,' + encodeURIComponent(`process.env.SystemRoot = ${JSON.stringify(systemRoot)};`);
   const profile = path.join(env.APPDATA, 'tunnel-client', 'private-research.yaml');
   const profileSha256 = createHash('sha256').update(fs.readFileSync(profile)).digest('hex');
   const recovery = path.join(env.LOCALAPPDATA, 'AgentContinue');
@@ -429,7 +431,7 @@ test('native status reports an unknown startup binding after the saved profile c
   for (const [expected, args] of [['bound', []], ['unknown', ['--browser-wake']]]) {
     if (expected === 'unknown') fs.appendFileSync(profile, '\n');
     const profileBefore = fs.readFileSync(profile);
-    const result = await runHost(fixture, request, fixture.origin, args, env);
+    const result = await runHost(fixture, request, fixture.origin, args, env, ['--import', preload]);
     assert.equal(result.code, 0, result.error);
     assert.equal(result.error, '');
     assert.equal(result.out.readUInt32LE(), result.out.length - 4);

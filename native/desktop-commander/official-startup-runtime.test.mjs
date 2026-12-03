@@ -12,6 +12,7 @@ import {
   writeOfficialStartupRecord,
 } from './official-startup.mjs';
 import { readOfficialStartupStatus, controlOfficialStartup } from './official-startup-runtime.mjs';
+import { acquireOfficialRuntimeLock } from './runtime-diagnostics.mjs';
 
 const sid = 'S-1-5-21-100-200-300-1001';
 const profileSha256 = 'b'.repeat(64);
@@ -69,6 +70,25 @@ test('startup task observation preserves the single-action constraint', () => {
   assert.match(source, /CmdletizationQuery_NotFound,Get-ScheduledTask/);
   assert.match(source, /\$logon\.Enabled -eq \$true -and \$appliesToPrincipal/);
   assert.match(source, /\$logon\.UserId -eq \$task\.Principal\.UserId/);
+});
+
+test('startup mutations do not touch either startup mechanism while the official runtime lock is held', async t => {
+  const f = fixture(t);
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  const io = options(f, {
+    executeTask: () => assert.fail('scheduler must not change'),
+    executeEntry: () => assert.fail('shortcut must not change'),
+    writeRecord: () => assert.fail('saved startup configuration must not change'),
+  });
+  const release = acquireOfficialRuntimeLock(io.repairState);
+  try {
+    for (const action of ['enable', 'disable']) {
+      const result = await controlOfficialStartup(action, io);
+      assert.equal(result.operation.status, 'not-executed');
+      assert.deepEqual(readOfficialStartupRecord(f.startupFile), f.record);
+    }
+  } finally { release(); }
+  assert.equal(fs.existsSync(path.join(f.root, 'official-runtime.lock')), false);
 });
 
 test('startup status validates helper, user, profile and exact task definition', async t => {

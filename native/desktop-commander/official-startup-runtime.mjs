@@ -16,7 +16,7 @@ import {
   readOfficialStartupRecord,
   writeOfficialStartupRecord,
 } from './official-startup.mjs';
-import { readOfficialRuntimeBinding, readOfficialTunnelStatus } from './runtime-diagnostics.mjs';
+import { acquireOfficialRuntimeLock, readOfficialRuntimeBinding, readOfficialTunnelStatus } from './runtime-diagnostics.mjs';
 
 const startupStateKeys = ['enabled', 'task', 'entry', 'mechanism', 'helper', 'profile', 'user'];
 const optionKeys = ['platform', 'env', 'startupFile', 'entryFile', 'repairState', 'helperPath', 'nodePath', 'currentSid',
@@ -211,6 +211,14 @@ export async function controlOfficialStartup(action, options = {}) {
     return Object.freeze({ operation: operation(status === 'settled' && !observed ? 'unknown' : status), state });
   };
   if (io.platform !== 'win32' || !io.startupFile || !io.repairState) return result('not-executed');
+  let release;
+  try { release = acquireOfficialRuntimeLock(io.repairState); }
+  catch { return result('not-executed'); }
+  try { return await changeOfficialStartup(action, io, result); }
+  finally { release(); }
+}
+
+async function changeOfficialStartup(action, io, result) {
   let record;
   try { record = await io.readRecord(io.startupFile); }
   catch { return result('not-executed'); }

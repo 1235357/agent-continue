@@ -440,6 +440,7 @@ function acquireOfficialLock(file, isAlive) {
     try { fs.writeFileSync(fd, bytes); }
     catch { fs.closeSync(fd); throw new Error('official_control_lock_failed'); }
     const identity = fs.fstatSync(fd, { bigint: true });
+    fs.closeSync(fd);
     return () => {
       try {
         const current = fs.lstatSync(file, { bigint: true });
@@ -448,6 +449,15 @@ function acquireOfficialLock(file, isAlive) {
     };
   }
   throw new Error('official_control_busy');
+}
+
+const officialProcessAlive = pid => {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'ESRCH' ? false : null; }
+};
+
+export function acquireOfficialRuntimeLock(repairState, isAlive = officialProcessAlive) {
+  ensureOfficialControlRoot(repairState);
+  return acquireOfficialLock(path.join(path.dirname(repairState), 'official-runtime.lock'), isAlive);
 }
 
 function officialCandidates(io) {
@@ -603,7 +613,7 @@ export async function controlOfficialRuntime(action, options = {}) {
     repairState: defaultOfficialRepairState(), clientPath: null, discoverClient: null,
     inspectClient: () => inspectOfficialClient(process.platform, process.env),
     fetch: globalThis.fetch, now: () => Date.now(), uptimeSeconds: () => os.uptime(),
-    spawn: nodeSpawn, isAlive: pid => { try { process.kill(pid, 0); return true; } catch { return false; } },
+    spawn: nodeSpawn, isAlive: officialProcessAlive,
     commandTimeoutMs: 30000, readyTimeoutMs: 15000, pollIntervalMs: 100 };
   if (!officialActions.has(action) || !options || typeof options !== 'object' || Array.isArray(options) ||
       Object.keys(options).some(key => !Object.hasOwn(defaults, key))) throw new Error('invalid_official_control_request');
@@ -631,8 +641,7 @@ export async function controlOfficialRuntime(action, options = {}) {
   if (io.platform !== 'win32' || io.repairState === null) return result('not-executed');
   let release;
   try {
-    ensureOfficialControlRoot(io.repairState);
-    release = acquireOfficialLock(path.join(path.dirname(io.repairState), 'official-runtime.lock'), io.isAlive);
+    release = acquireOfficialRuntimeLock(io.repairState, io.isAlive);
   } catch { return result('not-executed'); }
   const operationFile = path.join(path.dirname(io.repairState), 'official-runtime-operation.json');
   try {
