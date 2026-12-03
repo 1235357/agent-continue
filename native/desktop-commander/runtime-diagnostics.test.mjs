@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { prepareState } from './runtime.mjs';
 import { writeStartupOperation } from './official-startup.mjs';
 import { RUNTIME_FILES } from '../bootstrap/payload-layout.mjs';
@@ -434,6 +434,60 @@ test('native startup operation lookup is read-only, correlated and scoped to the
     assert.deepEqual(snapshot(dir), before);
   }
 });
+
+for (const [mode, exitCode, expected] of [['complete', 0, 'settled'], ['interrupt', 78, 'in-progress']]) {
+  test(`native startup receipt survives a lost reply and process replacement (${mode})`,
+    { skip: process.platform !== 'win32' }, async t => {
+      const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+      const producer = path.join(fixture.base, 'produce-receipt.mjs');
+      const marker = path.join(fixture.base, 'simulated-startup-mutations');
+      fs.writeFileSync(producer, `import fs from 'node:fs';
+import path from 'node:path';
+import { controlOfficialStartup } from './app/official-startup-runtime.mjs';
+const mode = process.argv[2];
+const root = path.join(process.env.LOCALAPPDATA, 'AgentContinue');
+const startupFile = path.join(root, 'official-runtime-startup.json');
+const profileSha256 = 'b'.repeat(64);
+let task = null;
+const result = await controlOfficialStartup('enable', {
+  id: 'host-replacement', bridge: 'device-wake', startupFile,
+  repairState: path.join(root, 'official-runtime.json'),
+  helperPath: path.resolve('app', 'official-startup-maintenance.mjs'),
+  currentSid: 'S-1-5-21-100-200-300-1001',
+  readBinding: () => ({ paused: false, profileSha256 }),
+  readTunnel: () => ({ configuration: 'configured', client: 'stopped' }),
+  readTask: () => task,
+  readEntry: () => null,
+  executeEntry: () => { throw new Error('real startup shortcut must not be used'); },
+  executeTask: (action, definition) => {
+    if (action !== 'register') throw new Error('unexpected simulated task action');
+    fs.appendFileSync('simulated-startup-mutations', '1', 'utf8');
+    if (mode === 'interrupt') process.exit(78);
+    task = { ...definition, state: 'Ready' };
+  },
+});
+if (result.operation.status !== 'settled') process.exit(1);
+// Deliberately do not send the result back to the browser.
+`);
+      const ran = spawnSync(process.execPath, [producer, mode], {
+        cwd: fixture.base, env: { ...process.env, ...env }, windowsHide: true, encoding: 'utf8', timeout: 10000,
+      });
+      assert.equal(ran.status, exitCode, ran.stderr);
+      assert.equal(ran.stdout, '');
+      assert.equal(fs.readFileSync(marker, 'utf8'), '1');
+      const recovery = path.join(env.LOCALAPPDATA, 'AgentContinue');
+      const before = snapshot(recovery);
+      const request = { version: 1, id: 'host-replacement', action: 'official-startup-operation-status', startupAction: 'enable' };
+      const result = await runHost(fixture, request, fixture.origin, ['--browser-wake'], env);
+      assert.equal(result.code, 0, result.error);
+      assert.deepEqual(JSON.parse(result.out.subarray(4).toString('utf8')), {
+        version: 1, id: request.id, action: request.action, ok: true,
+        operation: { id: request.id, action: 'enable', status: expected },
+      });
+      assert.deepEqual(snapshot(recovery), before);
+      assert.equal(fs.readFileSync(marker, 'utf8'), '1');
+    });
+}
 
 test('native status reports an unknown startup binding after the saved profile changes', { skip: process.platform !== 'win32' }, async t => {
   const fixture = await hostFixture(t), env = officialHostFixture(fixture);
