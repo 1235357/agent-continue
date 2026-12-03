@@ -5,7 +5,7 @@ import fs from 'node:fs';
 const clientURL = new URL('../device-control.js', import.meta.url);
 test('device client exists in canonical repository', () => assert.ok(fs.existsSync(clientURL)));
 const client = fs.existsSync(clientURL) ? await import(clientURL) : {};
-const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, controlOfficialStartup, canResolveOfficialStartupUnknown, decodeResponse, createDeviceController } = client;
+const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, decodeResponse, createDeviceController } = client;
 const reply = (request, state = { paused: false, connection: 'ready' }) => ({ ...request, ok: true, state });
 const operation = (id, action = 'reconnect', status = 'in-progress') => ({ id, action, status });
 const envelope = state => reply({ version: 1, id: 'fixture', action: 'status' }, state);
@@ -360,6 +360,39 @@ test('startup controls reject arbitrary actions, hosts and malformed receipts', 
       return { ...request, ok: true, state, ...bad };
     } }, 'enable', 'fixture', 1000);
     assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
+test('startup bridge selection prefers the fixed Windows host and probes wake only on verified absence', async () => {
+  const wake = 'com.agentcontinue.device_wake';
+  const state = { enabled: 'not-configured', task: 'not-observed', entry: 'not-observed', mechanism: 'none',
+    helper: 'not-observed', profile: 'not-observed', user: 'not-observed' };
+  const trace = [];
+  for (const [primaryResult, browserManaged, expectedHosts, expected] of [
+    ['valid', true, [HOST], { kind: 'observed', host: HOST }],
+    ['absent', true, [HOST, wake], { kind: 'observed', host: wake }],
+    ['absent', false, [HOST], { kind: 'unavailable', reason: 'host-absent', host: HOST }],
+    ['forbidden', true, [HOST], { kind: 'unavailable', reason: 'transport', host: HOST }],
+    ['transport', true, [HOST], { kind: 'unavailable', reason: 'transport', host: HOST }],
+    ['invalid', true, [HOST], { kind: 'unavailable', reason: 'invalid-response', host: HOST }],
+    ['timeout', true, [HOST], { kind: 'unavailable', reason: 'timeout', host: HOST }],
+  ]) {
+    trace.length = 0;
+    const runtime = { async sendNativeMessage(host, request) {
+      assert.equal(request.action, 'official-startup-status');
+      trace.push(host);
+      if (host === HOST) {
+        if (primaryResult === 'absent') throw Error('Specified native messaging host not found.');
+        if (primaryResult === 'forbidden') throw Error('Access to the specified native messaging host is forbidden.');
+        if (primaryResult === 'transport') throw Error('Native host has exited.');
+        if (primaryResult === 'invalid') return { ...request, ok: true, state: {} };
+        if (primaryResult === 'timeout') return new Promise(() => {});
+      }
+      return { ...request, ok: true, state };
+    } };
+    const result = await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged, timeoutMs: 25 });
+    assert.deepEqual(trace, expectedHosts);
+    assert.deepEqual(result, expected.kind === 'observed' ? { ...expected, state } : expected);
   }
 });
 

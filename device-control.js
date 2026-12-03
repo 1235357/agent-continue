@@ -1,4 +1,4 @@
-import { BROWSER_DEVICE_MESSAGE } from './browser-wake.js';
+import { BROWSER_DEVICE_MESSAGE, BROWSER_WAKE_HOST } from './browser-wake.js';
 import { sanitizeNativeBridgeDiagnostic } from './native-bridge-diagnostics.js';
 
 export const HOST = 'com.agentcontinue.device_control';
@@ -298,6 +298,14 @@ export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(
   } catch (error) {
     return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }
+}
+
+export async function observeOfficialStartupBridge(runtime, { allowWake = () => false, timeoutMs = 5000 } = {}) {
+  const current = await readOfficialStartupStatus(runtime, undefined, timeoutMs, HOST);
+  if (current.kind === 'unavailable' && current.reason === 'host-absent' && allowWake() === true) {
+    return { ...await readOfficialStartupStatus(runtime, undefined, timeoutMs, BROWSER_WAKE_HOST), host: BROWSER_WAKE_HOST };
+  }
+  return { ...current, host: HOST };
 }
 
 export function canResolveOfficialStartupUnknown(operation, state) {

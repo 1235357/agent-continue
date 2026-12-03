@@ -160,6 +160,12 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
         async sendNativeMessage(host, request) {
           if (request.action === 'official-startup-status') {
             mock.startupCalls.push({ host, request });
+            if (mock.startupStatusMode === 'primary-absent' && host === 'com.agentcontinue.device_control') {
+              throw Error('Specified native messaging host not found.');
+            }
+            if (mock.startupStatusMode === 'wake-exited' && host === 'com.agentcontinue.device_wake') {
+              throw Error('Native host has exited.');
+            }
             if (mock.startupStatusMode === 'transport') throw Error('C:\\private\\secret');
             if (mock.startupStatusMode === 'invalid') return { ...request, ok: true, state: {} };
             return { ...request, ok: true, state: mock.startupState ?? { enabled: 'not-configured', task: 'not-observed',
@@ -199,6 +205,7 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
             mock.officialCalls.push({ host, request });
             try {
               if (mock.holdOfficial) await new Promise(resolve => { mock.releaseOfficial = resolve; });
+              if (mock.fixedOfficialUnavailable && host === 'com.agentcontinue.device_control') throw Error('Native host has exited.');
               if (mock.officialStatusMode === 'transport') throw Error('C:\\private\\secret');
               if (mock.officialStatusMode === 'invalid') return { ...request, ok: true, state: {} };
               return { ...request, ok: true, state: mock.officialState ?? { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
@@ -985,6 +992,87 @@ try {
       assert.deepEqual(await page.evaluate(() => __deviceMock.schedulerCalls), []);
       assert.deepEqual(fixture.errors, []);
       pass('startup recovery is explicit, confirmed and keeps scheduling separate');
+    } finally { await fixture.context.close(); }
+  }
+  for (const [startupStatusMode, observedHosts] of [
+    ['ready', ['com.agentcontinue.device_control']],
+    ['primary-absent', ['com.agentcontinue.device_control', 'com.agentcontinue.device_wake']],
+  ]) {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed',
+      account: 'current', startupStatusMode,
+      startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = fixture;
+    try {
+      await page.locator('.startup-recovery > summary').click();
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.startupCalls.map(item => item.host)), observedHosts);
+      await page.locator('#officialStartupEnable').click();
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 0);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => document.querySelector('#startupEnabled').textContent === 'Enabled');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.startupControlCalls.map(item => item.host)),
+        [observedHosts.at(-1)]);
+      assert.deepEqual(fixture.errors, []);
+      pass(`browser-managed startup uses the exact readback host for one confirmed mutation (${startupStatusMode})`);
+    } finally { await fixture.context.close(); }
+  }
+  for (const [initialMode, failedMode, sendHost, initialReads] of [
+    ['primary-absent', 'wake-exited', 'com.agentcontinue.device_wake',
+      ['com.agentcontinue.device_control', 'com.agentcontinue.device_wake']],
+    ['ready', 'primary-absent', 'com.agentcontinue.device_control', ['com.agentcontinue.device_control']],
+  ]) {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      startupStatusMode: initialMode, startupControlMode: 'unknown',
+      startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = fixture;
+    try {
+      const check = page.locator('#checkOfficialStartup'), disable = page.locator('#officialStartupDisable');
+      await page.locator('.startup-recovery > summary').click();
+      await check.click();
+      await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
+      await page.locator('#officialStartupEnable').click();
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => /unknown/i.test(document.querySelector('#startupFeedback').textContent));
+      await page.evaluate(mode => { __deviceMock.startupStatusMode = mode; }, failedMode);
+      await check.click();
+      await page.waitForFunction(count => __deviceMock.startupCalls.length === count &&
+        !document.querySelector('#checkOfficialStartup').disabled, initialReads.length + 1);
+      assert.equal(await disable.isDisabled(), true);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.startupCalls.map(item => item.host)), [...initialReads, sendHost]);
+      await page.evaluate(() => { __deviceMock.startupStatusMode = 'ready'; });
+      await check.click();
+      await page.waitForFunction(() => !document.querySelector('#officialStartupDisable').disabled);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.startupControlCalls.map(item => item.host)),
+        [sendHost]);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.startupCalls.map(item => item.host)),
+        [...initialReads, sendHost, sendHost]);
+      assert.deepEqual(fixture.errors, []);
+      pass(`unresolved startup stays on its original bridge when discovery would change (${initialMode})`);
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+        client: 'running', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fixture;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
+      await page.evaluate(() => { __deviceMock.fixedOfficialUnavailable = true; });
+      await page.locator('.startup-recovery > summary').click();
+      const check = page.locator('#checkOfficialStartup'), enable = page.locator('#officialStartupEnable');
+      await check.click();
+      await page.waitForFunction(() => __deviceMock.officialCalls.some(item => item.host === 'com.agentcontinue.device_control') &&
+        !document.querySelector('#checkOfficialStartup').disabled);
+      assert.equal(await enable.isDisabled(), true);
+      await page.evaluate(() => { __deviceMock.fixedOfficialUnavailable = false; });
+      await check.click();
+      await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.startupCalls.map(item => item.host)),
+        ['com.agentcontinue.device_control', 'com.agentcontinue.device_control']);
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 0);
+      assert.deepEqual(fixture.errors, []);
+      pass('first startup enable needs fresh tunnel prerequisites on the selected bridge');
     } finally { await fixture.context.close(); }
   }
   for (const [action, button] of [['enable', 'officialStartupEnable'], ['disable', 'officialStartupDisable']]) {

@@ -1,5 +1,5 @@
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
-import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, controlOfficialStartup, canResolveOfficialStartupUnknown } from './device-control.js';
+import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
@@ -1405,7 +1405,7 @@ function officialStartupActionPermitted(action, state = controller.getState()) {
     ['task-scheduler', 'startup-folder', 'none'].includes(value.mechanism) && value.user === 'current';
   if (action !== 'enable') return false;
   if (value.enabled === 'not-configured') {
-    const official = officialTunnelDiagnostic?.state;
+    const official = officialStartupDiagnostic.tunnelForFirstEnable;
     return Boolean(official && official.mcp === 'configured' && official.configuration === 'configured' &&
       ['running', 'stopped'].includes(official.client) && official.paused === false);
   }
@@ -1439,15 +1439,26 @@ async function checkOfficialStartupStatus() {
   officialStartupControlFeedback = '正在只读检查登录恢复。';
   render();
   try {
-    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
-    const result = await readOfficialStartupStatus(globalThis.chrome?.runtime, undefined, 5000, host);
-    if (revision !== officialStartupDiagnosticSequence || !runtimeDiagnosticEligible()) return;
+    const runtime = globalThis.chrome?.runtime;
+    const stillEligible = () => revision === officialStartupDiagnosticSequence && runtimeDiagnosticEligible();
+    const pinnedHost = officialStartupOutcomeUnresolved() ? officialStartupOperation.host : null;
+    const result = pinnedHost
+      ? { ...await readOfficialStartupStatus(runtime, undefined, 5000, pinnedHost), host: pinnedHost }
+      : await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged && stillEligible() });
+    if (!stillEligible()) return;
     if (result.kind === 'observed') {
-      officialStartupDiagnostic = result;
+      let tunnelForFirstEnable = null;
+      if (result.state.enabled === 'not-configured' && !officialStartupOutcomeUnresolved()) {
+        const official = await readOfficialTunnelStatus(runtime, undefined, 5000, result.host);
+        if (!stillEligible()) return;
+        if (official.kind === 'observed') tunnelForFirstEnable = official.state;
+      }
+      officialStartupDiagnostic = { ...result, tunnelForFirstEnable };
       officialStartupDiagnosticStale = false;
       const { enabled, helper } = result.state;
       const helperUnavailable = ['enabled', 'disabled'].includes(enabled) && ['invalid', 'missing'].includes(helper);
-      if (officialStartupOutcomeUnresolved() && canResolveOfficialStartupUnknown(officialStartupOperation, result.state)) {
+      if (officialStartupOutcomeUnresolved() && officialStartupOperation.host === result.host &&
+          canResolveOfficialStartupUnknown(officialStartupOperation, result.state)) {
         officialStartupOperation.readbackConfirmed = true;
         officialStartupControlFeedback = '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。';
       } else {
@@ -1476,19 +1487,19 @@ async function checkOfficialStartupStatus() {
 async function executeOfficialStartupControl(action) {
   if (!officialStartupActionPermitted(action)) return;
   const revision = ++officialStartupControlSequence, id = crypto.randomUUID();
-  officialStartupOperation = { id, action, status: 'unknown' };
+  const host = officialStartupDiagnostic.host;
+  officialStartupOperation = { id, action, host, status: 'unknown' };
   officialStartupControlBusy = true;
   officialStartupControlFeedback = action === 'enable' ? '正在启用登录恢复。' : '正在停用登录恢复。';
   render();
   try {
-    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
     const result = await controlOfficialStartup(globalThis.chrome?.runtime, action, id, 45000, host);
     if (officialStartupOperation?.id === id && result.kind === 'observed') {
-      officialStartupOperation = { ...result.operation, replyObserved: true };
+      officialStartupOperation = { ...result.operation, host, replyObserved: true };
     }
     if (revision !== officialStartupControlSequence || !runtimeDiagnosticEligible()) return;
     if (result.kind === 'observed') {
-      officialStartupDiagnostic = result;
+      officialStartupDiagnostic = { ...result, host };
       officialStartupControlFeedback = result.operation.status === 'unknown' ? '登录恢复操作结果未知；不会自动重试。' :
         result.operation.status === 'not-executed' ? '未执行登录恢复变更。' :
         action === 'enable' ? '登录恢复已启用；需在一次自然登录后验证，不代表隧道或调用已成功。' :
