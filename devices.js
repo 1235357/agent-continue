@@ -136,6 +136,8 @@ const catalog = {
   '已从原本机桥接读回上次操作的回执；未重新发送操作。': 'The original bridge returned the previous operation receipt. The operation was not sent again.',
   '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。':
     'A read-only check verified the current configuration. The previous operation remains unconfirmed and was not retried.',
+  '只读复查确认登录恢复未启用；上次操作结果仍未确认，也没有重试。':
+    'A read-only check confirmed sign-in recovery is disabled. The previous operation remains unconfirmed and was not retried.',
   '登录恢复请求被拒绝；结果未确认，不会自动重试。':
     'The sign-in recovery request was rejected; the outcome is unconfirmed and will not be retried automatically.',
   '无法确认登录恢复操作结果；不会自动重试。':
@@ -1505,7 +1507,9 @@ async function checkOfficialStartupStatus() {
       const { enabled, helper } = result.state;
       const helperUnavailable = ['enabled', 'disabled'].includes(enabled) && ['invalid', 'missing'].includes(helper);
       if (readbackConfirmed) {
-        officialStartupControlFeedback = '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。';
+        officialStartupControlFeedback = enabled === 'disabled' ?
+          '只读复查确认登录恢复未启用；上次操作结果仍未确认，也没有重试。' :
+          '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。';
       } else if (recoveredReceipt) {
         officialStartupControlFeedback = '已从原本机桥接读回上次操作的回执；未重新发送操作。';
       } else {

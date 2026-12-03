@@ -245,6 +245,15 @@ export function readOfficialStartupOperation(id, action, bridge, startupFile = d
   return Object.freeze({ id, action, status });
 }
 
+async function saveStartupRecordAndVerify(io, expected) {
+  await io.writeRecord(io.startupFile, expected);
+  const current = await io.readRecord(io.startupFile);
+  const keys = Object.keys(expected);
+  if (!exact(current, keys) || keys.some(key => current[key] !== expected[key])) {
+    throw new Error('startup_record_readback_failed');
+  }
+}
+
 async function changeOfficialStartup(action, io, result) {
   let record;
   try { record = await io.readRecord(io.startupFile); }
@@ -252,8 +261,8 @@ async function changeOfficialStartup(action, io, result) {
   const state = await readOfficialStartupStatus(io);
   if (action === 'disable') {
     if (!record || state.user !== 'current') return result('not-executed');
-    try { await io.writeRecord(io.startupFile, { ...record, enabled: false }); }
-    catch { return result('not-executed'); }
+    try { await saveStartupRecordAndVerify(io, { ...record, enabled: false }); }
+    catch { return result('unknown'); }
     let uncertain = state.task === 'unknown' || state.entry === 'unknown' || state.entry === 'conflict';
     if (state.task === 'ready') {
       try {
@@ -294,6 +303,14 @@ async function changeOfficialStartup(action, io, result) {
       userSid: sid, profileSha256: binding.profileSha256 };
     const task = buildOfficialStartupTask({ nodePath: next.nodePath, helperPath: next.helperPath, userSid: next.userSid });
     const entry = buildOfficialStartupEntry({ nodePath: next.nodePath, helperPath: next.helperPath });
+    if (!record) {
+      // Establish an inactive, verifiable owner before either Windows mechanism can be created.
+      if (!io.entryFile || await io.readTask(io.env) !== null || await io.readEntry(io.env) !== null) {
+        return result('not-executed');
+      }
+      try { await saveStartupRecordAndVerify(io, next); }
+      catch { return result('unknown'); }
+    }
     let taskReady = state.task === 'ready';
     if (state.task === 'not-observed' || state.task === 'disabled') {
       mechanismMayHaveChanged = true;
@@ -315,7 +332,12 @@ async function changeOfficialStartup(action, io, result) {
       await io.executeEntry('remove', entry);
     }
   } catch { return result(mechanismMayHaveChanged ? 'unknown' : 'not-executed'); }
-  try { await io.writeRecord(io.startupFile, { ...next, enabled: true }); }
+  try {
+    const prepared = await readOfficialStartupStatus(io);
+    if (prepared.user !== 'current' || prepared.helper !== 'valid' || prepared.profile !== 'bound' ||
+        !['task-scheduler', 'startup-folder'].includes(prepared.mechanism)) return result('unknown');
+    await saveStartupRecordAndVerify(io, { ...next, enabled: true });
+  }
   catch {
     if (entryCreated) { try { await io.executeEntry('remove', buildOfficialStartupEntry({ nodePath: next.nodePath, helperPath: next.helperPath })); } catch { } }
     return result('unknown');

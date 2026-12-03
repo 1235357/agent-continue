@@ -344,12 +344,14 @@ export function canResolveOfficialStartupUnknown(operation, state) {
   if (operation?.status !== 'unknown' || operation.replyObserved !== true ||
       !validOfficialStartupState(state) || state.user !== 'current') return false;
   const taskInactive = ['disabled', 'not-observed'].includes(state.task);
-  if (operation.action === 'disable') {
-    return state.enabled === 'disabled' && state.mechanism === 'none' && taskInactive && state.entry === 'not-observed';
-  }
-  if (operation.action !== 'enable' || state.enabled !== 'enabled' || state.helper !== 'valid' || state.profile !== 'bound') return false;
-  return state.mechanism === 'task-scheduler' && state.task === 'ready' && state.entry === 'not-observed' ||
+  const ownedMechanism = state.mechanism === 'task-scheduler' && state.task === 'ready' && state.entry === 'not-observed' ||
     state.mechanism === 'startup-folder' && taskInactive && state.entry === 'ready';
+  if (!['enable', 'disable'].includes(operation.action)) return false;
+  if (state.enabled === 'disabled') {
+    return ownedMechanism || state.mechanism === 'none' && taskInactive && state.entry === 'not-observed';
+  }
+  return operation.action === 'enable' && state.enabled === 'enabled' &&
+    state.helper === 'valid' && state.profile === 'bound' && ownedMechanism;
 }
 
 const startupReceiptKeys = ['id', 'action', 'host', 'status', 'replyObserved', 'readbackConfirmed'];

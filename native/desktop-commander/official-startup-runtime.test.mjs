@@ -293,7 +293,7 @@ test('enable reuses an exact disabled task instead of registering another', asyn
   assert.deepEqual(calls, [['enable', buildOfficialStartupTask({ nodePath: f.record.nodePath, helperPath: f.helperPath, userSid: sid })]]);
 });
 
-test('enable is unknown when a successful registration cannot be read back', async t => {
+test('enable remains disabled when a successful registration cannot be read back', async t => {
   const f = fixture(t);
   let commands = 0;
   const result = await controlOfficialStartup('enable', options(f, {
@@ -301,7 +301,7 @@ test('enable is unknown when a successful registration cannot be read back', asy
     executeTask: async () => { commands++; },
   }));
   assert.equal(commands, 1);
-  assert.equal(result.state.enabled, 'enabled');
+  assert.equal(result.state.enabled, 'disabled');
   assert.equal(result.state.mechanism, 'none');
   assert.equal(result.operation.status, 'unknown');
 });
@@ -416,7 +416,7 @@ test('enable does not fall back for unrelated task failures', async t => {
   }));
   assert.equal(result.operation.status, 'unknown');
   assert.equal(calls, 0);
-  assert.equal(fs.existsSync(f.startupFile), false);
+  assert.deepEqual(readOfficialStartupRecord(f.startupFile), { ...f.record, enabled: false });
 });
 
 test('startup shortcut conflicts block enable and disable removes only an exact entry', async t => {
@@ -450,18 +450,43 @@ test('task command failure is unknown and does not enable the saved record', asy
     executeTask: async () => { throw new Error('SYNTHETIC_PRIVATE_TASK_ERROR'); },
   }));
   assert.equal(result.operation.status, 'unknown');
-  assert.equal(fs.existsSync(f.startupFile), false);
+  assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
   assert.equal(JSON.stringify(result).includes('SYNTHETIC_PRIVATE_TASK_ERROR'), false);
 });
 
 test('a record write failure after task registration remains unknown', async t => {
   const f = fixture(t);
+  let task = null;
   const result = await controlOfficialStartup('enable', options(f, {
-    readTask: async () => null,
-    writeRecord: () => { throw new Error('SYNTHETIC_PRIVATE_WRITE_ERROR'); },
+    readTask: async () => task,
+    executeTask: async (_, definition) => {
+      assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
+      task = { ...definition, state: 'Ready' };
+    },
+    writeRecord: (file, value) => {
+      if (value.enabled) throw new Error('SYNTHETIC_PRIVATE_WRITE_ERROR');
+      writeOfficialStartupRecord(file, value);
+    },
   }));
   assert.equal(result.operation.status, 'unknown');
+  assert.equal(result.state.enabled, 'disabled');
+  assert.equal(result.state.mechanism, 'task-scheduler');
   assert.equal(JSON.stringify(result).includes('SYNTHETIC_PRIVATE_WRITE_ERROR'), false);
+});
+
+test('first enable neither adopts preexisting Windows mechanisms nor registers before verified inactive state', async t => {
+  for (const mode of ['unowned-task', 'unowned-entry', 'invalid-readback']) {
+    const f = fixture(t);
+    const result = await controlOfficialStartup('enable', options(f, {
+      readTask: async () => mode === 'unowned-task' ? f.task : null,
+      readEntry: async () => mode === 'unowned-entry' ? f.observedEntry : null,
+      writeRecord: () => { assert.equal(mode, 'invalid-readback'); },
+      executeTask: () => assert.fail('task must not be changed before ownership is known'),
+      executeEntry: () => assert.fail('shortcut must not be changed before ownership is known'),
+    }));
+    assert.equal(result.operation.status, mode === 'invalid-readback' ? 'unknown' : 'not-executed');
+    assert.equal(fs.existsSync(f.startupFile), false);
+  }
 });
 
 test('task enable followed by shortcut cleanup failure remains unknown', async t => {

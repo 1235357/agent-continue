@@ -508,7 +508,7 @@ test('startup bridge selection prefers the fixed Windows host and probes wake on
   }
 });
 
-test('a fresh startup readback clears only a replied unknown operation with verified desired state', () => {
+test('a fresh startup readback reconciles a replied unknown only with verified active or safely inactive state', () => {
   const enabled = { enabled: 'enabled', task: 'ready', entry: 'not-observed', mechanism: 'task-scheduler',
     helper: 'valid', profile: 'bound', user: 'current' };
   const pending = { id: 'startup', action: 'enable', status: 'unknown', replyObserved: true };
@@ -517,13 +517,17 @@ test('a fresh startup readback clears only a replied unknown operation with veri
     { ...enabled, task: 'disabled', entry: 'ready', mechanism: 'startup-folder' }), true);
   for (const state of [
     { ...enabled, user: 'mismatch' }, { ...enabled, profile: 'revoked' }, { ...enabled, helper: 'missing' },
-    { ...enabled, enabled: 'disabled' }, { ...enabled, task: 'unknown' }, { ...enabled, entry: 'ready' },
+    { ...enabled, enabled: 'not-configured' }, { ...enabled, task: 'unknown' }, { ...enabled, entry: 'ready' },
     { ...enabled, entry: 'ready', mechanism: 'conflict' }, { ...enabled, mechanism: 'none' },
   ]) assert.equal(canResolveOfficialStartupUnknown(pending, state), false);
   assert.equal(canResolveOfficialStartupUnknown({ ...pending, replyObserved: false }, enabled), false);
   assert.equal(canResolveOfficialStartupUnknown({ ...pending, status: 'settled' }, enabled), false);
   const disabled = { ...enabled, enabled: 'disabled', task: 'disabled', mechanism: 'none', helper: 'invalid' };
   const disable = { ...pending, action: 'disable' };
+  assert.equal(canResolveOfficialStartupUnknown(pending, disabled), true);
+  assert.equal(canResolveOfficialStartupUnknown(pending, { ...enabled, enabled: 'disabled' }), true);
+  assert.equal(canResolveOfficialStartupUnknown(disable, { ...enabled, enabled: 'disabled' }), true);
+  assert.equal(canResolveOfficialStartupUnknown(pending, { ...enabled, enabled: 'disabled', task: 'conflict' }), false);
   assert.equal(canResolveOfficialStartupUnknown(disable, disabled), true);
   assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, task: 'not-observed' }), true);
   assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, task: 'ready' }), false);

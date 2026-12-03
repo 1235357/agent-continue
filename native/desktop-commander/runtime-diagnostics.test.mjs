@@ -476,6 +476,8 @@ if (result.operation.status !== 'settled') process.exit(1);
       assert.equal(ran.stdout, '');
       assert.equal(fs.readFileSync(marker, 'utf8'), '1');
       const recovery = path.join(env.LOCALAPPDATA, 'AgentContinue');
+      const saved = JSON.parse(fs.readFileSync(path.join(recovery, 'official-runtime-startup.json'), 'utf8'));
+      assert.equal(saved.enabled, mode === 'complete');
       const before = snapshot(recovery);
       const request = { version: 1, id: 'host-replacement', action: 'official-startup-operation-status', startupAction: 'enable' };
       const result = await runHost(fixture, request, fixture.origin, ['--browser-wake'], env);
