@@ -1120,9 +1120,11 @@ try {
       pass('reopened Devices retains the unknown startup request and only probes the original bridge');
     } finally { await fixture.context.close(); }
   }
-  for (const [nativeStatus, savedStartup, expectedFeedback] of [
-    ['settled', 'enabled', /previous operation receipt.*not sent again/i],
-    ['unknown', 'disabled', /confirmed sign-in recovery is disabled.*remains unconfirmed/i],
+  for (const [nativeStatus, savedStartup, entry, expectedFeedback] of [
+    ['settled', 'enabled', 'not-observed', /previous operation receipt.*not sent again/i],
+    ['not-executed', 'not-configured', 'not-observed', /previous operation receipt.*not sent again/i],
+    ['unknown', 'disabled', 'not-observed', /confirmed sign-in recovery is disabled.*remains unconfirmed/i],
+    ['unknown', 'disabled', 'ready', /confirmed sign-in recovery is disabled.*remains unconfirmed/i],
   ]) {
     const fixture = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
       startupStatusMode: 'primary-absent', startupControlMode: 'transport',
@@ -1139,13 +1141,21 @@ try {
         (await chrome.storage.local.get(['officialStartupOperationV1'])).officialStartupOperationV1);
       await page.reload();
       await page.locator('.startup-recovery > summary').click();
-      await page.evaluate(({ id, action, savedStartup, nativeStatus }) => {
+      await page.evaluate(({ id, action, savedStartup, nativeStatus, entry }) => {
         __deviceMock.startupStatusMode = 'ready';
-        Object.assign(__deviceMock.startupState, { enabled: savedStartup, task: 'ready', mechanism: 'task-scheduler' });
+        Object.assign(__deviceMock.startupState, savedStartup === 'not-configured'
+          ? { enabled: savedStartup, task: 'not-observed', entry, mechanism: 'none',
+              helper: 'not-observed', profile: 'not-observed', user: 'not-observed' }
+          : { enabled: savedStartup, task: 'ready', entry, mechanism: entry === 'ready' ? 'conflict' : 'task-scheduler' });
+        if (savedStartup === 'not-configured') __deviceMock.officialState = {
+          mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+          client: 'running', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed',
+        };
         __deviceMock.startupOperationResult = { id, action, status: nativeStatus };
-      }, { ...original, savedStartup, nativeStatus });
+      }, { ...original, savedStartup, nativeStatus, entry });
       await page.locator('#checkOfficialStartup').click();
-      await page.waitForFunction(() => !document.querySelector('#officialStartupDisable').disabled);
+      await page.waitForFunction(id => !document.querySelector(id).disabled,
+        nativeStatus === 'not-executed' ? '#officialStartupEnable' : '#officialStartupDisable');
       assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 0);
       assert.deepEqual(await page.evaluate(() => __deviceMock.startupOperationCalls),
         [{ host: 'com.agentcontinue.device_wake', request: {
@@ -1165,7 +1175,7 @@ try {
         assert.notEqual(cleanup.request.id, original.id);
       }
       assert.deepEqual(fixture.errors, []);
-      pass(`reopened Devices reconciles the original bridge without replay (${nativeStatus})`);
+      pass(`reopened Devices reconciles the original bridge without replay (${nativeStatus}, ${entry})`);
     } finally { await fixture.context.close(); }
   }
   {

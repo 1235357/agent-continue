@@ -528,6 +528,12 @@ test('a fresh startup readback reconciles a replied unknown only with verified a
   assert.equal(canResolveOfficialStartupUnknown(pending, { ...enabled, enabled: 'disabled' }), true);
   assert.equal(canResolveOfficialStartupUnknown(disable, { ...enabled, enabled: 'disabled' }), true);
   assert.equal(canResolveOfficialStartupUnknown(pending, { ...enabled, enabled: 'disabled', task: 'conflict' }), false);
+  assert.equal(canResolveOfficialStartupUnknown(pending, {
+    ...enabled, enabled: 'disabled', entry: 'ready', mechanism: 'conflict',
+  }), true);
+  assert.equal(canResolveOfficialStartupUnknown(pending, {
+    ...enabled, enabled: 'disabled', entry: 'conflict', mechanism: 'conflict',
+  }), false);
   assert.equal(canResolveOfficialStartupUnknown(disable, disabled), true);
   assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, task: 'not-observed' }), true);
   assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, task: 'ready' }), false);

@@ -435,7 +435,7 @@ test('native startup operation lookup is read-only, correlated and scoped to the
   }
 });
 
-for (const [mode, exitCode, expected] of [['complete', 0, 'settled'], ['interrupt', 78, 'unknown']]) {
+for (const [mode, exitCode, expected] of [['complete', 0, 'settled'], ['interrupt', 78, 'unknown'], ['before-write', 79, 'not-executed']]) {
   test(`native startup receipt survives a lost reply and process replacement (${mode})`,
     { skip: process.platform !== 'win32' }, async t => {
       const fixture = await hostFixture(t), env = officialHostFixture(fixture);
@@ -443,7 +443,7 @@ for (const [mode, exitCode, expected] of [['complete', 0, 'settled'], ['interrup
       const marker = path.join(fixture.base, 'simulated-startup-mutations');
       fs.writeFileSync(producer, `import fs from 'node:fs';
 import path from 'node:path';
-import { controlOfficialStartup } from './app/official-startup-runtime.mjs';
+import { controlOfficialStartup, readOfficialStartupOperation } from './app/official-startup-runtime.mjs';
 const mode = process.argv[2];
 const root = path.join(process.env.LOCALAPPDATA, 'AgentContinue');
 const startupFile = path.join(root, 'official-runtime-startup.json');
@@ -456,7 +456,13 @@ const result = await controlOfficialStartup('enable', {
   currentSid: 'S-1-5-21-100-200-300-1001',
   readBinding: () => ({ paused: false, profileSha256 }),
   readTunnel: () => ({ configuration: 'configured', client: 'stopped' }),
-  readTask: () => task,
+  readTask: () => {
+    if (mode === 'before-write') {
+      const pending = readOfficialStartupOperation('host-replacement', 'enable', 'device-wake', startupFile);
+      process.exit(pending?.status === 'in-progress' ? 79 : 1);
+    }
+    return task;
+  },
   readEntry: () => null,
   executeEntry: () => { throw new Error('real startup shortcut must not be used'); },
   executeTask: (action, definition) => {
@@ -474,10 +480,12 @@ if (result.operation.status !== 'settled') process.exit(1);
       });
       assert.equal(ran.status, exitCode, ran.stderr);
       assert.equal(ran.stdout, '');
-      assert.equal(fs.readFileSync(marker, 'utf8'), '1');
+      if (mode === 'before-write') assert.equal(fs.existsSync(marker), false);
+      else assert.equal(fs.readFileSync(marker, 'utf8'), '1');
       const recovery = path.join(env.LOCALAPPDATA, 'AgentContinue');
-      const saved = JSON.parse(fs.readFileSync(path.join(recovery, 'official-runtime-startup.json'), 'utf8'));
-      assert.equal(saved.enabled, mode === 'complete');
+      const startupFile = path.join(recovery, 'official-runtime-startup.json');
+      if (mode === 'before-write') assert.equal(fs.existsSync(startupFile), false);
+      else assert.equal(JSON.parse(fs.readFileSync(startupFile, 'utf8')).enabled, mode === 'complete');
       const before = snapshot(recovery);
       const request = { version: 1, id: 'host-replacement', action: 'official-startup-operation-status', startupAction: 'enable' };
       const result = await runHost(fixture, request, fixture.origin, ['--browser-wake'], env);
@@ -487,7 +495,8 @@ if (result.operation.status !== 'settled') process.exit(1);
         operation: { id: request.id, action: 'enable', status: expected },
       });
       assert.deepEqual(snapshot(recovery), before);
-      assert.equal(fs.readFileSync(marker, 'utf8'), '1');
+      if (mode === 'before-write') assert.equal(fs.existsSync(marker), false);
+      else assert.equal(fs.readFileSync(marker, 'utf8'), '1');
     });
 }
 

@@ -340,6 +340,9 @@ export async function observeOfficialStartupBridge(runtime, { allowWake = () => 
   return { ...current, host: HOST };
 }
 
+export const hasOwnedStartupDuplicate = state => Boolean(state && state.mechanism === 'conflict' &&
+  state.task === 'ready' && state.entry === 'ready');
+
 export function canResolveOfficialStartupUnknown(operation, state) {
   if (operation?.status !== 'unknown' || operation.replyObserved !== true ||
       !validOfficialStartupState(state) || state.user !== 'current') return false;
@@ -348,7 +351,8 @@ export function canResolveOfficialStartupUnknown(operation, state) {
     state.mechanism === 'startup-folder' && taskInactive && state.entry === 'ready';
   if (!['enable', 'disable'].includes(operation.action)) return false;
   if (state.enabled === 'disabled') {
-    return ownedMechanism || state.mechanism === 'none' && taskInactive && state.entry === 'not-observed';
+    return ownedMechanism || hasOwnedStartupDuplicate(state) ||
+      state.mechanism === 'none' && taskInactive && state.entry === 'not-observed';
   }
   return operation.action === 'enable' && state.enabled === 'enabled' &&
     state.helper === 'valid' && state.profile === 'bound' && ownedMechanism;

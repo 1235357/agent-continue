@@ -6,6 +6,7 @@ export const OFFICIAL_STARTUP_TASK = 'AgentContinue Official Runtime';
 export const OFFICIAL_STARTUP_ENTRY = 'AgentContinue Official Runtime.lnk';
 const format = 'agent-continue-official-startup';
 const keys = ['format', 'version', 'enabled', 'taskName', 'nodePath', 'helperPath', 'helperSha256', 'userSid', 'profileSha256'];
+export const LEGACY_STARTUP_ENTRY_DESCRIPTION = 'Agent Continue official runtime sign-in recovery';
 const operationFormat = 'agent-continue-official-startup-operation';
 const operationKeys = ['format', 'version', 'bridge', 'id', 'action', 'status', 'writerPid'];
 const bridges = ['device-control', 'device-wake'];
@@ -17,6 +18,15 @@ const hash = value => /^[a-f0-9]{64}$/.test(value);
 const sid = value => typeof value === 'string' && /^S-1-5-(?:21-\d+-\d+-\d+|\d+)-\d+$/.test(value);
 const localPath = value => typeof value === 'string' && value.isWellFormed() && path.win32.isAbsolute(value) &&
   !/[\x00-\x1f\x7f"]/.test(value) && path.win32.normalize(value) === value;
+const validBindingId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+const bindingDescription = id => 'AgentContinue sign-in recovery: ' + id;
+const validRecord = value => (exact(value, keys) ||
+  exact(value, [...keys, 'bindingId']) && validBindingId(value.bindingId)) &&
+  value.format === format && value.version === 1 && typeof value.enabled === 'boolean' &&
+  value.taskName === OFFICIAL_STARTUP_TASK && localPath(value.nodePath) &&
+  path.win32.basename(value.nodePath).toLowerCase() === 'node.exe' && localPath(value.helperPath) &&
+  path.win32.basename(value.helperPath) === 'official-startup-maintenance.mjs' &&
+  hash(value.helperSha256) && sid(value.userSid) && hash(value.profileSha256);
 
 export function defaultOfficialStartupState(env = process.env) {
   return typeof env.LOCALAPPDATA === 'string' && path.isAbsolute(env.LOCALAPPDATA)
@@ -55,11 +65,7 @@ export function readOfficialStartupRecord(file) {
     const bytes = regular(file, 4096);
     if (!bytes) return null;
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (!exact(value, keys) || value.format !== format || value.version !== 1 || typeof value.enabled !== 'boolean' ||
-        value.taskName !== OFFICIAL_STARTUP_TASK || !localPath(value.nodePath) ||
-        path.win32.basename(value.nodePath).toLowerCase() !== 'node.exe' || !localPath(value.helperPath) ||
-        path.win32.basename(value.helperPath) !== 'official-startup-maintenance.mjs' ||
-        !hash(value.helperSha256) || !sid(value.userSid) || !hash(value.profileSha256)) fail('invalid_official_startup_state');
+    if (!validRecord(value)) fail('invalid_official_startup_state');
     return Object.freeze({ ...value });
   } catch (error) {
     if (error.code === 'ENOENT') return null;
@@ -68,11 +74,7 @@ export function readOfficialStartupRecord(file) {
 }
 
 export function writeOfficialStartupRecord(file, value) {
-  if (!exact(value, keys) || value.format !== format || value.version !== 1 || typeof value.enabled !== 'boolean' ||
-      value.taskName !== OFFICIAL_STARTUP_TASK || !localPath(value.nodePath) ||
-      path.win32.basename(value.nodePath).toLowerCase() !== 'node.exe' || !localPath(value.helperPath) ||
-      path.win32.basename(value.helperPath) !== 'official-startup-maintenance.mjs' ||
-      !hash(value.helperSha256) || !sid(value.userSid) || !hash(value.profileSha256)) fail('invalid_official_startup_state');
+  if (!validRecord(value)) fail('invalid_official_startup_state');
   writeStartupJson(file, value);
 }
 
@@ -93,7 +95,7 @@ function writeStartupJson(file, value) {
 const validOperation = value => exact(value, operationKeys) && value.format === operationFormat &&
   value.version === 1 && bridges.includes(value.bridge) && typeof value.id === 'string' &&
   /^[a-zA-Z0-9_-]{1,64}$/.test(value.id) && ['enable', 'disable'].includes(value.action) &&
-  ['in-progress', 'unknown', 'settled', 'not-executed'].includes(value.status) &&
+  ['preparing', 'in-progress', 'unknown', 'settled', 'not-executed'].includes(value.status) &&
   Number.isSafeInteger(value.writerPid) && value.writerPid > 0;
 
 function startupOperationFile(startupFile, id) {
@@ -125,8 +127,9 @@ export function writeStartupOperation(startupFile, bridge, id, action, status) {
   if (!validOperation(value)) fail('invalid_official_startup_operation');
   const file = startupOperationFile(startupFile, id);
   const previous = readStartupOperation(startupFile, id);
-  if (previous && (previous.bridge !== bridge || previous.action !== action ||
-      previous.status !== 'in-progress' || status === 'in-progress' || previous.writerPid !== process.pid)) {
+  if (previous && (previous.bridge !== bridge || previous.action !== action || status === 'preparing' ||
+      !['preparing', 'in-progress'].includes(previous.status) ||
+      previous.status === 'in-progress' && status === 'in-progress' || previous.writerPid !== process.pid)) {
     fail('official_startup_operation_already_consumed');
   }
   if (!previous) {
@@ -139,9 +142,10 @@ export function writeStartupOperation(startupFile, bridge, id, action, status) {
       observed.status !== status || observed.writerPid !== process.pid) fail('official_startup_write_failed');
 }
 
-export function buildOfficialStartupTask({ nodePath, helperPath, userSid } = {}) {
+export function buildOfficialStartupTask({ nodePath, helperPath, userSid, bindingId } = {}) {
   if (!localPath(nodePath) || path.win32.basename(nodePath).toLowerCase() !== 'node.exe' ||
-      !localPath(helperPath) || path.win32.basename(helperPath) !== 'official-startup-maintenance.mjs' || !sid(userSid)) {
+      !localPath(helperPath) || path.win32.basename(helperPath) !== 'official-startup-maintenance.mjs' || !sid(userSid) ||
+      bindingId !== undefined && !validBindingId(bindingId)) {
     fail('invalid_official_startup_task');
   }
   return Object.freeze({
@@ -154,12 +158,14 @@ export function buildOfficialStartupTask({ nodePath, helperPath, userSid } = {})
     trigger: 'AtLogon',
     multipleInstances: 'IgnoreNew',
     actionCount: 1,
+    ...(bindingId === undefined ? {} : { description: bindingDescription(bindingId) }),
   });
 }
 
-export function buildOfficialStartupEntry({ nodePath, helperPath } = {}) {
+export function buildOfficialStartupEntry({ nodePath, helperPath, bindingId } = {}) {
   if (!localPath(nodePath) || path.win32.basename(nodePath).toLowerCase() !== 'node.exe' ||
-      !localPath(helperPath) || path.win32.basename(helperPath) !== 'official-startup-maintenance.mjs') {
+      !localPath(helperPath) || path.win32.basename(helperPath) !== 'official-startup-maintenance.mjs' ||
+      bindingId !== undefined && !validBindingId(bindingId)) {
     fail('invalid_official_startup_entry');
   }
   return Object.freeze({
@@ -168,11 +174,14 @@ export function buildOfficialStartupEntry({ nodePath, helperPath } = {}) {
     arguments: '"' + helperPath + '"',
     workingDirectory: path.win32.dirname(helperPath),
     windowStyle: 7,
+    ...(bindingId === undefined ? {} : { description: bindingDescription(bindingId) }),
   });
 }
 
 export function parseOfficialStartupEntry(value, expected) {
   const keys = ['targetPath', 'arguments', 'workingDirectory', 'windowStyle'];
+  if (expected.description !== undefined) keys.push('description');
+  else if (value?.description === LEGACY_STARTUP_ENTRY_DESCRIPTION) value = withoutDescription(value);
   if (!exact(value, keys) || keys.some(key => value[key] !== expected[key])) return { state: 'conflict' };
   return { state: 'ready' };
 }
@@ -207,7 +216,12 @@ export function officialStartupRepairDecision({ record, control, operation } = {
 
 export function parseOfficialStartupTask(value, expected) {
   const required = [...Object.keys(expected), 'state'];
+  if (expected.description === undefined && value?.description === '') value = withoutDescription(value);
   if (!exact(value, required) || Object.entries(expected).some(([key, item]) => value[key] !== item) ||
       !['Ready', 'Running', 'Queued', 'Disabled'].includes(value.state)) return { state: 'conflict' };
   return { state: value.state === 'Disabled' ? 'disabled' : 'ready' };
+}
+
+function withoutDescription({ description: _description, ...value }) {
+  return value;
 }

@@ -1,5 +1,5 @@
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
-import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
+import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, hasOwnedStartupDuplicate, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
@@ -1419,7 +1419,8 @@ function officialStartupActionPermitted(action, state = controller.getState()) {
       officialStartupOutcomeUnresolved() || pendingAction || pendingOfficialAction) return false;
   if (action === 'disable') return ['enabled', 'disabled'].includes(value.enabled) &&
     (['ready', 'disabled'].includes(value.task) || value.entry === 'ready') &&
-    ['task-scheduler', 'startup-folder', 'none'].includes(value.mechanism) && value.user === 'current';
+    (['task-scheduler', 'startup-folder', 'none'].includes(value.mechanism) ||
+      value.enabled === 'disabled' && hasOwnedStartupDuplicate(value)) && value.user === 'current';
   if (action !== 'enable') return false;
   if (value.enabled === 'not-configured') {
     const official = officialStartupDiagnostic.tunnelForFirstEnable;

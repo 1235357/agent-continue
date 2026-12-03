@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
+  LEGACY_STARTUP_ENTRY_DESCRIPTION,
   OFFICIAL_STARTUP_TASK,
   buildOfficialStartupTask,
   buildOfficialStartupEntry,
@@ -73,7 +74,7 @@ async function readTask(env) {
         $trigger = 'AtLogon'
       }
     }
-    [pscustomobject]@{ taskName = $task.TaskName; execute = $task.Actions[0].Execute; arguments = $task.Actions[0].Arguments; actionCount = $task.Actions.Count; userSid = $task.Principal.UserId; logonType = [string]$task.Principal.LogonType; runLevel = [string]$task.Principal.RunLevel; trigger = $trigger; multipleInstances = [string]$task.Settings.MultipleInstances; state = [string]$task.State } | ConvertTo-Json -Compress
+    [pscustomobject]@{ taskName = $task.TaskName; execute = $task.Actions[0].Execute; arguments = $task.Actions[0].Arguments; actionCount = $task.Actions.Count; userSid = $task.Principal.UserId; logonType = [string]$task.Principal.LogonType; runLevel = [string]$task.Principal.RunLevel; trigger = $trigger; multipleInstances = [string]$task.Settings.MultipleInstances; state = [string]$task.State; description = [string]$task.Description } | ConvertTo-Json -Compress
   `;
   const output = runPowerShell(env, script).trim();
   if (!output) throw new Error('invalid_task_observation');
@@ -84,7 +85,7 @@ async function readTask(env) {
 async function readStartupEntry(env) {
   const file = defaultOfficialStartupEntry(env);
   if (!file) throw new Error('invalid_startup_entry');
-  const script = `$ErrorActionPreference = 'Stop'; $path = ${quote(file)}; if (-not (Test-Path -LiteralPath $path)) { 'null' } else { $shell = New-Object -ComObject WScript.Shell; $entry = $shell.CreateShortcut($path); [pscustomobject]@{ targetPath = $entry.TargetPath; arguments = $entry.Arguments; workingDirectory = $entry.WorkingDirectory; windowStyle = [int]$entry.WindowStyle } | ConvertTo-Json -Compress }`;
+  const script = `$ErrorActionPreference = 'Stop'; $path = ${quote(file)}; if (-not (Test-Path -LiteralPath $path)) { 'null' } else { $shell = New-Object -ComObject WScript.Shell; $entry = $shell.CreateShortcut($path); [pscustomobject]@{ targetPath = $entry.TargetPath; arguments = $entry.Arguments; workingDirectory = $entry.WorkingDirectory; windowStyle = [int]$entry.WindowStyle; description = [string]$entry.Description } | ConvertTo-Json -Compress }`;
   const output = runPowerShell(env, script).trim();
   if (!output) throw new Error('invalid_startup_entry');
   const value = JSON.parse(output);
@@ -96,9 +97,9 @@ async function executeStartupEntry(env, action, entry) {
   if (!file) throw new Error('invalid_startup_entry');
   let script;
   if (action === 'register') {
-    script = `$ErrorActionPreference = 'Stop'; $final = ${quote(file)}; if (Test-Path -LiteralPath $final) { throw 'startup_entry_exists' }; $temp = Join-Path (Split-Path -Parent $final) ('.AgentContinue-' + [guid]::NewGuid().ToString('N') + '.lnk'); try { $shell = New-Object -ComObject WScript.Shell; $entry = $shell.CreateShortcut($temp); $entry.TargetPath = ${quote(entry.targetPath)}; $entry.Arguments = ${quote(entry.arguments)}; $entry.WorkingDirectory = ${quote(entry.workingDirectory)}; $entry.WindowStyle = ${entry.windowStyle}; $entry.Description = 'Agent Continue official runtime sign-in recovery'; $entry.Save(); [IO.File]::Move($temp, $final) } catch { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }; throw }`;
+    script = `$ErrorActionPreference = 'Stop'; $final = ${quote(file)}; if (Test-Path -LiteralPath $final) { throw 'startup_entry_exists' }; $temp = Join-Path (Split-Path -Parent $final) ('.AgentContinue-' + [guid]::NewGuid().ToString('N') + '.lnk'); try { $shell = New-Object -ComObject WScript.Shell; $entry = $shell.CreateShortcut($temp); $entry.TargetPath = ${quote(entry.targetPath)}; $entry.Arguments = ${quote(entry.arguments)}; $entry.WorkingDirectory = ${quote(entry.workingDirectory)}; $entry.WindowStyle = ${entry.windowStyle}; $entry.Description = ${quote(entry.description ?? LEGACY_STARTUP_ENTRY_DESCRIPTION)}; $entry.Save(); [IO.File]::Move($temp, $final) } catch { if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }; throw }`;
   } else if (action === 'remove') {
-    script = `$ErrorActionPreference = 'Stop'; $final = ${quote(file)}; if (-not (Test-Path -LiteralPath $final)) { return }; $shell = New-Object -ComObject WScript.Shell; $entry = $shell.CreateShortcut($final); if ($entry.TargetPath -cne ${quote(entry.targetPath)} -or $entry.Arguments -cne ${quote(entry.arguments)} -or $entry.WorkingDirectory -cne ${quote(entry.workingDirectory)} -or [int]$entry.WindowStyle -ne ${entry.windowStyle}) { throw 'startup_entry_conflict' }; [IO.File]::Delete($final)`;
+    script = `$ErrorActionPreference = 'Stop'; $final = ${quote(file)}; if (-not (Test-Path -LiteralPath $final)) { return }; $shell = New-Object -ComObject WScript.Shell; $entry = $shell.CreateShortcut($final); if ($entry.Description -cne ${quote(entry.description ?? LEGACY_STARTUP_ENTRY_DESCRIPTION)} -or $entry.TargetPath -cne ${quote(entry.targetPath)} -or $entry.Arguments -cne ${quote(entry.arguments)} -or $entry.WorkingDirectory -cne ${quote(entry.workingDirectory)} -or [int]$entry.WindowStyle -ne ${entry.windowStyle}) { throw 'startup_entry_conflict' }; [IO.File]::Delete($final)`;
   } else throw new Error('invalid_startup_entry_action');
   runPowerShell(env, script);
 }
@@ -106,11 +107,21 @@ async function executeStartupEntry(env, action, entry) {
 async function executeTask(env, action, task) {
   let script;
   if (action === 'register') {
-    script = `$ErrorActionPreference = 'Stop'; $action = New-ScheduledTaskAction -Execute ${quote(task.execute)} -Argument ${quote(task.arguments)}; $trigger = New-ScheduledTaskTrigger -AtLogOn; $principal = New-ScheduledTaskPrincipal -UserId ${quote(task.userSid)} -LogonType Interactive -RunLevel Limited; $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask ${startupTaskTarget} -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null`;
-  } else if (action === 'enable') {
-    script = `Enable-ScheduledTask ${startupTaskTarget} -ErrorAction Stop | Out-Null`;
-  } else if (action === 'disable') {
-    script = `Disable-ScheduledTask ${startupTaskTarget} -ErrorAction Stop | Out-Null`;
+    script = `$ErrorActionPreference = 'Stop'; $action = New-ScheduledTaskAction -Execute ${quote(task.execute)} -Argument ${quote(task.arguments)}; $trigger = New-ScheduledTaskTrigger -AtLogOn; $principal = New-ScheduledTaskPrincipal -UserId ${quote(task.userSid)} -LogonType Interactive -RunLevel Limited; $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask ${startupTaskTarget} -Action $action -Trigger $trigger -Principal $principal -Settings $settings${task.description === undefined ? '' : ' -Description ' + quote(task.description)} | Out-Null`;
+  } else if (action === 'enable' || action === 'disable') {
+    const command = action === 'enable' ? 'Enable-ScheduledTask' : 'Disable-ScheduledTask';
+    script = `
+      $ErrorActionPreference = 'Stop'
+      $current = Get-ScheduledTask ${startupTaskTarget}
+      if (@($current).Count -ne 1 -or [string]$current.Description -cne ${quote(task.description ?? '')} -or
+          $current.Actions.Count -ne 1 -or $current.Actions[0].Execute -cne ${quote(task.execute)} -or
+          $current.Actions[0].Arguments -cne ${quote(task.arguments)} -or
+          $current.Principal.UserId -cne ${quote(task.userSid)} -or
+          [string]$current.Principal.LogonType -cne 'Interactive' -or [string]$current.Principal.RunLevel -cne 'Limited') {
+        throw 'startup_task_conflict'
+      }
+      ${command} -InputObject $current | Out-Null
+    `;
   } else throw new Error('invalid_task_action');
   runPowerShell(env, script);
 }
@@ -186,14 +197,14 @@ export async function readOfficialStartupStatus(options = {}) {
   if (task === 'unknown') taskState = 'unknown';
   else if (task === null) taskState = 'not-observed';
   else {
-    const expected = buildOfficialStartupTask({ nodePath: record.nodePath, helperPath: record.helperPath, userSid: record.userSid });
+    const expected = buildOfficialStartupTask(record);
     taskState = parseOfficialStartupTask(task, expected).state;
   }
   let entryState;
   if (entry === 'unknown') entryState = 'unknown';
   else if (entry === null) entryState = 'not-observed';
   else {
-    const expected = buildOfficialStartupEntry({ nodePath: record.nodePath, helperPath: record.helperPath });
+    const expected = buildOfficialStartupEntry(record);
     entryState = parseOfficialStartupEntry(entry, expected).state;
   }
   return Object.freeze({ enabled: record.enabled ? 'enabled' : 'disabled', task: taskState, entry: entryState,
@@ -223,12 +234,14 @@ export async function controlOfficialStartup(action, options = {}) {
       previous = readStartupOperation(io.startupFile, io.id);
       if (previous) {
         const status = previous.action !== action || previous.bridge !== io.bridge ? 'not-executed' :
-          previous.status === 'in-progress' ? 'unknown' : previous.status;
+          previous.status === 'preparing' ? 'not-executed' :
+            previous.status === 'in-progress' ? 'unknown' : previous.status;
         return await result(status);
       }
-      writeStartupOperation(io.startupFile, io.bridge, io.id, action, 'in-progress');
+      writeStartupOperation(io.startupFile, io.bridge, io.id, action, 'preparing');
     } catch { return await result('not-executed'); }
-    const outcome = await changeOfficialStartup(action, io, result);
+    const markMutation = () => writeStartupOperation(io.startupFile, io.bridge, io.id, action, 'in-progress');
+    const outcome = await changeOfficialStartup(action, io, result, markMutation);
     try { writeStartupOperation(io.startupFile, io.bridge, io.id, action, outcome.operation.status); }
     catch { return Object.freeze({ ...outcome, operation: operation('unknown') }); }
     return outcome;
@@ -241,7 +254,17 @@ export function readOfficialStartupOperation(id, action, bridge, startupFile = d
   if (!startupFile) return null;
   const value = readStartupOperation(startupFile, id);
   if (!value || value.bridge !== bridge || value.action !== action) return null;
-  const status = value.status === 'in-progress' && officialProcessAlive(value.writerPid) === false ? 'unknown' : value.status;
+  let status = value.status;
+  if (status === 'preparing' || status === 'in-progress') {
+    if (officialProcessAlive(value.writerPid) === false) {
+      // The writer may have advanced the journal between the first read and its exit.
+      let latest;
+      try { latest = readStartupOperation(startupFile, id); } catch { }
+      status = latest?.bridge === bridge && latest.action === action && latest.writerPid === value.writerPid
+        ? latest.status === 'preparing' ? 'not-executed' : latest.status === 'in-progress' ? 'unknown' : latest.status
+        : 'unknown';
+    } else status = 'in-progress';
+  }
   return Object.freeze({ id, action, status });
 }
 
@@ -254,25 +277,26 @@ async function saveStartupRecordAndVerify(io, expected) {
   }
 }
 
-async function changeOfficialStartup(action, io, result) {
+async function changeOfficialStartup(action, io, result, markMutation) {
   let record;
   try { record = await io.readRecord(io.startupFile); }
   catch { return result('not-executed'); }
   const state = await readOfficialStartupStatus(io);
   if (action === 'disable') {
     if (!record || state.user !== 'current') return result('not-executed');
+    try { markMutation(); }
+    catch { return result('not-executed'); }
     try { await saveStartupRecordAndVerify(io, { ...record, enabled: false }); }
     catch { return result('unknown'); }
     let uncertain = state.task === 'unknown' || state.entry === 'unknown' || state.entry === 'conflict';
     if (state.task === 'ready') {
       try {
-        await io.executeTask('disable', buildOfficialStartupTask({ nodePath: record.nodePath,
-          helperPath: record.helperPath, userSid: record.userSid }));
+        await io.executeTask('disable', buildOfficialStartupTask(record));
       } catch { uncertain = true; }
     }
     if (state.entry === 'ready') {
       try {
-        await io.executeEntry('remove', buildOfficialStartupEntry({ nodePath: record.nodePath, helperPath: record.helperPath }));
+        await io.executeEntry('remove', buildOfficialStartupEntry(record));
       } catch { uncertain = true; }
     }
     return result(uncertain ? 'unknown' : 'settled');
@@ -295,19 +319,23 @@ async function changeOfficialStartup(action, io, result) {
   if (record) {
     const identity = officialStartupIdentityDecision({ record, helperPath: io.helperPath, helperSha256: helperHash, userSid: sid });
     if (!identity.allowed || record.profileSha256 !== binding.profileSha256) return result('not-executed');
+    if (record.enabled) {
+      return result(['task-scheduler', 'startup-folder'].includes(state.mechanism) ? 'settled' : 'not-executed');
+    }
   }
-  let next, entryCreated = false, mechanismMayHaveChanged = false;
+  let next, mechanismMayHaveChanged = false;
   try {
     next = record ?? { format: 'agent-continue-official-startup', version: 1, enabled: false,
       taskName: OFFICIAL_STARTUP_TASK, nodePath, helperPath: io.helperPath, helperSha256: helperHash,
-      userSid: sid, profileSha256: binding.profileSha256 };
-    const task = buildOfficialStartupTask({ nodePath: next.nodePath, helperPath: next.helperPath, userSid: next.userSid });
-    const entry = buildOfficialStartupEntry({ nodePath: next.nodePath, helperPath: next.helperPath });
+      userSid: sid, profileSha256: binding.profileSha256, bindingId: crypto.randomBytes(16).toString('hex') };
+    const task = buildOfficialStartupTask(next);
+    const entry = buildOfficialStartupEntry(next);
+    if (!record && (!io.entryFile || await io.readTask(io.env) !== null || await io.readEntry(io.env) !== null)) {
+      return result('not-executed');
+    }
+    markMutation();
     if (!record) {
       // Establish an inactive, verifiable owner before either Windows mechanism can be created.
-      if (!io.entryFile || await io.readTask(io.env) !== null || await io.readEntry(io.env) !== null) {
-        return result('not-executed');
-      }
       try { await saveStartupRecordAndVerify(io, next); }
       catch { return result('unknown'); }
     }
@@ -321,7 +349,6 @@ async function changeOfficialStartup(action, io, result) {
         if (error?.message !== 'task_registration_denied') throw error;
         if (state.entry === 'not-observed') {
           await io.executeEntry('register', entry);
-          entryCreated = true;
         }
       }
     }
@@ -337,10 +364,6 @@ async function changeOfficialStartup(action, io, result) {
     if (prepared.user !== 'current' || prepared.helper !== 'valid' || prepared.profile !== 'bound' ||
         !['task-scheduler', 'startup-folder'].includes(prepared.mechanism)) return result('unknown');
     await saveStartupRecordAndVerify(io, { ...next, enabled: true });
-  }
-  catch {
-    if (entryCreated) { try { await io.executeEntry('remove', buildOfficialStartupEntry({ nodePath: next.nodePath, helperPath: next.helperPath })); } catch { } }
-    return result('unknown');
-  }
+  } catch { return result('unknown'); }
   return result('settled');
 }
