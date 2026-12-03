@@ -51,15 +51,23 @@ function options(f, overrides = {}) {
 
 test('receipt lookup rereads queued phase after writer exits rather than trusting stale preparation', t => {
   const f = fixture(t);
-  const outcomes = new Map([['unchanged', 'not-executed'], ['mutating', 'unknown'], ['finished', 'settled']]);
+  const outcomes = new Map([
+    ['unchanged', 'not-executed'], ['mutating', 'unknown'], ['finished', 'settled'], ['unreadable', 'unknown'],
+  ]);
   const advance = status => {
     const id = 'advance-' + status;
     writeStartupOperation(f.startupFile, 'device-control', id, 'enable', 'preparing');
     const probe = t.mock.method(process, 'kill', (pid, signal) => {
       assert.equal(pid, process.pid);
       assert.equal(signal, 0);
-      if (status !== 'unchanged') writeStartupOperation(f.startupFile, 'device-control', id, 'enable', 'in-progress');
+      if (status === 'mutating' || status === 'finished') {
+        writeStartupOperation(f.startupFile, 'device-control', id, 'enable', 'in-progress');
+      }
       if (status === 'finished') writeStartupOperation(f.startupFile, 'device-control', id, 'enable', 'settled');
+      if (status === 'unreadable') {
+        const key = createHash('sha256').update(id, 'ascii').digest('hex');
+        fs.writeFileSync(path.join(path.dirname(f.startupFile), 'official-startup-operations', key + '.json'), '{');
+      }
       throw Object.assign(new Error('synthetic exited writer'), { code: 'ESRCH' });
     });
     try {
