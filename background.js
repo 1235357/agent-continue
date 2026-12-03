@@ -2516,7 +2516,7 @@ async function initialize() {
         jobLogContext(job, null, { code: 'pause-restored', trigger: 'initialize' }));
       return;
     }
-    if (job) { job.systemAwake = await syncPower(job); await setJob(job); if (job.enabled && Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true); }
+    if (job) { job.systemAwake = await syncPower(job); await setJob(job); }
     else await syncPower(null);
     try { await syncAlarm(job); }
     catch {
@@ -2534,6 +2534,7 @@ async function initialize() {
       }
     }
     await updateBadge(job);
+    if (job?.enabled && Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true);
   });
 }
 let initialized = initialize();

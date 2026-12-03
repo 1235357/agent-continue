@@ -40,6 +40,38 @@ test('a dialog report exposes only a pre-dispatch initialization failure as retr
   assert.equal(worker.sends().length, 0);
 });
 
+test('late initialization failure does not reset an observer with a pending dialog report', async () => {
+  const original = await harness();
+  await original.start({ prompt: 'SYNTHETIC_LATE_INIT', startImmediately: false });
+  const gate = deferred();
+  const worker = await harness({
+    skipReady: true,
+    session: copy(original.state.session),
+    local: copy(original.state.local),
+    alarmCreateNoop: true,
+    async beforeStorageGet(area, key) {
+      if (area === 'local' && key === 'resumeJob') await gate.promise;
+    },
+    beforeStorageSet(area, value) {
+      if (area === 'session' && value.job?.enabled === false) {
+        throw new Error('synthetic pause persistence failure after alarm failure');
+      }
+    },
+  });
+  const resets = [];
+  worker.chrome.tabs.sendMessage = async (id, message) => {
+    if (message.type === 'SCAN_DIALOG_CONTEXT' && message.reset) resets.push(id);
+    return { ok: true };
+  };
+  const tab = worker.state.tabs.get(7);
+  const sender = { id: 'synthetic-extension', frameId: 0, url: tab.url, tab };
+  const first = worker.message({ type: 'DIALOG_EXCEPTION', kind: 'unknown-modal' }, sender);
+  gate.resolve();
+  assert.deepEqual(copy(await first), { ok: false, initializationPending: true });
+  assert.deepEqual(resets, []);
+  assert.equal(worker.sends().length, 0);
+});
+
 for (const failureArea of ['session', 'local']) for (const restartKind of ['worker', 'browser']) {
   test(`initialization ${failureArea} persistence failure recovers in the same worker before ${restartKind} restart`, { timeout: 5000 }, async t => {
     const original = await harness();
