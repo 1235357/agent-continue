@@ -4,7 +4,7 @@
 
 向一个已有的 ChatGPT 或 Your dot 会话定时发送自定义提示词。Windows 版本还提供需单独安装、明确授权的文件、Shell 与进程工具。
 
-**3.6.5 观察器可靠性、取消诊断归因、事故遥测完整性与受保护官方连接基线 · Manifest V3 · 免费 · MIT 开源**
+**3.6.6 长会话 Dot 主线程性能优化（`content.js` / `adapter.js` / `dialog-classifier.js`）、观察器可靠性、取消诊断归因与事故遥测完整性 · Manifest V3 · 免费 · MIT 开源**
 
 [Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga) · [GitHub Releases](https://github.com/1235357/agent-continue/releases) · [源码](https://github.com/1235357/agent-continue) · [更新记录](CHANGELOG.md) · [隐私说明（英文）](PRIVACY.md)
 

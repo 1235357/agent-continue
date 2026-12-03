@@ -63,7 +63,7 @@ Committed workspace files:
 
 ## Architecture Map & Handoff Context
 
-- **Latest handoff**: [docs/handoffs/2026-12-02-v3.6.5-HANDOFF.md](handoffs/2026-12-02-v3.6.5-HANDOFF.md)
+- **Latest handoff**: [docs/handoffs/2026-12-02-v3.6.6-HANDOFF.md](handoffs/2026-12-02-v3.6.6-HANDOFF.md)
 - **Colleague quick prompt**: [docs/handoffs/COLLEAGUE-PROMPT.zh-CN.md](handoffs/COLLEAGUE-PROMPT.zh-CN.md)
 - **Dot full-delegation prompt templates**: [docs/prompts/FULL-DELEGATION-DOT-PROMPT.md](prompts/FULL-DELEGATION-DOT-PROMPT.md)
 - **Windows direct tunnel & Desktop Commander notes**: [docs/WINDOWS-DIRECT-TUNNEL-SSH-ARCHITECTURE.md](WINDOWS-DIRECT-TUNNEL-SSH-ARCHITECTURE.md)

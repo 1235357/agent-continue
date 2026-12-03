@@ -1,13 +1,14 @@
-# 可直接复制给接手同事（v3.6.5 · 2026-12-02 更新）
+# 可直接复制给接手同事（v3.6.6 · 2026-12-02 更新）
 
-请接手 **Agent Continue**（仓库：`https://github.com/1235357/agent-continue.git`，分支 `main`，当前版本 **`v3.6.5`**），先按顺序阅读：
+请接手 **Agent Continue**（仓库：`https://github.com/1235357/agent-continue.git`，分支 `main`，当前版本 **`v3.6.6`**），先按顺序阅读：
 
-1. [docs/handoffs/2026-12-02-v3.6.5-HANDOFF.md](./2026-12-02-v3.6.5-HANDOFF.md)（**最新交接文档**：v3.6.4→v3.6.5 全部已解决问题、本机 Host 状态、剩余实机观察项与下一阶段路线）
-2. [docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md](../DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md)（Revision 10 完整设计与验收契约）
-3. [docs/handoffs/2026-11-28-AGENT-CONTINUE-RETROSPECTIVE.zh-CN.md](./2026-11-28-AGENT-CONTINUE-RETROSPECTIVE.zh-CN.md)（全流程实战复盘与原则）
-4. [docs/DEVELOPMENT-SETUP.md](../DEVELOPMENT-SETUP.md)（开发环境一键安装、VS Code 配置、扩展热加载与全量测试矩阵）
-5. [docs/prompts/FULL-DELEGATION-DOT-PROMPT.md](../prompts/FULL-DELEGATION-DOT-PROMPT.md)（全权代理 / 分身事前放权与 `/elephant-goldfish` 提示词模板）
-6. [CONTRIBUTING.md](../../CONTRIBUTING.md) 与 [CHANGELOG.md](../../CHANGELOG.md)
+1. [docs/handoffs/2026-12-02-v3.6.6-HANDOFF.md](./2026-12-02-v3.6.6-HANDOFF.md)（**最新交接文档**：v3.6.6 长会话 Dot 首页卡死性能根因与百倍级提速修复、v3.6.5→v3.6.6 全部已解决问题、本机 Host 状态与实机核验清单）
+2. [docs/handoffs/2026-12-02-v3.6.5-HANDOFF.md](./2026-12-02-v3.6.5-HANDOFF.md)（v3.6.5 Revision 10 观察器/遥测/闹钟相位修复与受保护官方连接记录）
+3. [docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md](../DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md)（Revision 10 完整设计与验收契约）
+4. [docs/handoffs/2026-11-28-AGENT-CONTINUE-RETROSPECTIVE.zh-CN.md](./2026-11-28-AGENT-CONTINUE-RETROSPECTIVE.zh-CN.md)（全流程实战复盘与原则）
+5. [docs/DEVELOPMENT-SETUP.md](../DEVELOPMENT-SETUP.md)（开发环境一键安装、VS Code 配置、扩展热加载与全量测试矩阵）
+6. [docs/prompts/FULL-DELEGATION-DOT-PROMPT.md](../prompts/FULL-DELEGATION-DOT-PROMPT.md)（全权代理 / 分身事前放权与 `/elephant-goldfish` 提示词模板）
+7. [CONTRIBUTING.md](../../CONTRIBUTING.md) 与 [CHANGELOG.md](../../CHANGELOG.md)
 
 ## 一键配置本地开发环境
 
@@ -21,21 +22,24 @@
   ```
 完成后打开 `chrome://extensions` 开启开发者模式，点击 **加载已解压的扩展程序** 选择仓库根目录即可实测（VS Code 任务已配置在 `.vscode/tasks.json`）。
 
-## 当前核心进展与严禁破坏的不变量（v3.6.5）
+## 当前核心进展与严禁破坏的不变量（v3.6.6）
 
-1. **v3.6.5 已落地的修复（基于 2026-12-02 `v3.6.4` 852 条实机日志 + v3.4.3 设计）**：
-   - **消除 `unknown-modal` 误报（v3.6.4 曾出现 18 次）**：`dialog-classifier.js` 新增 `isVisibleBlockingDialog()` 与 `pruneHiddenDialogTimers()`（在认证返回前先清理隐藏 `forceMount` 计时器、`display: contents` + `TreeWalker(SHOW_TEXT)` 盒子校验、仅在 `node === dialog` 检查 `pointer-events: none`、`resetDialogTimers()` 重置键不破坏 `WeakMap` 引用）。
-   - **零漏报接管监听 & 3 次防误停循环保护**：`content.js` 与 `adapter.js` 统一使用 `card:${userCount}:` 模态 token 状态机（未关弹窗跨回复保持原 token 防 3 次连发暂停；关闭再打开 `forceMount` 自动推进计数），修复 `.typing-indicator` + 主输入框 Send 判定、Citation fixed 浮层隔离、`\b` 单词边界正则与 `else if` 饥饿。
-   - **消除 120s 短重试相位漂移与静默 `cancelled`**：`background.js` 的 `syncAlarm()` 将 `earlyShortRetry` 锚定到 `job.nextAt`，避免 27–247ms 早到周期闹钟被静默跳过拖成 120s；`checkRun()` 仅在最终结算为 `'cancelled'` 时把具体拒因（`page-mismatch`/`target-mismatch`/`invalid-phase`/`cancelled`）写入诊断并输出去重后的 `'cancelled'` 活动日志（保持 **Schema 7** 不变）。
-   - **`incidentDeliveries` 有界净化**：`isIncidentTrace()` 排除 `'running'`、`initialize()` 在所有早返回前执行 250ms 有界清理并通过 `diagnosticStorageWrite` 防 `CLEAR_LOGS` 复活。
-   - **受保护官方运行时连接基线（`e38d630`）**：保护已绑定公式化 `official-runtime*.json` 免受误覆盖并收紧启动就绪校验。
+1. **v3.6.6 性能根治（针对用户反馈 `v3.6.5` 启动即卡死长会话 Dot 页，见 `seq 1949` 与实机截图）**：
+   - **消除 `content.js` / `adapter.js` 全表样式与布局回流轰炸**：在按钮/回合循环中改为先做廉价属性/禁用/文本正则预过滤，再做 `isVisibleNonOverlay`/`visible` 检测；`recentTurns` 与 `observeIdleTakeoverPrompt`/`checkTakeoverConversationPrompt`/`detectCaptchaOr2FABlock`/`confirmSubmission` 改为从尾部倒序早停（`lastMessageNode`、`O(1)` 均摊）；`findDotSignInCardToken()` 合并单次按钮遍历并延迟统计用户回合。
+   - **单次同步扫描短期缓存（绝不跨 `await`）**：在 `dialog-classifier.js`、`content.js`、`adapter.js` 的单次同步检查内复用 `WeakMap` `styleCache` 与 `currentOverlayScope`，并短路 `getBoundingClientRect()` 优先于 `offsetWidth`/`getClientRects()`；合成压测下 `content.js` 单轮检查 `getComputedStyle` 从 `264,263` 降至 `944`（-99.6%）、布局读从 `13,787` 降至 `14`（-99.9%），rAF 最大帧间隔从 `189.9 ms` 降至 `18.9 ms`。
+   - **裁剪 `display: contents` 有界自顶向下遍历**：三份脚本均以自顶向下隐藏子树剪枝 + 上限保护（`maxElements`/`maxTextNodes`/`maxChecks`）替代 `querySelectorAll('*')` + `isChainVisibleUpTo` + 全量 `TreeWalker`，同时保留 `FakeElement` 兼容。
+   - **平息 `MutationObserver` 闪烁风暴与重复注入**：`content.js` 对 `SCAN_DIALOG_CONTEXT` 回应 `sendResponse({ ok: true })` 避免 `pingDialogObserver` 重复触发 `executeScript`；移除 `attributeFilter` 中的 `'class'`/`'style'` 噪音；忽略 `.typing-indicator` / `[aria-busy="true"]` / `svg` / sidebar / 输入框内部变更；将 `lastScanAt = Date.now()` 移入 `finally` 确保 `scanRescheduleQueued` 遵守完整 2,000 ms 冷却。
 
-2. **安全边界与测试硬约束（严禁破坏）**：
+2. **v3.6.5 已落地的 Revision 10 修复基线**：
+   - **消除 `unknown-modal` 误报**、**`card:${userCount}:` 模态 token 状态机**、**`syncAlarm()` `earlyShortRetry` 60s 相位对齐**、**`checkRun()` 取消子原因归因**、**`incidentDeliveries` 有界净化**、**受保护官方运行时连接基线（`e38d630`）**。
+
+3. **安全边界与测试硬约束（严禁破坏）**：
    - `DEFAULT_CONFIG` 中 `autoAllow` / `autoAuthorizeTakeover` 默认必须为 `false`；真实 CAPTCHA 控件必须暂停；未知提交绝不盲重放。
-   - `delivery-diagnostics.js` 与 `activity-export.js` 保持 **Schema 7** 不变；`persistDeliveryTrace` 保持 `get('deliveryDiagnostics')` 单字符串键查询（兼容 `tests/background-v2-tests.mjs` 桩）。
+   - 短期 `styleCache` / `overlayRoots` **严禁跨 `await`（如 `wait()` / `stillAllowed()` / `safeSendMessage()`）复用**，防止读取过期样式/浮层状态。
+   - `delivery-diagnostics.js` 与 `activity-export.js` 保持 **Schema 7** 不变；`persistDeliveryTrace` 保持 `get('deliveryDiagnostics')` 单字符串键查询。
    - `package.json` CLI 版本独立保持 `"0.3.0"`，仅更新 `manifest.json`、`docs/STORE-LISTING.en.md`（line 3 两处）与 `CHANGELOG.md`。
    - **绝不提交** `native/dev/*.pem` 或 `private/`；更新 `%LOCALAPPDATA%\AgentContinue\app\` 时不得直接执行 `-ReplaceExisting` 惊扰用户运行中的 `official-runtime*.json` / `state/` / `tunnel-client`。
 
-3. **下一阶段优先事项**：
-   - 回收用户更新到 **v3.6.5**（扩展已热加载 + Host Payload `current`）后的长跑日志，实机核验：**① `unknown-modal` 归零、② `cancelled` 不再静默及短重试保持 60s 节律、③ Dot 流式输出时 disabled Send + `.typing-indicator` 是否需要更细流式信号**。
-   - 继续推进 Windows Direct OpenAI Tunnel (`openai/tunnel-client`) + Desktop Commander + SSH 预检稳定化与商店（CWS `v3.6.5`）及 GitHub Release 资产验证。
+4. **下一阶段优先事项**：
+   - 请用户热重载 **`v3.6.6`** 后在长会话 ChatGPT Dot 实战跑一轮，确认页面零卡顿、可顺畅发送与自动推进，并回收导出 `agent-continue-activity_*.json` 核验 `unknown-modal`、`cancelled` 归因与短重试 60s 节律。
+   - 若 Dot 在流式生成期间出现 `.typing-indicator` + 禁用 Send 并提前匹配半截文本触发 `takeover-needed`，按设计文档 §4 根据实机 DOM 增补流式判据；继续推进 Windows Direct Tunnel (`openai/tunnel-client`) / Release 与 CWS 上架收尾。

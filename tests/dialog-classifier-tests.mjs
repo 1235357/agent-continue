@@ -566,3 +566,45 @@ test('TC-12: display: contents rect checks, empty-shell filter, forceMount dwell
     delete doc.createTreeWalker;
   }
 });
+
+test('TC-13: Performance & pruning guard — large hidden display:contents tree prunes subtrees without O(D*depth) style blowup', () => {
+  doc.title = 'ChatGPT';
+  doc.body = new FakeElement('body');
+  doc.elementsById.clear();
+  window.location.hostname = 'chatgpt.com';
+  window.location.pathname = '/dots/perf';
+  let styleQueries = 0;
+  const origGetComputedStyle = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = el => {
+    styleQueries++;
+    return origGetComputedStyle(el);
+  };
+  try {
+    let container = doc.body;
+    for (let d = 0; d < 20; d++) {
+      const layer = new FakeElement('div', { id: `layer-${d}` });
+      container.appendChild(layer);
+      container = layer;
+    }
+    const dcDlg = new FakeElement('div', { role: 'dialog', 'data-display': 'contents' });
+    dcDlg.getBoundingClientRect = () => ({ width: 0, height: 0 });
+    for (let i = 0; i < 40; i++) {
+      const hiddenSub = new FakeElement('div', { 'data-display': 'none' });
+      for (let j = 0; j < 40; j++) {
+        hiddenSub.appendChild(new FakeElement('span', {}, `hidden-${i}-${j}`));
+      }
+      dcDlg.appendChild(hiddenSub);
+    }
+    container.appendChild(dcDlg);
+    styleQueries = 0;
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) {
+      assert.equal(classifyDialogContext().kind, 'none');
+    }
+    const elapsed = performance.now() - t0;
+    assert.ok(styleQueries < 3000, `Expected pruned subtree traversal (< 3000 style queries across 20 calls), got ${styleQueries}`);
+    assert.ok(elapsed < 100, `Expected 20 calls under 100ms, got ${elapsed.toFixed(1)}ms`);
+  } finally {
+    globalThis.getComputedStyle = origGetComputedStyle;
+  }
+});

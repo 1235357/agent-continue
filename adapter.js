@@ -163,12 +163,23 @@ export async function pageAction(args) {
 
   // In background tabs or minimized windows on Windows, getClientRects() may return empty rects
   // even though the element is connected and visible. Check display/visibility and visibilityState.
-  const isNodeHiddenOrClosed = node => {
+  const getCachedStyle = (node, styleCache) => {
+    if (!node || typeof getComputedStyle !== 'function') return null;
+    if (styleCache && typeof styleCache.get === 'function') {
+      if (styleCache.has(node)) return styleCache.get(node);
+      const st = getComputedStyle(node);
+      styleCache.set(node, st);
+      return st;
+    }
+    return getComputedStyle(node);
+  };
+
+  const isNodeHiddenOrClosed = (node, styleCache = null) => {
     if (!node) return true;
     if (node.hasAttribute?.('hidden') || node.hasAttribute?.('inert')) return true;
     if (node.getAttribute?.('data-state') === 'closed' || node.getAttribute?.('data-open') === 'false') return true;
     try {
-      const style = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
+      const style = getCachedStyle(node, styleCache);
       if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.opacity === '0')) {
         return true;
       }
@@ -180,59 +191,82 @@ export async function pageAction(args) {
 
   const hasPositiveElementBox = node => {
     try {
-      const hasRect = [...(node.getClientRects?.() || [])].some(r => (r.width > 0 && r.height > 0) || r?.width === undefined);
-      return Boolean(hasRect || node.offsetWidth > 0 || node.offsetHeight > 0);
-    } catch {
-      return false;
-    }
-  };
-
-  const isChainVisibleUpTo = (node, boundary) => {
-    for (let cur = node; cur && cur !== boundary; cur = cur.parentElement) {
-      if (isNodeHiddenOrClosed(cur)) return false;
-    }
-    return true;
-  };
-
-  const visible = element => {
-    if (!element || !element.isConnected) return false;
-    for (let node = element; node; node = node.parentElement) {
-      if (isNodeHiddenOrClosed(node)) return false;
-    }
-    if (document.visibilityState === 'hidden') return true;
-    if (hasPositiveElementBox(element)) return true;
-    try {
-      if (typeof getComputedStyle === 'function' && getComputedStyle(element)?.display === 'contents') {
-        const descendants = element.querySelectorAll?.('*') || [];
-        for (let i = 0; i < descendants.length; i++) {
-          const desc = descendants[i];
-          if (!isChainVisibleUpTo(desc, element)) continue;
-          if (hasPositiveElementBox(desc)) return true;
-        }
-        if (typeof document !== 'undefined'
-            && typeof document.createRange === 'function'
-            && typeof document.createTreeWalker === 'function') {
-          const showText = typeof NodeFilter !== 'undefined' && NodeFilter.SHOW_TEXT ? NodeFilter.SHOW_TEXT : 4;
-          const walker = document.createTreeWalker(element, showText);
-          let textNode = walker?.nextNode?.();
-          while (textNode) {
-            if (String(textNode.nodeValue || '').trim().length > 0 && isChainVisibleUpTo(textNode.parentElement, element)) {
-              const range = document.createRange();
-              range.selectNodeContents(textNode);
-              const tRect = range.getBoundingClientRect?.();
-              if (tRect && tRect.width > 0 && tRect.height > 0) return true;
-            }
-            textNode = walker.nextNode();
-          }
+      const rect = node.getBoundingClientRect?.();
+      if (rect && rect.width > 0 && rect.height > 0) return true;
+      if (node.offsetWidth > 0 || node.offsetHeight > 0) return true;
+      const rects = node.getClientRects?.();
+      if (rects) {
+        for (let i = 0; i < rects.length; i++) {
+          const r = rects[i];
+          if ((r.width > 0 && r.height > 0) || r?.width === undefined) return true;
         }
       }
     } catch {}
     return false;
   };
 
-  const visibleMatches = (selector, root = document) => {
+  const hasVisibleContentsDescendant = (element, styleCache = null, maxElements = 128, maxTextNodes = 64, maxChecks = 512) => {
+    const canMeasureRange = typeof document !== 'undefined' && typeof document.createRange === 'function';
+    const rootKids = element?.childNodes ?? element?.children;
+    if (!rootKids || !rootKids.length) return false;
+    const stack = [];
+    for (let i = rootKids.length - 1; i >= 0; i--) stack.push(rootKids[i]);
+    let visitedElements = 0;
+    let visitedTexts = 0;
+    let totalChecks = 0;
+    while (stack.length > 0) {
+      if (++totalChecks > maxChecks) break;
+      const cur = stack.pop();
+      if (!cur) continue;
+      if (cur.nodeType === 3) {
+        if (!canMeasureRange) continue;
+        if (String(cur.nodeValue || '').trim().length === 0) continue;
+        if (++visitedTexts > maxTextNodes) continue;
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(cur);
+          const tRect = range.getBoundingClientRect?.();
+          if (tRect && tRect.width > 0 && tRect.height > 0) return true;
+        } catch {}
+        continue;
+      }
+      if (cur.nodeType !== undefined && cur.nodeType !== 1) continue;
+      if (isNodeHiddenOrClosed(cur, styleCache)) continue;
+      if (++visitedElements > maxElements) continue;
+      if (hasPositiveElementBox(cur)) return true;
+      const kids = cur.childNodes ?? cur.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      }
+    }
+    return false;
+  };
+
+  const visible = (element, styleCache = null) => {
+    if (!element || !element.isConnected) return false;
+    const cache = styleCache || new WeakMap();
+    for (let node = element; node; node = node.parentElement) {
+      if (isNodeHiddenOrClosed(node, cache)) return false;
+    }
+    if (document.visibilityState === 'hidden') return true;
+    if (hasPositiveElementBox(element)) return true;
     try {
-      return [...root.querySelectorAll(selector)].filter(visible);
+      if (getCachedStyle(element, cache)?.display === 'contents') {
+        return hasVisibleContentsDescendant(element, cache);
+      }
+    } catch {}
+    return false;
+  };
+
+  const visibleMatches = (selector, root = document, styleCache = null) => {
+    try {
+      const cache = styleCache || new WeakMap();
+      const raw = root.querySelectorAll(selector);
+      const out = [];
+      for (let i = 0; i < raw.length; i++) {
+        if (visible(raw[i], cache)) out.push(raw[i]);
+      }
+      return out;
     } catch { return []; }
   };
 
@@ -252,17 +286,18 @@ export async function pageAction(args) {
     : '#prompt-textarea, form[data-chatgpt-composer] .ProseMirror[contenteditable="true"], .ProseMirror[contenteditable="true"]';
   const overlaySelector = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
   const sidebarSelector = 'nav, aside, [role="navigation"], [data-testid*="sidebar"]';
-  const hasFixedAncestor = element => {
+  const hasFixedAncestor = (element, styleCache = null) => {
     for (let node = element?.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
       try {
-        if (getComputedStyle(node).position === 'fixed') return true;
+        if (getCachedStyle(node, styleCache)?.position === 'fixed') return true;
       } catch {}
     }
     return false;
   };
-  const resolveMainEditor = () => {
+  const resolveMainEditor = (styleCache = null) => {
+    const cache = styleCache || new WeakMap();
     const rawEditors = [...document.querySelectorAll(editorSelector)];
-    const editors = [...new Set(rawEditors.filter(el => visible(el) && !el.closest?.(sidebarSelector)))];
+    const editors = [...new Set(rawEditors.filter(el => !el.closest?.(sidebarSelector) && visible(el, cache)))];
     if (!editors.length) return { editor: null, allEditors: editors };
     if (editors.length === 1) {
       const only = editors[0];
@@ -277,14 +312,14 @@ export async function pageAction(args) {
       if (inMain.length === 1) pool = inMain;
     }
     if (pool.length > 1) {
-      const nonFixed = pool.filter(el => !hasFixedAncestor(el));
+      const nonFixed = pool.filter(el => !hasFixedAncestor(el, cache));
       if (nonFixed.length === 1) pool = nonFixed;
     }
     if (pool.length !== 1) return { editor: null, allEditors: editors };
     return { editor: pool[0], allEditors: editors };
   };
-  const currentOverlayScope = () => {
-    const { editor: mainEditor, allEditors } = resolveMainEditor();
+  const currentOverlayScope = (styleCache = null) => {
+    const { editor: mainEditor, allEditors } = resolveMainEditor(styleCache);
     const roots = [];
     if (mainEditor && allEditors.length > 1) {
       for (const candidate of allEditors) {
@@ -298,25 +333,46 @@ export async function pageAction(args) {
         if (top && !top.contains(mainEditor) && !roots.includes(top)) roots.push(top);
       }
     }
-    return el => Boolean(el?.closest?.(overlaySelector) || roots.some(root => root.contains(el)));
+    return el => Boolean(el?.closest?.(overlaySelector) || (roots.length > 0 && roots.some(root => root.contains(el))));
   };
-  const visibleMainMatches = (selector, root = document) => {
-    const matches = visibleMatches(selector, root);
-    if (!matches.length) return matches;
-    const isInOverlay = currentOverlayScope();
-    return matches.filter(el => !isInOverlay(el) && !el.closest?.(sidebarSelector));
+  const visibleMainMatches = (selector, root = document, scope = null) => {
+    try {
+      const raw = root.querySelectorAll(selector);
+      if (!raw.length) return [];
+      const cache = scope?.styleCache || new WeakMap();
+      const isInOverlay = scope?.isInOverlay || currentOverlayScope(cache);
+      const out = [];
+      for (let i = 0; i < raw.length; i++) {
+        const el = raw[i];
+        if (!el.closest?.(sidebarSelector) && !isInOverlay(el) && visible(el, cache)) out.push(el);
+      }
+      return out;
+    } catch { return []; }
   };
-  const isDotPaused = () => {
+  const hasVisibleMainMatch = (selector, root = document, scope = null) => {
+    try {
+      const raw = root.querySelectorAll(selector);
+      if (!raw.length) return false;
+      const cache = scope?.styleCache || new WeakMap();
+      const isInOverlay = scope?.isInOverlay || currentOverlayScope(cache);
+      for (let i = 0; i < raw.length; i++) {
+        const el = raw[i];
+        if (!el.closest?.(sidebarSelector) && !isInOverlay(el) && visible(el, cache)) return true;
+      }
+      return false;
+    } catch { return false; }
+  };
+  const isDotPaused = (scope = null) => {
     if (!isDot) return false;
     try {
-      const isInOverlay = currentOverlayScope();
-      const pills = [...document.querySelectorAll('[data-testid*="pause" i], [data-testid*="resume" i], button[aria-label*="Resume" i], button[aria-label*="Pause" i]')];
-      for (const el of pills) {
-        if (isInOverlay(el) || el.closest?.(sidebarSelector)) continue;
+      const cache = scope?.styleCache || new WeakMap();
+      const isInOverlay = scope?.isInOverlay || currentOverlayScope(cache);
+      const pills = document.querySelectorAll('[data-testid*="pause" i], [data-testid*="resume" i], button[aria-label*="Resume" i], button[aria-label*="Pause" i]');
+      for (let i = 0; i < pills.length; i++) {
+        const el = pills[i];
         const text = el.textContent?.trim();
-        if ((text === '⏸ Paused' || text === 'Paused' || text === '暂停' || text === '已暂停' || (typeof text === 'string' && text.startsWith('⏸'))) && visible(el)) {
-          return true;
-        }
+        if (!((text === '⏸ Paused' || text === 'Paused' || text === '暂停' || text === '已暂停' || (typeof text === 'string' && text.startsWith('⏸'))))) continue;
+        if (!el.closest?.(sidebarSelector) && !isInOverlay(el) && visible(el, cache)) return true;
       }
       return false;
     } catch { return false; }
@@ -333,25 +389,46 @@ export async function pageAction(args) {
 
   const modernMessageKey = element => element?.getAttribute('data-chatgpt-search-message-ids')?.trim().split(/\s+/)[0] || null;
   const messageKey = element => element?.getAttribute('data-message-id') || element?.closest('[data-message-id]')?.getAttribute('data-message-id') || modernMessageKey(element) || element?.getAttribute('data-testid') || element?.id || null;
-  const messageNodes = role => {
-    const isInOverlay = currentOverlayScope();
-    const raw = [...document.querySelectorAll(role === 'user' ? userSelector : assistantSelector)];
+  const messageNodes = (role, scope = null) => {
+    const cache = scope?.styleCache || new WeakMap();
+    const isInOverlay = scope?.isInOverlay || currentOverlayScope(cache);
+    const raw = document.querySelectorAll(role === 'user' ? userSelector : assistantSelector);
     const nodes = [];
-    for (const el of raw) {
+    const seen = new Set();
+    const skipSelector = sidebarSelector + ', [hidden], [inert]';
+    for (let i = 0; i < raw.length; i++) {
+      const el = raw[i];
       const target = isDot ? (el.querySelector?.('.message-body') || el) : (el.closest?.(modernSelector(role)) || el);
-      if (!isInOverlay(target)
-          && !target.closest?.(sidebarSelector + ', [hidden], [inert]')
-          && (role !== 'assistant' || visible(target))
-          && !nodes.includes(target)) {
+      if (!seen.has(target)
+          && !target.closest?.(skipSelector)
+          && !isInOverlay(target)
+          && (role !== 'assistant' || visible(target, cache))) {
+        seen.add(target);
         nodes.push(target);
       }
     }
     return nodes;
   };
+  const lastMessageNode = (role, scope = null) => {
+    const cache = scope?.styleCache || new WeakMap();
+    const isInOverlay = scope?.isInOverlay || currentOverlayScope(cache);
+    const raw = document.querySelectorAll(role === 'user' ? userSelector : assistantSelector);
+    const skipSelector = sidebarSelector + ', [hidden], [inert]';
+    for (let i = raw.length - 1; i >= 0; i--) {
+      const el = raw[i];
+      const target = isDot ? (el.querySelector?.('.message-body') || el) : (el.closest?.(modernSelector(role)) || el);
+      if (!target.closest?.(skipSelector)
+          && !isInOverlay(target)
+          && (role !== 'assistant' || visible(target, cache))) {
+        return target;
+      }
+    }
+    return null;
+  };
 
-  const identity = () => {
+  const identity = (scope = null) => {
     if (!isDot) return null;
-    const isInOverlay = currentOverlayScope();
+    const isInOverlay = scope?.isInOverlay || currentOverlayScope(scope?.styleCache || null);
     const rows = document.querySelectorAll('article.message-row, [data-message-author-role], article[data-testid^="conversation-turn-"]');
     let fallbackIdentity = null;
     // Prefer trailing structured '~' Dot IDs so unhydrated optimistic turn nodes
@@ -359,7 +436,7 @@ export async function pageAction(args) {
     // genuine conversation switches ('acct~other~...') block immediately.
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      if (isInOverlay(row) || row.closest?.(sidebarSelector)) continue;
+      if (row.closest?.(sidebarSelector) || isInOverlay(row)) continue;
       const target = row?.querySelector?.('.message-body') || row;
       const explicit = target?.getAttribute?.('data-message-id')
         || target?.closest?.('[data-message-id]')?.getAttribute?.('data-message-id')
@@ -379,7 +456,9 @@ export async function pageAction(args) {
   };
 
   const assistantState = () => {
-    const messages = messageNodes('assistant');
+    const styleCache = new WeakMap();
+    const scope = { styleCache, isInOverlay: currentOverlayScope(styleCache) };
+    const messages = messageNodes('assistant', scope);
     return { assistantToken: messageKey(messages.at(-1)), assistantCount: messages.length };
   };
 
@@ -407,11 +486,17 @@ export async function pageAction(args) {
   };
   const withinDeadline = () => !revoked && Number.isFinite(args.runDeadline) && Date.now() < args.runDeadline;
   const forceInterrupt = args.waitForIdle !== true;
-  const busy = () => {
-    const paused = isDotPaused();
-    const streaming = visibleMainMatches(busySelector).length > 0;
-    const activeStop = visibleMainMatches(stopSelector).length > 0;
-    const anyPauseControl = visibleMainMatches(pauseSelector).length > 0;
+  const busy = (externalScope = null) => {
+    const scope = externalScope || (() => {
+      const styleCache = new WeakMap();
+      return { styleCache, isInOverlay: currentOverlayScope(styleCache) };
+    })();
+    const paused = isDotPaused(scope);
+    const streaming = hasVisibleMainMatch(busySelector, document, scope);
+    const activeStop = (args.isTakeoverReply === true && isDot)
+      ? hasVisibleMainMatch(stopSelector, document, scope)
+      : false;
+    const anyPauseControl = !streaming ? hasVisibleMainMatch(pauseSelector, document, scope) : true;
     metrics.observations.busy = paused || streaming || anyPauseControl;
     if (args.isTakeoverReply === true && isDot && !activeStop) return false;
     if (args.isTakeoverReply === true && paused && !streaming) return false;
@@ -459,8 +544,8 @@ export async function pageAction(args) {
   if (!samePage()) return result('blocked', '目标会话地址已改变，已停止发送。');
   if (!['ctrl-enter', 'button', 'auto'].includes(sendMethod)) return result('blocked', '发送方式无效，请重新选择。');
 
-  const findComposer = () => {
-    const { editor } = resolveMainEditor();
+  const findComposer = (styleCache = null) => {
+    const { editor } = resolveMainEditor(styleCache);
     if (!editor) return null;
     return {
       editor,
@@ -479,14 +564,14 @@ export async function pageAction(args) {
   const strictCaptchaPattern = /\b(?:captcha|recaptcha|hcaptcha|turnstile|altcha|verify\s+you\s+are\s+human)\b|人机验证|图形验证码/i;
   const captchaOr2FAPattern = /\b(?:captcha|recaptcha|hcaptcha|turnstile|altcha|verify\s+you\s+are\s+human|one-time\s+(?:code|password)|2fa\s+code|verification\s+code|enter\s+(?:your\s+)?password)\b|人机验证|图形验证码|短信验证码|邮箱验证码|输入密码|动态口令/i;
 
-  const pruneTrackedDotCardNodes = isInOverlay => {
+  const pruneTrackedDotCardNodes = (isInOverlay, styleCache = null) => {
     for (const node of [...trackedDotCardNodes]) {
       const isDlg = node?.matches?.(overlaySelector);
       const stillVisible = Boolean(
         node?.isConnected
-        && visible(node)
         && !node.closest?.(sidebarSelector)
         && (isDlg || !isInOverlay(node))
+        && visible(node, styleCache)
         && !closedSignInCardPattern.test(node.textContent || '')
       );
       if (!stillVisible) {
@@ -511,11 +596,11 @@ export async function pageAction(args) {
     return token;
   };
 
-  const detectCaptchaOr2FABlock = () => {
+  const detectCaptchaOr2FABlock = (scope = null) => {
     if (document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .cf-turnstile, .g-recaptcha')) {
       return true;
     }
-    const last = messageNodes('assistant').at(-1);
+    const last = lastMessageNode('assistant', scope);
     const txt = last ? textOf(last) : '';
     const pattern = (isDot && args.autoAuthorizeTakeover === true) ? strictCaptchaPattern : captchaOr2FAPattern;
     return Boolean(txt && pattern.test(txt));
@@ -523,7 +608,7 @@ export async function pageAction(args) {
 
   const authTextPattern = /\b(?:sign\s*in(?:\s+with|\s+to)?|log\s*in(?:\s+with|\s+to)?|login|oauth|re-?authorize|authorize\s+(?:app|with|account)|connect\s+(?:your\s+)?account|link\s+account|session\s+expired|continue\s+with\s+(?:google|microsoft|apple|github|facebook)|password|2fa|two-factor)\b|使用\s*(?:Google|Apple|Microsoft|GitHub)\s*登录|(?:通过|使用)\s*.+\s*账号登录|会话已过期|重新登录|授权登录|同意登录|同意并登录|去登录|连接账号|关联账号|绑定账号/i;
 
-  const detectSessionExpiredOrOffSite = () => {
+  const detectSessionExpiredOrOffSite = (styleCache = null) => {
     const title = String(document.title || '');
     const pathname = String(location.pathname || '');
     const hostname = String(location.hostname || '');
@@ -531,12 +616,12 @@ export async function pageAction(args) {
     const hasLoginSignals = /sign\s+in|session\s+expired|log\s*in|your\s+session|登录|会话已过期|重新登录/i.test(title)
       || /^\/(?:auth\/|login|signin)/i.test(pathname);
     const loginForm = document.querySelector('[data-testid="login-button"], form[action*="login"]');
-    if ((hasLoginSignals && loginForm) || (loginForm && !findComposer())) return 'session-expired';
+    if ((hasLoginSignals && loginForm) || (loginForm && !findComposer(styleCache))) return 'session-expired';
     return null;
   };
 
-  const detectAuthOrLoginBlock = () => {
-    const offSiteOrExpired = detectSessionExpiredOrOffSite();
+  const detectAuthOrLoginBlock = (styleCache = null) => {
+    const offSiteOrExpired = detectSessionExpiredOrOffSite(styleCache);
     if (offSiteOrExpired) return offSiteOrExpired;
     if (isDot && args.autoAuthorizeTakeover === true) {
       return null;
@@ -545,10 +630,11 @@ export async function pageAction(args) {
       const classified = globalThis.__agentContinueClassifyDialog?.();
       if (classified && classified.safe === false) return classified.kind || 'oauth-popup';
     } catch {}
-    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')];
-    for (const dlg of dialogs) {
-      if (!visible(dlg)) continue;
+    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
+    for (let i = 0; i < dialogs.length; i++) {
+      const dlg = dialogs[i];
       if (dlg.closest?.('article.message-row, [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"]')) continue;
+      if (!visible(dlg, styleCache)) continue;
       if (dlg.querySelector('a[href*="accounts.google.com"], a[href*="login.microsoftonline.com"], a[href*="github.com/login/oauth"], a[href*="appleid.apple.com"], button[data-href*="accounts.google.com"], button[data-href*="login.microsoftonline.com"]')) {
         return 'oauth-popup';
       }
@@ -571,37 +657,50 @@ export async function pageAction(args) {
     try { el.click(); } catch {}
   };
 
-  const findDotSignInCard = () => {
+  const findDotSignInCard = (externalScope = null) => {
     if (!isDot) return null;
-    const isInOverlay = currentOverlayScope();
-    pruneTrackedDotCardNodes(isInOverlay);
+    const styleCache = externalScope?.styleCache || new WeakMap();
+    const isInOverlay = externalScope?.isInOverlay || currentOverlayScope(styleCache);
+    const scope = { styleCache, isInOverlay };
+    pruneTrackedDotCardNodes(isInOverlay, styleCache);
     const cardCaptchaPattern = (isDot && args.autoAuthorizeTakeover === true) ? strictCaptchaPattern : captchaOr2FAPattern;
-    const userTurns = messageNodes('user');
-    const lastUserTurn = userTurns.length ? userTurns[userTurns.length - 1] : null;
-    const userCount = userTurns.length;
+    let cachedUserStats = null;
+    const getUserStats = () => {
+      if (cachedUserStats) return cachedUserStats;
+      const userTurns = messageNodes('user', scope);
+      cachedUserStats = {
+        lastUserTurn: userTurns.length ? userTurns[userTurns.length - 1] : null,
+        userCount: userTurns.length,
+      };
+      return cachedUserStats;
+    };
     const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
-    for (const dlg of dialogs) {
-      if (!visible(dlg) || dlg.closest?.(sidebarSelector)) continue;
+    for (let i = 0; i < dialogs.length; i++) {
+      const dlg = dialogs[i];
+      if (dlg.closest?.(sidebarSelector) || !visible(dlg, styleCache)) continue;
       const raw = (dlg.innerText ?? dlg.textContent ?? '').trim();
       const dlgText = stripClosedSignInLines(raw);
       if (!dlgText || !dotSignInModalPattern.test(dlgText) || cardCaptchaPattern.test(dlgText)) continue;
+      const { userCount } = getUserStats();
       return { el: dlg, text: dlgText, token: resolveDotCardToken(dlg, clean(dlgText).slice(0, 120), userCount), surface: 'modal' };
     }
     const btns = document.querySelectorAll('button, [role="button"]');
     for (let i = 0; i < btns.length; i++) {
       const btn = btns[i];
-      if (!btn?.isConnected || btn.disabled || btn.getAttribute('aria-disabled') === 'true') continue;
+      if (!btn?.isConnected || btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.childElementCount > 4) continue;
       const txt = (btn.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!txt || txt.length > 48 || !dotInlineAuthButtonPattern.test(txt) || !visible(btn) || isInOverlay(btn) || btn.closest?.(sidebarSelector)) continue;
+      if (!txt || txt.length > 48 || !dotInlineAuthButtonPattern.test(txt)) continue;
+      if (btn.closest?.(sidebarSelector) || isInOverlay(btn) || !visible(btn, styleCache)) continue;
       let curr = btn.parentElement;
       for (let depth = 0; depth < 8 && curr && curr !== document.body && curr !== document.documentElement; depth++, curr = curr.parentElement) {
-        if (!visible(curr) || isInOverlay(curr) || curr.closest?.(sidebarSelector)) break;
+        if (curr.closest?.(sidebarSelector) || isInOverlay(curr) || !visible(curr, styleCache)) break;
         const raw = (curr.innerText ?? curr.textContent ?? '').trim();
         const cardText = stripClosedSignInLines(raw);
         if (!cardText || cardText.length > 1500) break;
         if (curr.querySelectorAll('article.message-row, [data-message-author-role], [role="textbox"]').length > 1) break;
         if (closedSignInCardPattern.test(raw)) break;
         if (dotInlineCardTextPattern.test(cardText) && !cardCaptchaPattern.test(cardText)) {
+          const { lastUserTurn, userCount } = getUserStats();
           if (lastUserTurn && typeof curr.compareDocumentPosition === 'function' && typeof Node !== 'undefined'
               && (curr.compareDocumentPosition(lastUserTurn) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))) {
             break;
@@ -613,20 +712,25 @@ export async function pageAction(args) {
     return null;
   };
 
-  const tryReturnBrowserControl = () => {
+  const tryReturnBrowserControl = (externalScope = null) => {
     if (args.autoAuthorizeTakeover !== true) return null;
-    if (detectCaptchaOr2FABlock()) {
+    const styleCache = externalScope?.styleCache || new WeakMap();
+    const isInOverlay = externalScope?.isInOverlay || currentOverlayScope(styleCache);
+    const scope = { styleCache, isInOverlay };
+    if (detectCaptchaOr2FABlock(scope)) {
       metrics.observations.busy = true;
       return result('blocked', '检测到需要人工完成人机验证或密码/验证码，已暂停等待处理。', 'captcha-required', { surface: 'modal', evidenceFlags: ['captcha-widget'] });
     }
-    const isInOverlay = currentOverlayScope();
     const cardCaptchaPattern = (isDot && args.autoAuthorizeTakeover === true) ? strictCaptchaPattern : captchaOr2FAPattern;
     const handbackPattern = /^(?:give\s+control\s+back|hand\s+(?:control\s+)?back|return\s+control|交回控制权|归还控制权)$/i;
     const controlButtons = [];
-    for (const el of document.querySelectorAll('button, [role="button"]')) {
+    const btns = document.querySelectorAll('button, [role="button"]');
+    for (let i = 0; i < btns.length; i++) {
+      const el = btns[i];
+      if (!el?.isConnected || el.disabled || el.getAttribute('aria-disabled') === 'true' || el.childElementCount > 4) continue;
       const txt = (el.textContent || '').trim();
       if (!txt || txt.length > 48 || !handbackPattern.test(txt)) continue;
-      if (visible(el) && !isInOverlay(el) && !el.closest?.(sidebarSelector) && !el.disabled && el.getAttribute('aria-disabled') !== 'true') {
+      if (!el.closest?.(sidebarSelector) && !isInOverlay(el) && visible(el, styleCache)) {
         controlButtons.push(el);
       }
     }
@@ -648,18 +752,20 @@ export async function pageAction(args) {
       return result('busy', '已自动归还控制权并继续等待 Dot 推进。', 'auto-allowed-prompt', { surface: 'page', optionKind });
     }
     if (!isDot) return null;
-    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')];
-    for (const dlg of dialogs) {
-      if (!visible(dlg) || dlg.closest?.(sidebarSelector)) continue;
+    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
+    for (let i = 0; i < dialogs.length; i++) {
+      const dlg = dialogs[i];
+      if (dlg.closest?.(sidebarSelector) || !visible(dlg, styleCache)) continue;
       const dlgText = stripClosedSignInLines((dlg.innerText ?? dlg.textContent ?? '').trim());
       if (!dlgText || !dotSignInModalPattern.test(dlgText) || cardCaptchaPattern.test(dlgText)) continue;
       const dismissBtns = [...dlg.querySelectorAll('button, [role="button"]')].filter(el => {
-        if (!visible(el) || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true' || el.childElementCount > 4) return false;
         const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
         const label = (el.getAttribute('aria-label') || '').trim();
         if (/take\s+over|接管/i.test(txt) || /take\s+over|接管/i.test(label)) return false;
-        return /^(?:close|dismiss|cancel|not\s+now|skip|关闭|取消|忽略|暂不|×|✕)$/i.test(txt)
+        const matched = /^(?:close|dismiss|cancel|not\s+now|skip|关闭|取消|忽略|暂不|×|✕)$/i.test(txt)
           || /^(?:close|dismiss|cancel|关闭|取消)\b/i.test(label);
+        return matched && visible(el, styleCache);
       });
       if (dismissBtns.length !== 1) continue;
       const btn = dismissBtns[0];
@@ -681,13 +787,16 @@ export async function pageAction(args) {
 
   function checkTakeoverConversationPrompt(allowWhenPaused = false) {
     if (args.autoAuthorizeTakeover !== true || (args.mode !== 'send' && args.detectTakeover !== true) || args.isTakeoverReply === true) return null;
-    if (detectCaptchaOr2FABlock()) {
+    const styleCache = new WeakMap();
+    const isInOverlay = currentOverlayScope(styleCache);
+    const scope = { styleCache, isInOverlay };
+    if (detectCaptchaOr2FABlock(scope)) {
       metrics.observations.busy = true;
       return result('blocked', '检测到需要人工完成人机验证或密码/验证码，已暂停等待处理。', 'captcha-required', { surface: 'modal', evidenceFlags: ['captcha-widget'] });
     }
     const detectTakeoverLang = text => (/[\u4e00-\u9fff\u3400-\u4dbf]/u.test(String(text ?? '')) ? 'zh_CN'
       : /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(String(text ?? '')) ? 'en' : null);
-    const card = findDotSignInCard();
+    const card = findDotSignInCard(scope);
     if (card && card.token && card.token !== args.lastTakeoverToken) {
       metrics.observations.busy = true;
       return {
@@ -699,28 +808,28 @@ export async function pageAction(args) {
         takeoverLanguage: detectTakeoverLang(card.text),
       };
     }
-    const activeStop = visibleMainMatches(stopSelector).length > 0;
-    const streamingBusy = visibleMainMatches(busySelector).length > 0;
+    const activeStop = hasVisibleMainMatch(stopSelector, document, scope);
     if (allowWhenPaused) {
-      if (isDot ? activeStop : streamingBusy) return null;
+      const streamingBusy = isDot ? activeStop : hasVisibleMainMatch(busySelector, document, scope);
+      if (streamingBusy) return null;
     } else if (isDot) {
-      const composerBinding = findComposer();
+      const composerBinding = findComposer(styleCache);
       const hasDotSendControl = Boolean(
         composerBinding
-        && visibleMainMatches(takeoverIdleSendSelector, composerBinding.composer).some(btn => (
+        && visibleMainMatches(takeoverIdleSendSelector, composerBinding.composer, scope).some(btn => (
           !/\b(?:feedback|cancel|close|attach|upload|search)\b|反馈|取消|关闭|附件|上传|搜索/i.test(
             (btn.textContent || '') + ' ' + (btn.getAttribute?.('aria-label') || '')
           )
         ))
       );
-      const blockedByStreamingOrPause = Boolean(busy());
-      if (activeStop || isDotPaused() || (blockedByStreamingOrPause && !hasDotSendControl)) return null;
-    } else if (activeStop || busy()) {
+      const blockedByStreamingOrPause = Boolean(busy(scope));
+      if (activeStop || isDotPaused(scope) || (blockedByStreamingOrPause && !hasDotSendControl)) return null;
+    } else if (activeStop || busy(scope)) {
       return null;
     }
-    const last = messageNodes('assistant').at(-1);
+    const last = lastMessageNode('assistant', scope);
     if (last) {
-      const lastUser = messageNodes('user').at(-1);
+      const lastUser = lastMessageNode('user', scope);
       if (lastUser && typeof last.compareDocumentPosition === 'function' && typeof Node !== 'undefined'
           && (last.compareDocumentPosition(lastUser) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))) {
         return null;
@@ -745,31 +854,33 @@ export async function pageAction(args) {
   }
 
   const pausedResult = () => result('busy', 'Agent 处于暂停状态，等待继续或完成后发送。', 'agent-paused', { surface: 'page', evidenceFlags: ['dot-paused-badge'] });
-  if (isDotPaused() && args.isTakeoverReply !== true) {
-    const handover = tryReturnBrowserControl();
+  const bootStyleCache = new WeakMap();
+  const bootScope = { styleCache: bootStyleCache, isInOverlay: currentOverlayScope(bootStyleCache) };
+  if (isDotPaused(bootScope) && args.isTakeoverReply !== true) {
+    const handover = tryReturnBrowserControl(bootScope);
     if (handover) return handover;
     const takeover = checkTakeoverConversationPrompt(true);
     if (takeover) return takeover;
     metrics.observations.busy = true;
     return pausedResult();
   }
-  const initial = findComposer();
+  const initial = findComposer(bootStyleCache);
   if (!initial) {
     if (args.autoAuthorizeTakeover === true) {
-      const handover = tryReturnBrowserControl();
+      const handover = tryReturnBrowserControl(bootScope);
       if (handover) return handover;
       const takeover = checkTakeoverConversationPrompt(true);
       if (takeover) return takeover;
     }
-    if (args.autoAllow === true && detectAuthOrLoginBlock()) {
+    if (args.autoAllow === true && detectAuthOrLoginBlock(bootStyleCache)) {
       metrics.observations.busy = true;
       return result('blocked', '检测到需要手动登录或 OAuth 授权的弹窗，已暂停等待处理。', 'oauth-required', { surface: 'modal', evidenceFlags: ['oauth-text', 'no-composer'] });
     }
-    if (visibleMainMatches(busySelector).length > 0 || visibleMainMatches(pauseSelector).length > 0) {
+    if (hasVisibleMainMatch(busySelector, document, bootScope) || hasVisibleMainMatch(pauseSelector, document, bootScope)) {
       metrics.observations.busy = true;
       return result('busy', 'Agent 仍在运行，稍后再次检查。', 'agent-busy', { surface: 'page', evidenceFlags: ['assistant-busy'] });
     }
-    const visibleEditorsCount = [...new Set(visibleMatches(editorSelector))].length;
+    const visibleEditorsCount = [...new Set(visibleMatches(editorSelector, document, bootStyleCache))].length;
     if (visibleEditorsCount > 1) {
       return result('blocked', '检测到多个同时可见的输入框（如开启了引用或子对话浮层），暂不发送以免误发。', 'composer-unavailable', { surface: 'page', evidenceFlags: ['multiple-composers'] });
     }
@@ -783,9 +894,9 @@ export async function pageAction(args) {
     metrics.observations.composerPresent = !!current;
     return current?.editor === editor && current.composer === composer;
   };
-  if (args.autoAllow === true && detectAuthOrLoginBlock()) {
-    if (isDot && args.autoAuthorizeTakeover === true && detectSessionExpiredOrOffSite() !== 'session-expired') {
-      const handover = tryReturnBrowserControl();
+  if (args.autoAllow === true && detectAuthOrLoginBlock(bootStyleCache)) {
+    if (isDot && args.autoAuthorizeTakeover === true && detectSessionExpiredOrOffSite(bootStyleCache) !== 'session-expired') {
+      const handover = tryReturnBrowserControl(bootScope);
       if (handover) return handover;
       const takeover = checkTakeoverConversationPrompt(true);
       if (takeover) return takeover;
@@ -793,12 +904,19 @@ export async function pageAction(args) {
     metrics.observations.busy = true;
     return result('blocked', '检测到需要手动登录或 OAuth 授权的弹窗，已暂停等待处理。', 'oauth-required', { surface: 'modal', evidenceFlags: ['oauth-text', 'composer-present'] });
   }
-  if (isDot && !identity()) return result('blocked', '等待 dot 会话历史加载，暂时无法核对目标身份。');
+  if (isDot && !identity(bootScope)) return result('blocked', '等待 dot 会话历史加载，暂时无法核对目标身份。');
 
   // Guard drafts containing attachments/chips as well as plain text.
   const removeAttachmentSelector = 'button[aria-label^="Remove file"], button[aria-label^="Remove attachment"], button[aria-label^="移除文件"], button[aria-label^="删除附件"], button[data-testid*="remove-file"], button[data-testid*="remove-attachment"], [data-file-id] button[aria-label="Remove"], [data-testid*="attachment"] button[aria-label="Remove"]';
-  const hasAttachment = () => !!composer && ([...composer.querySelectorAll('[data-testid*="attachment"], [data-file-id], ' + removeAttachmentSelector)].some(visible)
-    || [...composer.querySelectorAll('input[type="file"]')].some(input => input.files?.length));
+  const hasAttachment = () => {
+    if (!composer) return false;
+    const styleCache = new WeakMap();
+    const items = composer.querySelectorAll('[data-testid*="attachment"], [data-file-id], ' + removeAttachmentSelector);
+    for (let i = 0; i < items.length; i++) {
+      if (visible(items[i], styleCache)) return true;
+    }
+    return [...composer.querySelectorAll('input[type="file"]')].some(input => input.files?.length);
+  };
   const prompt = String(args.prompt ?? '');
   const normalizeLineEndings = value => value.replace(/\r\n?/g, '\n');
 
@@ -871,6 +989,7 @@ export async function pageAction(args) {
     if (node.nodeType !== Node.ELEMENT_NODE) return '';
     if (['SVG', 'PATH', 'G', 'CIRCLE', 'RECT', 'LINE', 'POLYGON', 'POLYLINE', 'USE', 'IMG', 'SCRIPT', 'STYLE', 'NOSCRIPT'].includes(node.tagName)) return '';
     if (node.hasAttribute('hidden')) return '';
+    if (node.childElementCount === 0) return (node.textContent || '').replace(/\s+/g, ' ').trim();
     const parts = [];
     for (const child of node.childNodes) {
       const piece = extractOptionText(child).trim();
@@ -946,7 +1065,8 @@ export async function pageAction(args) {
     const excludedSelector = '[data-message-author-role="user"], article.message-row.self, article.self, pre, code, nav, header, aside, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
     const rawMatched = [];
     const seenVisited = new Set();
-    const isInOverlay = currentOverlayScope();
+    const styleCache = new WeakMap();
+    const isInOverlay = currentOverlayScope(styleCache);
     const scanRoot = (root, allowOverlayRoot = false) => {
       let nodes = [];
       try { nodes = root.querySelectorAll(selector); } catch { return; }
@@ -958,23 +1078,32 @@ export async function pageAction(args) {
         if (el.childElementCount > 4) continue;
         const rawTC = el.textContent;
         if (!rawTC || rawTC.length > 80) continue;
-        const info = classifyOptionText(extractOptionText(el));
-        if (!info) continue;
         if (editor && (el === editor || editor.contains(el))) continue;
         if (composer && (el === composer || composer.contains(el))) continue;
         if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector)) continue;
         if (!allowOverlayRoot && isInOverlay(el)) continue;
         if (el.tagName === 'A' && el.hasAttribute('href') && !el.matches?.('[role="button"]') && !/oauth|authorize|connect|login|signin|auth/i.test(el.getAttribute('href') || '')) continue;
-        if (!visible(el)) continue;
+        const info = classifyOptionText(extractOptionText(el));
+        if (!info) continue;
+        if (!visible(el, styleCache)) continue;
         rawMatched.push({ el, info });
       }
     };
-    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')]
-      .filter(dlg => visible(dlg) && !dlg.closest?.(sidebarSelector));
+    const rawDialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
+    const dialogs = [];
+    for (let i = 0; i < rawDialogs.length; i++) {
+      const dlg = rawDialogs[i];
+      if (!dlg.closest?.(sidebarSelector) && visible(dlg, styleCache)) dialogs.push(dlg);
+    }
     const dialogSet = new Set(dialogs);
-    const recentAssistantTurns = [...document.querySelectorAll('article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"][data-chatgpt-search-message-ids]')]
-      .filter(el => !isInOverlay(el) && !el.closest?.(sidebarSelector) && visible(el))
-      .slice(-2);
+    const rawAssistantTurns = document.querySelectorAll('article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"][data-chatgpt-search-message-ids]');
+    const recentAssistantTurns = [];
+    for (let i = rawAssistantTurns.length - 1; i >= 0 && recentAssistantTurns.length < 2; i--) {
+      const el = rawAssistantTurns[i];
+      if (!el.closest?.(sidebarSelector) && !isInOverlay(el) && visible(el, styleCache)) {
+        recentAssistantTurns.unshift(el);
+      }
+    }
     const roots = [...dialogs, ...recentAssistantTurns];
     if (isDot) {
       const feedNode = recentAssistantTurns.at(-1)?.parentElement?.closest?.('main')
@@ -985,11 +1114,12 @@ export async function pageAction(args) {
         : (args.autoAllow === true || args.autoAuthorizeTakeover === true
           ? document.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]')
           : []);
-      for (const el of candidateButtons) {
+      for (let i = 0; i < candidateButtons.length; i++) {
+        const el = candidateButtons[i];
         if (!el?.isConnected || el.childElementCount > 4) continue;
         const txt = el.textContent?.trim();
         if (!txt || txt.length > 40 || !/^(?:deny|decline|reject|don't allow|do not allow|never allow|拒绝|不允许|驳回)$/i.test(txt)) continue;
-        if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector) || isInOverlay(el) || !visible(el)) continue;
+        if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector) || isInOverlay(el) || !visible(el, styleCache)) continue;
         let curr = el.parentElement;
         for (let depth = 0; depth < 6 && curr && curr !== document.body && curr !== document.documentElement; depth++, curr = curr.parentElement) {
           if (curr.closest?.(excludedSelector) || curr.closest?.(sidebarSelector) || isInOverlay(curr)) break;
@@ -1024,7 +1154,7 @@ export async function pageAction(args) {
       }
       if (!pill) {
         const pointerPill = [...chain].reverse().find(item => {
-          try { return item.el.tabIndex >= 0 || getComputedStyle(item.el).cursor === 'pointer'; }
+          try { return item.el.tabIndex >= 0 || getCachedStyle(item.el, styleCache)?.cursor === 'pointer'; }
           catch { return false; }
         });
         if (pointerPill) {
@@ -1036,7 +1166,7 @@ export async function pageAction(args) {
       }
       if (!isInteractive) {
         try {
-          if (pill.info.hasLetterBadge || pill.el.tabIndex >= 0 || getComputedStyle(pill.el).cursor === 'pointer') {
+          if (pill.info.hasLetterBadge || pill.el.tabIndex >= 0 || getCachedStyle(pill.el, styleCache)?.cursor === 'pointer') {
             isInteractive = true;
           }
         } catch {}
@@ -1235,7 +1365,7 @@ export async function pageAction(args) {
   }
   if (hasAttachment() && (args.persistentDelivery !== true || args.mode !== 'send')) return protectedDraft('输入框有附件，本次不提交。');
 
-  const lastAssistant = messageNodes('assistant').at(-1);
+  const lastAssistant = lastMessageNode('assistant');
   if (lastAssistant && args.stopMarkers?.length) {
     const lines = textOf(lastAssistant).split(/\r?\n/).map(line => line.trim());
     const terminal = (args.stopMarkers || []).find(marker => lines.includes(marker));
@@ -1944,8 +2074,7 @@ export async function pageAction(args) {
       if (revoked) return result('cancelled', '已暂停，本次未提交。');
       if (!samePage()) return result('unknown', '提交后会话地址变化，无法确认结果；请检查后再继续。');
       if (manualPending && !await stillAllowed()) return result('cancelled', '本次执行已取消。');
-      const messages = messageNodes('user');
-      const last = messages.at(-1);
+      const last = lastMessageNode('user');
       const lastKey = messageKey(last);
       const modernReceipt = !isDot && last?.getAttribute('data-chatgpt-search-unit-key')?.endsWith(':user');
       let receiptText = last ? plainDraft(last, true, last) : null;

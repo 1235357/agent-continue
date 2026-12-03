@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## [3.6.6] - 2026-12-02
+
+- Eliminate `v3.6.5` Dot page UI freeze on long conversations (`content.js`, `adapter.js`, `dialog-classifier.js`):
+  - Replace full-history button & turn `getComputedStyle`/layout loops with cheap attribute/disabled/regex pre-filters and O(1) trailing turn scans (`lastMessageNode`, backwards short-circuiting to 1–2 visible turns, and lazy user-turn stats computation only when a Dot sign-in card or modal matches).
+  - Share short-lived synchronous `WeakMap` `styleCache` and `currentOverlayScope` instances within each synchronous pass (never persisted across `await` yields) and eliminate redundant `.some(visible)` / duplicate layout rect calls (`getBoundingClientRect` short-circuit before `offsetWidth` / `getClientRects`).
+  - Replace unbounded `querySelectorAll('*')` + `isChainVisibleUpTo` + `TreeWalker` scans on `display: contents` wrappers with a bounded top-down subtree-pruning traversal (`maxElements`/`maxTextNodes`/`maxChecks`) that skips hidden/closed subtrees without descending.
+  - Stop Dot `"Thinking"` animation `MutationObserver` & re-injection storms in `content.js`: ACK `SCAN_DIALOG_CONTEXT` via `sendResponse({ ok: true })` so `pingDialogObserver` does not re-inject scripts on active tabs; remove noisy `'class'`/`'style'` from `attributeFilter`; filter out `.typing-indicator`, `[aria-busy="true"]`, `svg`, sidebar, and composer noise; move `lastScanAt = Date.now()` to scan `finally` completion so queued reschedules respect the full 2,000 ms cooldown.
+  - Add Playwright & classifier performance regression tests (`tests/auto-allow-optin-tests.mjs`, `TC-13` in `tests/dialog-classifier-tests.mjs`) covering 1,400+ button heavy Dot DOMs, hidden `display: contents` subtrees, and continuous `requestAnimationFrame` class/style mutations.
+
 ## [3.6.5] - 2026-12-02
 
 - Harden observer visibility, overlay isolation, and Dot takeover token stability (`dialog-classifier.js`, `content.js`, `adapter.js`): eliminate spurious `unknown-modal` alerts (`18` occurrences in v3.6.4 live export) via `isVisibleBlockingDialog()` ancestor/style/`pointer-events`/`display: contents` checks and timer pruning before auth returns; align `content.js` & `adapter.js` `card:${userCount}:` modal token visibility-transition caching (preventing 3x loops on lingering sign-in dialogs without close buttons while rotating reopened `forceMount` nodes); decouple `ROUTINE_APPROVAL_OBSERVED` and `observeIdleTakeoverPrompt()` with `safeSendMessage`, bounded retry caps, and `trigger: 'observer'` vs `'round'` attribution.

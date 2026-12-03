@@ -1086,3 +1086,98 @@ test('background Revision 10 observer trigger, transient retries, single-ping se
   assert.equal(state.session.job.tabId, null);
   assert.equal(state.session.job.pendingTakeoverTrigger, undefined);
 });
+
+test('performance regression: heavy Dot DOM with display:contents, 1400+ buttons, and rAF animations stays responsive and ACKs SCAN_DIALOG_CONTEXT', async () => {
+  const browser = await playwright.chromium.launch({
+    headless: true,
+    executablePath: process.env.TEST_CHROMIUM_PATH || undefined,
+    args: ['--no-sandbox'],
+  });
+  const classifierSrc = fs.readFileSync(path.join(root, 'dialog-classifier.js'), 'utf8');
+  const contentSrc = fs.readFileSync(path.join(root, 'content.js'), 'utf8');
+  const rows = [];
+  for (let i = 0; i < 180; i++) {
+    rows.push(
+      `<article class="message-row self" data-message-id="acct~dot~Msg~u-${i}"><div style="display:contents"><div class="message-body" data-message-id="acct~dot~Msg~u-${i}">Prompt ${i}</div></div></article>` +
+      `<article class="message-row" data-message-id="acct~dot~Msg~a-${i}"><div style="display:contents"><div class="message-body" data-message-id="acct~dot~Msg~a-${i}"><p>Reply ${i}</p><div><button type="button">Copy</button><button type="button">Good</button><button type="button">Bad</button><button type="button">Share</button><button type="button">Retry</button><button type="button">More</button><button type="button">Speak</button><button type="button" style="display:contents"><span>Branch</span></button></div></div></div></article>`
+    );
+  }
+  const hiddenChildren = Array.from({ length: 600 }, (_, i) => `<div style="display:none"><span>h-${i}</span></div>`).join('');
+  let depthWrap = `<div id="conversation">${rows.join('')}</div><div class="typing-indicator" aria-busy="true">Thinking...</div><div data-composer-root><div data-composer-input><div data-composer-markdown contenteditable="true" role="textbox" aria-label="Message"></div></div><button type="button" aria-label="Send" disabled>Send</button></div>`;
+  for (let d = 0; d < 20; d++) depthWrap = `<div class="d-${d}">${depthWrap}</div>`;
+  const heavyHtml = `<!doctype html><html><head><meta charset="utf-8"><style>[hidden]{display:none!important}</style></head><body><nav data-testid="sidebar"><button type="button">Sidebar</button></nav><div role="dialog" data-state="open" aria-modal="true" style="display:contents">${hiddenChildren}</div><main>${depthWrap}</main></body></html>`;
+
+  try {
+    const ctx = await browser.newContext();
+    const url = 'https://chatgpt.com/dots/perf-test';
+    await ctx.route('**/*', route => route.fulfill({ status: 200, contentType: 'text/html', body: heavyHtml }));
+    const page = await ctx.newPage();
+    await page.goto(url);
+    const metrics = await page.evaluate(async ({ cSrc, sSrc }) => {
+      let styleCalls = 0;
+      let rectCalls = 0;
+      const origStyle = window.getComputedStyle;
+      window.getComputedStyle = function (...a) { styleCalls++; return origStyle.apply(this, a); };
+      const origRect = Element.prototype.getBoundingClientRect;
+      Element.prototype.getBoundingClientRect = function (...a) { rectCalls++; return origRect.apply(this, a); };
+      const listeners = [];
+      window.chrome = {
+        runtime: {
+          id: 'ext-perf-test',
+          connect: () => ({ onDisconnect: { addListener() {} } }),
+          onMessage: { addListener: fn => listeners.push(fn), removeListener() {} },
+          sendMessage: async () => ({ ok: true, handled: true }),
+        },
+      };
+      delete globalThis.__agentContinueContentRuntimeId;
+      new Function(cSrc)();
+      new Function(sSrc)();
+
+      let acked = false;
+      for (const fn of listeners) {
+        fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, res => { if (res?.ok) acked = true; });
+      }
+      let stopRaf = false;
+      let maxGap = 0;
+      let last = performance.now();
+      const ind = document.querySelector('.typing-indicator');
+      let frame = 0;
+      const tick = () => {
+        const now = performance.now();
+        maxGap = Math.max(maxGap, now - last);
+        last = now;
+        frame++;
+        ind.className = frame % 2 === 0 ? 'typing-indicator a' : 'typing-indicator b';
+        ind.style.opacity = String(0.8 + (frame % 5) * 0.04);
+        if (!stopRaf) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      await new Promise(r => setTimeout(r, 1100));
+      stopRaf = true;
+      return {
+        buttonCount: document.querySelectorAll('button').length,
+        acked,
+        styleCalls,
+        rectCalls,
+        maxGap: +maxGap.toFixed(2),
+      };
+    }, { cSrc: classifierSrc, sSrc: contentSrc });
+
+    assert.ok(metrics.buttonCount >= 1400);
+    assert.equal(metrics.acked, true, 'content.js must ACK SCAN_DIALOG_CONTEXT so pingDialogObserver does not re-inject');
+    assert.ok(metrics.styleCalls < 2500, `expected <2500 getComputedStyle calls during observer scans, got ${metrics.styleCalls}`);
+    assert.ok(metrics.rectCalls < 100, `expected <100 rect reads during observer scans, got ${metrics.rectCalls}`);
+    assert.ok(metrics.maxGap < 250, `expected responsive rAF loop (<250ms max gap), got ${metrics.maxGap}ms`);
+
+    const adapterStart = performance.now();
+    const adapterRes = await page.evaluate(pageAction, {
+      mode: 'check', expectedUrl: url, waitForIdle: true, autoAllow: true, autoAuthorizeTakeover: true, detectTakeover: true, runId: 'perf-1', runDeadline: Date.now() + 10_000, stopMarkers: [],
+    });
+    const adapterElapsed = performance.now() - adapterStart;
+    assert.equal(adapterRes.diagnosticCode, 'agent-busy');
+    assert.ok(adapterElapsed < 1000, `expected fast adapter check (<1000ms), got ${adapterElapsed.toFixed(1)}ms`);
+    await ctx.close();
+  } finally {
+    await browser.close();
+  }
+});

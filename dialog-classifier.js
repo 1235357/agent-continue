@@ -10,13 +10,24 @@
 (() => {
   const firstSeenMap = new WeakMap();
 
-  function isNodeHiddenOrClosed(node, { checkAriaHidden = false } = {}) {
+  function getCachedStyle(node, styleCache) {
+    if (!node || typeof getComputedStyle !== 'function') return null;
+    if (styleCache && typeof styleCache.get === 'function') {
+      if (styleCache.has(node)) return styleCache.get(node);
+      const st = getComputedStyle(node);
+      styleCache.set(node, st);
+      return st;
+    }
+    return getComputedStyle(node);
+  }
+
+  function isNodeHiddenOrClosed(node, { checkAriaHidden = false } = {}, styleCache = null) {
     if (!node) return true;
     if (node.hasAttribute?.('hidden') || node.hasAttribute?.('inert')) return true;
     if (checkAriaHidden && node.getAttribute?.('aria-hidden') === 'true') return true;
     if (node.getAttribute?.('data-state') === 'closed' || node.getAttribute?.('data-open') === 'false') return true;
     try {
-      const st = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
+      const st = getCachedStyle(node, styleCache);
       if (st && (st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse' || st.opacity === '0')) {
         return true;
       }
@@ -26,49 +37,63 @@
     return false;
   }
 
-  function isChainVisibleUpTo(node, boundary, options) {
-    for (let cur = node; cur && cur !== boundary; cur = cur.parentElement) {
-      if (isNodeHiddenOrClosed(cur, options)) return false;
-    }
-    return true;
-  }
-
-  function hasVisibleDescendantOrTextRect(root, { checkAriaHidden = true, minWidth = 2, minHeight = 2 } = {}) {
-    const options = { checkAriaHidden };
+  function hasPositiveBox(node, minWidth = 2, minHeight = 2) {
     try {
-      const descendants = root.querySelectorAll?.('*') || [];
-      for (let i = 0; i < descendants.length; i++) {
-        const desc = descendants[i];
-        if (!isChainVisibleUpTo(desc, root, options)) continue;
-        try {
-          const dRect = desc.getBoundingClientRect?.();
-          if (dRect && dRect.width >= minWidth && dRect.height >= minHeight) return true;
-        } catch {}
+      const rect = node.getBoundingClientRect?.();
+      if (rect && rect.width >= minWidth && rect.height >= minHeight) return true;
+      if ((node.offsetWidth || 0) >= minWidth && (node.offsetHeight || 0) >= minHeight && (node.offsetWidth > 0 || node.offsetHeight > 0)) {
+        return true;
+      }
+      const rects = node.getClientRects?.();
+      if (rects) {
+        for (let i = 0; i < rects.length; i++) {
+          const r = rects[i];
+          if ((r.width >= minWidth && r.height >= minHeight) || (minWidth <= 0 && r?.width === undefined)) return true;
+        }
       }
     } catch {}
-    if (typeof document !== 'undefined'
-        && typeof document.createRange === 'function'
-        && typeof document.createTreeWalker === 'function') {
-      try {
-        const showText = typeof NodeFilter !== 'undefined' && NodeFilter.SHOW_TEXT ? NodeFilter.SHOW_TEXT : 4;
-        const walker = document.createTreeWalker(root, showText);
-        let textNode = walker?.nextNode?.();
-        while (textNode) {
-          if (String(textNode.nodeValue || '').trim().length > 0
-              && isChainVisibleUpTo(textNode.parentElement, root, options)) {
-            const range = document.createRange();
-            range.selectNodeContents(textNode);
-            const tRect = range.getBoundingClientRect?.();
-            if (tRect && tRect.width >= minWidth && tRect.height >= minHeight) return true;
-          }
-          textNode = walker.nextNode();
-        }
-      } catch {}
+    return false;
+  }
+
+  function hasVisibleDescendantOrTextRect(root, { checkAriaHidden = true, minWidth = 2, minHeight = 2, styleCache = null, maxElements = 128, maxTextNodes = 64, maxChecks = 512 } = {}) {
+    const opts = { checkAriaHidden };
+    const canMeasureRange = typeof document !== 'undefined' && typeof document.createRange === 'function';
+    const stack = [];
+    const rootKids = root?.childNodes ?? root?.children;
+    if (!rootKids || !rootKids.length) return false;
+    for (let i = rootKids.length - 1; i >= 0; i--) stack.push(rootKids[i]);
+    let visitedElements = 0;
+    let visitedTexts = 0;
+    let totalChecks = 0;
+    while (stack.length > 0) {
+      if (++totalChecks > maxChecks) break;
+      const cur = stack.pop();
+      if (!cur) continue;
+      if (cur.nodeType === 3) {
+        if (!canMeasureRange) continue;
+        if (String(cur.nodeValue || '').trim().length === 0) continue;
+        if (++visitedTexts > maxTextNodes) continue;
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(cur);
+          const tRect = range.getBoundingClientRect?.();
+          if (tRect && tRect.width >= minWidth && tRect.height >= minHeight) return true;
+        } catch {}
+        continue;
+      }
+      if (cur.nodeType !== undefined && cur.nodeType !== 1) continue;
+      if (isNodeHiddenOrClosed(cur, opts, styleCache)) continue;
+      if (++visitedElements > maxElements) continue;
+      if (hasPositiveBox(cur, minWidth, minHeight)) return true;
+      const kids = cur.childNodes ?? cur.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      }
     }
     return false;
   }
 
-  function isVisibleBlockingDialog(dialog) {
+  function isVisibleBlockingDialog(dialog, styleCache = null) {
     if (!dialog || dialog.isConnected === false) return false;
     if (dialog.closest?.('article.message-row, [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"]')) {
       return false;
@@ -78,24 +103,16 @@
     }
     let dialogStyle = null;
     for (let node = dialog; node; node = node.parentElement) {
-      if (node.hasAttribute?.('hidden')
-          || node.hasAttribute?.('inert')
-          || node.getAttribute?.('aria-hidden') === 'true'
-          || node.getAttribute?.('data-state') === 'closed'
-          || node.getAttribute?.('data-open') === 'false') {
+      if (isNodeHiddenOrClosed(node, { checkAriaHidden: true }, styleCache)) {
         return false;
       }
-      try {
-        const st = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
-        if (st && (st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse' || st.opacity === '0')) {
+      if (node === dialog) {
+        try {
+          dialogStyle = getCachedStyle(node, styleCache);
+          if (dialogStyle?.pointerEvents === 'none') return false;
+        } catch {
           return false;
         }
-        if (node === dialog) {
-          dialogStyle = st;
-          if (st?.pointerEvents === 'none') return false;
-        }
-      } catch {
-        return false;
       }
     }
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
@@ -106,7 +123,7 @@
         const rect = dialog.getBoundingClientRect();
         if (rect && (rect.width < 2 || rect.height < 2)) {
           if (dialogStyle?.display === 'contents') {
-            return hasVisibleDescendantOrTextRect(dialog, { checkAriaHidden: true, minWidth: 2, minHeight: 2 });
+            return hasVisibleDescendantOrTextRect(dialog, { checkAriaHidden: true, minWidth: 2, minHeight: 2, styleCache });
           }
           return false;
         }
@@ -115,11 +132,11 @@
     return true;
   }
 
-  function pruneHiddenDialogTimers() {
+  function pruneHiddenDialogTimers(styleCache = null) {
     if (typeof document === 'undefined' || !document.querySelectorAll) return;
     const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
     for (let i = 0; i < dialogs.length; i++) {
-      if (!isVisibleBlockingDialog(dialogs[i])) {
+      if (!isVisibleBlockingDialog(dialogs[i], styleCache)) {
         firstSeenMap.delete(dialogs[i]);
       }
     }
@@ -229,17 +246,17 @@
       // Fail-low rule: 1 weak signal downgrades to unknown-modal level to avoid false pauses
       return { safe: false, kind: 'unknown-modal', evidence, evidenceFlags: flags, surface: 'page', composerPresent: hasComposer, confidence: 0.6 };
     }
-    return null;
+    return { _hasComposer: hasComposer };
   }
 
-  function detectOAuthPopup() {
+  function detectOAuthPopup(isDialogVisible, hasComposerHint) {
     const evidence = [];
     const hostname = typeof window !== 'undefined' && window.location ? window.location.hostname || '' : '';
-    const composerEl = typeof document !== 'undefined'
-      ? (document.getElementById?.('prompt-textarea')
-        || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]'))
-      : null;
-    const hasComposer = Boolean(composerEl);
+    const hasComposer = hasComposerHint !== undefined
+      ? hasComposerHint
+      : Boolean(typeof document !== 'undefined'
+        && (document.getElementById?.('prompt-textarea')
+          || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]')));
 
     if (/(?:accounts\.google\.com|login\.microsoftonline\.com|github\.com|appleid\.apple\.com)$/i.test(hostname)) {
       evidence.push(`navigated-to-oauth-host:${hostname}`);
@@ -248,12 +265,11 @@
 
     if (typeof document === 'undefined' || !document.querySelectorAll) return null;
 
-    const dialogs = [
-      ...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')
-    ];
+    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
 
-    for (const dialog of dialogs) {
-      if (!isVisibleBlockingDialog(dialog)) continue;
+    for (let i = 0; i < dialogs.length; i++) {
+      const dialog = dialogs[i];
+      if (!isDialogVisible(dialog)) continue;
 
       const dialogFlags = [
         dialog.getAttribute('role') === 'alertdialog' ? 'role-alertdialog' : dialog.getAttribute('role') === 'dialog' ? 'role-dialog' : 'aria-modal',
@@ -281,21 +297,21 @@
     return null;
   }
 
-  function detectUnknownModal() {
+  function detectUnknownModal(isDialogVisible, hasComposerHint) {
     if (typeof document === 'undefined' || !document.querySelectorAll) return null;
 
-    const composerEl = document.getElementById?.('prompt-textarea')
-      || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]');
-    const hasComposer = Boolean(composerEl);
+    const hasComposer = hasComposerHint !== undefined
+      ? hasComposerHint
+      : Boolean(document.getElementById?.('prompt-textarea')
+        || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]'));
     const isDot = typeof window !== 'undefined' && typeof window.location?.pathname === 'string' && window.location.pathname.includes('/dots/');
-    const dialogs = [
-      ...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')
-    ];
+    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
     const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     let recheckAfterMs = Infinity;
 
-    for (const dialog of dialogs) {
-      if (!isVisibleBlockingDialog(dialog)) {
+    for (let i = 0; i < dialogs.length; i++) {
+      const dialog = dialogs[i];
+      if (!isDialogVisible(dialog)) {
         firstSeenMap.delete(dialog);
         continue;
       }
@@ -309,8 +325,8 @@
       const buttons = dialog.querySelectorAll?.('button, [role="button"], [role="option"], [role="radio"], a, label');
       let hasAllowButton = false;
       if (buttons) {
-        for (let i = 0; i < buttons.length; i++) {
-          const btnInfo = classifyButtonText(buttons[i].textContent);
+        for (let j = 0; j < buttons.length; j++) {
+          const btnInfo = classifyButtonText(buttons[j].textContent);
           if (btnInfo && btnInfo.kind !== 'deny') {
             hasAllowButton = true;
             break;
@@ -368,15 +384,30 @@
       if (options?.reset === true) {
         resetDialogTimers();
       }
-      pruneHiddenDialogTimers();
+      const styleCache = new WeakMap();
+      const dialogVisibleCache = new WeakMap();
+      const isDialogVisible = dialog => {
+        if (!dialog) return false;
+        if (dialogVisibleCache.has(dialog)) return dialogVisibleCache.get(dialog);
+        const res = isVisibleBlockingDialog(dialog, styleCache);
+        dialogVisibleCache.set(dialog, res);
+        return res;
+      };
+      if (typeof document !== 'undefined' && document.querySelectorAll) {
+        const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+        for (let i = 0; i < dialogs.length; i++) {
+          if (!isDialogVisible(dialogs[i])) firstSeenMap.delete(dialogs[i]);
+        }
+      }
 
       const sessionCtx = detectSessionExpired();
-      if (sessionCtx) return sessionCtx;
+      if (sessionCtx && sessionCtx.safe === false) return sessionCtx;
+      const hasComposerHint = sessionCtx?._hasComposer;
 
-      const oauthCtx = detectOAuthPopup();
+      const oauthCtx = detectOAuthPopup(isDialogVisible, hasComposerHint);
       if (oauthCtx) return oauthCtx;
 
-      const unknownCtx = detectUnknownModal();
+      const unknownCtx = detectUnknownModal(isDialogVisible, hasComposerHint);
       if (unknownCtx) return unknownCtx;
 
       return { safe: true, kind: 'none', evidence: [], confidence: 1.0 };
