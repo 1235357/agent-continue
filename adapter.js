@@ -25,7 +25,7 @@ export function pageInvocationState({ runId, resultToken }) {
 // This function is injected into one explicitly selected tab.
 // Executed in ISOLATED world with authoritative background permission checks.
 export async function pageAction(args) {
-  const cancellable = args.mode === 'send' && typeof args.resultToken === 'string';
+  const cancellable = (args.mode === 'send' || args.requireApprovalRun === true) && typeof args.resultToken === 'string';
   let invocation, completeInvocation;
   if (cancellable) {
     const invocations = globalThis.__agentContinuePageInvocationsV1 ??= new Map();
@@ -596,8 +596,10 @@ export async function pageAction(args) {
     return token;
   };
 
+  const captchaWidgetSelector = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .cf-turnstile, .g-recaptcha';
+  const hasLiveHandbackChallenge = styleCache => visibleMatches(`${captchaWidgetSelector}, input[type="password"], input[autocomplete="one-time-code"]`, document, styleCache).length > 0;
   const detectCaptchaOr2FABlock = (scope = null) => {
-    if (document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .cf-turnstile, .g-recaptcha')) {
+    if (document.querySelector(captchaWidgetSelector)) {
       return true;
     }
     const last = lastMessageNode('assistant', scope);
@@ -712,7 +714,24 @@ export async function pageAction(args) {
     return null;
   };
 
-  const tryReturnBrowserControl = (externalScope = null) => {
+  const findBrowserHandback = ({ styleCache, isInOverlay }) => {
+    const handbackPattern = /^(?:give\s+control\s+back|hand\s+(?:control\s+)?back|return\s+control|交回控制权|归还控制权)$/i;
+    let handback = null;
+    for (const el of document.querySelectorAll('button, [role="button"]')) {
+      if (!el.isConnected || el.disabled || el.matches?.(':disabled') || el.childElementCount > 4) continue;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 48 || !handbackPattern.test(txt)) continue;
+      if (el.closest?.(sidebarSelector) || el.closest?.('[inert], [aria-disabled="true"], [data-message-author-role="user"], article.message-row.self, pre, code')
+          || isInOverlay(el) || !visible(el, styleCache)) continue;
+      if (handback) return null;
+      handback = { button: el, optionKind: /return|归还/i.test(txt) ? 'return-control' : 'give-control-back' };
+    }
+    // A background button cannot establish what a visible foreground dialog requires.
+    if (handback && isDot && visibleMatches(overlaySelector, document, styleCache).length) return null;
+    return handback;
+  };
+
+  const tryReturnBrowserControl = (externalScope = null, dialogOnly = null) => {
     if (args.autoAuthorizeTakeover !== true) return null;
     const styleCache = externalScope?.styleCache || new WeakMap();
     const isInOverlay = externalScope?.isInOverlay || currentOverlayScope(styleCache);
@@ -722,22 +741,12 @@ export async function pageAction(args) {
       return result('blocked', '检测到需要人工完成人机验证或密码/验证码，已暂停等待处理。', 'captcha-required', { surface: 'modal', evidenceFlags: ['captcha-widget'] });
     }
     const cardCaptchaPattern = (isDot && args.autoAuthorizeTakeover === true) ? strictCaptchaPattern : captchaOr2FAPattern;
-    const handbackPattern = /^(?:give\s+control\s+back|hand\s+(?:control\s+)?back|return\s+control|交回控制权|归还控制权)$/i;
-    const controlButtons = [];
-    const btns = document.querySelectorAll('button, [role="button"]');
-    for (let i = 0; i < btns.length; i++) {
-      const el = btns[i];
-      if (!el?.isConnected || el.disabled || el.getAttribute('aria-disabled') === 'true' || el.childElementCount > 4) continue;
-      const txt = (el.textContent || '').trim();
-      if (!txt || txt.length > 48 || !handbackPattern.test(txt)) continue;
-      if (!el.closest?.(sidebarSelector) && !isInOverlay(el) && visible(el, styleCache)) {
-        controlButtons.push(el);
+    const handback = dialogOnly ? null : findBrowserHandback(scope);
+    if (handback) {
+      if (hasLiveHandbackChallenge(styleCache)) {
+        return result('blocked', '检测到需要人工完成人机验证或密码/验证码，已暂停等待处理。', 'captcha-required', { surface: 'page', evidenceFlags: ['captcha-widget'] });
       }
-    }
-    if (controlButtons.length === 1) {
-      const btn = controlButtons[0];
-      const btnTxt = (btn.textContent || '').trim();
-      const optionKind = /return|归还/i.test(btnTxt) ? 'return-control' : 'give-control-back';
+      const { button: btn, optionKind } = handback;
       const nowMs = Date.now();
       const cardMap = (globalThis.__agentContinueAllowedCards ??= new WeakMap());
       const lastClickedAt = Math.max(cardMap.get(btn) || 0, Number(btn.getAttribute('data-agent-continue-allowed') || 0));
@@ -752,7 +761,7 @@ export async function pageAction(args) {
       return result('busy', '已自动归还控制权并继续等待 Dot 推进。', 'auto-allowed-prompt', { surface: 'page', optionKind });
     }
     if (!isDot) return null;
-    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
+    const dialogs = dialogOnly ? [dialogOnly] : document.querySelectorAll(overlaySelector);
     for (let i = 0; i < dialogs.length; i++) {
       const dlg = dialogs[i];
       if (dlg.closest?.(sidebarSelector) || !visible(dlg, styleCache)) continue;
@@ -854,6 +863,8 @@ export async function pageAction(args) {
   }
 
   const pausedResult = () => result('busy', 'Agent 处于暂停状态，等待继续或完成后发送。', 'agent-paused', { surface: 'page', evidenceFlags: ['dot-paused-badge'] });
+  const approvalRequiresRun = args.requireApprovalRun === true || (args.resultToken && (args.autoAllow === true || args.autoAuthorizeTakeover === true));
+  if (approvalRequiresRun && !await stillAllowed()) return result('cancelled', '本次执行已取消。');
   const bootStyleCache = new WeakMap();
   const bootScope = { styleCache: bootStyleCache, isInOverlay: currentOverlayScope(bootStyleCache) };
   if (isDotPaused(bootScope) && args.isTakeoverReply !== true) {
@@ -883,6 +894,14 @@ export async function pageAction(args) {
     const visibleEditorsCount = [...new Set(visibleMatches(editorSelector, document, bootStyleCache))].length;
     if (visibleEditorsCount > 1) {
       return result('blocked', '检测到多个同时可见的输入框（如开启了引用或子对话浮层），暂不发送以免误发。', 'composer-unavailable', { surface: 'page', evidenceFlags: ['multiple-composers'] });
+    }
+    if (isDot && args.mode === 'check' && args.autoAuthorizeTakeover !== true && visibleEditorsCount === 0 && identity(bootScope)) {
+      const handback = findBrowserHandback(bootScope);
+      // Old assistant text can describe verification that the user already completed.
+      if (handback && !detectAuthOrLoginBlock(bootStyleCache) && !hasLiveHandbackChallenge(bootStyleCache)) {
+        metrics.observations.busy = true;
+        return result('busy', '目标页面请求权限确认；请在页面中决定。', 'approval-required', { surface: 'page', optionKind: handback.optionKind });
+      }
     }
     return result('blocked', '未识别到唯一输入框。页面可能尚未加载、已退出登录，或界面结构已变化。', 'composer-unavailable', { surface: 'page', evidenceFlags: ['no-composer'] });
   }
@@ -1060,28 +1079,38 @@ export async function pageAction(args) {
     return null;
   };
 
-  const findApprovalPrompt = (returnDetails = false) => {
+  const persistentConfirmationPattern = /\balways\s+allow\s+this\s+tool\b|\ballow\s+future\s+calls\s+to\s+this\s+tool\b|始终允许此工具|允许未来调用此工具/i;
+  const bindingConsentPattern = /\b(?:legally binding|(?:electronic|digital) signature|signature required|(?:sign|e-sign) (?:this|the) (?:agreement|document|contract)|(?:accept|agree to) (?:the )?(?:terms (?:of service|and conditions)|licen[cs]e agreement))\b|电子签名|必须签署|具有法律约束力|签署(?:此|该)?(?:合同|协议|文件)|同意(?:服务条款|许可协议)/i;
+  const findApprovalPrompt = () => {
     const selector = 'button, [role="button"], [role="option"], [role="radio"], [role="menuitem"], label, li, a, div, span';
     const excludedSelector = '[data-message-author-role="user"], article.message-row.self, article.self, pre, code, nav, header, aside, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
-    const rawMatched = [];
-    const seenVisited = new Set();
     const styleCache = new WeakMap();
     const isInOverlay = currentOverlayScope(styleCache);
-    const scanRoot = (root, allowOverlayRoot = false) => {
+    const toolDialogPattern = /\balways\s+allow\s+this\s+tool\b|\ballow\s+future\s+calls\s+to\s+this\s+tool\b|\ballow\s+chatgpt\s+to\b|\ballow\s+(?:upload|download)\s+(?:to|from)\b|\bpermission\s+to\s+(?:use|run|access|connect|read|write)\b|始终允许此工具|允许未来调用此工具|允许\s*chatgpt\s*(?:使用|访问|调用)/i;
+    const approvalPromptPattern = /allow\s+chatgpt\s+to\b|wants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|permission\s+to\s+(?:use|run|access|connect|read|write)|authorize\s+.+\s+to\b|requires?\s+(?:authorization|authentication|permission|sign[\s-]?in|log[\s-]?in)|(?:connect|link|sign\s+in\s+to|log\s+in\s+to|authorize)\s+(?:your\s+)?[a-z0-9_.\s-]{1,40}\s*(?:account|workspace|integration|connector|app)?|to\s+continue,?\s+(?:please\s+)?(?:sign\s+in|log\s+in|connect|authorize|allow|confirm)|confirm\s+(?:this\s+)?(?:action|request|tool|operation)|always\s+allow\s+this\s+tool|allow\s+future\s+calls\s+to\s+this\s+tool|是否允许\s*chatgpt|允许\s*chatgpt\s*(?:使用|访问|调用|搜索|读取|执行|连接|查看|修改)|(?:需要|请求|请先?)\s*(?:授权|登录|连接|确认权限|允许访问)|(?:连接|关联|绑定|登录|授权)\s*(?:你的|您的)?\s*[^\s，。！？]{1,30}\s*(?:账号|账户|工作区|应用|服务)?|始终允许此工具|允许未来调用此工具/i;
+    const assistantOrDialogSelector = 'article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"], [role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
+    const findLCA = (a, b) => {
+      for (let curr = a; curr && curr !== document.body && curr !== document.documentElement && curr.tagName !== 'MAIN'; curr = curr.parentElement) {
+        if (curr.contains(b)) return curr;
+      }
+      return null;
+    };
+
+    const scanRoot = (root, dialog, rawMatched, seenVisited) => {
       let nodes = [];
       try { nodes = root.querySelectorAll(selector); } catch { return; }
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
         if (seenVisited.has(el)) continue;
         seenVisited.add(el);
-        if (el.shadowRoot) scanRoot(el.shadowRoot, allowOverlayRoot);
+        if (el.shadowRoot) scanRoot(el.shadowRoot, dialog, rawMatched, seenVisited);
         if (el.childElementCount > 4) continue;
         const rawTC = el.textContent;
         if (!rawTC || rawTC.length > 80) continue;
         if (editor && (el === editor || editor.contains(el))) continue;
         if (composer && (el === composer || composer.contains(el))) continue;
         if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector)) continue;
-        if (!allowOverlayRoot && isInOverlay(el)) continue;
+        if (dialog ? el.closest?.(overlaySelector) !== dialog : isInOverlay(el)) continue;
         if (el.tagName === 'A' && el.hasAttribute('href') && !el.matches?.('[role="button"]') && !/oauth|authorize|connect|login|signin|auth/i.test(el.getAttribute('href') || '')) continue;
         const info = classifyOptionText(extractOptionText(el));
         if (!info) continue;
@@ -1089,13 +1118,168 @@ export async function pageAction(args) {
         rawMatched.push({ el, info });
       }
     };
-    const rawDialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
+
+    const evaluateRoots = (roots, dialog = null) => {
+      const rawMatched = [];
+      const seenVisited = new Set();
+      for (const root of roots) scanRoot(root, dialog, rawMatched, seenVisited);
+      if (!rawMatched.length) return null;
+
+      // Collapse nested parent-child chains that represent a single option pill/button.
+      const leafItems = rawMatched.filter(item =>
+        !rawMatched.some(other => other.el !== item.el && item.el.contains(other.el) && other.info.kind === item.info.kind)
+      );
+      const semanticSelector = 'button, [role="button"], [role="option"], [role="radio"], [role="menuitem"], a, label, input[type="button"], input[type="submit"]';
+      const options = [];
+      const seenPills = new Set();
+      for (const leaf of leafItems) {
+        const chain = rawMatched
+          .filter(item => item.info.kind === leaf.info.kind && (item.el === leaf.el || item.el.contains(leaf.el)))
+          .sort((a, b) => (a.el === b.el ? 0 : a.el.contains(b.el) ? -1 : 1)); // outermost to innermost
+        let pill = [...chain].reverse().find(item => item.el.matches?.(semanticSelector));
+        let isInteractive = Boolean(pill);
+        if (!pill) {
+          pill = [...chain].reverse().find(item => item.info.hasBadge || item.el.children?.length >= 2);
+          if (pill && pill.info?.hasLetterBadge) isInteractive = true;
+        }
+        if (!pill) {
+          const pointerPill = [...chain].reverse().find(item => {
+            try { return item.el.tabIndex >= 0 || getCachedStyle(item.el, styleCache)?.cursor === 'pointer'; }
+            catch { return false; }
+          });
+          if (pointerPill) {
+            pill = pointerPill;
+            isInteractive = true;
+          } else {
+            pill = chain[0];
+          }
+        }
+        if (!isInteractive) {
+          try {
+            if (pill.info.hasLetterBadge || pill.el.tabIndex >= 0 || getCachedStyle(pill.el, styleCache)?.cursor === 'pointer') {
+              isInteractive = true;
+            }
+          } catch {}
+        }
+        if (seenPills.has(pill.el)) continue;
+        seenPills.add(pill.el);
+        options.push({ pillEl: pill.el, info: pill.info, isInteractive });
+      }
+
+      const allowOptions = options.filter(o => o.info.priority > 0);
+      const denyOptions = options.filter(o => o.info.kind === 'deny');
+      if (!allowOptions.length) return null;
+      if (dialog) {
+        const highestPriority = allowOptions.reduce((highest, option) => Math.max(highest, option.info.priority), 0);
+        if (allowOptions.filter(o => o.isInteractive && o.info.priority === highestPriority).length > 1) return null;
+      }
+
+      for (const allowOpt of [...allowOptions].reverse()) {
+        let groupContainer = null;
+        let pairedDeny = null;
+        for (const denyOpt of denyOptions) {
+          if (denyOpt.pillEl === allowOpt.pillEl) continue;
+          const lca = findLCA(allowOpt.pillEl, denyOpt.pillEl);
+          if (!lca || lca.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) continue;
+          if (!groupContainer || groupContainer.contains(lca)) {
+            groupContainer = lca;
+            pairedDeny = denyOpt;
+          }
+        }
+        if (groupContainer && pairedDeny) {
+          const stolenFromTighterCard = allowOptions.some(otherAllow => {
+            if (otherAllow === allowOpt) return false;
+            const otherLca = findLCA(otherAllow.pillEl, pairedDeny.pillEl);
+            return Boolean(otherLca && otherLca !== groupContainer && groupContainer.contains(otherLca));
+          });
+          if (stolenFromTighterCard) {
+            groupContainer = null;
+            pairedDeny = null;
+          }
+        }
+        if (!groupContainer) {
+          if (!allowOpt.isInteractive || !allowOpt.pillEl.closest?.(assistantOrDialogSelector)) continue;
+          let curr = allowOpt.pillEl.parentElement;
+          for (let depth = 0; depth < 12 && curr && curr !== document.body && curr !== document.documentElement && curr.tagName !== 'MAIN'; depth++, curr = curr.parentElement) {
+            if (curr.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) break;
+            const currText = extractOptionText(curr);
+            if (currText.length <= 1200 && approvalPromptPattern.test(currText)) {
+              groupContainer = curr;
+              break;
+            }
+            if (allowOpt.info.highConfidence && currText.length <= 1200 && (
+              curr.matches?.(assistantOrDialogSelector)
+              || curr.parentElement?.matches?.(assistantOrDialogSelector)
+            )) {
+              groupContainer = curr;
+              break;
+            }
+          }
+        }
+        if (!groupContainer) continue;
+
+        const groupAllows = allowOptions.filter(o => groupContainer.contains(o.pillEl)).sort((a, b) => b.info.priority - a.info.priority);
+        const groupDenies = denyOptions.filter(o => groupContainer.contains(o.pillEl));
+        const groupAll = [...groupAllows, ...groupDenies];
+
+        const isOptionCompleted = opt => {
+          const el = opt.pillEl;
+          if (!el || !el.isConnected) return true;
+          if (['aria-checked', 'aria-pressed', 'aria-selected'].some(attr => el.getAttribute(attr) === 'true')) return true;
+          if (['checked', 'selected', 'active'].includes(el.getAttribute('data-state')) || el.getAttribute('data-selected') === 'true') return true;
+          if (/[✓✔☑]/.test(el.textContent || '')) return true;
+          return false;
+        };
+        if (groupAll.some(isOptionCompleted)) continue;
+
+        const isOptionDisabledOrBusy = opt => {
+          const el = opt.pillEl;
+          if (!el || !el.isConnected || el.disabled || el.matches?.(':disabled') || el.closest('[inert], [aria-disabled="true"]')) return true;
+          if (el.getAttribute('aria-busy') === 'true' || el.getAttribute('data-loading') === 'true' || el.querySelector?.('.animate-spin')) return true;
+          return false;
+        };
+        const hasAsymmetricSvgCheckmark = groupAllows.length > 0 && groupDenies.length > 0 && (
+          (groupAllows.some(o => o.pillEl.querySelectorAll('svg').length > 0) && groupDenies.every(o => o.pillEl.querySelectorAll('svg').length === 0))
+          || (groupDenies.some(o => o.pillEl.querySelectorAll('svg').length > 0) && groupAllows.every(o => o.pillEl.querySelectorAll('svg').length === 0))
+        );
+
+        if (groupAll.some(isOptionDisabledOrBusy) || hasAsymmetricSvgCheckmark) continue;
+        if (dialog && (!dialog.contains(groupContainer) || !groupAllows[0]?.isInteractive
+          || groupAllows[0]?.info.priority === groupAllows[1]?.info.priority)) return null;
+        const standaloneDotPair = isDot && Boolean(pairedDeny)
+          && !isInOverlay(groupContainer)
+          && !groupContainer.closest?.(sidebarSelector)
+          && !groupContainer.closest?.(excludedSelector)
+          && groupContainer.querySelectorAll('article.message-row, [data-message-author-role]').length <= 1
+          && extractOptionText(groupContainer).length <= 1200;
+        if (groupContainer.closest?.(assistantOrDialogSelector) || standaloneDotPair) {
+          return { groupAllows, groupDenies, groupContainer };
+        }
+      }
+      return null;
+    };
+
+    const rawDialogs = document.querySelectorAll(overlaySelector);
     const dialogs = [];
+    const modalClicks = (globalThis.__agentContinuePersistentModalClicks ??= new WeakSet());
+    const linkedConfirmations = (globalThis.__agentContinueLinkedConfirmations ??= new WeakMap());
     for (let i = 0; i < rawDialogs.length; i++) {
       const dlg = rawDialogs[i];
-      if (!dlg.closest?.(sidebarSelector) && visible(dlg, styleCache)) dialogs.push(dlg);
+      if (!visible(dlg, styleCache)) {
+        modalClicks.delete(dlg);
+        linkedConfirmations.delete(dlg);
+      } else if (!dlg.closest?.(excludedSelector) && !dlg.closest?.('[inert]')) dialogs.push(dlg);
     }
-    const dialogSet = new Set(dialogs);
+    if (dialogs.length) {
+      const dialog = dialogs.length === 1 ? dialogs[0] : null;
+      const isToolDialog = dlg => (dlg.textContent || '').length <= 1200 && toolDialogPattern.test(extractOptionText(dlg));
+      const dialogMatch = dialog && (args.autoAllow !== true || isToolDialog(dialog)) ? evaluateRoots([dialog], dialog) : null;
+      if (dialogMatch) return dialogMatch;
+      // DOM order does not establish which dialog is actionable. Never fall through
+      // to an underlying card when an approval dialog is busy or the surface is ambiguous.
+      if (args.autoAllow === true || dialogs.some(isToolDialog)) return { modalPending: true, dialog };
+    }
+
     const rawAssistantTurns = document.querySelectorAll('article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"][data-chatgpt-search-message-ids]');
     const recentAssistantTurns = [];
     for (let i = rawAssistantTurns.length - 1; i >= 0 && recentAssistantTurns.length < 2; i--) {
@@ -1104,7 +1288,7 @@ export async function pageAction(args) {
         recentAssistantTurns.unshift(el);
       }
     }
-    const roots = [...dialogs, ...recentAssistantTurns];
+    const pageRoots = [...recentAssistantTurns];
     if (isDot) {
       const feedNode = recentAssistantTurns.at(-1)?.parentElement?.closest?.('main')
         || recentAssistantTurns.at(-1)?.parentElement
@@ -1125,159 +1309,21 @@ export async function pageAction(args) {
           if (curr.closest?.(excludedSelector) || curr.closest?.(sidebarSelector) || isInOverlay(curr)) break;
           if ((curr.textContent || '').length > 1500) break;
           if (curr.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) break;
-          if (!roots.includes(curr) && !roots.some(r => r.contains(curr)) && curr.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]').length >= 2) {
-            roots.push(curr);
+          if (!pageRoots.includes(curr) && !pageRoots.some(r => r.contains(curr)) && curr.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]').length >= 2) {
+            pageRoots.push(curr);
             break;
           }
         }
       }
     }
-    for (const root of roots) scanRoot(root, dialogSet.has(root));
-    if (!rawMatched.length) return returnDetails ? null : false;
 
-    // Collapse nested parent-child chains that represent a single option pill/button.
-    const leafItems = rawMatched.filter(item =>
-      !rawMatched.some(other => other.el !== item.el && item.el.contains(other.el) && other.info.kind === item.info.kind)
-    );
-    const semanticSelector = 'button, [role="button"], [role="option"], [role="radio"], [role="menuitem"], a, label, input[type="button"], input[type="submit"]';
-    const options = [];
-    const seenPills = new Set();
-    for (const leaf of leafItems) {
-      const chain = rawMatched
-        .filter(item => item.info.kind === leaf.info.kind && (item.el === leaf.el || item.el.contains(leaf.el)))
-        .sort((a, b) => (a.el === b.el ? 0 : a.el.contains(b.el) ? -1 : 1)); // outermost to innermost
-      let pill = [...chain].reverse().find(item => item.el.matches?.(semanticSelector));
-      let isInteractive = Boolean(pill);
-      if (!pill) {
-        pill = [...chain].reverse().find(item => item.info.hasBadge || item.el.children?.length >= 2);
-        if (pill && pill.info?.hasLetterBadge) isInteractive = true;
-      }
-      if (!pill) {
-        const pointerPill = [...chain].reverse().find(item => {
-          try { return item.el.tabIndex >= 0 || getCachedStyle(item.el, styleCache)?.cursor === 'pointer'; }
-          catch { return false; }
-        });
-        if (pointerPill) {
-          pill = pointerPill;
-          isInteractive = true;
-        } else {
-          pill = chain[0];
-        }
-      }
-      if (!isInteractive) {
-        try {
-          if (pill.info.hasLetterBadge || pill.el.tabIndex >= 0 || getCachedStyle(pill.el, styleCache)?.cursor === 'pointer') {
-            isInteractive = true;
-          }
-        } catch {}
-      }
-      if (seenPills.has(pill.el)) continue;
-      seenPills.add(pill.el);
-      options.push({ pillEl: pill.el, leafEl: leaf.el, info: pill.info, isInteractive });
-    }
-
-    const allowOptions = options.filter(o => o.info.priority > 0);
-    const denyOptions = options.filter(o => o.info.kind === 'deny');
-    if (!allowOptions.length) return returnDetails ? null : false;
-
-    const approvalPromptPattern = /allow\s+chatgpt\s+to\b|wants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|permission\s+to\s+(?:use|run|access|connect|read|write)|authorize\s+.+\s+to\b|requires?\s+(?:authorization|authentication|permission|sign[\s-]?in|log[\s-]?in)|(?:connect|link|sign\s+in\s+to|log\s+in\s+to|authorize)\s+(?:your\s+)?[a-z0-9_.\s-]{1,40}\s*(?:account|workspace|integration|connector|app)?|to\s+continue,?\s+(?:please\s+)?(?:sign\s+in|log\s+in|connect|authorize|allow|confirm)|confirm\s+(?:this\s+)?(?:action|request|tool|operation)|是否允许\s*chatgpt|允许\s*chatgpt\s*(?:使用|访问|调用|搜索|读取|执行|连接|查看|修改)|(?:需要|请求|请先?)\s*(?:授权|登录|连接|确认权限|允许访问)|(?:连接|关联|绑定|登录|授权)\s*(?:你的|您的)?\s*[^\s，。！？]{1,30}\s*(?:账号|账户|工作区|应用|服务)?/i;
-    const assistantOrDialogSelector = 'article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"], [role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
-    const findLCA = (a, b) => {
-      for (let curr = a; curr && curr !== document.body && curr !== document.documentElement && curr.tagName !== 'MAIN'; curr = curr.parentElement) {
-        if (curr.contains(b)) return curr;
-      }
-      return null;
-    };
-
-    for (const allowOpt of [...allowOptions].reverse()) {
-      let groupContainer = null;
-      let pairedDeny = null;
-      for (const denyOpt of denyOptions) {
-        if (denyOpt.pillEl === allowOpt.pillEl) continue;
-        const lca = findLCA(allowOpt.pillEl, denyOpt.pillEl);
-        if (!lca || lca.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) continue;
-        if (!groupContainer || groupContainer.contains(lca)) {
-          groupContainer = lca;
-          pairedDeny = denyOpt;
-        }
-      }
-      if (groupContainer && pairedDeny) {
-        const stolenFromTighterCard = allowOptions.some(otherAllow => {
-          if (otherAllow === allowOpt) return false;
-          const otherLca = findLCA(otherAllow.pillEl, pairedDeny.pillEl);
-          return Boolean(otherLca && otherLca !== groupContainer && groupContainer.contains(otherLca));
-        });
-        if (stolenFromTighterCard) {
-          groupContainer = null;
-          pairedDeny = null;
-        }
-      }
-      if (!groupContainer) {
-        if (!allowOpt.isInteractive || !allowOpt.pillEl.closest?.(assistantOrDialogSelector)) continue;
-        let curr = allowOpt.pillEl.parentElement;
-        for (let depth = 0; depth < 12 && curr && curr !== document.body && curr !== document.documentElement && curr.tagName !== 'MAIN'; depth++, curr = curr.parentElement) {
-          if (curr.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) break;
-          const currText = extractOptionText(curr);
-          if (currText.length <= 1200 && approvalPromptPattern.test(currText)) {
-            groupContainer = curr;
-            break;
-          }
-          if (allowOpt.info.highConfidence && currText.length <= 1200 && (
-            curr.matches?.(assistantOrDialogSelector)
-            || curr.parentElement?.matches?.(assistantOrDialogSelector)
-          )) {
-            groupContainer = curr;
-            break;
-          }
-        }
-      }
-      if (!groupContainer) continue;
-
-      const groupAllows = allowOptions.filter(o => groupContainer.contains(o.pillEl)).sort((a, b) => b.info.priority - a.info.priority);
-      const groupDenies = denyOptions.filter(o => groupContainer.contains(o.pillEl));
-      const groupAll = [...groupAllows, ...groupDenies];
-
-      const isOptionCompleted = opt => {
-        const el = opt.pillEl;
-        if (!el || !el.isConnected) return true;
-        if (['aria-checked', 'aria-pressed', 'aria-selected'].some(attr => el.getAttribute(attr) === 'true')) return true;
-        if (['checked', 'selected', 'active'].includes(el.getAttribute('data-state')) || el.getAttribute('data-selected') === 'true') return true;
-        if (/[✓✔☑]/.test(el.textContent || '')) return true;
-        return false;
-      };
-      if (groupAll.some(isOptionCompleted)) continue;
-
-      const isOptionDisabledOrBusy = opt => {
-        const el = opt.pillEl;
-        if (!el || !el.isConnected || el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('[inert], [aria-disabled="true"]')) return true;
-        if (el.getAttribute('aria-busy') === 'true' || el.getAttribute('data-loading') === 'true' || el.querySelector?.('.animate-spin')) return true;
-        return false;
-      };
-      const hasAsymmetricSvgCheckmark = groupAllows.length > 0 && groupDenies.length > 0 && (
-        (groupAllows.some(o => o.pillEl.querySelectorAll('svg').length > 0) && groupDenies.every(o => o.pillEl.querySelectorAll('svg').length === 0))
-        || (groupDenies.some(o => o.pillEl.querySelectorAll('svg').length > 0) && groupAllows.every(o => o.pillEl.querySelectorAll('svg').length === 0))
-      );
-
-      if (groupAll.some(isOptionDisabledOrBusy) || hasAsymmetricSvgCheckmark) continue;
-      const standaloneDotPair = isDot && Boolean(pairedDeny)
-        && !isInOverlay(groupContainer)
-        && !groupContainer.closest?.(sidebarSelector)
-        && !groupContainer.closest?.(excludedSelector)
-        && groupContainer.querySelectorAll('article.message-row, [data-message-author-role]').length <= 1
-        && extractOptionText(groupContainer).length <= 1200;
-      if (groupContainer.closest?.(assistantOrDialogSelector) || standaloneDotPair) {
-        if (!returnDetails) return true;
-        return { groupAllows, groupDenies, groupContainer };
-      }
-    }
-    return returnDetails ? null : false;
+    return pageRoots.length ? evaluateRoots(pageRoots) : null;
   };
 
-  const approvalWait = () => {
-    const details = findApprovalPrompt(true);
+  const approvalWait = (details = findApprovalPrompt()) => {
     if (!details) return null;
     const container = details.groupContainer;
-    const surface = container?.matches?.('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog') ? 'modal'
+    const surface = details.modalPending || container?.closest?.(overlaySelector) ? 'modal'
       : container?.matches?.('article, [data-message-author-role]') ? 'assistant-turn' : 'inline-card';
     metrics.observations.busy = true;
     return result('busy', '目标页面请求权限确认；请在页面中决定。', 'approval-required', { surface, evidenceFlags: ['approval-card'] });
@@ -1300,11 +1346,14 @@ export async function pageAction(args) {
       metrics.observations.busy = true;
       return result('blocked', '检测到需要手动登录或 OAuth 授权的弹窗，已暂停等待处理。', 'oauth-required', { surface: 'modal', evidenceFlags: ['oauth-text'] });
     }
-    const found = findApprovalPrompt(true);
+    const found = findApprovalPrompt();
     if (!found) return tryReturnBrowserControl();
+    if (found.modalPending) return (found.dialog && tryReturnBrowserControl(null, found.dialog)) || approvalWait(found);
     const { groupAllows, groupDenies, groupContainer } = found;
     const target = groupAllows[0];
-    const containerText = extractOptionText(groupContainer);
+    const modal = groupContainer?.closest?.(overlaySelector);
+    const containerText = extractOptionText(modal || groupContainer);
+    if (bindingConsentPattern.test(containerText)) return approvalWait(found);
     const targetCore = target?.info?.core || '';
     const isAuthOption = /^(?:authorize|re-?authorize|sign\s+in|log\s*in|login|connect\s+account|link\s+account|connect|reconnect|授权登录|同意登录|同意并登录|去登录|重新登录|连接账号|关联账号|绑定账号)\b/i.test(targetCore);
     if (isAuthOption || authTextPattern.test(containerText)) {
@@ -1321,10 +1370,14 @@ export async function pageAction(args) {
     }
     const isRoutineKind = ['always-allow', 'allow-once'].includes(target.info.kind)
       || (target.info.kind === 'allow' && (target.info.highConfidence || groupDenies.length > 0));
-    const surface = groupContainer?.matches?.('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog') ? 'modal'
+    const surface = modal ? 'modal'
       : groupContainer?.matches?.('article, [data-message-author-role]') ? 'assistant-turn' : 'inline-card';
     const optionKind = /^allow\s+(?:this\s+tool\s+)?for\s+(?:this\s+)?conversation\b|本会话允许此工具|此对话允许此工具/i.test(targetCore)
       ? 'allow-conversation' : (['always-allow', 'allow-once', 'allow', 'authorize', 'confirm', 'sign-in'].includes(target.info.kind) ? target.info.kind : 'other');
+    if (modal && persistentConfirmationPattern.test(containerText) && optionKind !== 'always-allow') return approvalWait(found);
+    if (modal && (captchaOr2FAPattern.test(containerText) || modal.querySelector('input[type="password"], input[autocomplete="one-time-code"]'))) {
+      return result('blocked', '检测到需要人工完成人机验证或密码/验证码，已暂停等待处理。', 'captcha-required', { surface: 'modal', evidenceFlags: ['captcha-widget'] });
+    }
     if (!isRoutineKind) {
       metrics.observations.busy = true;
       return result('busy', '目标页面请求权限确认；请在页面中决定。', 'approval-required', { surface, optionKind, evidenceFlags: ['approval-card'] });
@@ -1338,7 +1391,18 @@ export async function pageAction(args) {
     );
     if (lastClickedAt > 0 && nowMs - lastClickedAt < 4000) {
       metrics.observations.busy = true;
-      return result('busy', '已自动确认常规工具权限，继续等待运行。', 'auto-allowed-prompt', { surface, optionKind, evidenceFlags: ['approval-card', 'allow-options'] });
+      return result('busy', '已提交许可，等待页面更新。', 'agent-busy', { surface, optionKind, evidenceFlags: ['approval-card', 'allow-options'] });
+    }
+    const persistent = optionKind === 'always-allow';
+    const linkedConfirmations = (globalThis.__agentContinueLinkedConfirmations ??= new WeakMap());
+    if (persistent) {
+      const clicks = (globalThis.__agentContinuePersistentModalClicks ??= new WeakSet());
+      const link = modal && linkedConfirmations.get(modal);
+      if ((modal && (link?.target !== target.pillEl || link.dialogText !== containerText)) || clicks.has(modal || groupContainer) || clicks.has(target.pillEl)) {
+        return approvalWait(found);
+      }
+      clicks.add(modal || groupContainer);
+      clicks.add(target.pillEl);
     }
     cardMap.set(groupContainer, nowMs);
     const nowStr = String(nowMs);
@@ -1347,8 +1411,16 @@ export async function pageAction(args) {
       target.pillEl.setAttribute('data-agent-continue-allowed', nowStr);
     } catch {}
     clickTargetDom(target.pillEl);
-    if (target.leafEl && target.leafEl !== target.pillEl && target.pillEl.tagName !== 'BUTTON') {
-      try { target.leafEl.click(); } catch {}
+    if (persistent && !modal) {
+      // Only the exact confirmation mounted by this click may inherit the grant.
+      // A late render or different control has no reliable request identity.
+      const next = findApprovalPrompt();
+      const dialog = next?.groupContainer?.closest?.(overlaySelector);
+      const nextTarget = next?.groupAllows?.[0];
+      const dialogText = dialog ? extractOptionText(dialog) : '';
+      if (nextTarget?.info.kind === 'always-allow' && persistentConfirmationPattern.test(dialogText)) {
+        linkedConfirmations.set(dialog, { target: nextTarget.pillEl, dialogText });
+      }
     }
     metrics.observations.busy = true;
     return result('busy', '已自动确认常规工具权限，继续等待运行。', 'auto-allowed-prompt', { surface, optionKind, evidenceFlags: ['approval-card', 'allow-options'] });
@@ -2119,6 +2191,7 @@ export async function pageAction(args) {
 
   try {
     if (!samePage() || !keepComposer()) return result('blocked', '页面已变化。');
+    if (approvalRequiresRun && !await stillAllowed()) return result('cancelled', '本次执行已取消。');
     const beforeInterruptApproval = checkAndHandleApprovalPrompt();
     if (beforeInterruptApproval) return beforeInterruptApproval;
     if (busy()) return isDotPaused() ? pausedResult() : result('busy', 'Agent 仍在运行。', 'agent-busy');
@@ -2132,6 +2205,7 @@ export async function pageAction(args) {
     if (!samePage() || !withinDeadline() || !keepComposer() || !editable()) return result('blocked', '输入框当前不可用，稍后重试。');
     if (hasAttachment()) return protectedDraft('输入框有附件，本次不提交。');
 
+    if (approvalRequiresRun && !await stillAllowed()) return result('cancelled', '本次执行已取消。');
     const preCommitApprovalOutcome = checkAndHandleApprovalPrompt();
     if (preCommitApprovalOutcome) return preCommitApprovalOutcome;
 
@@ -2583,7 +2657,7 @@ export async function pageAction(args) {
       invocation.state = 'settled';
       completeInvocation(value);
     }
-    if (cancellable) {
+    if (cancellable && args.mode === 'send') {
       try {
         // Do not make the injection return wait for this channel's response.
         // Either transport must be able to finish independently of the other.

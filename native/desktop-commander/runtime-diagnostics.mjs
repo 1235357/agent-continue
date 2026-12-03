@@ -440,6 +440,7 @@ function acquireOfficialLock(file, isAlive) {
     try { fs.writeFileSync(fd, bytes); }
     catch { fs.closeSync(fd); throw new Error('official_control_lock_failed'); }
     const identity = fs.fstatSync(fd, { bigint: true });
+    fs.closeSync(fd);
     return () => {
       try {
         const current = fs.lstatSync(file, { bigint: true });
@@ -448,6 +449,15 @@ function acquireOfficialLock(file, isAlive) {
     };
   }
   throw new Error('official_control_busy');
+}
+
+const officialProcessAlive = pid => {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'ESRCH' ? false : null; }
+};
+
+export function acquireOfficialRuntimeLock(repairState, isAlive = officialProcessAlive) {
+  ensureOfficialControlRoot(repairState);
+  return acquireOfficialLock(path.join(path.dirname(repairState), 'official-runtime.lock'), isAlive);
 }
 
 function officialCandidates(io) {
@@ -600,10 +610,10 @@ export async function controlOfficialRuntime(action, options = {}) {
   const defaults = { id: null, platform: process.platform, env: process.env,
     profiles: process.env.APPDATA ? path.join(process.env.APPDATA, 'tunnel-client') : null,
     health: process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'state', 'tunnel-client', 'health') : null,
-    repairState: defaultOfficialRepairState(), clientPath: null, discoverClient: null,
+    repairState: defaultOfficialRepairState(), clientPath: null, discoverClient: null, startOnly: false,
     inspectClient: () => inspectOfficialClient(process.platform, process.env),
     fetch: globalThis.fetch, now: () => Date.now(), uptimeSeconds: () => os.uptime(),
-    spawn: nodeSpawn, isAlive: pid => { try { process.kill(pid, 0); return true; } catch { return false; } },
+    spawn: nodeSpawn, isAlive: officialProcessAlive,
     commandTimeoutMs: 30000, readyTimeoutMs: 15000, pollIntervalMs: 100 };
   if (!officialActions.has(action) || !options || typeof options !== 'object' || Array.isArray(options) ||
       Object.keys(options).some(key => !Object.hasOwn(defaults, key))) throw new Error('invalid_official_control_request');
@@ -615,6 +625,7 @@ export async function controlOfficialRuntime(action, options = {}) {
       io.repairState !== null && (typeof io.repairState !== 'string' || !path.isAbsolute(io.repairState)) ||
       io.clientPath !== null && (typeof io.clientPath !== 'string' || !path.isAbsolute(io.clientPath)) ||
       io.discoverClient !== null && typeof io.discoverClient !== 'function' ||
+      typeof io.startOnly !== 'boolean' || io.startOnly && action !== 'repair' ||
       typeof io.inspectClient !== 'function' || typeof io.fetch !== 'function' ||
       typeof io.now !== 'function' || typeof io.uptimeSeconds !== 'function' ||
       typeof io.spawn !== 'function' || typeof io.isAlive !== 'function' ||
@@ -631,8 +642,7 @@ export async function controlOfficialRuntime(action, options = {}) {
   if (io.platform !== 'win32' || io.repairState === null) return result('not-executed');
   let release;
   try {
-    ensureOfficialControlRoot(io.repairState);
-    release = acquireOfficialLock(path.join(path.dirname(io.repairState), 'official-runtime.lock'), io.isAlive);
+    release = acquireOfficialRuntimeLock(io.repairState, io.isAlive);
   } catch { return result('not-executed'); }
   const operationFile = path.join(path.dirname(io.repairState), 'official-runtime-operation.json');
   try {
@@ -727,6 +737,9 @@ export async function controlOfficialRuntime(action, options = {}) {
     };
     let observedClient;
     try { observedClient = io.inspectClient(); } catch { observedClient = 'unknown'; }
+    // Startup and other owners can race before this lock is acquired. Do not
+    // recycle another owner's client or replace its last operation receipt.
+    if (io.startOnly && observedClient !== 'stopped') return await result('not-executed');
     let stoppedExisting = false;
     if (observedClient === 'running') {
       const health = await officialTunnelState(candidate, io);

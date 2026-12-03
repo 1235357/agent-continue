@@ -123,7 +123,7 @@ async function main() {
   const result = await runOfficialStartupMaintenance({ record, readRecord, helperPath, helperSha256, userSid,
     control: null, operation: null, id: 'startup-' + randomUUID().replaceAll('-', ''),
     maxAttempts: 4, retryDelayMs: 10000, inspect,
-    repair: id => diagnostics.controlOfficialRuntime('repair', { id, repairState }) });
+    repair: id => diagnostics.controlOfficialRuntime('repair', { id, repairState, startOnly: true }) });
   process.stdout.write(JSON.stringify(result) + '\n');
 }
 

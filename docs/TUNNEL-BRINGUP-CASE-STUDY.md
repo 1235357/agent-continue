@@ -204,7 +204,7 @@ Cisco AnyConnect|Cisco Secure Client|Sangfor SSL VPN|Sangfor VPN|EasyConnect
 - 用 `Find-NetRoute -RemoteIPAddress` 查本机出口别名；
 - 别名必须等于已连接的 EasyConnect 适配器；
 - 否则报 `easyconnect_route_unverified` / `easyconnect_route_mismatch` / `easyconnect_vnic_disconnected`；
-- 未启用该选项时也不做 TCP 探测，避免“能连端口就算通过”的假阳性。
+- 未启用该选项的常规模式仍可能做 TCP 探测。只读本机验收显式使用 `--local-only`（可加 `--require-easyconnect --host <已授权 IPv4>`）；不读用户 SSH 配置或密钥，不发探测包。路由选择和端口可达都不代表 SSH 认证成功，预检也不约束后续进程选路。
 
 ### 经验
 
@@ -254,7 +254,7 @@ VPN 名称是环境事实，不是常量。任何“名称白名单”都要有�
    - `command` 指向 `node.exe` 与 `server.cjs` 的绝对路径；
    - `mcp.stdio_send_initialized_notification: true`；
    - 运行密钥使用 `api_key: file:...`。
-4. 结束所有旧 `tunnel-client.exe`，用 detached 启动器启动新实例。
+4. 在获准的独立验收范围内，只启动对应隧道的实例；不要结束其他研究隧道或替换在用的进程。
 5. 检查 `/health/mcp`：`state` 应为 `initialized`（或 `discovered`）。
 6. 在 ChatGPT 中创建/选择私有插件（Tunnel 类型，绑定该隧道），分别用普通对话与 Dot 调用只读工具。
 7. 在本机审计文件中核对同一 `callId` 的 `started`/`succeeded`。

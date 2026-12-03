@@ -4748,8 +4748,17 @@ integration test now drives `controlOfficialRuntime` through
 `adopt -> revoke -> adopt`, captures both official control files and capture
 metadata after each transition, and passes those snapshots directly to
 `verifyOfficialControlSnapshots`; it uses temporary profile/client paths and
-does not touch the production Private Research MCP. Preserve the login helper's receipt before any manual repair.
-After the authorized calls succeed in that same boot, take the final `--boot-readiness` snapshot with the read-only
+does not touch the production Private Research MCP. In official mode, collect a
+separate boot-readiness snapshot for `--startup-boot-readiness` after the login
+helper has settled its `repair` and before capturing `revoke`. The operation
+file is a latest-operation record, so `revoke` and `adopt` can overwrite the
+repair receipt; the final snapshot need not still contain it. The startup
+snapshot must belong to the same boot and does not require browser audit data.
+Capture the revoked state first and the recovered state second. Run all six
+authorized browser calls **after** the
+recovered capture. Older successes, including calls that started at the capture
+time but finished later, cannot establish that the recovered runtime works. Then
+take the final `--boot-readiness` snapshot with the read-only
 `scripts/observe-wku-boot-readiness.ps1 -McpAuditPath <local-audit-file>`.
 Capture each official control phase with the read-only
 `scripts/capture-official-control-snapshot.mjs --state-dir <state-dir>
@@ -4758,8 +4767,12 @@ the same canonical parsers as the verifier, requires a settled `revoke` for
 `revoked` or a settled `adopt` for `recovered`, copies both official files
 byte-for-byte, and writes bounded hashes and phase metadata to `capture.json`.
 Official acceptance requires that capture file and verifies its phase, operation
-ID and both hashes against the copied records. Capture metadata is integrity
-evidence only; the official control record remains the revocation authority.
+ID and both hashes against the copied records. It requires strictly increasing
+capture times within the final boot window, and requires all six call intervals
+to fall after recovery and within that window. Capture time is when the files
+were read, not when the operation executed. The official control record remains
+the revocation authority; these checks do not attest to a browser restart or
+process quiescence.
 It rejects malformed records, phase drift, an output inside the state directory,
 and any existing output path. It never creates or infers an external revocation
 marker and never writes to the source state directory. These collector checks

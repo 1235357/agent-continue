@@ -608,3 +608,63 @@ test('TC-13: Performance & pruning guard — large hidden display:contents tree 
     globalThis.getComputedStyle = origGetComputedStyle;
   }
 });
+
+test('TC-14: Dot second-step confirmation modal ("Always allow this tool?") with split spans/svg/whitespace never emits unknown-modal', () => {
+  doc.title = 'ChatGPT';
+  window.location.hostname = 'chatgpt.com';
+  window.location.pathname = '/dots/confirm-modal';
+  const origPerfNow = performance.now;
+  let fakePerfNow = 100_000;
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => fakePerfNow });
+  const setupComposer = () => {
+    doc.body = new FakeElement('body');
+    doc.elementsById.clear();
+    const composer = new FakeElement('div', { 'data-composer-input': '1', role: 'textbox', contenteditable: 'true' });
+    composer.getBoundingClientRect = () => ({ width: 600, height: 40 });
+    doc.body.appendChild(composer);
+  };
+  try {
+    setupComposer();
+    const modal = new FakeElement('div', { role: 'dialog', 'aria-modal': 'true' });
+    modal.getBoundingClientRect = () => ({ width: 420, height: 210 });
+    modal.appendChild(new FakeElement('h2', {}, 'Always allow this tool?'));
+    modal.appendChild(new FakeElement('p', {}, 'Allow future calls to this tool without asking.'));
+    modal.appendChild(new FakeElement('button', {}, 'Cancel'));
+    const alwaysBtn = new FakeElement('button', {});
+    const svgIcon = new FakeElement('svg', {});
+    svgIcon.appendChild(new FakeElement('style', {}, '.dot-icon{fill:none}'));
+    alwaysBtn.appendChild(svgIcon);
+    alwaysBtn.appendChild(new FakeElement('span', {}, 'Always'));
+    alwaysBtn.appendChild(new FakeElement('span', {}, 'allow'));
+    modal.appendChild(alwaysBtn);
+    doc.body.appendChild(modal);
+
+    assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    fakePerfNow += 6500;
+    assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+
+    // Even without an allow button recognized, "Always allow this tool?" wording guard avoids unknown-modal
+    setupComposer();
+    const strippedModal = new FakeElement('div', { role: 'dialog', 'aria-modal': 'true' });
+    strippedModal.getBoundingClientRect = () => ({ width: 420, height: 210 });
+    strippedModal.appendChild(new FakeElement('h2', {}, 'Always allow this tool? Allow future calls to this tool without asking.'));
+    strippedModal.appendChild(new FakeElement('button', {}, 'Cancel'));
+    doc.body.appendChild(strippedModal);
+    assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    fakePerfNow += 6500;
+    assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+
+    // Unrelated blocking modal without allow buttons still triggers unknown-modal after 5s
+    setupComposer();
+    const unknown = new FakeElement('div', { role: 'dialog', 'aria-modal': 'true' }, 'Workspace notice Something unexpected happened.');
+    unknown.getBoundingClientRect = () => ({ width: 420, height: 200 });
+    unknown.appendChild(new FakeElement('p', { hidden: '' }, 'Always allow this tool?'));
+    unknown.appendChild(new FakeElement('button', {}, 'Dismiss'));
+    doc.body.appendChild(unknown);
+    assert.equal(classifyDialogContext({ reset: true }).kind, 'none');
+    fakePerfNow += 6500;
+    assert.equal(classifyDialogContext().kind, 'unknown-modal');
+  } finally {
+    Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
+  }
+});

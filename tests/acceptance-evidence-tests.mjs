@@ -69,7 +69,8 @@ const officialOperationBytes = (id, action, status) =>
   JSON.stringify({ format: 'agent-continue-official-operation', version: 1, id, action, status }) + '\n';
 const officialCaptureBytes = (phase, control, operation, overrides = {}) => JSON.stringify({
   format: 'agent-continue-official-control-capture', version: 1, phase,
-  observedAt: '2026-11-29T12:00:00.000Z', operationId: JSON.parse(operation).id,
+  observedAt: phase === 'revoked' ? '2026-11-29T06:57:45.000Z' : '2026-11-29T06:57:50.000Z',
+  operationId: JSON.parse(operation).id,
   controlSha256: createHash('sha256').update(control).digest('hex'),
   operationSha256: createHash('sha256').update(operation).digest('hex'),
   ...overrides,
@@ -241,7 +242,8 @@ test('official control snapshots require settled revoke, explicit adopt and a st
   const snapshots = officialControlSnapshots();
   const result = verifyOfficialControlSnapshots(snapshots);
   assert.equal(result.ok, true);
-  assert.deepEqual(result.checks.map(check => check.name), ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture']);
+  assert.deepEqual(result.checks.map(check => check.name),
+    ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture', 'capture-order']);
   assert.equal(JSON.stringify(result).includes('C:\\Tools\\tunnel-client.exe'), false);
   assert.equal(JSON.stringify(result).includes('c'.repeat(64)), false);
 });
@@ -288,6 +290,17 @@ test('official control snapshots require capture phase and hashes to match copie
     const value = officialControlSnapshots();
     change(value);
     assert.equal(verifyOfficialControlSnapshots(value).ok, false, name);
+  }
+});
+
+test('official control snapshots reject equal or reversed capture times even when both digests match', () => {
+  for (const observedAt of ['2026-11-29T06:57:45.000Z', '2026-11-29T06:56:00.000Z']) {
+    const value = officialControlSnapshots();
+    value.recovered.capture = officialCaptureBytes('recovered', value.recovered.control, value.recovered.operation, { observedAt });
+    const result = verifyOfficialControlSnapshots(value);
+    assert.equal(result.ok, false);
+    assert.equal(result.captureWindow, undefined);
+    assert.equal(result.checks.find(check => check.name === 'capture-order').reason, 'acceptance_official_capture_order');
   }
 });
 
@@ -502,6 +515,38 @@ test('unknown and failed terminal outcomes never count as successful calls', () 
   }
 });
 
+test('shared audit verifies only exact selected calls and tolerates unrelated tools and in-flight calls', () => {
+  const other = ids.dotWindows.slice(0, -1) + '9';
+  const extra = [
+    row(other, 'started', 'windows_status', 101, validRows[0].time),
+    row('echo-probe', 'started', 'echo', 101, validRows[0].time),
+    row('echo-probe', 'succeeded', 'echo', 101, validRows[1].time),
+  ];
+  const input = auditBytes([...extra, ...validRows]);
+  assert.throws(() => parseToolAudit(input));
+  const audit = parseToolAudit(input, { callIds: [ids.dotWindows, 'missing'] });
+  assert.deepEqual([...audit.keys()], [ids.dotWindows]);
+  assert.equal(verifyCallPair(audit, ids.dotWindows, 'windows_status').ok, true);
+  assert.equal(verifyCallPair(audit, 'missing', 'windows_status').reason, 'acceptance_call_missing');
+});
+
+test('shared audit rejects missing or conflicting rows for a selected call and ambiguous input', () => {
+  const scope = { callIds: [ids.dotWindows] };
+  for (const rows of [
+    validRows.slice(0, 1),
+    [...validRows, validRows[1]],
+    [validRows[0], { ...validRows[1], pid: 101 }],
+    [{ ...validRows[0], tool: 'echo' }, { ...validRows[1], tool: 'echo' }],
+    [...validRows, { ...validRows[2], extra: 'not a permitted audit field' }],
+  ]) assert.throws(() => parseToolAudit(auditBytes(rows), scope));
+  const ambiguous = JSON.stringify(validRows[3]).replace('{', `{"callId":"${ids.dotWindows}",`);
+  const mixed = Buffer.concat([auditBytes(validRows), Buffer.from(ambiguous + '\n')]);
+  assert.throws(() => parseToolAudit(mixed, scope), /acceptance_audit_record/);
+  for (const callIds of [[], [''], [ids.dotWindows, ids.dotWindows]]) {
+    assert.throws(() => parseToolAudit(auditBytes(validRows), { callIds }), /acceptance_audit_scope/);
+  }
+});
+
 test('setup receipt cannot claim activation or chat authorization', () => {
   for (const change of [{ extensionId: 'b'.repeat(32) }, { configured: false }, { activated: true },
     { chatAuthorizationVerified: true }, { status: 'prepared' }, { extra: true }]) {
@@ -671,10 +716,15 @@ test('acceptance CLI verifies official revoke and explicit adopt snapshots in of
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const receiptFile = path.join(root, 'setup-receipt.json'), auditFile = path.join(root, 'tool-audit.jsonl');
   const bindingsFile = path.join(root, 'call-bindings.json'), bootFile = path.join(root, 'boot-readiness.json');
+  const startupFile = path.join(root, 'startup-boot-readiness.json');
+  const startup = { ...bootReadiness(), ObservedAt: '2026-11-29T06:57:40.000Z', McpAuditFile: null };
   fs.writeFileSync(receiptFile, JSON.stringify(setupReceipt) + '\n');
   fs.writeFileSync(auditFile, auditBytes(postBootRows));
   fs.writeFileSync(bindingsFile, bindingBytes(requirements));
-  fs.writeFileSync(bootFile, JSON.stringify(bootReadiness()) + '\n');
+  fs.writeFileSync(bootFile, JSON.stringify({ ...bootReadiness(), StartupRepairReceipt: {
+    Id: 'official-adopt', Action: 'adopt', Status: 'settled', LastWriteTime: '2026-11-29T06:57:49.000Z',
+  } }) + '\n');
+  fs.writeFileSync(startupFile, JSON.stringify(startup) + '\n');
   const snapshots = officialControlSnapshots();
   const state = (name, control, operation, capture) => {
     const directory = path.join(root, name);
@@ -691,7 +741,8 @@ test('acceptance CLI verifies official revoke and explicit adopt snapshots in of
     '--dot-windows-call-id', ids.dotWindows, '--chatgpt-windows-call-id', ids.chatgptWindows,
     '--dot-ssh-15-call-id', ids.dot15, '--dot-ssh-18-call-id', ids.dot18,
     '--chatgpt-ssh-15-call-id', ids.chatgpt15, '--chatgpt-ssh-18-call-id', ids.chatgpt18,
-    '--control-mode', 'official', '--revoked-state-dir', revoked, '--recovered-state-dir', recovered,
+    '--control-mode', 'official', '--startup-boot-readiness', startupFile,
+    '--revoked-state-dir', revoked, '--recovered-state-dir', recovered,
     '--revoke-operation-id', snapshots.revokeOperationId, '--adopt-operation-id', snapshots.recoveryOperationId];
   const before = fs.readdirSync(root).sort();
   const result = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],
@@ -700,8 +751,57 @@ test('acceptance CLI verifies official revoke and explicit adopt snapshots in of
   assert.equal(result.stderr, '');
   const value = JSON.parse(result.stdout);
   assert.equal(value.ok, true);
-  assert.deepEqual(value.control.checks.map(check => check.name), ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture']);
+  assert.deepEqual(value.control.checks.map(check => check.name),
+    ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture', 'capture-order', 'captures-in-boot']);
+  assert.equal(value.boot.checks.find(check => check.name === 'startup-observation').ok, true);
   assert.deepEqual(fs.readdirSync(root).sort(), before);
+  const shared = [row('unrelated-echo', 'started', 'echo', 100, postBootRows[0].time),
+    row('unrelated-echo', 'succeeded', 'echo', 100, postBootRows[1].time),
+    row('other-session', 'started', 'research_ssh', 100, postBootRows[0].time), ...postBootRows];
+  fs.writeFileSync(auditFile, auditBytes(shared));
+  const verify = extra => spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args, ...extra],
+    { encoding: 'utf8', timeout: 10000, windowsHide: true, shell: false });
+  const strict = verify([]);
+  assert.equal(strict.status, 1, strict.stderr);
+  assert.equal(JSON.parse(strict.stdout).error, 'acceptance_audit_record');
+  const scoped = verify(['--audit-source', 'shared']);
+  assert.equal(scoped.status, 0, scoped.stderr || scoped.stdout);
+  assert.deepEqual(JSON.parse(scoped.stdout), value);
+  assert.doesNotMatch(scoped.stdout, /unrelated|other-session/);
+  fs.writeFileSync(auditFile, auditBytes(shared.filter(record => record.callId !== ids.chatgpt18)));
+  const missing = verify(['--audit-source', 'shared']);
+  assert.equal(missing.status, 1, missing.stderr);
+  assert.equal(JSON.parse(missing.stdout).checks.find(check => check.name === 'chatgpt-ssh-18').reason, 'acceptance_call_missing');
+  fs.writeFileSync(auditFile, auditBytes(postBootRows));
+  for (const override of [{ LastBootUpTime: '2026-11-29T04:00:00.000Z' },
+    { ObservedAt: '2026-11-29T06:57:45.000Z' }]) {
+    fs.writeFileSync(startupFile, JSON.stringify({ ...startup, ...override }) + '\n');
+    const wrongStartup = verify([]);
+    assert.equal(wrongStartup.status, 1, wrongStartup.stderr);
+    assert.equal(JSON.parse(wrongStartup.stdout).boot.checks.find(check => check.name === 'startup-observation').reason,
+      'acceptance_boot_startup_observation');
+  }
+  fs.writeFileSync(startupFile, JSON.stringify(startup) + '\n');
+  for (const [phase, observedAt] of [['revoked', new Date(bootReadiness().LastBootUpTime).toISOString()],
+    ['recovered', '2026-11-29T07:00:00.001Z']]) {
+    const file = path.join(phase === 'revoked' ? revoked : recovered, 'capture.json');
+    const { control, operation, capture } = snapshots[phase];
+    fs.writeFileSync(file, officialCaptureBytes(phase, control, operation, { observedAt }));
+    const outsideBoot = verify([]);
+    assert.equal(outsideBoot.status, 1, outsideBoot.stderr);
+    assert.equal(JSON.parse(outsideBoot.stdout).control.checks.find(check => check.name === 'captures-in-boot').reason,
+      'acceptance_official_capture_outside_boot_window');
+    fs.writeFileSync(file, capture);
+  }
+  for (const observedAt of ['2026-11-29T06:58:00.000Z', '2026-11-29T06:58:00.001Z']) {
+    fs.writeFileSync(path.join(recovered, 'capture.json'), officialCaptureBytes('recovered',
+      snapshots.recovered.control, snapshots.recovered.operation, { observedAt }));
+    const staleCall = verify([]);
+    assert.equal(staleCall.status, 1, staleCall.stderr);
+    const report = JSON.parse(staleCall.stdout);
+    assert.equal(report.control.ok, true);
+    assert.equal(report.checks.find(check => check.name === 'dot-windows').reason, 'acceptance_call_not_after_official_recovery');
+  }
   fs.writeFileSync(path.join(recovered, 'capture.json'), officialCaptureBytes('recovered',
     snapshots.recovered.control, snapshots.recovered.operation, { controlSha256: '0'.repeat(64) }));
   const captureFailed = spawnSync(process.execPath, [path.join(repo, 'scripts/verify-acceptance.mjs'), ...args],

@@ -7,11 +7,11 @@ import { parseToolAudit, parseCallBindings, verifyAcceptanceEvidence, verifyCont
 const legacyControl = ['--paused-state-dir', '--revoked-state-dir', '--recovered-state-dir', '--revoked-marker',
   '--recovered-marker', '--pause-operation-id', '--recovery-operation-id'];
 const officialControl = ['--revoked-state-dir', '--recovered-state-dir',
-  '--revoke-operation-id', '--adopt-operation-id'];
+  '--revoke-operation-id', '--adopt-operation-id', '--startup-boot-readiness'];
 const baseRequired = ['--setup-receipt', '--extension-id', '--audit-log', '--call-bindings', '--boot-readiness',
   '--dot-windows-call-id', '--chatgpt-windows-call-id', '--dot-ssh-15-call-id', '--dot-ssh-18-call-id',
   '--chatgpt-ssh-15-call-id', '--chatgpt-ssh-18-call-id'];
-const names = [...baseRequired, ...legacyControl, ...officialControl, '--control-mode'];
+const names = [...baseRequired, ...legacyControl, ...officialControl, '--control-mode', '--audit-source'];
 
 const sameEvidence = (a, b) => a.dev === b.dev && a.ino === b.ino && a.size === b.size &&
   a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && b.isFile() && !b.isSymbolicLink() && b.nlink === 1n;
@@ -86,28 +86,15 @@ function main() {
     if (!['legacy', 'official'].includes(controlMode) ||
         controlMode === 'official' && ['--paused-state-dir', '--pause-operation-id',
           '--revoked-marker', '--recovered-marker'].some(flag => flags.has(flag)) ||
-        controlMode === 'legacy' && ['--revoke-operation-id', '--adopt-operation-id'].some(flag => flags.has(flag))) {
+        controlMode === 'legacy' && ['--revoke-operation-id', '--adopt-operation-id', '--startup-boot-readiness'].some(flag => flags.has(flag))) {
       throw new Error('invalid_arguments');
     }
     const required = [...baseRequired, ...(controlMode === 'official' ? officialControl : legacyControl)];
     if (required.some(flag => !flags.has(flag))) throw new Error('invalid_arguments');
+    const auditSource = flags.get('--audit-source') ?? 'dedicated';
+    if (auditSource !== 'dedicated' && auditSource !== 'shared') throw new Error('invalid_arguments');
     const extensionId = flags.get('--extension-id');
     if (!/^[a-p]{32}$/.test(extensionId)) throw new Error('invalid_arguments');
-    const receiptFile = path.resolve(flags.get('--setup-receipt')), auditFile = path.resolve(flags.get('--audit-log'));
-    const bindingsFile = path.resolve(flags.get('--call-bindings')), bootFile = path.resolve(flags.get('--boot-readiness'));
-    let setupReceipt, audit, bindings, bootReadiness;
-    try {
-      setupReceipt = JSON.parse(regularEvidence(receiptFile, 65536n).toString('utf8'));
-      audit = parseToolAudit(regularEvidence(auditFile, 16n * 1024n * 1024n));
-      bindings = parseCallBindings(regularEvidence(bindingsFile, 65536n));
-      bootReadiness = JSON.parse(regularEvidence(bootFile, 1024n * 1024n).toString('utf8'));
-    } catch (error) {
-      const code = typeof error.code === 'string' && /^[a-z_]{1,80}$/.test(error.code) ? error.code :
-        error instanceof SyntaxError ? 'acceptance_input_invalid' : 'acceptance_input_unavailable';
-      console.log(JSON.stringify({ ok: false, error: code }));
-      process.exitCode = 1;
-      return;
-    }
     const requirements = [
       { name: 'dot-windows', callId: flags.get('--dot-windows-call-id'), tool: 'windows_status', surface: 'dot', destination: 'windows' },
       { name: 'chatgpt-windows', callId: flags.get('--chatgpt-windows-call-id'), tool: 'windows_status', surface: 'chatgpt', destination: 'windows' },
@@ -116,8 +103,27 @@ function main() {
       { name: 'chatgpt-ssh-15', callId: flags.get('--chatgpt-ssh-15-call-id'), tool: 'research_ssh', surface: 'chatgpt', destination: 'zye-15' },
       { name: 'chatgpt-ssh-18', callId: flags.get('--chatgpt-ssh-18-call-id'), tool: 'research_ssh', surface: 'chatgpt', destination: 'zye-18' },
     ];
+    const receiptFile = path.resolve(flags.get('--setup-receipt')), auditFile = path.resolve(flags.get('--audit-log'));
+    const bindingsFile = path.resolve(flags.get('--call-bindings')), bootFile = path.resolve(flags.get('--boot-readiness'));
+    let setupReceipt, audit, bindings, bootReadiness, startupBootReadiness;
+    try {
+      setupReceipt = JSON.parse(regularEvidence(receiptFile, 65536n).toString('utf8'));
+      const callIds = auditSource === 'shared' ? requirements.map(item => item.callId) : undefined;
+      audit = parseToolAudit(regularEvidence(auditFile, 16n * 1024n * 1024n), { callIds });
+      bindings = parseCallBindings(regularEvidence(bindingsFile, 65536n));
+      bootReadiness = JSON.parse(regularEvidence(bootFile, 1024n * 1024n).toString('utf8'));
+      if (controlMode === 'official') {
+        startupBootReadiness = JSON.parse(regularEvidence(path.resolve(flags.get('--startup-boot-readiness')), 1024n * 1024n).toString('utf8'));
+      }
+    } catch (error) {
+      const code = typeof error.code === 'string' && /^[a-z_]{1,80}$/.test(error.code) ? error.code :
+        error instanceof SyntaxError ? 'acceptance_input_invalid' : 'acceptance_input_unavailable';
+      console.log(JSON.stringify({ ok: false, error: code }));
+      process.exitCode = 1;
+      return;
+    }
     const result = verifyAcceptanceEvidence({ setupReceipt, extensionId, audit, requirements, bindings });
-    const controlResult = controlMode === 'official' ? verifyOfficialControlSnapshots({
+    let controlResult = controlMode === 'official' ? verifyOfficialControlSnapshots({
       revokeOperationId: flags.get('--revoke-operation-id'),
       recoveryOperationId: flags.get('--adopt-operation-id'),
       revoked: officialStateSnapshot(path.resolve(flags.get('--revoked-state-dir'))),
@@ -129,14 +135,28 @@ function main() {
       revoked: { ...stateSnapshot(path.resolve(flags.get('--revoked-state-dir'))), revoked: markerPresent(path.resolve(flags.get('--revoked-marker'))) },
       recovered: { ...stateSnapshot(path.resolve(flags.get('--recovered-state-dir'))), revoked: markerPresent(path.resolve(flags.get('--recovered-marker'))) },
     });
-    const bootResult = verifyBootReadiness(bootReadiness);
+    const bootResult = verifyBootReadiness(bootReadiness, controlMode === 'official'
+      ? { snapshot: startupBootReadiness, revokedAt: controlResult.captureWindow?.revokedAt } : undefined);
     let checks = result.checks;
-    if (bootResult.ok) {
+    if (bootResult.checks.some(check => check.name === 'boot-schema' && check.ok)) {
       const boot = Date.parse(bootReadiness.LastBootUpTime), observed = Date.parse(bootReadiness.ObservedAt);
+      const window = controlResult.captureWindow;
+      const recovered = window ? Date.parse(window.recoveredAt) : null;
+      if (window) {
+        const inBoot = Date.parse(window.revokedAt) > boot && recovered <= observed;
+        controlResult = { ...controlResult, ok: inBoot, checks: [...controlResult.checks,
+          { name: 'captures-in-boot', ok: inBoot, ...(inBoot ? {} : { reason: 'acceptance_official_capture_outside_boot_window' }) }] };
+      }
       checks = checks.map(check => {
-        if (!check.ok || !check.startedAt ||
-            (Date.parse(check.startedAt) > boot && Date.parse(check.succeededAt) <= observed)) return check;
-        return { name: check.name, ok: false, reason: 'acceptance_call_outside_boot_window' };
+        if (!check.ok || !check.startedAt) return check;
+        const started = Date.parse(check.startedAt), succeeded = Date.parse(check.succeededAt);
+        if (started <= boot || succeeded > observed) {
+          return { name: check.name, ok: false, reason: 'acceptance_call_outside_boot_window' };
+        }
+        if (recovered !== null && started <= recovered) {
+          return { name: check.name, ok: false, reason: 'acceptance_call_not_after_official_recovery' };
+        }
+        return check;
       });
     }
     const ok = result.ok && controlResult.ok && bootResult.ok && checks.every(check => check.ok);

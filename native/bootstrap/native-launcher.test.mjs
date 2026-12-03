@@ -5,9 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { RUNTIME_FILES, PACKAGE_FILES } from './payload-layout.mjs';
 import { HOST } from '../../device-control.js';
+import { publishBrowserWake } from './browser-wake-registration.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sources = ['Build-NativeLauncher.ps1', 'NativeLauncher.cs'];
@@ -149,7 +151,7 @@ process.stdin.on('data', chunk => {
     return handle;
   }
 
-  const f = { root, app, marker, script, output, manifest, closers,
+  const f = { root, app, marker, script, output, manifest, closers, start,
     async build(overrides = {}, sourceRoot = here) {
       const values = { OutputPath: output, ManifestPath: manifest, NodePath: process.execPath,
         HostScriptPath: script, ExtensionId: extensionId, ...overrides };
@@ -239,6 +241,138 @@ windows('binary transport preserves Unicode NUL and newlines while Chrome stdin 
   assert.deepEqual(result.out, bytes);
   assert.equal(fs.readFileSync(f.marker, 'utf8'), 'started\n', 'one direct invocation, no replay');
 });
+
+async function waitForFixtureFile(file, child) {
+  const until = Date.now() + 10000;
+  while (!fs.existsSync(file) && Date.now() < until) {
+    const result = await child.wait(50);
+    assert.equal(result, null, `fixture exited before readiness: code=${result?.code}, stderrBytes=${result?.error.length}`);
+    await sleep(10);
+  }
+  assert.ok(fs.existsSync(file), 'fixture readiness timeout');
+}
+
+async function checkWindowsEntryGate(t, { compiled }) {
+  const f = fixture(t);
+  if (compiled) success(await f.build());
+  const wakeApp = path.join(f.root, 'other-wake', 'app');
+  fs.mkdirSync(wakeApp, { recursive: true });
+  const wakeScript = path.join(wakeApp, 'device-native-host.mjs');
+  const wakeMarker = path.join(f.root, 'wake-started');
+  const startup = path.join(f.root, 'official-startup-maintenance.mjs');
+  const startupMarker = path.join(f.root, 'startup-started');
+  const exitedMarker = path.join(f.root, 'startup-exited');
+  fs.writeFileSync(wakeScript, `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(wakeMarker)}, 'started\\n');`);
+  fs.writeFileSync(startup, `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(startupMarker)}, 'started\\n');
+if (process.argv[2] === '--fixture-stay') {
+  process.stdin.on('end', () => fs.writeFileSync(${JSON.stringify(exitedMarker)}, 'natural exit'));
+  process.stdin.resume();
+}`);
+  const registrations = new Map();
+  const slot = entry => `${entry.hive}:${entry.view}`;
+  const published = publishBrowserWake({ app: wakeApp, binding: { extensionId, assertCurrent() {} }, node: process.execPath,
+    registry: { inspect(entry) { const value = registrations.get(slot(entry)); return value ? { present: true, value } : { present: false }; },
+      createOnly(entry) { registrations.set(slot(entry), entry.regSzValue); return true; } } });
+  assert.equal(published.status, 'written');
+  assert.equal(registrations.size, 1, 'wake registration is fixture-local only');
+  const wakeCmd = path.join(wakeApp, 'browser-wake', 'wake.cmd');
+  const command = process.env.ComSpec;
+  const run = async (exe, args) => {
+    const child = f.start(exe, args);
+    child.child.stdin.end();
+    const result = await child.wait(10000);
+    assert.ok(result && !result.launchError && !result.overflow, 'fixture launch unavailable');
+    return result;
+  };
+  const wake = () => run(command, ['/d', '/c', 'call', wakeCmd, origin]);
+  const login = () => run(process.execPath, [startup]);
+  const probe = frame({ mode: 'environment' });
+  if (compiled) assert.equal((await f.run(probe)).code, 0);
+  assert.equal((await wake()).code, 0);
+  const loaded = f.start(process.execPath, [startup, '--fixture-stay']);
+  await waitForFixtureFile(startupMarker, loaded);
+  const paths = compiled ? [f.script, wakeScript, startup] : [wakeScript, startup];
+  const entries = paths.map(file => ({ Path: file, Sha256: hash(fs.readFileSync(file)) }));
+  const launcherHash = compiled ? hash(fs.readFileSync(f.output)) : null;
+  const shell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const code = `$ErrorActionPreference = 'Stop'
+. $env:AC_FIXTURE_GATE_SOURCE
+$gate = Open-WindowsStartupEntryGate @((ConvertFrom-Json $env:AC_FIXTURE_GATE_ENTRIES))
+try {
+  [IO.File]::WriteAllText($env:AC_FIXTURE_GATE_READY, [string]$gate.Count)
+  $null = [Console]::ReadLine()
+} finally { Close-WindowsStartupEntryGate $gate }`;
+  const source = fileURLToPath(new URL('../../scripts/WindowsStartupEntryGate.ps1', import.meta.url));
+  function hold(input, ready) {
+    return f.start(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(code, 'utf16le').toString('base64')],
+      { env: { AC_FIXTURE_GATE_SOURCE: source, AC_FIXTURE_GATE_ENTRIES: JSON.stringify(input), AC_FIXTURE_GATE_READY: ready } });
+  }
+  const bad = entries.map(entry => ({ ...entry }));
+  bad.sort((a, b) => a.Path.localeCompare(b.Path));
+  bad.at(-1).Sha256 = '0'.repeat(64);
+  const badReady = path.join(f.root, 'incorrect-gate.ready');
+  const refusal = hold(bad, badReady);
+  refusal.child.stdin.end();
+  assert.equal((await refusal.wait(10000))?.code, 1);
+  assert.equal(fs.existsSync(badReady), false);
+  assert.equal((await wake()).code, 0, 'failed acquisition released wake handle');
+  assert.equal((await login()).code, 0, 'failed acquisition released login handle');
+  if (compiled) assert.equal((await f.run(probe)).code, 0, 'failed acquisition released native host handle');
+  const markers = compiled ? [f.marker, wakeMarker, startupMarker] : [wakeMarker, startupMarker];
+  const counts = markers.map(file => fs.readFileSync(file, 'utf8'));
+  const gateReady = path.join(f.root, 'entry-gates.ready');
+  const gate = hold(entries, gateReady);
+  try {
+    await waitForFixtureFile(gateReady, gate);
+    assert.equal(fs.readFileSync(gateReady, 'utf8'), String(entries.length));
+    if (compiled) unavailable(await f.run(probe));
+    assert.equal((await wake()).code, 1);
+    assert.equal((await login()).code, 1);
+    assert.deepEqual(markers.map(file => fs.readFileSync(file, 'utf8')), counts);
+    assert.equal(await loaded.wait(100), null, 'the gate does not stop the already loaded process');
+    loaded.child.stdin.end();
+    assert.equal((await loaded.wait(10000))?.code, 0);
+    assert.equal(fs.readFileSync(exitedMarker, 'utf8'), 'natural exit');
+  } finally {
+    gate.child.stdin.end();
+    assert.equal((await gate.wait(10000))?.code, 0);
+  }
+  if (compiled) assert.equal((await f.run(probe)).code, 0);
+  assert.equal((await wake()).code, 0);
+  assert.equal((await login()).code, 0);
+  if (compiled) assert.equal(hash(fs.readFileSync(f.output)), launcherHash);
+  for (const entry of entries) assert.equal(hash(fs.readFileSync(entry.Path)), entry.Sha256);
+
+  // An OS file share is released on exit. A withheld launcher pathname remains
+  // unavailable without a resident helper and does not edit the host manifest.
+  const heldWake = path.join(f.root, 'wake-maintenance-copy');
+  const intent = path.join(f.root, 'wake-maintenance-intent.json');
+  const wakeDigest = hash(fs.readFileSync(wakeCmd));
+  const wakeManifest = path.join(wakeApp, 'browser-wake', 'host.json');
+  const manifestDigest = hash(fs.readFileSync(wakeManifest));
+  const startsBeforeHold = fs.readFileSync(wakeMarker, 'utf8');
+  const abrupt = f.start(process.execPath, ['--input-type=module', '-e', `import fs from 'node:fs';
+    const [original, held, intent, sha256] = process.argv.slice(1);
+    const fd = fs.openSync(intent, 'wx');
+    try { fs.writeFileSync(fd, JSON.stringify({ sha256 })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(original, held);
+    process.exit(84);`, wakeCmd, heldWake, intent, wakeDigest]);
+  abrupt.child.stdin.end();
+  assert.equal((await abrupt.wait(10000))?.code, 84);
+  assert.equal(fs.existsSync(wakeCmd), false);
+  assert.notEqual((await wake()).code, 0);
+  assert.equal(fs.readFileSync(wakeMarker, 'utf8'), startsBeforeHold);
+  assert.equal(hash(fs.readFileSync(wakeManifest)), manifestDigest);
+  assert.equal(hash(fs.readFileSync(heldWake)), JSON.parse(fs.readFileSync(intent)).sha256);
+  fs.renameSync(heldWake, wakeCmd);
+  assert.equal((await wake()).code, 0);
+}
+
+test('Windows entry sharing gate blocks browser wake and login without stopping a loaded helper',
+  { skip: process.platform !== 'win32', timeout: 60000 }, t => checkWindowsEntryGate(t, { compiled: false }));
+
+windows('Windows entry sharing gate also blocks the compiled legacy native launcher',
+  t => checkWindowsEntryGate(t, { compiled: true }));
 
 windows('origin and optional parent-window syntax are validated before child creation', async t => {
   const f = fixture(t); success(await f.build());

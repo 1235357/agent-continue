@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -319,6 +320,57 @@ class PackageTests(unittest.TestCase):
             with self.subTest(options=options), self.assertRaisesRegex(package.PackageError, "unpacked candidate"):
                 package.package_release(self.root, windows_preview=True, **options)
 
+    def test_windows_preview_label_changes_with_shipped_bytes_at_same_version(self):
+        self.manifest_path.write_text(json.dumps(self.device_manifest), encoding="utf-8")
+        (self.root / package.WINDOWS_PREVIEW_PRIVACY).write_text("Synthetic privacy.\n", encoding="utf-8")
+
+        def build():
+            output = package.package_release(self.root, windows_preview=True)
+            with zipfile.ZipFile(output) as archive:
+                manifest = json.loads(archive.read("AgentContinue/manifest.json"))
+            self.assertEqual(manifest["version"], self.device_manifest["version"])
+            self.assertRegex(manifest["version_name"], r" Windows device preview \([a-f0-9]{16}\)$")
+            return manifest["version_name"], output.read_bytes()
+
+        original = build()
+        target = self.root / "popup.js"
+        normalized = target.read_bytes().replace(b"\r\n", b"\n")
+        target.write_bytes(normalized.replace(b"\n", b"\r\n"))
+        self.assertEqual(build(), original)
+        (self.root / "unshipped-test.txt").write_text("not in the preview", encoding="utf-8")
+        self.assertEqual(build(), original)
+        target.write_bytes(normalized + b"\n// Same version, changed shipped input.\n")
+        self.assertNotEqual(build()[0], original[0])
+
+    def test_windows_preview_contains_local_static_module_imports(self):
+        self.manifest_path.write_text(json.dumps(self.device_manifest), encoding="utf-8")
+        (self.root / package.WINDOWS_PREVIEW_PRIVACY).write_text("Synthetic privacy.\n", encoding="utf-8")
+        with zipfile.ZipFile(package.package_release(self.root, windows_preview=True)) as archive:
+            members = [name.removeprefix("AgentContinue/") for name in archive.namelist()]
+            modules = {name: archive.read("AgentContinue/" + name).decode("utf-8") for name in members
+                       if not name.startswith("vendor/") and Path(name).suffix in (".js", ".mjs")}
+        check = subprocess.run(["node", "--no-warnings", "--experimental-vm-modules", "--input-type=module", "-e", r"""
+            import fs from 'node:fs';
+            import { SourceTextModule } from 'node:vm';
+            const { members, modules } = JSON.parse(fs.readFileSync(0, 'utf8'));
+            const shipped = new Set(members), origin = 'https://extension.invalid';
+            const missing = [];
+            for (const [name, source] of Object.entries(modules)) {
+              const module = new SourceTextModule(source, { identifier: name });
+              const imports = module.moduleRequests?.map(request => request.specifier) ?? module.dependencySpecifiers;
+              for (const specifier of imports) {
+                if (!/^(?:\.\.?\/|\/)/.test(specifier)) continue;
+                const url = new URL(specifier, `${origin}/${name}`);
+                if (url.origin !== origin || !shipped.has(decodeURIComponent(url.pathname.slice(1)))) {
+                  missing.push(`${name}: ${specifier}`);
+                }
+              }
+            }
+            console.log(JSON.stringify(missing));
+        """], input=json.dumps({"members": members, "modules": modules}), text=True,
+            capture_output=True, check=True, timeout=15)
+        self.assertEqual(json.loads(check.stdout), [])
+
     def prepare_windows_release(self, version="3.0.0"):
         manifest = dict(self.device_manifest, version=version)
         manifest.pop("version_name", None)
@@ -337,9 +389,14 @@ class PackageTests(unittest.TestCase):
         directory = self.root / "synthetic-sidecars"
         directory.mkdir(exist_ok=True)
         assets = {}
+        self.setup_payload_manifest = (json.dumps({"format": "agent-continue-payload", "version": 1,
+            "provider": {"name": "@wonderwhy-er/desktop-commander", "version": "0.3.1"},
+            "files": [{"path": "official-startup-runtime.mjs", "bytes": 1, "sha256": "c" * 64}]}) + "\n").encode("ascii")
         for name in ("agent-continue-setup.zip", "agent-continue-windows-administrator-x64.zip"):
             with zipfile.ZipFile(directory / name, "w") as archive:
                 archive.writestr("SYNTHETIC.txt", "Not a deployable Windows runtime.\n")
+                if name == "agent-continue-setup.zip":
+                    archive.writestr("payload-manifest.json", self.setup_payload_manifest)
             assets[name] = hashlib.sha256((directory / name).read_bytes()).hexdigest()
         sources = {"Stage-WindowsAdministratorBundle.ps1": b"# Synthetic stager; never executed.\n"}
         assets.update({name: hashlib.sha256(data).hexdigest() for name, data in sources.items()})
@@ -354,7 +411,8 @@ class PackageTests(unittest.TestCase):
             f"$script:acAdministratorInstallerSha256 = '{assets['install-administrator.ps1']}'\n"
         ).encode("ascii")
         assets["install.ps1"] = hashlib.sha256(sources["install.ps1"]).hexdigest()
-        sums = dict(assets, **{"bin.mjs": "a" * 64, "payload-manifest.json": "b" * 64})
+        sums = dict(assets, **{"bin.mjs": "a" * 64,
+                              "payload-manifest.json": hashlib.sha256(self.setup_payload_manifest).hexdigest()})
         sources["SHA256SUMS.txt"] = "".join(f"{digest}  {name}\n" for name, digest in sorted(sums.items())).encode("ascii")
         assets["SHA256SUMS.txt"] = hashlib.sha256(sources["SHA256SUMS.txt"]).hexdigest()
         for name, data in sources.items():
@@ -558,6 +616,9 @@ class PackageTests(unittest.TestCase):
     def test_setup_entry_projection_is_identical_in_both_archives_without_source_writes(self):
         self.prepare_windows_release()
         original = (self.root / "setup-entry-release.js").read_bytes()
+        working_manifest = self.root / "native/bootstrap/payload-manifest.json"
+        stale = b'{"format":"older-worktree-snapshot"}\n'
+        working_manifest.write_bytes(stale)
         receipt = json.loads(self.setup_inputs["setup_release_receipt"].read_bytes())
         descriptor = {"format": "agent-continue-windows-setup-entry", "version": 1,
                       "releaseTag": "v3.0.0", "entryUrl": package.SOURCE_REPOSITORY + "/releases/download/v3.0.0/install.ps1",
@@ -575,9 +636,22 @@ class PackageTests(unittest.TestCase):
             projected = archive.read("AgentContinue/setup-entry-release.js")
             self.assertEqual(projected, store.read("setup-entry-release.js"))
             self.assertEqual(projected, expected)
+            self.assertEqual(archive.read("AgentContinue/native/bootstrap/payload-manifest.json"), self.setup_payload_manifest)
+            self.assertEqual(store.read("native/bootstrap/payload-manifest.json"), self.setup_payload_manifest)
             for name, field in (("install.ps1", "entrySha256"), ("SHA256SUMS.txt", "sumsSha256")):
                 self.assertEqual(descriptor[field], hashlib.sha256((self.setup_inputs["setup_release_dir"] / name).read_bytes()).hexdigest())
         self.assertEqual((self.root / "setup-entry-release.js").read_bytes(), original)
+        self.assertEqual(working_manifest.read_bytes(), stale)
+
+    def test_setup_payload_manifest_snapshot_rejects_archive_changed_after_setup_verification(self):
+        self.prepare_windows_release()
+        directory = self.setup_inputs["setup_release_dir"]
+        archive = directory / "agent-continue-setup.zip"
+        sums_digest = hashlib.sha256((directory / "SHA256SUMS.txt").read_bytes()).hexdigest()
+        self.assertEqual(package.project_setup_payload_manifest(directory, sums_digest), self.setup_payload_manifest)
+        archive.write_bytes(archive.read_bytes() + b"changed after projection")
+        with self.assertRaisesRegex(package.PackageError, "combined Windows setup payload manifest"):
+            package.project_setup_payload_manifest(directory, sums_digest)
 
     def test_setup_projection_validates_and_emits_the_graphical_descriptor(self):
         self.prepare_windows_release()

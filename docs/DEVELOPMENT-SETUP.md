@@ -61,9 +61,17 @@ Committed workspace files:
 | Windows Preview Extension ZIP | `python -B scripts/package.py --windows-preview` | ~5s | Before loading/sharing local ZIP |
 | Full Headed CI Suite (Linux) | `xvfb-run -a env TEST_HEADED=1 npm test` | ~15–25m | Full release validation in CI |
 
+For an isolated preview run, verify the archive SHA-256, extract it to a new
+directory, and load the `AgentContinue` folder. Compare **Developer & support**
+with the archive manifest's `version_name`. The preview label includes a digest
+prefix of the packaged files; two builds with the same `version` can have
+different labels. It identifies the manifest that the extension read back,
+not a signature or proof the unpacked directory was not subsequently edited.
+An extension-only preview is not an installer or a public release asset.
+
 ## Architecture Map & Handoff Context
 
-- **Latest handoff**: [docs/handoffs/2026-12-02-v3.6.6-HANDOFF.md](handoffs/2026-12-02-v3.6.6-HANDOFF.md)
+- **Latest handoff**: [docs/handoffs/2026-12-02-v3.6.7-HANDOFF.md](handoffs/2026-12-02-v3.6.7-HANDOFF.md)
 - **Colleague quick prompt**: [docs/handoffs/COLLEAGUE-PROMPT.zh-CN.md](handoffs/COLLEAGUE-PROMPT.zh-CN.md)
 - **Dot full-delegation prompt templates**: [docs/prompts/FULL-DELEGATION-DOT-PROMPT.md](prompts/FULL-DELEGATION-DOT-PROMPT.md)
 - **Windows direct tunnel & Desktop Commander notes**: [docs/WINDOWS-DIRECT-TUNNEL-SSH-ARCHITECTURE.md](WINDOWS-DIRECT-TUNNEL-SSH-ARCHITECTURE.md)

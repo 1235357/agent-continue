@@ -47,23 +47,39 @@ export function parseCallBindings(input) {
   return records;
 }
 
-export function parseToolAudit(input) {
+export function parseToolAudit(input, { callIds } = {}) {
+  let selected;
+  if (callIds !== undefined) {
+    if (!Array.isArray(callIds) || callIds.length < 1 || callIds.length > 64) fail('acceptance_audit_scope');
+    selected = new Set(callIds);
+    if (selected.size !== callIds.length || ![...selected].every(validCallId)) fail('acceptance_audit_scope');
+  }
   const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input);
   if (bytes.length > 16 * 1024 * 1024) fail('acceptance_audit_size');
-  const text = bytes.toString('utf8');
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { fail('acceptance_audit_json'); }
   if (!text) return new Map();
   const lines = text.split('\n');
   if (lines.at(-1) === '') lines.pop();
   if (!lines.length || lines.some(line => !line)) fail('acceptance_audit_line');
   const records = new Map();
-  for (const line of lines) {
+  for (const raw of lines) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     let value;
     try { value = JSON.parse(line); }
     catch { fail('acceptance_audit_json'); }
     if (!exactKeys(value, auditKeys) || !validCallId(value.callId) || !outcomes.has(value.outcome) ||
-        !tools.has(value.tool) || !Number.isSafeInteger(value.pid) || value.pid <= 0 || !validTime(value.time)) {
+        !Number.isSafeInteger(value.pid) || value.pid <= 0 || !validTime(value.time)) {
       fail('acceptance_audit_record');
     }
+    if (selected) {
+      // Validate before filtering: duplicate JSON keys must not hide a row for a selected ID.
+      if (typeof value.tool !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(value.tool) ||
+          JSON.stringify(value) !== line) fail('acceptance_audit_record');
+      if (!selected.has(value.callId)) continue;
+    }
+    if (!tools.has(value.tool)) fail('acceptance_audit_record');
     const time = Date.parse(value.time);
     let record = records.get(value.callId);
     if (!record) {
@@ -261,6 +277,11 @@ const officialCaptureKeys = ['format', 'version', 'phase', 'observedAt', 'operat
   'controlSha256', 'operationSha256'];
 const officialCapturePhases = new Set(['revoked', 'recovered']);
 const officialSha256 = value => createHash('sha256').update(value).digest('hex');
+const officialControlLimitations = [
+  'Official control snapshots are caller-supplied file observations; process quiescence and chat authorization remain separate gates.',
+  'The official runtime control record is authoritative; no separate revocation marker is inferred.',
+  'Capture metadata binds phase, hashes and observed order; it does not attest to the time of a control operation.',
+];
 
 export function parseOfficialCapture(input) {
   if (typeof input !== 'string' || !input.length || input.length > 2048) fail('acceptance_official_capture_invalid');
@@ -278,6 +299,7 @@ export function parseOfficialCapture(input) {
 
 export function verifyOfficialControlSnapshots(input) {
   const checks = [];
+  let captureWindow;
   const add = (name, ok, reason) => checks.push({ name, ok: ok === true, ...(ok === true ? {} : { reason }) });
   try {
     if (!input || typeof input !== 'object' || Array.isArray(input) ||
@@ -308,17 +330,16 @@ export function verifyOfficialControlSnapshots(input) {
       recoveredCapture.controlSha256 === officialSha256(input.recovered.control) &&
       recoveredCapture.operationSha256 === officialSha256(input.recovered.operation),
       'acceptance_official_capture_mismatch');
+    add('capture-order', Date.parse(revokedCapture.observedAt) < Date.parse(recoveredCapture.observedAt),
+      'acceptance_official_capture_order');
+    captureWindow = { revokedAt: revokedCapture.observedAt, recoveredAt: recoveredCapture.observedAt };
   } catch {
     return { ok: false, checks: checks.length ? checks : [{ name: 'official-control', ok: false,
       reason: 'acceptance_official_control_invalid' }],
-    limitations: ['Official control snapshots are caller-supplied file observations; process quiescence and chat authorization remain separate gates.',
-      'The official runtime control record is authoritative; no separate revocation marker is inferred.',
-      'Capture metadata binds phase and hashes only; it is not a separate revocation authority.'] };
+    limitations: officialControlLimitations };
   }
-  return { ok: checks.every(check => check.ok), checks,
-    limitations: ['Official control snapshots are caller-supplied file observations; process quiescence and chat authorization remain separate gates.',
-      'The official runtime control record is authoritative; no separate revocation marker is inferred.',
-      'Capture metadata binds phase and hashes only; it is not a separate revocation authority.'] };
+  const ok = checks.every(check => check.ok);
+  return { ok, checks, ...(ok ? { captureWindow } : {}), limitations: officialControlLimitations };
 }
 
 const bootKeys = ['Format', 'Version', 'ObservedAt', 'LastBootUpTime', 'PhysicalAdaptersUp',
@@ -334,11 +355,8 @@ const nonemptyArray = value => Array.isArray(value) && value.length > 0;
 const bootRecordOrNull = value => value === null || (typeof value === 'object' && !Array.isArray(value));
 const bootFileOrNull = value => bootRecordOrNull(value) && (value === null || validOffsetTime(value.LastWriteTime));
 
-export function verifyBootReadiness(value) {
-  const checks = [];
-  const add = (name, ok, reason, extra = {}) =>
-    checks.push({ name, ok: ok === true, ...(ok === true ? extra : { reason }) });
-  const schemaOK = exactKeys(value, bootKeys) && value.Format === 'agent-continue-wku-boot-readiness' &&
+function bootSchemaOK(value) {
+  return exactKeys(value, bootKeys) && value.Format === 'agent-continue-wku-boot-readiness' &&
     Number.isInteger(value.Version) && value.Version === 5 && validOffsetTime(value.ObservedAt) &&
     validOffsetTime(value.LastBootUpTime) && nonemptyArray(value.PhysicalAdaptersUp) &&
     nonemptyArray(value.PhysicalIPv4) && nonemptyArray(value.PhysicalDefaultGateways) &&
@@ -352,6 +370,13 @@ export function verifyBootReadiness(value) {
     Array.isArray(value.ScheduledTasks) && bootRecordOrNull(value.StartupRepairReceipt) &&
     Array.isArray(value.NetworkProfileEvents) && bootRecordOrNull(value.LatestReconcileReceipt) &&
     Array.isArray(value.ActionsTaken);
+}
+
+export function verifyBootReadiness(value, startupObservation = undefined) {
+  const checks = [];
+  const add = (name, ok, reason, extra = {}) =>
+    checks.push({ name, ok: ok === true, ...(ok === true ? extra : { reason }) });
+  const schemaOK = bootSchemaOK(value);
   add('boot-schema', schemaOK, 'acceptance_boot_schema');
   if (!schemaOK) return { ok: false, checks,
     limitations: ['Boot readiness snapshots are caller-supplied observations, not proof of packet reachability or sustained operation.'] };
@@ -386,11 +411,19 @@ export function verifyBootReadiness(value) {
   const audit = Date.parse(value.McpAuditFile?.LastWriteTime);
   add('health-fresh', health > boot && health <= observed, 'acceptance_boot_health');
   add('audit-fresh', audit > boot && audit <= observed, 'acceptance_boot_audit');
-  const receipt = value.StartupRepairReceipt;
+  const startup = startupObservation === undefined ? value : startupObservation.snapshot;
+  const startupTime = Date.parse(startup?.ObservedAt);
+  if (startupObservation !== undefined) {
+    const revokedAt = Date.parse(startupObservation.revokedAt);
+    add('startup-observation', bootSchemaOK(startup) && Date.parse(startup.LastBootUpTime) === boot &&
+      startup.ActionsTaken.length === 0 && startupTime > boot && startupTime < revokedAt && startupTime < observed,
+    'acceptance_boot_startup_observation');
+  }
+  const receipt = startup?.StartupRepairReceipt;
   const repairWritten = receipt ? Date.parse(receipt.LastWriteTime) : NaN;
-  add('startup-repair', receipt !== null && receipt.Action === 'repair' && receipt.Status === 'settled' &&
+  add('startup-repair', receipt?.Action === 'repair' && receipt.Status === 'settled' &&
     typeof receipt.Id === 'string' && /^startup-[0-9a-f]{32}(?:-[234])?$/.test(receipt.Id) && Number.isFinite(repairWritten) &&
-    repairWritten > boot && repairWritten <= observed, 'acceptance_boot_startup_repair');
+    repairWritten > boot && repairWritten <= startupTime, 'acceptance_boot_startup_repair');
   add('read-only', value.ActionsTaken.length === 0, 'acceptance_boot_actions');
   return { ok: checks.every(check => check.ok), checks,
     limitations: ['Boot readiness snapshots are caller-supplied observations, not proof of packet reachability or sustained operation.',

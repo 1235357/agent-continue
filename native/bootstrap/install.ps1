@@ -12,6 +12,8 @@ verified administrator installer, using one consent and Windows elevation.
       -TunnelId <id> -RuntimeKeyFile <file>             # reuses Node or provisions a portable copy
   .\install.ps1 -InstallLocal -Consent accept-install -PromptForConnection -ExtensionId <32 chars>
   .\install.ps1 -InstallLocal -BrowserManaged -Consent accept-install -PromptForConnection -ExtensionId <32 chars>
+  # Add -PortableNodeArchive <verified local ZIP> for a fresh isolated current-account install.
+  .\install.ps1 -PrepareIsolatedNode -Consent accept-install -InstallDir <absolute path> -PortableNodeArchive <verified local ZIP>
   .\install.ps1 -Administrator -Apply -Consent accept-administrator-browser-installation -PromptForConnection -ExtensionId <32 chars>
   .\install.ps1 -DeviceAction installer-status        # observes the original connection attempt
   .\install.ps1 -DeviceAction browser-installer-status -ExtensionId <32 chars> # read-only, exact Chrome identity
@@ -56,7 +58,9 @@ param(
     [switch]$RegisterNative,
     [switch]$Verify,
     [switch]$Uninstall,
-    [switch]$AllowUnverifiedPayload
+    [switch]$AllowUnverifiedPayload,
+    [switch]$PrepareIsolatedNode,
+    [string]$PortableNodeArchive = ''
 )
 
 $script:acPath = $env:PATH
@@ -68,6 +72,7 @@ $script:acKeepTemp = $false
 $script:acExistingBrowserInstall = $false
 $script:acReplacePending = $false
 $script:acModulesInitialized = $false
+$script:acSavedNodeEnvironment = @{}
 # Stamped in release artifacts; a source checkout deliberately stays unpinned.
 $script:acReleaseTag = ''
 $script:acAdministratorInstallerSha256 = ''
@@ -182,6 +187,7 @@ function Get-InstallFailureCode([string]$Message) {
         'consent_required', 'invalid_manager_arguments', 'install_argument_missing', 'install_file_missing', 'interactive_terminal_required',
         'setup_request_invalid', 'invalid_extension_id', 'setup_identity_mismatch', 'setup_input_invalid',
         'node_not_found', 'node_version_unreadable', 'node_version_too_old', 'unsupported_architecture',
+        'invalid_isolated_node_arguments',
         'invalid_install_root', 'node_download_failed', 'node_archive_digest_mismatch', 'node_archive_invalid',
         'node_provision_existing_invalid', 'node_provision_invalid', 'architecture_mismatch',
         'payload_digest_mismatch', 'payload_integrity_unverified', 'payload_incomplete', 'payload_path_invalid',
@@ -581,6 +587,25 @@ try {
 
     # Reject bypass before guided input, Node execution or payload acquisition.
     if ($AllowUnverifiedPayload -and -not (Test-UnverifiedPayloadInspection)) { throw 'payload_integrity_unverified' }
+    $useInstallArchive = $false
+    if ($PrepareIsolatedNode) {
+        if (-not $InstallDir -or -not $PortableNodeArchive -or $NodePath -or
+            $Apply -or $InstallLocal -or $Administrator -or $BrowserManaged -or $PromptForConnection -or
+            $ManagerOnly -or $PrepareNative -or $RegisterNative -or $Verify -or $Uninstall -or $DeviceAction -or
+            $OperationId -or $ReplaceExisting -or $SetupRequest -or $TunnelId -or $RuntimeKeyFile -or
+            $PayloadBase -or $ExpectedSumsSha256 -or $ExtensionId -or $BrowserSetupId -or $AllowUnverifiedPayload) {
+            throw 'invalid_isolated_node_arguments'
+        }
+        if ($Consent -cne 'accept-install') { throw 'consent_required' }
+    } elseif ($PSBoundParameters.ContainsKey('PortableNodeArchive')) {
+        if (-not $PortableNodeArchive -or -not $InstallLocal -or -not $BrowserManaged -or $NodePath -or
+            $Administrator -or $ManagerOnly -or $PrepareNative -or $RegisterNative -or $Verify -or $Uninstall -or
+            $DeviceAction -or $OperationId -or $PSBoundParameters.ContainsKey('ReplaceExisting') -or $AllowUnverifiedPayload) {
+            throw 'invalid_isolated_node_arguments'
+        }
+        if ($Consent -cne 'accept-install') { throw 'consent_required' }
+        $useInstallArchive = $true
+    }
     if ($PSBoundParameters.ContainsKey('ExpectedSumsSha256') -and
         ($ExpectedSumsSha256 -cnotmatch '\A[a-f0-9]{64}\z' -or
          $script:acReleaseTag -cnotmatch '\Av(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z' -or
@@ -616,6 +641,7 @@ try {
             if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'AgentContinue' }
             if ($InstallDir -cnotmatch '\A[A-Za-z]:\\[^\\]' -or -not [IO.Path]::IsPathRooted($InstallDir)) { throw 'invalid_install_root' }
             $script:acExistingBrowserInstall = Test-ExistingBrowserInstall $InstallDir
+            if ($useInstallArchive -and $script:acExistingBrowserInstall) { throw 'destination_exists' }
             if ($script:acExistingBrowserInstall -and $script:acReplacePending) {
                 # A confirmed replacement takes the write path (rename, then
                 # fresh wx install) instead of the read-only existing report.
@@ -644,7 +670,10 @@ try {
             $TunnelId = Read-GuidedValue 'OpenAI tunnel ID (blank cancels)'
             if ($TunnelId -cnotmatch '\Atunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}\z') { throw 'setup_input_invalid' }
             $RuntimeKeyFile = Resolve-GuidedFile (Read-GuidedValue 'Absolute runtime-key FILE PATH, not the key itself (masked; blank cancels)' -Mask) 65536
-            if (-not $NodePath) {
+            if ($useInstallArchive) {
+                Write-Host 'Setup verifies the specified local Node ZIP and prepares an interpreter for this installation only.'
+                Write-Host 'No administrator access or system PATH changes are needed for Node preparation.'
+            } elseif (-not $NodePath) {
                 Write-Host 'Setup reuses compatible Node.js. If none is found, it downloads and verifies the official portable Node ZIP for this user.'
                 Write-Host 'No EXE/MSI installer, administrator access, or system PATH changes are needed.'
             }
@@ -682,6 +711,17 @@ try {
     }
 
     Initialize-InstallerModules
+
+    # Pins cover executable bytes; an inherited Node startup hook is not part of the verified payload.
+    foreach ($name in @('NODE_OPTIONS','NODE_PATH','NODE_REPL_EXTERNAL_MODULE','NODE_CHANNEL_FD',
+        'NODE_CHANNEL_SERIALIZATION_MODE','NODE_V8_COVERAGE','NODE_COMPILE_CACHE','NODE_REDIRECT_WARNINGS',
+        'NODE_EXTRA_CA_CERTS','OPENSSL_CONF','OPENSSL_MODULES','SSLKEYLOGFILE')) {
+        $value = [Environment]::GetEnvironmentVariable($name, 'Process')
+        if ($null -ne $value) {
+            $script:acSavedNodeEnvironment[$name] = $value
+            [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+        }
+    }
 
     function Write-Result([hashtable]$Value) { [Console]::Out.WriteLine(($Value | ConvertTo-Json -Compress -Depth 8)) }
 
@@ -726,8 +766,31 @@ try {
         return "$major.$minor.$($Matches[3])"
     }
 
-    function Install-PortableNode([switch]$ReuseOnly) {
-        if (-not $ReuseOnly -and (-not $InstallLocal -or $Consent -ne 'accept-install' -or $NodePath)) { throw 'node_not_found' }
+    function Get-IsolatedPortableNodeParent([string]$InstallRoot) {
+        if (-not $env:LOCALAPPDATA -or $InstallRoot -notmatch '\A[A-Za-z]:\\[^:\x00-\x1f]+\z' -or
+            $InstallRoot.Contains('/') -or [IO.Path]::GetFullPath($InstallRoot) -cne $InstallRoot -or
+            [IO.DriveInfo]::new([IO.Path]::GetPathRoot($InstallRoot)).DriveType -ne [IO.DriveType]::Fixed) { throw 'invalid_install_root' }
+        $base = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'AgentContinueToolchain'))
+        $canonical = $InstallRoot.TrimEnd('\')
+        if ($canonical.Substring(3).Split('\') -match '[ .]$|[<>"|?*]|^$') { throw 'invalid_install_root' }
+        if ($canonical -ieq $base -or $canonical.StartsWith($base+'\',[StringComparison]::OrdinalIgnoreCase) -or
+            $base.StartsWith($canonical+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'invalid_install_root' }
+        for ($directory=[IO.DirectoryInfo]::new($canonical); $null -ne $directory; $directory=$directory.Parent) {
+            try { $attributes=[IO.File]::GetAttributes($directory.FullName) }
+            catch [IO.FileNotFoundException] { continue }
+            catch [IO.DirectoryNotFoundException] { continue }
+            if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid_install_root' }
+        }
+        $hash=[Security.Cryptography.SHA256]::Create()
+        try { $key=[BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical.ToLowerInvariant()))).Replace('-','').ToLowerInvariant() }
+        finally { $hash.Dispose() }
+        return Join-Path $base ('install-'+$key)
+    }
+
+    function Install-PortableNode([switch]$ReuseOnly,[string]$IsolatedInstallRoot='', [string]$OfflineArchive='') {
+        if ($IsolatedInstallRoot -or $OfflineArchive) {
+            if (-not $IsolatedInstallRoot -or -not $OfflineArchive -or $ReuseOnly -or $Consent -cne 'accept-install' -or $NodePath) { throw 'invalid_isolated_node_arguments' }
+        } elseif (-not $ReuseOnly -and (-not $InstallLocal -or $Consent -ne 'accept-install' -or $NodePath)) { throw 'node_not_found' }
         $pins = @{
             'x64' = @('x64', 'cbc74b5e0982c9dbb41525fd8fb5dcd32fbee237863f7829072f4639a1ce5f20', 'dccc52de28d8df2ee22d2062424f8c563070d95d8ad70c54c4bf01d590dec14f')
             'arm64' = @('arm64', 'a8b8cd79cbbb3062435f449591d98dd63730bbbf30ce2d7cc3a6376c236cb111', '64d9f6e69b4703870e8cd30a3477127df8b683ea04feb03660e439396549042a')
@@ -736,14 +799,28 @@ try {
         if (-not $pins.ContainsKey($script:acArch) -or -not $env:LOCALAPPDATA) { throw 'unsupported_architecture' }
         $pin = $pins[$script:acArch]
         $stem = 'node-v22.23.4-win-' + $pin[0]
-        $parent = Join-Path $env:LOCALAPPDATA 'AgentContinueToolchain'
+        $parent = if ($IsolatedInstallRoot) { Get-IsolatedPortableNodeParent $IsolatedInstallRoot }
+            else { Join-Path $env:LOCALAPPDATA 'AgentContinueToolchain' }
         $destination = Join-Path $parent $stem
         $archive = Join-Path $parent ($stem + '.zip')
+        if ($OfflineArchive) {
+            if ($OfflineArchive -notmatch '\A[A-Za-z]:\\[^:\x00-\x1f]+\z' -or $OfflineArchive.Contains('/') -or
+                [IO.Path]::GetFullPath($OfflineArchive) -cne $OfflineArchive -or
+                [IO.DriveInfo]::new([IO.Path]::GetPathRoot($OfflineArchive)).DriveType -ne [IO.DriveType]::Fixed) { throw 'node_archive_invalid' }
+            $source=Get-Item -LiteralPath $OfflineArchive -Force
+            if ($source -isnot [IO.FileInfo] -or $source.Length -lt 1 -or $source.Length -gt 192MB) { throw 'node_archive_invalid' }
+            for ($item=$source; $null -ne $item;) {
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'node_archive_invalid' }
+                if ($item -is [IO.FileInfo]) { $item=$item.Directory } else { $item=$item.Parent }
+            }
+            if ((Get-FileHash -LiteralPath $OfflineArchive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin[1]) { throw 'node_archive_digest_mismatch' }
+        }
         if ($ReuseOnly -and (-not (Test-Path -LiteralPath $destination) -or -not (Test-Path -LiteralPath $archive))) { throw 'node_not_found' }
         for ($directory = [IO.DirectoryInfo]::new($parent); $null -ne $directory; $directory = $directory.Parent) {
-            try { $item = Get-Item -LiteralPath $directory.FullName -Force }
-            catch [System.Management.Automation.ItemNotFoundException] { continue }
-            if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid_install_root' }
+            try { $attributes = [IO.File]::GetAttributes($directory.FullName) }
+            catch [IO.FileNotFoundException] { continue }
+            catch [IO.DirectoryNotFoundException] { continue }
+            if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid_install_root' }
         }
         if (-not $ReuseOnly) { $null = [IO.Directory]::CreateDirectory($parent) }
         if (-not (Test-Path -LiteralPath $archive)) {
@@ -752,10 +829,13 @@ try {
             New-Item -ItemType Directory -Path $stage | Out-Null
             $download = Join-Path $stage 'node.zip'
             try {
-                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                try {
-                    Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri ('https://nodejs.org/dist/v22.23.4/' + $stem + '.zip') -OutFile $download
-                } catch { throw 'node_download_failed' }
+                if ($OfflineArchive) { [IO.File]::Copy($OfflineArchive, $download, $false) }
+                else {
+                    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                    try {
+                        Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri ('https://nodejs.org/dist/v22.23.4/' + $stem + '.zip') -OutFile $download
+                    } catch { throw 'node_download_failed' }
+                }
                 if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin[1]) { throw 'node_archive_digest_mismatch' }
                 [IO.File]::Move($download, $archive)
             } finally {
@@ -765,10 +845,21 @@ try {
         }
         $archiveInfo = Get-Item -LiteralPath $archive -Force
         if ($archiveInfo -isnot [IO.FileInfo] -or ($archiveInfo.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'node_archive_invalid' }
-        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin[1]) { throw 'node_archive_digest_mismatch' }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+        $zip = $null
+        $zipInput = $null
         try {
+            if ($OfflineArchive) {
+                # Keep the verified ZIP open through extraction so it cannot be replaced between checks.
+                Add-Type -AssemblyName System.IO.Compression
+                $zipInput = [IO.File]::Open($archive, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+                if ((Get-FileHash -InputStream $zipInput -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin[1]) { throw 'node_archive_digest_mismatch' }
+                $zipInput.Position = 0
+                $zip = [IO.Compression.ZipArchive]::new($zipInput, [IO.Compression.ZipArchiveMode]::Read, $true)
+            } else {
+                if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin[1]) { throw 'node_archive_digest_mismatch' }
+                $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+            }
             foreach ($entry in $zip.Entries) {
                 if (-not $entry.FullName.StartsWith($stem + '/', [StringComparison]::Ordinal) -or
                     $entry.FullName.Contains('\') -or $entry.FullName.Contains(':') -or
@@ -806,11 +897,14 @@ try {
                 if ((Get-NodeVersion $existing) -cne '22.23.4') { throw 'node_provision_existing_invalid' }
                 return $existing
             }
-        } finally { $zip.Dispose() }
-        if ($ReuseOnly) { throw 'node_not_found' }
-        $stage = Join-Path $parent ([Guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $stage | Out-Null
-        [IO.Compression.ZipFile]::ExtractToDirectory($archive, $stage)
+            if ($ReuseOnly) { throw 'node_not_found' }
+            $stage = Join-Path $parent ([Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $stage | Out-Null
+            [IO.Compression.ZipFileExtensions]::ExtractToDirectory($zip, $stage)
+        } finally {
+            if ($null -ne $zip) { $zip.Dispose() }
+            if ($null -ne $zipInput) { $zipInput.Dispose() }
+        }
         $extracted = Join-Path $stage $stem
         $executable = Join-Path $extracted 'node.exe'
         if ((Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin[2]) { throw 'node_provision_invalid' }
@@ -1060,6 +1154,14 @@ try {
     }
 
     if ($env:OS -ne 'Windows_NT') { throw 'unsupported_os' }
+    if ($PrepareIsolatedNode) {
+        $script:acArch=Get-Arch
+        if ($script:acArch -cnotin @('x64', 'arm64')) { throw 'unsupported_architecture' }
+        $isolated=Install-PortableNode -IsolatedInstallRoot $InstallDir -OfflineArchive $PortableNodeArchive
+        Write-Result @{ok=$true;action='prepare-isolated-node';nodePath=$isolated;nodeVersion=(Get-NodeVersion $isolated);
+            registered=$false;activated=$false;installed=$false;systemPathChanged=$false}
+        return
+    }
     # A confirmed replacement renames the previous tree aside and writes fresh;
     # only an unconfirmed run takes the read-only existing-install route.
     if ($InstallLocal -and $BrowserManaged -and $script:acExistingBrowserInstall -and -not $script:acReplacePending) {
@@ -1198,14 +1300,20 @@ try {
     if ($PrepareNative) {
         $script:acNativePlan = Invoke-NativeRelease $false $false
     }
-    try {
-        $resolvedNode = Resolve-Node
-        $script:acNode = $resolvedNode.Path
-        $script:acNodeVersion = $resolvedNode.Version
-    } catch {
-        if ((-not $InstallLocal -and -not $Verify -and -not $Uninstall) -or $NodePath -or $_.Exception.Message -cnotin @('node_not_found', 'node_version_too_old', 'node_version_unreadable')) { throw }
-        $script:acNode = Install-PortableNode -ReuseOnly:($Verify -or $Uninstall)
+    if ($useInstallArchive) {
+        if ($script:acArch -cnotin @('x64', 'arm64')) { throw 'unsupported_architecture' }
+        $script:acNode = Install-PortableNode -IsolatedInstallRoot $InstallDir -OfflineArchive $PortableNodeArchive
         $script:acNodeVersion = Get-NodeVersion $script:acNode
+    } else {
+        try {
+            $resolvedNode = Resolve-Node
+            $script:acNode = $resolvedNode.Path
+            $script:acNodeVersion = $resolvedNode.Version
+        } catch {
+            if ((-not $InstallLocal -and -not $Verify -and -not $Uninstall) -or $NodePath -or $_.Exception.Message -cnotin @('node_not_found', 'node_version_too_old', 'node_version_unreadable')) { throw }
+            $script:acNode = Install-PortableNode -ReuseOnly:($Verify -or $Uninstall)
+            $script:acNodeVersion = Get-NodeVersion $script:acNode
+        }
     }
     if ($PrepareNative) {
         if ((Get-FileHash -LiteralPath $script:acNode -Algorithm SHA256).Hash.ToLowerInvariant() -cne $script:acNativePlan.nodeSha256) {
@@ -1276,6 +1384,12 @@ try {
             if ($BrowserManaged -and $PSBoundParameters.ContainsKey('BrowserSetupId')) {
                 $null = Publish-CurrentAccountBrowserSetup $output
             }
+            if ($useInstallArchive) {
+                # Keep the local executable path out of the browser handoff.
+                $localReceipt = ConvertFrom-Json -InputObject $output
+                Add-Member -InputObject $localReceipt -Name isolatedNodePath -MemberType NoteProperty -Value $script:acNode
+                $output = ConvertTo-Json -InputObject $localReceipt -Compress -Depth 12
+            }
             [Console]::Out.WriteLine($output)
             if ($PromptForConnection -and -not $BrowserManaged) {
                 try {
@@ -1337,6 +1451,9 @@ try {
             '--install-dir', $InstallDir, '--extension-id', $ExtensionId, '--node-version', $script:acNodeVersion)) }
 }
 finally {
+    foreach ($name in $script:acSavedNodeEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $script:acSavedNodeEnvironment[$name], 'Process')
+    }
     $env:PATH = $script:acPath
     [Net.ServicePointManager]::SecurityProtocol = $script:acTls
     if (-not $script:acKeepTemp -and $script:acTemp -and (Test-Path -LiteralPath $script:acTemp) -and

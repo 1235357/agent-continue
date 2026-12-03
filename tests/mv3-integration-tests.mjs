@@ -354,6 +354,84 @@ try {
   assert.equal((await call(control, { type: 'SEND_NOW' })).ok, false);
   pass('Pause: actual alarms are removed, original autoDiscardable is restored and Send Now is rejected.');
 
+  const handback = await newTestPage(context);
+  await handback.goto('https://chatgpt.com/dots/mv3-return-only');
+  const handbackTab = await workerTab(worker, handback.url());
+  await handback.evaluate(() => {
+    const composer = document.querySelector('[data-composer-root]');
+    composer.remove();
+    document.querySelector('article.message-row:not(.self) .message-body').textContent = 'Earlier verification code was accepted.';
+    const button = document.createElement('button');
+    button.id = 'fixture-handback';
+    button.type = 'button';
+    button.textContent = 'Give control back';
+    fixture.handbacks = 0;
+    button.addEventListener('click', () => {
+      fixture.handbacks++;
+      button.replaceWith(composer);
+    });
+    document.querySelector('main').append(button);
+  });
+  const handbackTarget = { tabId: handbackTab.id, targetUrl: handback.url() };
+  const checkedHandback = await call(control, { type: 'CHECK_PAGE', ...handbackTarget });
+  assert.equal(checkedHandback.ok, true, checkedHandback.error);
+  assert.equal(checkedHandback.result.status, 'busy');
+  assert.equal(checkedHandback.result.diagnosticCode, 'approval-required');
+  assert.equal(checkedHandback.result.optionKind, 'give-control-back');
+  assert.equal(checkedHandback.result.identity, 'test-user~test-thread');
+  assert.equal(await handback.evaluate(() => fixture.handbacks), 0, 'read-only binding check must not take control');
+  for (const blocker of ['duplicate', 'live-code']) {
+    await handback.evaluate(kind => {
+      const marker = kind === 'duplicate'
+        ? document.querySelector('#fixture-handback').cloneNode(true) : document.createElement('input');
+      marker.id = 'fixture-blocker';
+      if (kind === 'live-code') marker.autocomplete = 'one-time-code';
+      document.querySelector('main').append(marker);
+    }, blocker);
+    assert.equal((await call(control, { type: 'CHECK_PAGE', ...handbackTarget })).result.status, 'blocked');
+    assert.deepEqual(await handback.evaluate(() => [fixture.handbacks, fixture.submits]), [0, 0]);
+    await handback.locator('#fixture-blocker').evaluate(node => node.remove());
+  }
+
+  await worker.evaluate(({ tabId, targetUrl }) => {
+    globalThis.manualHandbackObservation = new Promise(resolve => {
+      const finish = observed => { clearTimeout(timer); chrome.runtime.onMessage.removeListener(listen); resolve(observed); };
+      const listen = (message, sender) => {
+        if (message?.type !== 'TAKEOVER_PROMPT_OBSERVED' || sender.frameId !== 0 || sender.tab?.id !== tabId || sender.url !== targetUrl) return;
+        chrome.storage.session.get('job').then(({ job }) => {
+          if (job?.enabled && job.tabId === tabId && job.autoAuthorizeTakeover === false) finish(true);
+        });
+      };
+      const timer = setTimeout(() => finish(false), 8000);
+      chrome.runtime.onMessage.addListener(listen);
+    });
+  }, handbackTarget);
+  const manualHandback = await call(control, { type: 'START', ...handbackTarget, config: { prompt: sentinel, startImmediately: true } });
+  assert.equal(manualHandback.ok, true, manualHandback.error);
+  assert.equal(manualHandback.job.needsAttention, true);
+  assert.equal(await worker.evaluate(() => globalThis.manualHandbackObservation), true, 'a real content observer attempted the opted-out handback');
+  assert.deepEqual(await handback.evaluate(() => [fixture.handbacks, fixture.submits]), [0, 0]);
+  assert.equal((await call(control, { type: 'PAUSE' })).ok, true);
+
+  const autoHandback = await call(control, { type: 'START', ...handbackTarget,
+    config: { prompt: sentinel, startImmediately: false, intervalMinutes: 20, autoAuthorizeTakeover: true } });
+  assert.equal(autoHandback.ok, true, autoHandback.error);
+  assert.equal(autoHandback.job.targetIdentity, 'test-user~test-thread');
+  await handback.waitForFunction(() => fixture.handbacks === 1);
+  await control.waitForFunction(async () => (await chrome.storage.session.get('job')).job?.lastDiagnosticCode === 'auto-allowed-prompt');
+  assert.deepEqual(await handback.evaluate(() => [fixture.handbacks, fixture.submits]), [1, 0]);
+  const afterHandback = (await state(control)).job;
+  assert.equal(afterHandback.sentCount, 0);
+  assert.ok(afterHandback.nextAt >= autoHandback.job.nextAt && afterHandback.nextAt - Date.now() > 19 * 60_000,
+    'automatic handback must not move a deferred first prompt forward');
+  const handbackLog = await worker.evaluate(async () => (await chrome.storage.local.get('logs')).logs
+    .filter(row => row.event === 'auto-allowed' && row.diagnostic?.optionKind === 'give-control-back').at(-1)?.diagnostic);
+  assert.equal(handbackLog?.trigger, 'observer');
+  assert.equal((await call(control, { type: 'CHECK_PAGE', ...handbackTarget })).result.status, 'ready');
+  assert.equal((await call(control, { type: 'PAUSE' })).ok, true);
+  await handback.close();
+  pass('Dot binds to a no-composer handback without clicking until the persisted opt-in; authorized document handback occurs once without a prompt send.');
+
   for (const [route, label] of [['dots', 'Dot'], ['c', 'ordinary ChatGPT']]) {
   const priorityPage = await newTestPage(context);
   await priorityPage.goto(`https://chatgpt.com/${route}/mv3-priority`);
@@ -642,6 +720,16 @@ try {
   assert.notEqual(explicitResume.job.runId, checkpoint.mostRecentPausedRun);
   assert.equal((await call(control, { type: 'PAUSE' })).ok, true);
   pass('Chromium reopens a replayed Pause checkpoint without enabling stale recovery; explicit Resume still works.');
+
+  const packagedManifest = JSON.parse(await fs.readFile(path.join(root, 'manifest.json'), 'utf8'));
+  if (packagedManifest.version_name?.includes(' Windows device preview (')) {
+    assert.equal((await worker.evaluate(() => chrome.runtime.getManifest())).version_name, packagedManifest.version_name);
+    const support = await newTestPage(context);
+    await support.goto(`chrome-extension://${session.id}/support.html`);
+    assert.equal(await support.locator('#version').textContent(), packagedManifest.version_name);
+    await support.close();
+    pass('Packaged preview: Support reads back the loaded manifest fingerprint.');
+  }
   console.log(`\n${checks.length}/${checks.length} MV3 integration scenarios passed.`);
 } finally {
   await closeBrowser();

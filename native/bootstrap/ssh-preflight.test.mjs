@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   parseSshConfig,
   detectSshExecutable,
+  inspectWindowsSshAgentService,
   inspectEasyConnectVnic,
   probeTcpPort,
   runSshPreflight,
@@ -82,6 +83,30 @@ test('inspectEasyConnectVnic uses numeric WMI NetConnectionStatus === 2', () => 
   });
   assert.equal(connected.anyConnected, true);
   assert.equal(connected.adapters[0].connected, true);
+});
+
+test('the Windows-only local check uses the system client, not PATH', () => {
+  assert.deepEqual(detectSshExecutable({
+    platform: 'win32', allowPathLookup: false, existsSync: () => false,
+    runSync: () => assert.fail('local-only must not search PATH'),
+  }), { available: false, path: null });
+});
+
+test('Windows Agent inspection is an enum-only read of the service, not the agent or its keys', () => {
+  for (const state of ['running', 'disabled', 'stopped', 'not-running', 'not-installed']) {
+    assert.deepEqual(inspectWindowsSshAgentService({ runSync(exe, args, options) {
+      assert.match(exe, /\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
+      assert.deepEqual(args.slice(0, -1), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command']);
+      assert.match(args.at(-1), /Get-Service -Name 'ssh-agent'/);
+      assert.doesNotMatch(args.at(-1), /Start-Service|Set-Service|ssh-add|IdentityFile/);
+      assert.equal(options.shell, false);
+      assert.equal(options.windowsHide, true);
+      return { status: 0, stdout: state + '\r\n' };
+    } }), { state });
+  }
+  for (const result of [{ status: 1, stdout: 'disabled' }, { status: 0, stdout: 'unexpected output' }, { error: new Error('timeout') }]) {
+    assert.deepEqual(inspectWindowsSshAgentService({ runSync: () => result }), { state: 'unverified' });
+  }
 });
 
 test('probeTcpPort succeeds against a real ephemeral loopback listener and fails cleanly when closed', async () => {
@@ -209,6 +234,39 @@ test('VPN-required preflight probes only after the OS selects the connected VPN 
   assert.equal(report.summary.authenticationVerified, false);
 });
 
+test('Windows local-only route and agent checks never read a user SSH config or send TCP', async () => {
+  const local = {
+    ...guardedPreflight, localOnly: true,
+    existsSync: () => assert.fail('local-only must not inspect the user SSH config'),
+    readFileSync: () => assert.fail('local-only must not read the user SSH config'),
+    probeTcp: () => assert.fail('local-only must never probe TCP'),
+    checkSsh: ({ allowPathLookup }) => { assert.equal(allowPathLookup, false); return { available: true, path: 'ignored' }; },
+    checkSshAgent: () => ({ state: 'running' }),
+  };
+  for (const [routeAlias, selected, blockers] of [
+    ['Ethernet 6', true, []], ['Wi-Fi', false, ['easyconnect_route_mismatch']], [null, null, ['easyconnect_route_unverified']],
+  ]) {
+    const result = await runSshPreflight({ ...local, runRouteCommand: () => ({ status: 0, stdout: JSON.stringify(routeAlias) }) });
+    assert.deepEqual(result, {
+      ok: true, command: 'ssh-preflight', mode: 'local-only', platform: 'win32',
+      systemOpenSshAvailable: true, windowsSshAgentService: 'running', easyConnectVnicConnected: true,
+      easyConnectRouteSelected: selected,
+      summary: { readyForDirectSsh: false, hostIdentityVerified: false, authenticationVerified: false, blockers },
+    });
+  }
+  const disconnected = await runSshPreflight({ ...local,
+    checkVnic: () => ({ inspectionAvailable: true, anyConnected: false }),
+    checkSshAgent: () => ({ state: 'disabled' }),
+    runRouteCommand: () => assert.fail('no route lookup on a disconnected adapter'),
+  });
+  assert.equal(disconnected.easyConnectRouteSelected, false);
+  assert.deepEqual(disconnected.summary.blockers, ['windows_ssh_agent_service_disabled', 'easyconnect_vnic_disconnected']);
+  const withoutTarget = await runSshPreflight({ ...local, targetHost: undefined, requireEasyConnect: false,
+    runRouteCommand: () => assert.fail('no route lookup without an explicit target'),
+  });
+  assert.equal(withoutTarget.easyConnectRouteSelected, null);
+});
+
 test('VPN-required preflight rejects a hostname or implicit target before probing', async () => {
   for (const targetHost of ['research.example.invalid', undefined]) {
     await assert.rejects(runSshPreflight({
@@ -222,6 +280,10 @@ test('bin main rejects invalid ssh-preflight arguments', async () => {
   await assert.rejects(main(['ssh-preflight', '--timeout-ms', '50']), /invalid_arguments/);
   await assert.rejects(main(['ssh-preflight', '--port', '22']), /invalid_arguments/);
   await assert.rejects(main(['ssh-preflight', '--unknown', 'x']), /invalid_arguments/);
+  await assert.rejects(main(['ssh-preflight', '--local-only', '--local-only']), /invalid_arguments/);
+  await assert.rejects(main(['ssh-preflight', '--local-only', '--ssh-config', 'canary']), /invalid_arguments/);
+  await assert.rejects(main(['ssh-preflight', '--local-only', '--timeout-ms', '500']), /invalid_arguments/);
+  await assert.rejects(main(['ssh-preflight', '--local-only', '--host', '192.0.2.15']), /invalid_arguments/);
   const help = await main(['help']);
   assert.ok(help.commands.includes('ssh-preflight'));
 });

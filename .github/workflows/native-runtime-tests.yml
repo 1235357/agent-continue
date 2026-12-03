@@ -405,9 +405,17 @@ jobs:
           $fixture = Join-Path ([IO.Path]::GetTempPath()) ('ac-node-provision-' + [Guid]::NewGuid().ToString('N'))
           & ./tests/portable-node-acceptance.ps1 -Fixture $fixture -AllowDownload
           if (-not $?) { throw 'Portable Node acceptance failed' }
+          $archive = Join-Path $fixture 'AgentContinueToolchain\node-v22.23.4-win-x64.zip'
+          if (-not [IO.File]::Exists($archive)) { throw 'Pinned Node ZIP missing after portable Node acceptance' }
+          $env:AGENT_CONTINUE_TEST_NODE_X64_ZIP = $archive
+          node --test --test-concurrency=1 --test-reporter=tap '--test-name-pattern=^(?:isolated Node |pinned offline Node |fresh browser install |browser install does not )' tests/windows-installer-recovery-tests.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated Node installer acceptance failed' }
       - name: Check registry failures and disposable Unicode roundtrips
         working-directory: .
         run: node --test native/bootstrap/registry-win.test.mjs native/bootstrap/browser-wake-registration.test.mjs
+      - name: Check SSH preflight and its local-only boundary
+        working-directory: .
+        run: node --test native/bootstrap/ssh-preflight.test.mjs
       # Disjoint phases retain all seven files and their original test deadlines.
       # A slow acquisition suite must not cancel the unopened tarball cases.
       - name: Zero-dependency bootstrap and pinned client acquisition

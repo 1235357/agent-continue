@@ -306,7 +306,7 @@ test('GitHub support discovery uses an explicit support document and web contact
   assert.match(config, /name:.*zhentongye2028@u\.northwestern\.edu/);
 });
 
-async function supportPage() {
+async function supportPage(manifest = { version: '2.1.0' }) {
   const nodes = new Map();
   const handlers = new Map();
   const state = { logs: [{ at: now, event: 'sent' }], deliveryDiagnostics: [], diagnosticsHealth: undefined,
@@ -341,7 +341,7 @@ async function supportPage() {
     },
     document: { getElementById: node, querySelectorAll: () => [], documentElement: {},
       createElement: () => node('download'), body: { append() {} } },
-    chrome: { runtime: { getManifest: () => ({ version: '2.1.0' }),
+    chrome: { runtime: { getManifest: () => manifest,
       getPlatformInfo: async () => ({ os: 'win32' }),
       sendMessage: async message => {
         state.messages.push(message);
@@ -363,6 +363,18 @@ async function supportPage() {
   });
   return { state, node, emit: (id, name, event = {}) => handlers.get(id + ':' + name)(event) };
 }
+
+test('Support shows the packaged preview identity without changing diagnostic version', async () => {
+  const version = '3.6.7', version_name = '3.6.7 Windows device preview (1234567890abcdef)';
+  const preview = await supportPage({ version, version_name });
+  assert.equal(preview.node('version').textContent, version_name);
+  assert.equal(JSON.parse(preview.node('developer-log-summary').textContent).extensionVersion, version);
+  for (const invalid of ['3.6.6 Windows device preview (1234567890abcdef)',
+    '3.6.7 Windows device preview (1234567890abcdez)', '3.6.7 Stable']) {
+    const ordinary = await supportPage({ version, version_name: invalid });
+    assert.equal(ordinary.node('version').textContent, 'v3.6.7');
+  }
+});
 
 test('developer log panel loads a bounded summary and filters fixed diagnostic fields', async () => {
   const page = await supportPage();

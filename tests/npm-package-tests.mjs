@@ -293,6 +293,7 @@ test('actual root npm tarball contains verified payload and a runnable CLI', { t
     const json = packed.stdout.slice(packed.stdout.indexOf('[\n'));
     const [receipt] = JSON.parse(json);
     const names = receipt.files.map(file => file.path);
+    assert.equal(receipt.filename, path.basename(receipt.filename));
     if (process.platform === 'win32') {
       const install = path.join(scratch, 'npm-install');
       fs.mkdirSync(install);
@@ -319,11 +320,8 @@ test('actual root npm tarball contains verified payload and a runnable CLI', { t
     assert.equal(names.includes('native/bootstrap/Build-NativeLauncher.ps1'),false);
     assert.ok(names.includes('native/bootstrap/Prepare-ReleaseNative.ps1'));
     assert.ok(names.includes('native/bootstrap/native-publishers.json'));
-    const archive = path.join(scratch, receipt.filename);
-    const tarArgs = process.platform === 'win32'
-      ? ['--force-local', '-xf', archive.replaceAll('\\', '/'), '-C', scratch.replaceAll('\\', '/')]
-      : ['-xf', archive, '-C', scratch];
-    await run('tar', tarArgs, { windowsHide: true });
+    // A relative archive name works with both Windows bsdtar and GNU tar.
+    await run('tar', ['-xf', receipt.filename], { cwd: scratch, windowsHide: true });
     const root = path.join(scratch, 'package');
     const bootstrap = path.join(root, 'native', 'bootstrap');
     assert.ok(names.includes('native/bootstrap/windows-release.mjs'));

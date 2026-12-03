@@ -881,6 +881,11 @@ async function pauseLocked(job, message, event = 'paused', diagnostic = null, in
         }
       } catch { }
       finally { clearTimeout(timeout); }
+      if (pending.approvalProbe) {
+        const remaining = (pending.approvalGrantDeadline || 0) - Date.now();
+        if (!revoked && remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+        continue;
+      }
       if (!revoked && job.preDispatch !== true) {
         submissionFenceUntil = Math.max(Number.isFinite(submissionFenceUntil) ? submissionFenceUntil : 0, job.runDeadline);
         try {
@@ -978,12 +983,14 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
   let terminalRetryable = false;
   let resultChannel = 'none';
   let pending;
-  const resultToken = args.mode === 'send' ? token() : null;
+  const approvalProbe = args.mode === 'check' && args.requireApprovalRun === true;
+  const resultToken = args.mode === 'send' || approvalProbe ? token() : null;
   let redundantResult;
   if (resultToken) {
     args = { ...args, resultToken };
     redundantResult = new Promise(resolve => {
       pending = { runId: args.runId, resultToken, tabId, url: args.expectedUrl, stage: 'page', leaseRenewals: 0, delivery,
+        approvalProbe, ...(approvalProbe && args.approvalDocumentId ? { documentId: args.approvalDocumentId } : {}),
         ...(delivery?.mainCommitAdmitted ? { documentId: delivery.commitDocumentId } : {}),
         trace: traceEpoch === diagnosticEpoch ? trace : null, diagnosticEpoch: traceEpoch,
         resolve: value => { if (!settled && resultChannel === 'none') resultChannel = 'extension-message'; resolve(value); } };
@@ -995,7 +1002,7 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
   try {
     const executionTarget = () => ({ tabId, ...(pending?.documentId ? { documentIds: [pending.documentId] } : {}) });
     const runScript = async (world) => {
-      if (!pendingRunAllowed(pending)) return { status: 'cancelled' };
+      if (!pendingRunAllowed(pending) || (approvalProbe && revokedRuns.has(args.runId))) return { status: 'cancelled' };
       deliveryCounter(pending, 'pageAdmissions');
       const res = await chrome.scripting.executeScript({
         target: executionTarget(),
@@ -1028,13 +1035,13 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
       let value;
       try { value = await runScript('ISOLATED'); }
       catch (error) {
-        if (!resultToken) throw error;
+        if (!resultToken || approvalProbe) throw error;
         rejectedResult = true;
         deliveryCounter(pending, 'transportErrors');
         deliveryProgress(pending, { reason: 'transport-rejected' });
         return redundantResult;
       }
-      if (!acceptExecutionResult(value)) {
+      if (!acceptExecutionResult(value) && !approvalProbe) {
         // A lost injection return must not discard the same invocation's receipt.
         return redundantResult;
       }
@@ -1046,7 +1053,7 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
       return value;
     };
 
-    if (pending) {
+    if (pending && !approvalProbe) {
       let admissionOutstanding = false;
       const recoverAdmission = async () => {
         try {
@@ -1119,7 +1126,7 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
       ...(redundantResult ? [redundantResult] : []),
       new Promise((_, reject) => {
         const inspectLease = async () => {
-          if (resultToken) {
+          if (resultToken && !approvalProbe) {
             const job = await transact(async () => {
               const current = await getJob();
               if (!current?.enabled || current.phase !== 'sending' || current.runId !== args.runId
@@ -1338,10 +1345,13 @@ async function receiveManualSubmission(message, sender) {
     return { ok: true };
   });
 }
-async function probe(tab, config, targetIdentity = null, autoAllow = false, autoAuthorizeTakeover = false, detectTakeover = false) {
+async function probe(tab, config, targetIdentity = null, autoAllow = false, autoAuthorizeTakeover = false, detectTakeover = false, approvalDocumentId = undefined) {
   assertSupportedTab(tab);
   if (tab.discarded || tab.frozen) return { status: 'busy', message: t('目标标签页已休眠或冻结，等待页面恢复。') };
-  return executePage({ mode: 'check', expectedUrl: normalizeUrl(tab.url), prompt: '', runId: null, stopMarkers: config.stopMarkers ?? [], waitForIdle: config.waitForIdle ?? false, autoAllow: autoAllow === true && config.autoAllow === true, autoAuthorizeTakeover: autoAuthorizeTakeover === true && config.autoAuthorizeTakeover === true, detectTakeover: detectTakeover === true, lastTakeoverToken: config.lastTakeoverToken ?? null, sendMethod: config.sendMethod ?? 'auto', targetIdentity }, tab.id);
+  const hasClaim = typeof config.runId === 'string' && Number.isFinite(config.runDeadline);
+  const allow = hasClaim && autoAllow === true && config.autoAllow === true;
+  const takeover = hasClaim && autoAuthorizeTakeover === true && config.autoAuthorizeTakeover === true;
+  return executePage({ mode: 'check', expectedUrl: normalizeUrl(tab.url), prompt: '', runId: hasClaim ? config.runId : null, runDeadline: config.runDeadline, requireApprovalRun: allow || takeover, approvalDocumentId, stopMarkers: config.stopMarkers ?? [], waitForIdle: config.waitForIdle ?? false, autoAllow: allow, autoAuthorizeTakeover: takeover, detectTakeover: hasClaim && detectTakeover === true, lastTakeoverToken: config.lastTakeoverToken ?? null, sendMethod: config.sendMethod ?? 'auto', targetIdentity }, tab.id);
 }
 async function currentTab(tabId, expectedUrl) {
   const pinned = expectedUrl !== undefined;
@@ -1448,7 +1458,7 @@ async function start(configInput, version, tabId, expectedUrl) {
   const tab = await currentTab(tabId, expectedUrl);
   const url = normalizeUrl(tab.url);
   assertIntent(version);
-  const result = await probe(tab, config, null, config.autoAllow === true, config.autoAuthorizeTakeover === true, config.autoAuthorizeTakeover === true);
+  const result = await probe(tab, config);
   if (!['ready', 'busy', 'draft'].includes(result.status)) throw fail(result.message || t('页面暂时无法启用自动发送。'));
   if (new URL(tab.url).pathname.startsWith('/dots/') && !result.identity) throw fail(t('请先打开 dot 页面并等待会话历史加载，再绑定任务。'));
   const response = await transact(async () => {
@@ -1466,8 +1476,9 @@ async function start(configInput, version, tabId, expectedUrl) {
     const protection = await protectFromDiscard(latestTab, config.preventDiscard);
     const now = Date.now();
     const awaitingApproval = result.diagnosticCode === 'approval-required';
-    const autoAllowedOnStart = result.diagnosticCode === 'auto-allowed-prompt';
-    const job = { ...config, id: token(), runId: token(), enabled: true, tabId: latestTab.id, url: normalizeUrl(latestTab.url), title: latestTab.title || 'ChatGPT / dot', targetIdentity: result.identity, sentCount: 0, unknownCount: 0, queueIndex: 0, unknownRecoveryVersion: UNKNOWN_RECOVERY_VERSION, nextAt: now + (awaitingApproval || autoAllowedOnStart ? RETRY_MS : config.startImmediately ? 0 : config.intervalMinutes * 60_000), lastRunAt: null, runDeadline: null, phase: 'idle', awaitingReply: false, assistantToken: null, assistantCount: 0, needsAttention: awaitingApproval, statusText: autoAllowedOnStart ? t('已自动确认常规工具权限，继续等待运行。') : awaitingApproval ? t('目标页面请求权限确认；请在页面中决定。一分钟后再检查。') : config.startImmediately ? t('已开始，即将进行首次后台检查。') : t`持续运行中；约 ${config.intervalMinutes} 分钟后首次检查。`, ...protection };
+    const deferredHandback = awaitingApproval && ['give-control-back', 'return-control'].includes(result.optionKind) && !config.startImmediately;
+    const nextAt = now + (awaitingApproval && !deferredHandback ? RETRY_MS : config.startImmediately ? 0 : config.intervalMinutes * 60_000);
+    const job = { ...config, id: token(), runId: token(), enabled: true, tabId: latestTab.id, url: normalizeUrl(latestTab.url), title: latestTab.title || 'ChatGPT / dot', targetIdentity: result.identity, sentCount: 0, unknownCount: 0, queueIndex: 0, unknownRecoveryVersion: UNKNOWN_RECOVERY_VERSION, nextAt, lastRunAt: null, runDeadline: null, phase: 'idle', awaitingReply: false, assistantToken: null, assistantCount: 0, needsAttention: awaitingApproval, statusText: awaitingApproval ? (deferredHandback ? t('目标页面请求权限确认；请在页面中决定。') : t('目标页面请求权限确认；请在页面中决定。一分钟后再检查。')) : config.startImmediately ? t('已开始，即将进行首次后台检查。') : t`持续运行中；约 ${config.intervalMinutes} 分钟后首次检查。`, ...protection };
     try {
       assertIntent(version);
       job.systemAwake = await syncPower(job);
@@ -1516,21 +1527,11 @@ async function start(configInput, version, tabId, expectedUrl) {
         ...(typeof result.optionKind === 'string' ? { optionKind: result.optionKind } : {}),
         ...(Array.isArray(result.evidenceFlags) ? { evidence: result.evidenceFlags } : {}),
       }));
-    if (autoAllowedOnStart) await recordActivityEvent('auto-allowed', t('已自动确认常规工具权限，继续等待运行。'),
-      jobLogContext(job, null, {
-        code: 'auto-allowed-prompt', trigger: 'user',
-        ...(typeof result.surface === 'string' ? { surface: result.surface } : {}),
-        ...(typeof result.optionKind === 'string' ? { optionKind: result.optionKind } : {}),
-        ...(Array.isArray(result.evidenceFlags) ? { evidence: result.evidenceFlags } : {}),
-      }));
     if (Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true);
     await updateBadge(job);
     return { ok: true, job };
   });
-  if (result?.status === 'busy' && result?.diagnosticCode === 'takeover-needed' && response?.job?.enabled
-      && response.job.autoAuthorizeTakeover === true && version === intentVersion) {
-    await runTakeoverReplyRound(result.takeoverAssistantToken, response.job.id, version, result.takeoverLanguage ?? null, 'round');
-  } else if (config.startImmediately && !['approval-required', 'auto-allowed-prompt', 'takeover-needed'].includes(result.diagnosticCode)) {
+  if (config.startImmediately && result.diagnosticCode !== 'approval-required') {
     return runRound(true, response.job.id, version);
   }
   return response;
@@ -1603,7 +1604,7 @@ async function checkRun(runId, sender, renew = true) {
     }
     const allowed = Boolean(!revokedRuns.has(runId) && pendingRunAllowed(pending)
       && job?.enabled && job.phase === 'sending' && job.runId === runId
-      && (now < job.runDeadline || pending) && sender.tab?.id === job.tabId
+      && (now < job.runDeadline || (pending && !pending.approvalProbe)) && sender.tab?.id === job.tabId
       && sender.frameId === 0 && normalizeUrl(sender.url || sender.tab?.url) === job.url);
     const docMismatch = Boolean(pending?.documentId && sender.documentId !== pending.documentId);
     if (!allowed || docMismatch) {
@@ -1619,6 +1620,10 @@ async function checkRun(runId, sender, renew = true) {
     }
     if (pending && sender.documentId) pending.documentId ??= sender.documentId;
     deliveryCounter(pending, 'authorizationChecks');
+    if (pending?.approvalProbe) {
+      pending.approvalGrantDeadline = Math.min(job.runDeadline, now + 2000);
+      return { ok: true, allowed: true, runDeadline: pending.approvalGrantDeadline };
+    }
     if ((renew || (pending && now >= job.runDeadline)) && job.runDeadline - now <= EXECUTION_MS / 2) {
       job.runDeadline = now + EXECUTION_MS;
       await setJob(job);
@@ -2655,18 +2660,34 @@ async function handlePagePromptObserved(sender, mode) {
     }
     if (job.phase !== 'idle') return { claim: null, transient: true };
     const claimed = { ...job, phase: 'sending', runKind: 'approval-check', runId: token(), runDeadline: Date.now() + EXECUTION_MS };
-    await setJob(claimed);
+    try {
+      await setJob(claimed);
+    } catch {
+      // A failed recovery write can leave the session claim visible. No page
+      // was admitted, so revoke that claim and restore the matching idle job.
+      revokedRuns.add(claimed.runId);
+      const current = await getJob();
+      if (current?.id === job.id && current.runId === claimed.runId) {
+        await setJob(job).catch(() => undefined);
+      }
+      return { claim: null, handled: false };
+    }
     return { claim: { claimed, version: intentVersion }, transient: false };
   });
   if (claimResult.transient) return { ok: false, transient: true, handled: false };
   const claim = claimResult.claim;
-  if (!claim) return { ok: false };
+  if (!claim) return claimResult.handled === false ? { ok: false, handled: false } : { ok: false };
   const observedStartedAt = Date.now();
   let res = null;
   try {
     const tab = await chrome.tabs.get(claim.claimed.tabId);
+    assertIntent(claim.version);
+    if (revokedRuns.has(claim.claimed.runId)) throw fail(t('本次执行已取消。'));
+    if (normalizeUrl(tab.url) !== claim.claimed.url || (tab.pendingUrl && normalizeUrl(tab.pendingUrl) !== claim.claimed.url)) {
+      throw fail(t('目标标签页已关闭或切换，请重新选择目标对话。'));
+    }
     res = await probe(tab, claim.claimed, claim.claimed.targetIdentity, claim.claimed.autoAllow === true,
-      claim.claimed.autoAuthorizeTakeover === true, mode === 'takeover');
+      claim.claimed.autoAuthorizeTakeover === true, mode === 'takeover', sender.documentId);
   } catch {
     res = null;
   }
@@ -2698,7 +2719,10 @@ async function handlePagePromptObserved(sender, mode) {
       return { ok: true, handled: true };
     }
     if (res?.status === 'busy' && res.diagnosticCode === 'auto-allowed-prompt') {
-      const next = { ...cleared, nextAt: Date.now() + RETRY_MS, needsAttention: false, lastResult: 'busy', lastDiagnosticCode: 'auto-allowed-prompt',
+      const retryAt = Date.now() + RETRY_MS;
+      const handback = ['give-control-back', 'return-control'].includes(res.optionKind);
+      const nextAt = handback && Number.isFinite(cleared.nextAt) ? Math.max(cleared.nextAt, retryAt) : retryAt;
+      const next = { ...cleared, nextAt, needsAttention: false, lastResult: 'busy', lastDiagnosticCode: 'auto-allowed-prompt',
         statusText: t('已自动确认常规工具权限，等待 Agent 继续执行。') };
       await setJob(next);
       await syncAlarm(next);
@@ -2728,7 +2752,7 @@ async function handlePagePromptObserved(sender, mode) {
     }
     await setJob(cleared);
     await updateBadge(cleared);
-    return { ok: true, handled: true };
+    return { ok: true, handled: res !== null && !['unknown', 'error', 'cancelled'].includes(res.status) };
   });
   if (settlement?.triggerTakeover && settlement.version === intentVersion) {
     await runTakeoverReplyRound(settlement.token, settlement.jobId, settlement.version, settlement.language, 'observer');

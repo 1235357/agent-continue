@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { BOOTSTRAP_VERSION } from './payload-layout.mjs';
 import { stageRuntime } from './bootstrap.mjs';
@@ -39,6 +40,33 @@ export async function main(args) {
   if (args[0] === 'payload-audit') {
     const { runPayloadAudit } = await import('./payload-audit.mjs');
     return runPayloadAudit(args.slice(1));
+  }
+  if (args[0] === 'startup-rebind') {
+    const applyToken = args.length === 1 ? null : args[2];
+    if (args.length !== 1 && (args.length !== 3 || args[1] !== '--apply' || !/^[a-f0-9]{64}$/.test(applyToken ?? ''))) {
+      throw new Error('invalid_arguments');
+    }
+    if (process.platform !== 'win32') throw new Error('unsupported_platform');
+    const refuse = status => ({ ok: false, status, changed: false });
+    const root = process.env.LOCALAPPDATA;
+    if (typeof root !== 'string' || !/^[A-Z]:\\/i.test(root)) return refuse('installed-payload-unverified');
+    const installDir = path.join(root, 'AgentContinue');
+    const app = path.join(installDir, 'app');
+    const manifest = new URL('./payload-manifest.json', import.meta.url);
+    const digest = () => createHash('sha256').update(fs.readFileSync(manifest)).digest('hex');
+    const { runPayloadAudit } = await import('./payload-audit.mjs');
+    let payloadSha256;
+    try {
+      if (fs.realpathSync.native(app).toLowerCase() !== app.toLowerCase()) return refuse('installed-payload-unverified');
+      payloadSha256 = digest();
+      const audit = runPayloadAudit(['--install-dir', installDir]);
+      if (audit.status !== 'current' || audit.manifestMatches !== true || digest() !== payloadSha256) {
+        return refuse('installed-payload-unverified');
+      }
+    } catch { return refuse('installed-payload-unverified'); }
+    const { rebindDisabledOfficialStartup } = await import(pathToFileURL(path.join(app, 'official-startup-runtime.mjs')));
+    if (typeof rebindDisabledOfficialStartup !== 'function') return refuse('installed-rebind-unsupported');
+    return rebindDisabledOfficialStartup({ payloadSha256, applyToken });
   }
   if (args[0] === 'browser-install-status') {
     if (![3, 5].includes(args.length) || args[1] !== '--install-dir' || typeof args[2] !== 'string' || !args[2] || args[2].startsWith('--') ||
@@ -113,12 +141,16 @@ export async function main(args) {
   }
   if (args[0] === 'ssh-preflight') {
     const allowed = { '--timeout-ms': 'timeoutMs', '--ssh-config': 'sshConfigPath', '--host': 'targetHost', '--port': 'targetPort' };
-    if (args.length > 10) throw new Error('invalid_arguments');
+    if (args.length > 11) throw new Error('invalid_arguments');
     const options = {};
     for (let index = 1; index < args.length;) {
       const arg = args[index++];
       if (arg === '--require-easyconnect' && !options.requireEasyConnect) {
         options.requireEasyConnect = true;
+        continue;
+      }
+      if (arg === '--local-only' && !options.localOnly) {
+        options.localOnly = true;
         continue;
       }
       const key = Object.hasOwn(allowed, arg) ? allowed[arg] : undefined;
@@ -142,7 +174,7 @@ export async function main(args) {
     const { runSshPreflight } = await import('./ssh-preflight.mjs');
     return runSshPreflight(options);
   }
-  if (args.length === 1 && args[0] === 'help') return { ok: true, commands: ['help', 'version', 'stage', 'acquire', 'setup', 'setup-server', 'setup-manager', 'install-local', 'start-manager', 'manager-status', 'browser-install-status', 'payload-audit', 'manager-control', 'manager-browser', 'enroll-ssh', 'ssh-preflight', 'install-plan', 'uninstall', 'register', 'register-browser-wake', 'status', 'verify'] };
+  if (args.length === 1 && args[0] === 'help') return { ok: true, commands: ['help', 'version', 'stage', 'acquire', 'setup', 'setup-server', 'setup-manager', 'install-local', 'start-manager', 'manager-status', 'browser-install-status', 'payload-audit', 'startup-rebind', 'manager-control', 'manager-browser', 'enroll-ssh', 'ssh-preflight', 'install-plan', 'uninstall', 'register', 'register-browser-wake', 'status', 'verify'] };
   if (args.length === 1 && args[0] === 'version') return { ok: true, version: BOOTSTRAP_VERSION };
   if (args[0] === 'install-plan') {
     const allowed = { '--os': 'os', '--arch': 'arch', '--install-dir': 'installRoot', '--extension-id': 'extensionId',

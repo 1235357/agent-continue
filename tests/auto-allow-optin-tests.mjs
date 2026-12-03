@@ -98,8 +98,22 @@ test('adapter handles opt-in routine allow, OAuth pause, Dot handover/takeover, 
       assert.equal(r1.diagnosticCode, 'auto-allowed-prompt');
       assert.deepEqual(await page.evaluate(() => window.__clicks), ['allow']);
       const r2 = await page.evaluate(pageAction, { ...baseArgs, autoAllow: true });
-      assert.equal(r2.diagnosticCode, 'auto-allowed-prompt');
+      assert.equal(r2.diagnosticCode, 'agent-busy', 'cooldown observation is not a second automatic approval');
       assert.deepEqual(await page.evaluate(() => window.__clicks), ['allow'], '4s debounce prevents duplicate click');
+      await page.evaluate(() => {
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        const text = document.createElement('p');
+        text.textContent = 'Allow ChatGPT to sign this agreement. An electronic signature is legally binding.';
+        const allow = document.createElement('button'); allow.textContent = 'Allow once';
+        const deny = document.createElement('button'); deny.textContent = 'Deny';
+        allow.addEventListener('click', () => window.__clicks.push('signature'));
+        dialog.append(text, allow, deny);
+        document.body.append(dialog);
+      });
+      const signature = await page.evaluate(pageAction, { ...baseArgs, autoAllow: true, autoAuthorizeTakeover: true });
+      assert.equal(signature.diagnosticCode, 'approval-required');
+      assert.deepEqual(await page.evaluate(() => window.__clicks), ['allow'], 'a signature does not inherit tool consent');
       await ctx.close();
     }
     // 2. OAuth popup must strictly pause even when autoAllow: true
@@ -523,12 +537,19 @@ test('background handles ROUTINE_APPROVAL_OBSERVED and TAKEOVER_PROMPT_OBSERVED 
     tabs: new Map([[7, { id: 7, url, title: 'Your dot', status: 'complete', active: true, autoDiscardable: true }]]),
     injections: [],
   };
+  let failNextObserverRecoveryWrite = false;
   let probeHandler = async () => ({ status: 'ready', identity: 'acct~dot', assistantToken: 'acct~dot~Msg~a1', assistantCount: 1 });
   let sendHandler = async () => ({ status: 'sent', assistantToken: 'acct~dot~Msg~a2', assistantCount: 2, identity: 'acct~dot' });
   const copy = v => v === undefined ? undefined : structuredClone(v);
   const mkArea = area => ({
     async get(k) { return Object.fromEntries((Array.isArray(k) ? k : [k]).map(key => [key, copy(state[area][key])])); },
-    async set(v) { Object.assign(state[area], copy(v)); },
+    async set(v) {
+      if (area === 'local' && v.resumeJob?.runKind === 'approval-check' && failNextObserverRecoveryWrite) {
+        failNextObserverRecoveryWrite = false;
+        throw new Error('synthetic approval claim recovery write failure');
+      }
+      Object.assign(state[area], copy(v));
+    },
     async remove(k) { for (const key of Array.isArray(k) ? k : [k]) delete state[area][key]; },
     async setAccessLevel() {},
   });
@@ -664,6 +685,72 @@ test('background handles ROUTINE_APPROVAL_OBSERVED and TAKEOVER_PROMPT_OBSERVED 
   await msg({ type: 'TAKEOVER_PROMPT_OBSERVED' }, pageSender);
   assert.equal(takeoverArgs.length, 5);
   assert.equal(takeoverArgs.at(-1).prompt, DEFAULT_TAKEOVER_REPLY_ZH);
+
+  const beforeFailedClaim = copy(state.session.job);
+  const beforeFailedClaimProbes = state.injections.filter(req => req.args?.[0]?.requireApprovalRun === true).length;
+  failNextObserverRecoveryWrite = true;
+  assert.deepEqual(await msg({ type: 'TAKEOVER_PROMPT_OBSERVED' }, pageSender), { ok: false, handled: false });
+  assert.deepEqual(state.session.job, beforeFailedClaim, 'a split storage write must not strand an unadmitted observer claim');
+  assert.deepEqual(state.local.resumeJob, beforeFailedClaim);
+  assert.equal(state.injections.filter(req => req.args?.[0]?.requireApprovalRun === true).length, beforeFailedClaimProbes);
+
+  probeHandler = async () => { throw new Error('synthetic unavailable page probe'); };
+  assert.deepEqual(await msg({ type: 'TAKEOVER_PROMPT_OBSERVED' }, pageSender), { ok: true, handled: false });
+  assert.equal(state.session.job.phase, 'idle');
+
+  // Pause while the routine observer is still resolving the bound tab.
+  const tabGet = chrome.tabs.get;
+  let releaseTabLookup;
+  let tabLookupStarted;
+  const entered = new Promise(resolve => { tabLookupStarted = resolve; });
+  const canReturnTab = new Promise(resolve => { releaseTabLookup = resolve; });
+  chrome.tabs.get = async id => {
+    chrome.tabs.get = tabGet;
+    tabLookupStarted();
+    await canReturnTab;
+    return tabGet(id);
+  };
+  const before = state.injections.filter(req => req.args?.[0]?.autoAllow === true).length;
+  const observer = msg({ type: 'ROUTINE_APPROVAL_OBSERVED' }, pageSender);
+  try {
+    await entered;
+    assert.equal((await msg({ type: 'PAUSE' })).ok, true);
+  } finally {
+    releaseTabLookup();
+  }
+  assert.equal((await observer).ok, false);
+  assert.equal(state.injections.filter(req => req.args?.[0]?.autoAllow === true).length, before);
+
+  probeHandler = async () => ({ status: 'ready', identity: 'acct~dot', assistantCount: 1 });
+  assert.equal((await msg({ type: 'START', tabId: 7, targetUrl: url, config: { prompt: 'Test', autoAllow: true } })).ok, true);
+  let receiveArgs;
+  let finishProbe;
+  const argsReady = new Promise(resolve => { receiveArgs = resolve; });
+  const probeCanFinish = new Promise(resolve => { finishProbe = resolve; });
+  probeHandler = async args => { receiveArgs(args); return probeCanFinish; };
+  const exactSender = { ...pageSender, documentId: 'approval-source-document' };
+  const pendingObserver = msg({ type: 'ROUTINE_APPROVAL_OBSERVED' }, exactSender);
+  try {
+    const probeArgs = await argsReady;
+    assert.deepEqual(state.injections.at(-1).target.documentIds, [exactSender.documentId]);
+    assert.equal((await msg({ type: 'CHECK_RUN', runId: probeArgs.runId }, { ...exactSender, documentId: 'replaced' })).allowed, false);
+    assert.equal((await msg({ type: 'CHECK_RUN', runId: probeArgs.runId }, exactSender)).allowed, true);
+    const cancellations = [];
+    chrome.tabs.sendMessage = async (_tabId, message, options) => {
+      if (message.type !== 'CANCEL_RUN') return {};
+      cancellations.push({ message, options });
+      return { revoked: true, runId: message.runId, resultToken: message.resultToken };
+    };
+    assert.equal((await msg({ type: 'PAUSE' })).ok, true);
+    assert.deepEqual(cancellations, [{
+      message: { type: 'CANCEL_RUN', runId: probeArgs.runId, resultToken: probeArgs.resultToken },
+      options: { documentId: exactSender.documentId },
+    }]);
+    assert.equal((await msg({ type: 'CHECK_RUN', runId: probeArgs.runId }, exactSender)).allowed, false);
+  } finally {
+    finishProbe({ status: 'cancelled' });
+  }
+  assert.equal((await pendingObserver).ok, false);
 });
 
 test('content.js + adapter.js Revision 10 observer, overlay isolation, display:contents, and forceMount modal token tests', async () => {
@@ -1176,6 +1263,362 @@ test('performance regression: heavy Dot DOM with display:contents, 1400+ buttons
     const adapterElapsed = performance.now() - adapterStart;
     assert.equal(adapterRes.diagnosticCode, 'agent-busy');
     assert.ok(adapterElapsed < 1000, `expected fast adapter check (<1000ms), got ${adapterElapsed.toFixed(1)}ms`);
+    await ctx.close();
+  } finally {
+    await browser.close();
+  }
+});
+
+test('Playwright: Dot two-step inline upload card -> foreground "Always allow this tool?" modal prioritizes modal and respects card cooldown', async () => {
+  const classifierSrc = fs.readFileSync(path.join(root, 'dialog-classifier.js'), 'utf8');
+  const contentSrc = fs.readFileSync(path.join(root, 'content.js'), 'utf8');
+  const browser = await playwright.chromium.launch({
+    headless: true,
+    executablePath: process.env.TEST_CHROMIUM_PATH || undefined,
+    args: ['--no-sandbox'],
+  });
+  try {
+    const ctx = await browser.newContext();
+    const url = 'https://chatgpt.com/dots/0319a868-two-step-approval';
+    await ctx.route('**/*', route => route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><html><body>
+<main id="conversation">
+  <article class="message-row self" data-message-id="acct~dot~Msg~u1"><div class="message-body">Update the shared Drive file.</div></article>
+  <article class="message-row" data-message-id="acct~dot~Msg~a1">
+    <div class="message-body">Please confirm the Drive upload permission.</div>
+    <div id="inline-upload-card">
+      <div>Allow upload to https://drive.google.com/drive/u/0/my-drive?</div>
+      <div class="card-actions">
+        <button id="card-always" type="button">Always allow</button>
+        <button id="card-once" type="button">Allow once</button>
+        <button id="card-conv" type="button">Allow this tool for this conversation</button>
+        <button id="card-deny" type="button">Deny</button>
+      </div>
+    </div>
+  </article>
+</main>
+<div class="typing-indicator">Dot Thinking</div>
+<div data-composer-root><div data-composer-input><div data-composer-markdown contenteditable="true" role="textbox" aria-label="Message"></div></div></div>
+<script>
+window.__cardClicks = 0;
+window.__modalClicks = 0;
+document.getElementById('card-always').addEventListener('click', () => {
+  window.__cardClicks++;
+  if (document.getElementById('confirm-modal')) return;
+  const dlg = document.createElement('div');
+  dlg.id = 'confirm-modal';
+  dlg.setAttribute('role', 'dialog');
+  dlg.setAttribute('aria-modal', 'true');
+  dlg.style.cssText = 'position:fixed;inset:0;margin:auto;width:420px;height:180px;background:#222;color:#fff;z-index:50;';
+  dlg.innerHTML = '<div>Always allow this tool?</div><div>Allow future calls to this tool without asking.</div>'
+    + '<button id="modal-close" type="button" aria-label="Close">×</button>'
+    + '<div class="modal-actions">'
+    + '  <button id="modal-cancel" type="button">Cancel</button>'
+    + '  <button id="modal-always" type="button"><span>Always</span><span>allow</span></button>'
+    + '</div>';
+  dlg.querySelector('#modal-always').addEventListener('click', () => {
+    window.__modalClicks++;
+    dlg.remove();
+    document.getElementById('inline-upload-card')?.remove();
+  });
+  document.body.appendChild(dlg);
+});
+</script>
+</body></html>`,
+    }));
+
+    const page = await ctx.newPage();
+    await page.goto(url);
+
+    // Install content.js observer with mocked runtime listener/messenger
+    const sentMessages = await page.evaluate(({ cSrc, sSrc }) => {
+      window.__sentMessages = [];
+      window.__listeners = [];
+      globalThis.chrome = {
+        runtime: {
+          id: 'test-two-step-ext',
+          onMessage: { addListener: fn => window.__listeners.push(fn) },
+          sendMessage: async msg => {
+            window.__sentMessages.push(msg);
+            return { ok: true };
+          },
+          connect: () => ({ onDisconnect: { addListener: () => {} } }),
+        },
+      };
+      delete globalThis.__agentContinueContentRuntimeId;
+      new Function(cSrc)();
+      new Function(sSrc)();
+      return true;
+    }, { cSrc: classifierSrc, sSrc: contentSrc });
+    assert.equal(sentMessages, true);
+
+    // Step 1: autoAllow clicks the background inline card first ("Always allow"),
+    // which mounts #confirm-modal while keeping #inline-upload-card in the DOM.
+    const step1 = await page.evaluate(pageAction, {
+      mode: 'check', expectedUrl: url, waitForIdle: false, autoAllow: true, autoAuthorizeTakeover: false, detectTakeover: false,
+      runId: 'two-step-1', runDeadline: Date.now() + 10_000, stopMarkers: [],
+    });
+    assert.equal(step1.status, 'busy');
+    assert.equal(step1.diagnosticCode, 'auto-allowed-prompt');
+    assert.equal(step1.surface, 'inline-card');
+    assert.equal(step1.optionKind, 'always-allow');
+
+    const afterStep1 = await page.evaluate(() => ({
+      cardClicks: window.__cardClicks,
+      modalClicks: window.__modalClicks,
+      hasModal: Boolean(document.getElementById('confirm-modal')),
+      hasCard: Boolean(document.getElementById('inline-upload-card')),
+    }));
+    assert.deepEqual(afterStep1, { cardClicks: 1, modalClicks: 0, hasModal: true, hasCard: true });
+
+    // Confirm dialog-classifier never emits unknown-modal even if confirmation modal stays open > 5s
+    const modalClassifier = await page.evaluate(() => {
+      const origPerfNow = performance.now.bind(performance);
+      let t = 500_000;
+      Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => t });
+      try {
+        const first = globalThis.__agentContinueClassifyDialog({ reset: true });
+        t += 6500;
+        const second = globalThis.__agentContinueClassifyDialog();
+        return { first, second };
+      } finally {
+        Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
+      }
+    });
+    assert.equal(modalClassifier.first.kind, 'none');
+    assert.equal(modalClassifier.first.recheckAfterMs, undefined);
+    assert.equal(modalClassifier.second.kind, 'none');
+
+    const inspectApproval = () => page.evaluate(pageAction, {
+      mode: 'check', expectedUrl: url, waitForIdle: false, autoAllow: true, autoAuthorizeTakeover: false, detectTakeover: false,
+      runId: 'two-step-modal-guard', runDeadline: Date.now() + 10_000, stopMarkers: [],
+    });
+    // Once the card's cooldown expires, a disabled foreground control must
+    // still block the underlying card rather than clicking it again.
+    await page.evaluate(() => {
+      const expiredAt = Date.now() - 4500;
+      for (const el of document.querySelectorAll('[data-agent-continue-allowed]')) {
+        el.setAttribute('data-agent-continue-allowed', String(expiredAt));
+      }
+      globalThis.__agentContinueAllowedCards = new WeakMap();
+      document.getElementById('modal-always').disabled = true;
+    });
+    const disabled = await inspectApproval();
+    assert.equal(disabled.diagnosticCode, 'approval-required');
+    assert.equal(disabled.surface, 'modal');
+    assert.deepEqual(await page.evaluate(() => [window.__cardClicks, window.__modalClicks]), [1, 0]);
+
+    await page.evaluate(() => {
+      document.getElementById('modal-always').disabled = false;
+      const blocker = document.createElement('div');
+      blocker.id = 'overlapping-modal';
+      blocker.setAttribute('aria-modal', 'true');
+      blocker.style.cssText = 'position:fixed;inset:0;margin:auto;width:420px;height:180px;background:#111;color:#fff;z-index:100;';
+      blocker.textContent = 'Another dialog is open';
+      document.body.prepend(blocker); // DOM order is not paint order.
+    });
+    const ambiguous = await inspectApproval();
+    assert.equal(ambiguous.diagnosticCode, 'approval-required');
+    assert.equal(ambiguous.surface, 'modal');
+    assert.deepEqual(await page.evaluate(() => [window.__cardClicks, window.__modalClicks]), [1, 0]);
+    await page.evaluate(() => document.getElementById('overlapping-modal').remove());
+    await page.evaluate(() => {
+      const row = document.createElement('div');
+      row.id = 'another-action-row';
+      row.innerHTML = '<button>Cancel</button><button>Always allow</button>';
+      row.lastElementChild.addEventListener('click', () => window.__modalClicks++);
+      document.querySelector('#confirm-modal').append(row);
+    });
+    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'two independently grouped grant actions are ambiguous');
+    await page.locator('#another-action-row').evaluate(row => row.parentElement.prepend(row));
+    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'reordering the two groups does not make the choice safe');
+    assert.deepEqual(await page.evaluate(() => [window.__cardClicks, window.__modalClicks]), [1, 0]);
+    await page.locator('#another-action-row').evaluate(row => row.remove());
+    await page.evaluate(() => {
+      window.__approvalPermitChecks = [];
+      chrome.runtime.sendMessage = async message => {
+        if (message.type !== 'CHECK_RUN') return { ok: true };
+        window.__approvalPermitChecks.push(message.runId);
+        return { ok: true, allowed: false };
+      };
+    });
+    const revoked = await page.evaluate(pageAction, {
+      mode: 'check', expectedUrl: url, autoAllow: true, requireApprovalRun: true,
+      runId: 'revoked-observer', runDeadline: Date.now() + 10_000, stopMarkers: [],
+    });
+    assert.equal(revoked.status, 'cancelled');
+    assert.deepEqual(await page.evaluate(() => window.__approvalPermitChecks), ['revoked-observer']);
+    assert.deepEqual(await page.evaluate(() => [window.__cardClicks, window.__modalClicks]), [1, 0]);
+
+    await page.evaluate(() => {
+      const listeners = new Set();
+      chrome.runtime.onMessage = { addListener: fn => listeners.add(fn), removeListener: fn => listeners.delete(fn) };
+      chrome.runtime.sendMessage = async message => {
+        if (message.type !== 'CHECK_RUN') return { ok: true };
+        for (const fn of listeners) {
+          fn({ type: 'CANCEL_RUN', runId: message.runId, resultToken: 'delayed-approval-token' }, { id: chrome.runtime.id }, ack => {
+            window.__delayedApprovalAck = ack.revoked;
+          });
+        }
+        return { ok: true, allowed: true, runDeadline: Date.now() + 2000 };
+      };
+    });
+    const lateGrant = await page.evaluate(pageAction, {
+      mode: 'check', expectedUrl: url, autoAllow: true, requireApprovalRun: true, resultToken: 'delayed-approval-token',
+      runId: 'late-grant-observer', runDeadline: Date.now() + 10_000, stopMarkers: [],
+    });
+    assert.equal(lateGrant.status, 'cancelled');
+    assert.equal(await page.evaluate(() => window.__delayedApprovalAck), true);
+    assert.deepEqual(await page.evaluate(() => [window.__cardClicks, window.__modalClicks]), [1, 0]);
+
+    // Step 2: While BOTH #inline-upload-card AND #confirm-modal are present simultaneously,
+    // adapter.js MUST prioritize the foreground confirmation modal and click #modal-always!
+    await page.evaluate(() => {
+      chrome.runtime.sendMessage = async message => message.type === 'CHECK_RUN'
+        ? { ok: true, allowed: true, runDeadline: Date.now() + 2000 } : { ok: true };
+    });
+    const step2 = await page.evaluate(pageAction, {
+      mode: 'check', expectedUrl: url, waitForIdle: false, autoAllow: true, autoAuthorizeTakeover: false, detectTakeover: false,
+      requireApprovalRun: true, resultToken: 'current-approval-token', runId: 'two-step-2', runDeadline: Date.now() + 10_000, stopMarkers: [],
+    });
+    assert.equal(step2.status, 'busy');
+    assert.equal(step2.diagnosticCode, 'auto-allowed-prompt');
+    assert.equal(step2.surface, 'modal');
+    assert.equal(step2.optionKind, 'always-allow');
+
+    const afterStep2 = await page.evaluate(() => ({
+      cardClicks: window.__cardClicks,
+      modalClicks: window.__modalClicks,
+      hasModal: Boolean(document.getElementById('confirm-modal')),
+      hasCard: Boolean(document.getElementById('inline-upload-card')),
+    }));
+    assert.deepEqual(afterStep2, { cardClicks: 1, modalClicks: 1, hasModal: false, hasCard: false });
+
+    await page.evaluate(() => {
+      const dlg = document.createElement('div');
+      dlg.id = 'sticky-confirmation';
+      dlg.setAttribute('role', 'dialog');
+      dlg.innerHTML = '<p>Change app settings?</p><div><div role="button"><span>Always</span><span>allow</span></div><button>Cancel</button></div>';
+      document.addEventListener('click', event => {
+        if (event.target.closest('#sticky-confirmation [role="button"]')) window.__modalClicks++;
+      });
+      document.body.appendChild(dlg);
+    });
+    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'generic Allow labels do not identify a routine tool dialog');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 1);
+    await page.locator('#sticky-confirmation').evaluate(dlg => {
+      dlg.querySelector('p').textContent = 'Always allow this tool?';
+      dlg.querySelector('[role="button"]').textContent = 'Confirm';
+    });
+    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'a generic Confirm cannot authorize a persistent grant');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 1);
+    await page.locator('#sticky-confirmation').evaluate(dlg => {
+      dlg.querySelector('[role="button"]').innerHTML = '<span>Always</span><span>allow</span>';
+      dlg.remove();
+      const card = document.createElement('div');
+      card.innerHTML = '<p>Allow ChatGPT to use a mock tool?</p><div><button>Cancel</button><button>Always allow</button></div>';
+      card.querySelector('button:last-child').addEventListener('click', () => document.body.appendChild(dlg));
+      document.querySelector('article.message-row:not(.self)').append(card);
+    });
+    assert.equal((await inspectApproval()).surface, 'inline-card');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 1);
+    assert.equal((await inspectApproval()).diagnosticCode, 'auto-allowed-prompt');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 2, 'a role=button with nested spans must receive only one click');
+    await page.evaluate(() => {
+      const expiredAt = Date.now() - 4500;
+      for (const el of document.querySelectorAll('#sticky-confirmation [data-agent-continue-allowed]')) {
+        el.setAttribute('data-agent-continue-allowed', String(expiredAt));
+      }
+      globalThis.__agentContinueAllowedCards = new WeakMap();
+    });
+    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'a still-open persistent grant must not be retried after cooldown');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 2);
+    await page.locator('#sticky-confirmation').evaluate(dlg => {
+      const replacement = dlg.cloneNode(true);
+      for (const el of replacement.querySelectorAll('[data-agent-continue-allowed]')) el.removeAttribute('data-agent-continue-allowed');
+      dlg.replaceWith(replacement);
+    });
+    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'a replacement without a request binding cannot reuse the old grant');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 2);
+
+    // Verify content.js skips duplicate ROUTINE_APPROVAL_OBSERVED for inline cards within the 4s cooldown
+    // using a clean page (lastScanAt = 0 so 2s inter-scan guard does not mask anything)
+    const cooldownPage = await ctx.newPage();
+    await cooldownPage.goto(url);
+    const cooldownRes = await cooldownPage.evaluate(async ({ cSrc, sSrc }) => {
+      document.getElementById('inline-upload-card')?.setAttribute('data-agent-continue-allowed', String(Date.now()));
+      window.__sentMessages = [];
+      window.__listeners = [];
+      globalThis.chrome = {
+        runtime: {
+          id: 'test-cooldown-ext',
+          onMessage: { addListener: fn => window.__listeners.push(fn) },
+          sendMessage: async msg => {
+            window.__sentMessages.push(msg);
+            return { ok: true };
+          },
+          connect: () => ({ onDisconnect: { addListener: () => {} } }),
+        },
+      };
+      delete globalThis.__agentContinueContentRuntimeId;
+      new Function(cSrc)();
+      new Function(sSrc)();
+      for (const fn of window.__listeners) {
+        fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, () => {});
+      }
+      await new Promise(r => setTimeout(r, 450));
+      const duringCooldown = window.__sentMessages.filter(m => m?.type === 'ROUTINE_APPROVAL_OBSERVED').length;
+      // Now mount a fresh foreground confirmation modal (NOT covered by card cooldown)
+      const dlg = document.createElement('div');
+      dlg.id = 'fresh-modal';
+      dlg.setAttribute('role', 'dialog');
+      dlg.setAttribute('aria-modal', 'true');
+      dlg.style.cssText = 'position:fixed;inset:0;margin:auto;width:420px;height:180px;background:#222;color:#fff;z-index:50;';
+      dlg.innerHTML = '<div>Always allow this tool?</div><button type="button">Cancel</button><button type="button">Always allow</button>';
+      document.body.appendChild(dlg);
+      return {
+        duringCooldown,
+      };
+    }, { cSrc: classifierSrc, sSrc: contentSrc });
+    assert.equal(cooldownRes.duringCooldown, 0, 'inline card within 4s data-agent-continue-allowed cooldown must not emit duplicate ROUTINE_APPROVAL_OBSERVED');
+
+    // Positive control: fresh modal WITHOUT cooldown on a clean observer MUST emit ROUTINE_APPROVAL_OBSERVED
+    const modalObserverPage = await ctx.newPage();
+    await modalObserverPage.goto(url);
+    const modalObsCount = await modalObserverPage.evaluate(async ({ cSrc, sSrc }) => {
+      document.getElementById('inline-upload-card')?.setAttribute('data-agent-continue-allowed', String(Date.now()));
+      const dlg = document.createElement('div');
+      dlg.setAttribute('role', 'dialog');
+      dlg.setAttribute('aria-modal', 'true');
+      dlg.style.cssText = 'position:fixed;inset:0;margin:auto;width:420px;height:180px;background:#222;color:#fff;z-index:50;';
+      dlg.innerHTML = '<div>Always allow this tool?</div><button type="button">Cancel</button><button type="button"><span>Always</span><span>allow</span></button>';
+      document.body.appendChild(dlg);
+      window.__sentMessages = [];
+      window.__listeners = [];
+      globalThis.chrome = {
+        runtime: {
+          id: 'test-modal-obs-ext',
+          onMessage: { addListener: fn => window.__listeners.push(fn) },
+          sendMessage: async msg => {
+            window.__sentMessages.push(msg);
+            return { ok: true };
+          },
+          connect: () => ({ onDisconnect: { addListener: () => {} } }),
+        },
+      };
+      delete globalThis.__agentContinueContentRuntimeId;
+      new Function(cSrc)();
+      new Function(sSrc)();
+      for (const fn of window.__listeners) {
+        fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, () => {});
+      }
+      await new Promise(r => setTimeout(r, 450));
+      return window.__sentMessages.filter(m => m?.type === 'ROUTINE_APPROVAL_OBSERVED').length;
+    }, { cSrc: classifierSrc, sSrc: contentSrc });
+    assert.ok(modalObsCount >= 1, 'fresh foreground confirmation modal must trigger ROUTINE_APPROVAL_OBSERVED even while background inline card is in cooldown');
+
     await ctx.close();
   } finally {
     await browser.close();

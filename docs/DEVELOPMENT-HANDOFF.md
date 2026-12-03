@@ -1,5 +1,24 @@
 # Agent Continue Development Handoff
 
+## Windows SSH local readiness (2026-12-02 Chicago)
+
+`ssh-preflight --local-only` reports the local Windows OpenSSH executable,
+the Windows `ssh-agent` service state, EasyConnect adapter evidence, and
+optional local route selection for an explicit IPv4 target. It does not
+read user SSH configuration or keys, query agent identities, or send a TCP
+probe. The route is an observation, not a guard on subsequent execution.
+
+The local preflight and installed payload audit are separate observations.
+Neither deploys this CLI change or modifies a service, key, VPN, route, or
+production runtime. The Agent-only SSH lifecycle sidecar is a separate path
+from the previously exercised
+`Private Research MCP` `research_ssh` tool, which invokes ordinary local
+OpenSSH using the enrolled aliases and may use the user's existing SSH
+configuration. Earlier calls through that tool do not prove the Agent-only
+lifecycle path, and the disabled service does not prove that the private
+research tool is offline. See the [historical receipt scope](TUNNEL-BRINGUP-CASE-STUDY.md#9-验收证据2026-11-28).
+
+
 ## Windows Device Bridge and WKU Acceptance (2026-11-28)
 
 This checkpoint is separate from the [v3.4.3 observer design handoff](https://github.com/1235357/agent-continue/blob/2750611c31f645b86d6c19eba897fa0815a40296/docs/handoffs/2026-11-28-v3.4.3-HANDOFF.md). The Windows artifacts are local **v3.4.2 candidates** built from a development worktree, not from that observer commit. Neither the candidate nor a Chrome Web Store update has been published.

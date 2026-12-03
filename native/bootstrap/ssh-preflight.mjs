@@ -124,6 +124,7 @@ export function parseSshConfig(text) {
 export function detectSshExecutable({
   platform = process.platform,
   env = process.env,
+  allowPathLookup = true,
   existsSync = fs.existsSync,
   runSync = spawnSync,
 } = {}) {
@@ -131,6 +132,7 @@ export function detectSshExecutable({
     const systemRoot = env.SystemRoot || 'C:\\Windows';
     const defaultExe = path.win32.join(systemRoot, 'System32', 'OpenSSH', 'ssh.exe');
     if (existsSync(defaultExe)) return { available: true, path: defaultExe };
+    if (!allowPathLookup) return { available: false, path: null };
     const lookup = runSync('where.exe', ['ssh'], {
       encoding: 'utf8',
       shell: false,
@@ -154,6 +156,25 @@ export function detectSshExecutable({
     if (first) return { available: true, path: first };
   }
   return { available: false, path: null };
+}
+
+export function inspectWindowsSshAgentService({ env = process.env, runSync = spawnSync } = {}) {
+  const systemRoot = env.SystemRoot || 'C:\\Windows';
+  const powershell = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "try { $service = Get-Service -Name 'ssh-agent' } catch { if ($_.FullyQualifiedErrorId -like 'NoServiceFoundForGivenName,*') { 'not-installed'; return }; exit 1 }",
+    "if ($service.Status -eq 'Running') { 'running' } elseif ($service.StartType -eq 'Disabled') { 'disabled' } elseif ($service.Status -eq 'Stopped') { 'stopped' } else { 'not-running' }",
+  ].join('; ');
+  try {
+    const result = runSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+      encoding: 'utf8', shell: false, windowsHide: true, timeout: 5000, maxBuffer: 4096,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const state = result?.stdout?.trim();
+    if (!result?.error && result?.status === 0 && ['running', 'disabled', 'stopped', 'not-running', 'not-installed'].includes(state)) return { state };
+  } catch { /* A failed local query is not an absent service. */ }
+  return { state: 'unverified' };
 }
 
 export function inspectEasyConnectVnic({
@@ -253,6 +274,11 @@ function lookupWindowsRouteAlias(ipv4, runSync = spawnSync) {
 export async function runSshPreflight(options = {}) {
   const platform = options.platform ?? process.platform;
   const requireEasyConnect = options.requireEasyConnect === true;
+  const localOnly = options.localOnly === true;
+  if (localOnly && (platform !== 'win32' || options.targetPort !== undefined || options.timeoutMs !== undefined ||
+      options.sshConfigPath !== undefined || (options.targetHost !== undefined && !requireEasyConnect))) {
+    throw new Error('invalid_arguments');
+  }
   if (requireEasyConnect && (platform !== 'win32' || !net.isIPv4(options.targetHost))) {
     throw new Error('invalid_arguments');
   }
@@ -260,7 +286,6 @@ export async function runSshPreflight(options = {}) {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 200 || timeoutMs > 10000) {
     throw new Error('invalid_arguments');
   }
-  const sshConfigPath = options.sshConfigPath ?? path.join(os.homedir(), '.ssh', 'config');
   if (options.targetHost !== undefined) {
     if (typeof options.targetHost !== 'string' || !options.targetHost.trim() || /\s|[\x00-\x1f]/.test(options.targetHost)) {
       throw new Error('invalid_arguments');
@@ -277,11 +302,51 @@ export async function runSshPreflight(options = {}) {
   const readConfigFile = options.readFileSync ?? fs.readFileSync;
   const configExists = options.existsSync ?? fs.existsSync;
 
-  const sshExecutable = checkSsh({ platform });
+  const sshExecutable = checkSsh({ platform, allowPathLookup: !localOnly });
   const easyConnectVnic = checkVnic({ platform });
+
+  let routeBlocker;
+  if (requireEasyConnect) {
+    if (!easyConnectVnic.inspectionAvailable) {
+      routeBlocker = 'easyconnect_route_unverified';
+    } else if (!easyConnectVnic.anyConnected) {
+      routeBlocker = 'easyconnect_vnic_disconnected';
+    } else {
+      const alias = lookupWindowsRouteAlias(options.targetHost, options.runRouteCommand);
+      if (alias === null) {
+        routeBlocker = 'easyconnect_route_unverified';
+      } else if (!easyConnectVnic.adapters.some(adapter =>
+        adapter.connected && adapter.netConnectionId?.trim().toLowerCase() === alias)) {
+        routeBlocker = 'easyconnect_route_mismatch';
+      }
+    }
+  }
+
+  if (localOnly) {
+    const { state } = (options.checkSshAgent ?? inspectWindowsSshAgentService)();
+    const blockers = [];
+    if (!sshExecutable.available) blockers.push('windows_openssh_client_missing');
+    if (state !== 'running') blockers.push('windows_ssh_agent_service_' + state.replaceAll('-', '_'));
+    if (routeBlocker) blockers.push(routeBlocker);
+    else if (!requireEasyConnect) {
+      if (!easyConnectVnic.inspectionAvailable) blockers.push('easyconnect_vnic_unverified');
+      else if (!easyConnectVnic.anyConnected) blockers.push('easyconnect_vnic_disconnected');
+    }
+    return {
+      ok: true, command: 'ssh-preflight', mode: 'local-only', platform,
+      systemOpenSshAvailable: sshExecutable.available,
+      windowsSshAgentService: state,
+      easyConnectVnicConnected: easyConnectVnic.inspectionAvailable ? easyConnectVnic.anyConnected : null,
+      easyConnectRouteSelected: requireEasyConnect && routeBlocker !== 'easyconnect_route_unverified' ? !routeBlocker : null,
+      summary: {
+        readyForDirectSsh: false, hostIdentityVerified: false, authenticationVerified: false, blockers,
+      },
+    };
+  }
 
   let configPresent = false;
   let hosts = [];
+  const sshConfigPath = options.sshConfigPath ?? path.join(os.homedir(), '.ssh', 'config');
   if (sshConfigPath && configExists(sshConfigPath)) {
     configPresent = true;
     try {
@@ -315,23 +380,6 @@ export async function runSshPreflight(options = {}) {
       if (seenEndpoints.has(key)) continue;
       seenEndpoints.add(key);
       directEndpoints.push({ alias: item.alias, host: item.hostName, port: item.port });
-    }
-  }
-
-  let routeBlocker;
-  if (requireEasyConnect) {
-    if (!easyConnectVnic.inspectionAvailable) {
-      routeBlocker = 'easyconnect_route_unverified';
-    } else if (!easyConnectVnic.anyConnected) {
-      routeBlocker = 'easyconnect_vnic_disconnected';
-    } else {
-      const alias = lookupWindowsRouteAlias(options.targetHost, options.runRouteCommand);
-      if (alias === null) {
-        routeBlocker = 'easyconnect_route_unverified';
-      } else if (!easyConnectVnic.adapters.some(adapter =>
-        adapter.connected && adapter.netConnectionId?.trim().toLowerCase() === alias)) {
-        routeBlocker = 'easyconnect_route_mismatch';
-      }
     }
   }
 

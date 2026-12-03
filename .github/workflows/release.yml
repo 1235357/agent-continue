@@ -355,6 +355,9 @@ jobs:
           AGENT_CONTINUE_WINDOWS_RELEASE_RECEIPT: ${{ github.workspace }}/dist/build-receipts/agent-continue-setup-build-receipt.json
         run: npm run test:package
 
+      - name: Test the acceptance verifier against local evidence fixtures
+        run: npm run test:acceptance
+
       - name: Build matching npm CLI archive
         env:
           AGENT_CONTINUE_WINDOWS_RELEASE_DIR: ${{ github.workspace }}/dist/native-setup
@@ -393,6 +396,15 @@ jobs:
           verify_distribution_pair(Path("dist", f"agent-continue-{version}.zip"),
                                    Path("dist", f"agent-continue-{version}-store.zip"), version)
           PY
+
+      - name: Smoke-test the extracted Store candidate
+        timeout-minutes: 8
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          unpacked="$(mktemp -d "${RUNNER_TEMP}/agent-continue-packed-mv3.XXXXXX")"
+          python3 -m zipfile -e "dist/agent-continue-${RELEASE_VERSION}-store.zip" "$unpacked"
+          xvfb-run -a env TEST_HEADED=1 EXTENSION_ROOT="$unpacked" node tests/mv3-integration-tests.mjs
 
       - name: Generate and verify SHA-256 checksums
         working-directory: dist

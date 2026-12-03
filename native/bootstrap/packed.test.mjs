@@ -349,9 +349,10 @@ test('actual local npm tarball has exact closure and installed help/version/refu
     const destination = path.join(f.root, 'must not be created \u6d4b\u8bd5');
     const before = inventory(f.root);
     await command(f, ['help'], { ok: true, commands: ['help', 'version', 'stage', 'acquire', 'setup', 'setup-server', 'setup-manager', 'install-local',
-      'start-manager', 'manager-status', 'browser-install-status', 'payload-audit', 'manager-control', 'manager-browser', 'enroll-ssh', 'ssh-preflight', 'install-plan', 'uninstall', 'register',
+      'start-manager', 'manager-status', 'browser-install-status', 'payload-audit', 'startup-rebind', 'manager-control', 'manager-browser', 'enroll-ssh', 'ssh-preflight', 'install-plan', 'uninstall', 'register',
       'register-browser-wake', 'status', 'verify'] });
     await command(f, ['version'], { ok: true, version: '0.3.0' });
+    await command(f, ['startup-rebind', '--apply', 'not-a-reviewed-token'], { ok: false, error: 'invalid_arguments' }, 1);
     const setupArgs = ['setup', '--install-dir', destination, '--consent', 'no',
       '--setup-request', path.join(f.root, 'missing-request'), '--tunnel-id', 'tunnel_' + 'a'.repeat(32),
       '--runtime-key-file', path.join(f.root, 'missing-key')];

@@ -6,7 +6,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { buildPackage } from '../native/bootstrap/build-package.mjs';
+import { runPayloadAudit, stageStartupPayloadHandoff } from '../native/bootstrap/payload-audit.mjs';
 import { PROVIDER, RUNTIME_FILES } from '../native/bootstrap/payload-layout.mjs';
+import { maintainStartupPayload } from '../scripts/startup-payload-transaction.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const script = path.join(repo, 'scripts', 'audit-installed-payload.mjs');
@@ -63,6 +66,177 @@ function snapshot(directory) {
   walk(directory);
   return rows;
 }
+
+test('startup payload handoff preserves connection state and can be replayed and reversed in an isolated installation', t => {
+  const f = fixture(t);
+  const modules = new Set(['official-startup-maintenance.mjs', 'official-startup-runtime.mjs', 'runtime-diagnostics.mjs']);
+  install(f, f.current.map(([name, bytes]) => [name, modules.has(name) ? Buffer.from(`previous:${name}`) : bytes]),
+    { extra: [['device-native-binding.json', Buffer.from('fixture-only browser binding')]] });
+  for (const name of ['official-runtime.json', 'official-runtime-startup.json', 'official-runtime-operation.json']) {
+    fs.writeFileSync(path.join(f.installDir, name), `fixture-only ${name}`);
+  }
+  const before = snapshot(f.installDir);
+  const outputDir = path.join(f.root, 'handoff');
+  assert.deepEqual(stageStartupPayloadHandoff({ ...f, outputDir }), {
+    ok: true, status: 'staged', files: 3, installed: false, activated: false,
+  });
+  assert.deepEqual(snapshot(f.installDir), before);
+  const receipt = JSON.parse(fs.readFileSync(path.join(outputDir, 'handoff.json'), 'utf8'));
+  const expectedNames = ['payload-manifest.json', ...modules].sort();
+  assert.deepEqual(receipt.changes.map(row => row.name).sort(), expectedNames);
+  for (const side of ['candidate', 'previous']) {
+    assert.deepEqual(fs.readdirSync(path.join(outputDir, side)).sort(), expectedNames);
+    for (const row of receipt.changes) {
+      const file = path.join(outputDir, side, row.name);
+      assert.equal(hash(fs.readFileSync(file)), row[`${side}Sha256`]);
+      const target = path.join(f.installDir, row.name === 'payload-manifest.json' ? '' : 'app', row.name);
+      fs.copyFileSync(file, target);
+    }
+    if (side === 'candidate') {
+      const audit = runPayloadAudit(['--install-dir', f.installDir, '--package-root', f.packageRoot]);
+      assert.equal(audit.status, 'current');
+      const replaced = new Set(['payload-manifest.json', ...[...modules].map(name => path.join('app', name))]);
+      assert.deepEqual(snapshot(f.installDir).filter(([name]) => !replaced.has(name)), before.filter(([name]) => !replaced.has(name)));
+    }
+  }
+  assert.deepEqual(snapshot(f.installDir), before);
+});
+
+test('startup payload handoff rejects unrelated deltas, local edits, and nested output before staging', t => {
+  const f = fixture(t);
+  const outputDir = path.join(f.root, 'handoff');
+  install(f, f.current.map(([name, bytes]) => [name, name === 'host.mjs' ? Buffer.from('old host') : bytes]));
+  assert.throws(() => stageStartupPayloadHandoff({ ...f, outputDir }), /payload_update_out_of_scope/);
+  install(f, f.current);
+  assert.throws(() => stageStartupPayloadHandoff({ ...f, outputDir: path.join(f.installDir, 'inside') }), /invalid_arguments/);
+  fs.appendFileSync(path.join(f.installDir, 'app', 'official-startup-runtime.mjs'), 'LOCAL EDIT');
+  assert.throws(() => stageStartupPayloadHandoff({ ...f, outputDir }), /installed_baseline_unverified/);
+  assert.equal(fs.existsSync(outputDir), false);
+});
+
+function startupTransactionFixture(t) {
+  const f = fixture(t);
+  const modules = new Set(['official-startup-maintenance.mjs', 'official-startup-runtime.mjs', 'runtime-diagnostics.mjs']);
+  install(f, f.current.map(([name, bytes]) => [name, modules.has(name) ? Buffer.from('previous:' + name) : bytes]),
+    { extra: [['device-native-binding.json', Buffer.from('synthetic binding')]] });
+  fs.writeFileSync(path.join(f.installDir, 'official-runtime-startup.json'), 'synthetic startup record');
+  fs.writeFileSync(path.join(f.installDir, 'official-runtime.json'), 'synthetic profile record');
+  const handoffDir = path.join(f.root, 'transaction-handoff');
+  stageStartupPayloadHandoff({ ...f, outputDir: handoffDir });
+  const receiptSha256 = hash(fs.readFileSync(path.join(handoffDir, 'handoff.json')));
+  const baseline = snapshot(f.installDir);
+  return { ...f, handoffDir, receiptSha256, baseline };
+}
+
+function assertRestored(f) {
+  assert.deepEqual(snapshot(f.installDir).filter(([name]) => !name.startsWith('.startup-payload-transaction' + path.sep)), f.baseline);
+}
+
+test('startup transaction requires launch exclusion and does not adopt an unrecognized mixed generation', t => {
+  const f = startupTransactionFixture(t);
+  assert.equal(maintainStartupPayload(f).status, 'previous');
+  assert.equal(maintainStartupPayload({ ...f, action: 'apply' }).status, 'launch-exclusion-unverified');
+  assertRestored(f);
+  fs.copyFileSync(path.join(f.handoffDir, 'candidate', 'runtime-diagnostics.mjs'), path.join(f.installDir, 'app', 'runtime-diagnostics.mjs'));
+  const before = snapshot(f.installDir);
+  for (const action of ['apply', 'rollback']) {
+    assert.equal(maintainStartupPayload({ ...f, action, verifyLaunchExclusion: () => true }).status, 'transaction-unrecognized');
+    assert.deepEqual(snapshot(f.installDir), before);
+  }
+});
+
+for (const interruptedAfter of [1, 2, 3, 4]) {
+  test(`startup transaction rolls back after an abrupt child exit at replacement ${interruptedAfter}`, t => {
+    const f = startupTransactionFixture(t);
+    const module = new URL('../scripts/startup-payload-transaction.mjs', import.meta.url).href;
+    const source = `import { maintainStartupPayload } from ${JSON.stringify(module)};
+      const [installDir, handoffDir, receiptSha256, cutoff] = process.argv.slice(2);
+      maintainStartupPayload({ installDir, handoffDir, receiptSha256, action: 'apply',
+        verifyLaunchExclusion: () => true, afterReplace: (_file, count) => { if (count === Number(cutoff)) process.exit(83); } });`;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-', f.installDir, f.handoffDir,
+      f.receiptSha256, String(interruptedAfter)], { input: source, encoding: 'utf8', timeout: 15000, windowsHide: true });
+    assert.equal(child.status, 83, child.stderr || String(child.error));
+    assert.equal(maintainStartupPayload(f).status, interruptedAfter === 4 ? 'candidate' : 'mixed');
+    const rollback = maintainStartupPayload({ ...f, action: 'rollback', verifyLaunchExclusion: () => true });
+    assert.equal(rollback.status, 'previous');
+    assert.equal(rollback.changed, interruptedAfter);
+    assertRestored(f);
+    assert.equal(maintainStartupPayload({ ...f, action: 'rollback', verifyLaunchExclusion: () => true }).status, 'already-previous');
+  });
+}
+
+test('startup transaction rejects foreign bytes and mutated backup without writing either generation', t => {
+  const f = startupTransactionFixture(t);
+  const apply = { ...f, action: 'apply', verifyLaunchExclusion: () => true };
+  assert.equal(maintainStartupPayload(apply).status, 'candidate');
+  const target = path.join(f.installDir, 'app', 'runtime-diagnostics.mjs');
+  const original = fs.readFileSync(target);
+  fs.appendFileSync(target, 'unexpected');
+  let before = snapshot(f.installDir);
+  assert.equal(maintainStartupPayload({ ...apply, action: 'rollback' }).status, 'unexpected');
+  assert.deepEqual(snapshot(f.installDir), before);
+  fs.writeFileSync(target, original);
+  fs.appendFileSync(path.join(f.handoffDir, 'previous', 'runtime-diagnostics.mjs'), 'unexpected');
+  before = snapshot(f.installDir);
+  assert.throws(() => maintainStartupPayload({ ...apply, action: 'rollback' }), /payload_snapshot_changed/);
+  assert.deepEqual(snapshot(f.installDir), before);
+});
+
+test('startup transaction can resume the reviewed forward operation and audits the whole payload', t => {
+  const f = startupTransactionFixture(t);
+  const apply = { ...f, action: 'apply', verifyLaunchExclusion: () => true };
+  assert.throws(() => maintainStartupPayload({ ...apply, receiptSha256: '0'.repeat(64) }), /handoff_receipt_mismatch/);
+  assertRestored(f);
+  assert.throws(() => maintainStartupPayload({ ...apply, afterReplace: () => { throw new Error('interrupted'); } }), /interrupted/);
+  assert.equal(maintainStartupPayload(f).status, 'mixed');
+  const resumed = maintainStartupPayload(apply);
+  assert.equal(resumed.status, 'candidate');
+  assert.equal(resumed.changed, 3);
+  assert.equal(runPayloadAudit(['--install-dir', f.installDir, '--package-root', f.packageRoot]).status, 'current');
+  assert.equal(maintainStartupPayload(apply).status, 'already-candidate');
+});
+
+test('startup transaction can roll back with verified previous files after the candidate snapshot is lost', t => {
+  const f = startupTransactionFixture(t);
+  const apply = { ...f, action: 'apply', verifyLaunchExclusion: () => true };
+  assert.equal(maintainStartupPayload(apply).status, 'candidate');
+  fs.renameSync(path.join(f.handoffDir, 'candidate'), path.join(f.root, 'lost-candidate'));
+  assert.equal(maintainStartupPayload({ ...apply, action: 'rollback' }).status, 'previous');
+  assertRestored(f);
+});
+
+test('startup transaction ignores an unpublished intent and respects a separate ownership claimant', t => {
+  const f = startupTransactionFixture(t);
+  const apply = { ...f, action: 'apply', verifyLaunchExclusion: () => true };
+  const work = path.join(f.installDir, '.startup-payload-transaction');
+  fs.mkdirSync(work);
+  fs.writeFileSync(path.join(work, 'partially-written.intent'), '{');
+  const claim = path.join(f.installDir, '.startup-payload-ownership');
+  fs.writeFileSync(claim, 'other maintenance owner', { flag: 'wx' });
+  const before = snapshot(f.installDir);
+  assert.equal(maintainStartupPayload(apply).status, 'runtime-busy');
+  assert.deepEqual(snapshot(f.installDir), before);
+  fs.unlinkSync(claim);
+  assert.equal(maintainStartupPayload(apply).status, 'candidate');
+  assert.equal(maintainStartupPayload({ ...apply, action: 'rollback' }).status, 'previous');
+  assertRestored(f);
+});
+
+test('startup transaction refuses replacement if a same-volume app directory is substituted after inspection', t => {
+  const f = startupTransactionFixture(t);
+  const app = path.join(f.installDir, 'app'), saved = path.join(f.root, 'original-app');
+  let verifications = 0;
+  const result = maintainStartupPayload({ ...f, action: 'apply', verifyLaunchExclusion: () => {
+    if (++verifications === 2) {
+      fs.renameSync(app, saved);
+      fs.cpSync(saved, app, { recursive: true });
+    }
+    return true;
+  } });
+  assert.equal(result.status, 'recovery-required');
+  assert.equal(result.changed, 0);
+  assertRestored(f);
+});
 
 test('installed payload audit reports a current read-only installation', t => {
   const f = fixture(t);
@@ -157,13 +331,14 @@ test('installed payload audit separates missing, drifted, extra and manifest dri
   assert.deepEqual(snapshot(f.installDir), before);
 });
 
-test('installed payload audit defaults to the repository bootstrap package', t => {
+test('installed payload audit defaults to its own built bootstrap package', t => {
   const f = fixture(t);
-  const bootstrap = path.join(repo, 'native', 'bootstrap');
+  const bootstrap = path.join(f.root, 'default-bootstrap');
+  buildPackage(bootstrap);
   const files = RUNTIME_FILES.map(name => [name, fs.readFileSync(path.join(bootstrap, 'payload', name))]);
   install(f, files);
   const before = snapshot(f.installDir);
-  const result = spawnSync(process.execPath, [script, '--install-dir', f.installDir], {
+  const result = spawnSync(process.execPath, [path.join(bootstrap, 'bin.mjs'), 'payload-audit', '--install-dir', f.installDir], {
     encoding: 'utf8',
     timeout: 10000,
     windowsHide: true,

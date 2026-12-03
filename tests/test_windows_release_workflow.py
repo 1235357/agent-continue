@@ -398,6 +398,16 @@ class WindowsReleaseWorkflowTests(unittest.TestCase):
                           "gh release upload", "continue-on-error:", "if: always()", "|| true"):
             self.assertNotIn(forbidden, self.source)
 
+    def test_release_smoke_tests_the_paired_store_archive_before_creating_the_draft(self):
+        release = job(self.source, "release")
+        name = "Smoke-test the extracted Store candidate"
+        block = step(release, name)
+        self.assertIn('mktemp -d "${RUNNER_TEMP}/agent-continue-packed-mv3.XXXXXX"', block)
+        self.assertIn('python3 -m zipfile -e "dist/agent-continue-${RELEASE_VERSION}-store.zip" "$unpacked"', block)
+        self.assertIn('xvfb-run -a env TEST_HEADED=1 EXTENSION_ROOT="$unpacked" node tests/mv3-integration-tests.mjs', block)
+        self.assertLess(release.index("Check GitHub and Store payloads are byte-identical"), release.index(name))
+        self.assertLess(release.index(name), release.index("Create the GitHub Release draft without replacing assets"))
+
 
 class SidecarReadbackTests(unittest.TestCase):
     """Execute the workflow verifier, mocking only the separate runtime-closure validator."""

@@ -503,13 +503,156 @@ catch { [Console]::WriteLine($_.Exception.Message) }`, 'portable-reuse');
   assert.deepEqual(snapshot(local), before);
 });
 
+test('isolated Node preparation rejects invalid input without creating an install or cache', windows, async t => {
+  const root = fixture(t);
+  const nodeZip = path.join(root, 'not-node.zip');
+  fs.writeFileSync(nodeZip, 'wrong archive');
+  const result = await runPowerShell(t, root, String.raw`
+$local = Join-Path ${quote(root)} 'local [cache]'
+$env:LOCALAPPDATA = $local
+$target = Join-Path $local 'planned [install]'
+$argsForPrepare = @{
+    PrepareIsolatedNode = $true; Consent = 'accept-install'; InstallDir = $target;
+    PortableNodeArchive = ${quote(nodeZip)}
+}
+& ${quote(installer)} @argsForPrepare -Verify
+if ($LASTEXITCODE -ne 1) { throw 'expected_mode_failure' }
+& ${quote(installer)} @argsForPrepare -Arch ia32
+if ($LASTEXITCODE -ne 1) { throw 'expected_architecture_failure' }
+& ${quote(installer)} @argsForPrepare
+if ($LASTEXITCODE -ne 1) { throw 'expected_digest_failure' }
+exit 0`, 'isolated-node-refusal');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(result.stderr.trim().split(/\r?\n/), [
+    'agent_continue_install_failed: invalid_isolated_node_arguments',
+    'agent_continue_install_failed: unsupported_architecture',
+    'agent_continue_install_failed: node_archive_digest_mismatch',
+  ]);
+  assert.equal(fs.existsSync(path.join(root, 'local [cache]')), false);
+});
+
+const isolatedNodeArchive = process.env.AGENT_CONTINUE_TEST_NODE_X64_ZIP;
+const fixtureTunnel = 'tunnel_' + 'a'.repeat(32);
+test('pinned offline Node ZIP yields distinct working interpreters without installing', {
+  ...windows, skip: windows.skip || !isolatedNodeArchive,
+}, async t => {
+  const root = fixture(t);
+  const localArchive = path.join(root, 'pinned-node.zip');
+  fs.copyFileSync(isolatedNodeArchive, localArchive);
+  const result = await runPowerShell(t, root, String.raw`
+$env:LOCALAPPDATA = Join-Path ${quote(root)} 'local [cache]'
+$before = $env:PATH
+function Invoke-WebRequest { throw 'fixture_network_forbidden' }
+foreach ($scope in @('planned [A]', 'planned [B]')) {
+    $target = Join-Path $env:LOCALAPPDATA $scope
+    $console = [Console]::Out
+    $capture = [IO.StringWriter]::new()
+    [Console]::SetOut($capture)
+    try { & ${quote(installer)} -PrepareIsolatedNode -Consent accept-install -InstallDir $target -PortableNodeArchive ${quote(localArchive)} }
+    finally { [Console]::SetOut($console) }
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $receipt = $capture.ToString().Trim()
+    $capture.Dispose()
+    $row = $receipt | ConvertFrom-Json
+    if (Test-Path -LiteralPath $target) { throw 'unexpected_install' }
+    $actual = & $row.nodePath -p 'process.execPath'
+    if ($LASTEXITCODE -ne 0 -or $actual -cne $row.nodePath) { throw 'wrong_interpreter' }
+    $receipt
+}
+if ($env:PATH -cne $before) { throw 'unexpected_path_change' }
+exit 0`, 'isolated-node-pinned-archive');
+  assert.equal(result.status, 0, result.stderr);
+  const receipts = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.equal(receipts.length, 2);
+  for (const { nodePath, ...receipt } of receipts) {
+    assert.match(path.relative(path.join(root, 'local [cache]'), nodePath).replaceAll('\\', '/'),
+      /^AgentContinueToolchain\/install-[a-f0-9]{64}\/node-v22\.23\.4-win-x64\/node\.exe$/);
+    assert.deepEqual(receipt, {
+      ok: true, action: 'prepare-isolated-node', nodeVersion: '22.23.4', installed: false,
+      registered: false, activated: false, systemPathChanged: false,
+    });
+  }
+  assert.notEqual(receipts[0].nodePath, receipts[1].nodePath);
+});
+
+test('fresh browser install can dispatch through its tailored runtime in one invocation', {
+  ...windows, skip: windows.skip || !isolatedNodeArchive,
+}, async t => {
+  const root = fixture(t), copy = path.join(root, 'install.ps1');
+  const target = path.join(root, 'new site [test]'), archive = path.join(root, 'node.zip');
+  const request = path.join(root, 'request.json');
+  const runtimeKeyFile = path.join(root, 'fixture-key.txt');
+  fs.copyFileSync(installer, copy);
+  fs.copyFileSync(isolatedNodeArchive, archive);
+  fs.writeFileSync(runtimeKeyFile, 'test-placeholder-not-a-credential');
+  fs.writeFileSync(request, JSON.stringify({ format: 'agent-continue-device-setup', version: 1,
+    target: 'windows', extensionId: 'b'.repeat(32), nativeHost: 'com.agentcontinue.device_control' }));
+  fs.writeFileSync(path.join(root, 'bin.mjs'), `console.log(JSON.stringify({
+    args: process.argv.slice(2), executable: process.execPath,
+    options: process.env.NODE_OPTIONS ?? null, searchPath: process.env.NODE_PATH ?? null,
+  }));\n`);
+  pinFixtureEntry(root);
+  const result = await runPowerShell(t, root, `
+$env:NODE_OPTIONS='--agentcontinue-fixture-invalid-option'
+$env:NODE_PATH='fixture-path'
+function Invoke-WebRequest { throw 'fixture_network_forbidden' }
+& ${quote(copy)} -InstallLocal -BrowserManaged -Consent accept-install -InstallDir ${quote(target)} -SetupRequest ${quote(request)} -PortableNodeArchive ${quote(archive)} -TunnelId ${quote(fixtureTunnel)} -RuntimeKeyFile ${quote(runtimeKeyFile)}
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($env:NODE_OPTIONS -cne '--agentcontinue-fixture-invalid-option' -or $env:NODE_PATH -cne 'fixture-path') {
+    throw 'caller_environment_not_restored'
+}
+exit 0`, 'browser-local-pinned-archive');
+  assert.equal(result.status, 0, result.stderr);
+  const receipt = JSON.parse(result.stdout);
+  assert.deepEqual(receipt.args, ['install-local', '--install-dir', target, '--consent', 'accept-install',
+    '--setup-request', request, '--tunnel-id', fixtureTunnel, '--runtime-key-file', runtimeKeyFile, '--browser-managed', 'true']);
+  assert.match(path.relative(path.join(root, 'local'), receipt.executable).replaceAll('\\','/'),
+    /^AgentContinueToolchain\/install-[a-f0-9]{64}\/node-v22\.23\.4-win-x64\/node\.exe$/);
+  assert.equal(receipt.isolatedNodePath, receipt.executable);
+  assert.equal(receipt.options, null);
+  assert.equal(receipt.searchPath, null);
+  assert.equal(fs.existsSync(target), false, 'bootstrap fixture must not install or register anything');
+});
+
+test('browser install does not prepare offline Node for an existing destination or unverified payload', windows, async t => {
+  const root = fixture(t), copy = path.join(root, 'install.ps1'), target = path.join(root, 'existing');
+  const request = path.join(root, 'request.json'), archive = path.join(root, 'invalid.zip');
+  const runtimeKeyFile = path.join(root, 'fixture-key.txt');
+  fs.copyFileSync(installer, copy);
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, 'already-installed.txt'), 'preserve');
+  fs.writeFileSync(runtimeKeyFile, 'test-placeholder-not-a-credential');
+  fs.writeFileSync(request, JSON.stringify({ format: 'agent-continue-device-setup', version: 1,
+    target: 'windows', extensionId: 'b'.repeat(32), nativeHost: 'com.agentcontinue.device_control' }));
+  fs.writeFileSync(archive, 'not a Node archive');
+  fs.writeFileSync(path.join(root, 'bin.mjs'), 'throw new Error("unexpected-bootstrap");\n');
+  const result = await runPowerShell(t, root, `
+$setup = @{InstallLocal=$true;BrowserManaged=$true;Consent='accept-install';SetupRequest=${quote(request)};PortableNodeArchive=${quote(archive)};TunnelId=${quote(fixtureTunnel)};RuntimeKeyFile=${quote(runtimeKeyFile)}}
+& ${quote(copy)} @setup -InstallDir ${quote(target)}
+if ($LASTEXITCODE -ne 1) { throw 'expected_destination_rejection' }
+& ${quote(copy)} @setup -InstallDir ${quote(path.join(root, 'destination-not-created'))}
+if ($LASTEXITCODE -ne 1) { throw 'expected_payload_rejection' }
+exit 0`, 'browser-local-archive-refusals');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(result.stderr.trim().split(/\r?\n/), [
+    'agent_continue_install_failed: destination_exists',
+    'agent_continue_install_failed: payload_integrity_unverified',
+  ]);
+  assert.equal(fs.readFileSync(path.join(target, 'already-installed.txt'), 'utf8'), 'preserve');
+  assert.equal(fs.existsSync(path.join(root, 'local')), false);
+});
+
 test('browser-managed installer observation uses its own closed read-only PowerShell dispatch', windows, async t => {
   const root = fixture(t), copy = path.join(root, 'install.ps1'), target = path.join(root, 'must-not-install');
   fs.copyFileSync(installer, copy);
   fs.writeFileSync(path.join(root, 'bin.mjs'), 'console.log(JSON.stringify({fixture:true,args:process.argv.slice(2)}));\n');
   pinFixtureEntry(root);
   const result = await runPowerShell(t, root, `
+$env:NODE_OPTIONS='--agentcontinue-fixture-invalid-option'
 & ${quote(copy)} -DeviceAction browser-installer-status -InstallDir ${quote(target)} -NodePath ${quote(process.execPath)}
+if ($env:NODE_OPTIONS -cne '--agentcontinue-fixture-invalid-option') { throw 'caller_environment_not_restored' }
 exit $LASTEXITCODE`, 'browser-status');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, '');

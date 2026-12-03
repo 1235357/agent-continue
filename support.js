@@ -61,8 +61,16 @@ for (const [id, key] of [['project-link', 'repository'], ['issue-link', 'issues'
   $(id).href = DEVELOPER_CONTACT[key];
 }
 let extensionVersion = 'unknown';
-try { extensionVersion = chrome.runtime.getManifest().version; } catch { /* Preview contexts have no extension manifest. */ }
-$('version').textContent = extensionVersion === 'unknown' ? '' : 'v' + extensionVersion;
+let versionLabel = '';
+try {
+  const manifest = chrome.runtime.getManifest();
+  extensionVersion = manifest.version;
+  const prefix = extensionVersion + ' Windows device preview (';
+  versionLabel = typeof manifest.version_name === 'string' && manifest.version_name.startsWith(prefix) &&
+    /^[a-f0-9]{16}\)$/.test(manifest.version_name.slice(prefix.length))
+    ? manifest.version_name : 'v' + extensionVersion;
+} catch { /* Preview contexts have no extension manifest. */ }
+$('version').textContent = versionLabel;
 async function readReport() {
   const { logs, deliveryDiagnostics, incidentLogs, incidentDeliveries, activityStats, diagnosticsHealth } =
     await chrome.storage.local.get(['logs', 'deliveryDiagnostics', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']);

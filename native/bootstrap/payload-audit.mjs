@@ -10,6 +10,11 @@ const fail = code => { const error = new Error(code); error.code = code; throw e
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).sort().join('\n') === [...keys].sort().join('\n');
+const contains = (parent, child) => {
+  const relative = path.relative(parent, child);
+  return !relative || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+};
+const overlaps = (first, second) => contains(first, second) || contains(second, first);
 const sameEvidence = (a, b) => a.dev === b.dev && a.ino === b.ino && a.size === b.size &&
   a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && b.isFile() && !b.isSymbolicLink() && b.nlink === 1n;
 
@@ -51,11 +56,7 @@ export function parsePayloadAuditArguments(args) {
   if (!flags.has('--install-dir')) fail('invalid_arguments');
   const installDir = path.resolve(flags.get('--install-dir'));
   const packageRoot = path.resolve(flags.get('--package-root') ?? defaultPackageRoot);
-  const contains = (parent, child) => {
-    const relative = path.relative(parent, child);
-    return !relative || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
-  };
-  if (contains(installDir, packageRoot) || contains(packageRoot, installDir)) fail('invalid_arguments');
+  if (overlaps(installDir, packageRoot)) fail('invalid_arguments');
   return { installDir, packageRoot };
 }
 
@@ -190,6 +191,151 @@ export function runPayloadAudit(args) {
   if (options.help) return { ok: true, usage: 'payload-audit --install-dir <directory> [--package-root <directory>]',
     exitCodes: { current: 0, 'upgrade-required': 2, invalid: 1 } };
   return audit(options.installDir, sourceManifest(options.packageRoot));
+}
+
+const startupFiles = new Set(['official-startup-maintenance.mjs', 'official-startup-runtime.mjs', 'runtime-diagnostics.mjs']);
+const payloadManifestName = 'payload-manifest.json';
+
+function canonicalEvidenceDirectory(value) {
+  if (typeof value !== 'string' || !path.isAbsolute(value)) fail('invalid_arguments');
+  const specified = path.resolve(value), observed = fs.realpathSync.native(specified);
+  const same = process.platform === 'win32' ? specified.toLowerCase() === observed.toLowerCase() : specified === observed;
+  if (!same) fail('invalid_evidence_directory');
+  directory(observed, 'invalid_evidence_directory');
+  return observed;
+}
+
+function startupPayloadDifference(previous, candidate) {
+  if (previous.provider.version !== candidate.provider.version ||
+      [previous, candidate].some(manifest => JSON.stringify(manifest.files.map(record => record.path)) !== JSON.stringify(RUNTIME_FILES))) {
+    fail('payload_update_out_of_scope');
+  }
+  const names = candidate.files.filter((file, index) => file.sha256 !== previous.files[index].sha256 ||
+    file.bytes !== previous.files[index].bytes).map(file => file.path);
+  if (names.some(name => !startupFiles.has(name))) fail('payload_update_out_of_scope');
+  return names;
+}
+
+export function readStartupPayloadHandoff(handoffDir, expectedReceiptSha256, { rollbackOnly = false } = {}) {
+  const root = canonicalEvidenceDirectory(handoffDir);
+  const receiptBytes = regularEvidence(path.join(root, 'handoff.json'), 8192);
+  if (!/^[a-f0-9]{64}$/.test(expectedReceiptSha256 ?? '') || sha256(receiptBytes) !== expectedReceiptSha256) fail('handoff_receipt_mismatch');
+  const receipt = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(receiptBytes));
+  if (!exactKeys(receipt, ['format', 'version', 'providerVersion', 'changes', 'installed', 'activated']) ||
+      receipt.format !== 'agent-continue-startup-payload-handoff' || receipt.version !== 1 ||
+      receipt.installed !== false || receipt.activated !== false || !Array.isArray(receipt.changes) ||
+      receipt.changes.length < 2 || receipt.changes.length > 4) fail('handoff_receipt_invalid');
+  const rows = new Map();
+  for (const row of receipt.changes) {
+    if (!exactKeys(row, ['name', 'previousSha256', 'candidateSha256']) ||
+        (!startupFiles.has(row.name) && row.name !== payloadManifestName) || rows.has(row.name) ||
+        row.previousSha256 === row.candidateSha256 ||
+        [row.previousSha256, row.candidateSha256].some(value => typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value))) {
+      fail('handoff_receipt_invalid');
+    }
+    rows.set(row.name, row);
+  }
+  if (!rows.has(payloadManifestName)) fail('handoff_receipt_invalid');
+  const snapshot = side => {
+    const directory = canonicalEvidenceDirectory(path.join(root, side));
+    if (JSON.stringify(fs.readdirSync(directory).sort()) !== JSON.stringify([...rows.keys()].sort())) fail('handoff_inventory_invalid');
+    const files = new Map();
+    for (const [name, row] of rows) {
+      const bytes = regularEvidence(path.join(directory, name), name === payloadManifestName ? 65536 : 4 * 1024 * 1024);
+      if (sha256(bytes) !== row[side + 'Sha256']) fail('payload_snapshot_changed');
+      files.set(name, bytes);
+    }
+    const manifest = validateManifest(JSON.parse(files.get(payloadManifestName)), side === 'candidate');
+    for (const record of manifest.files) {
+      if (!files.has(record.path)) continue;
+      const bytes = files.get(record.path);
+      if (bytes.length !== record.bytes || sha256(bytes) !== record.sha256) fail('payload_snapshot_changed');
+    }
+    return { manifest, files };
+  };
+  const previous = snapshot('previous');
+  const candidateDigests = new Map([...rows].map(([name, row]) => [name, row.candidateSha256]));
+  if (rollbackOnly) {
+    if (receipt.providerVersion !== previous.manifest.provider.version ||
+        JSON.stringify(previous.manifest.files.map(row => row.path)) !== JSON.stringify(RUNTIME_FILES)) fail('payload_update_out_of_scope');
+    return { root, previous, candidateDigests, names: [...rows.keys()].filter(name => name !== payloadManifestName).concat(payloadManifestName) };
+  }
+  const candidate = snapshot('candidate');
+  const changes = startupPayloadDifference(previous.manifest, candidate.manifest);
+  if (!changes.length || receipt.providerVersion !== candidate.manifest.provider.version ||
+      changes.length + 1 !== rows.size || changes.some(name => !rows.has(name))) fail('payload_update_out_of_scope');
+  return { root, previous, candidate, candidateDigests, names: [...changes, payloadManifestName] };
+}
+
+export function inspectStartupPayloadGeneration(installDir, material) {
+  const root = canonicalEvidenceDirectory(installDir);
+  const app = canonicalEvidenceDirectory(path.join(root, 'app'));
+  if (overlaps(root, material.root)) fail('invalid_arguments');
+  const targets = new Map(), states = Object.create(null);
+  const entries = fs.readdirSync(app);
+  if (entries.length > 256 || entries.some(name => !RUNTIME_FILES.includes(name) && !runtimeArtifacts.has(name))) {
+    fail('installed_baseline_unverified');
+  }
+  const affected = new Set(material.names);
+  for (const file of material.previous.manifest.files) {
+    if (affected.has(file.path)) continue;
+    const bytes = regularEvidence(path.join(app, file.path), 4 * 1024 * 1024);
+    if (bytes.length !== file.bytes || sha256(bytes) !== file.sha256) fail('installed_baseline_unverified');
+  }
+  for (const name of material.names) {
+    const file = path.join(name === payloadManifestName ? root : app, name);
+    targets.set(name, file);
+    const bytes = regularEvidence(file, name === payloadManifestName ? 65536 : 4 * 1024 * 1024);
+    states[name] = bytes.equals(material.previous.files.get(name)) ? 'previous' :
+      sha256(bytes) === material.candidateDigests.get(name) ? 'candidate' : 'unexpected';
+  }
+  return { root, app, targets, states };
+}
+
+export function stageStartupPayloadHandoff({ installDir, packageRoot, outputDir } = {}) {
+  const installed = canonicalEvidenceDirectory(installDir), source = canonicalEvidenceDirectory(packageRoot);
+  if (typeof outputDir !== 'string' || !path.isAbsolute(outputDir)) fail('invalid_arguments');
+  const output = path.resolve(outputDir);
+  const parent = canonicalEvidenceDirectory(path.dirname(output));
+  const destination = path.join(parent, path.basename(output));
+  if (overlaps(installed, source) || overlaps(destination, installed) || overlaps(destination, source)) fail('invalid_arguments');
+  const manifestName = payloadManifestName;
+  const oldFile = path.join(installed, manifestName), newFile = path.join(source, manifestName);
+  const previous = validateManifest(readJson(oldFile, 65536, 'installed_manifest_invalid'), false);
+  const candidate = sourceManifest(source);
+  const changed = startupPayloadDifference(previous, candidate);
+  if (audit(installed, previous).status !== 'current') fail('installed_baseline_unverified');
+  if (!changed.length) return { ok: true, status: 'already-current', files: 0, installed: false };
+
+  const observed = (file, expected, limit) => {
+    const bytes = regularEvidence(file, limit);
+    if (bytes.length !== expected.bytes || sha256(bytes) !== expected.sha256) fail('payload_snapshot_changed');
+    return bytes;
+  };
+  const oldManifestBytes = Buffer.from(JSON.stringify(previous) + '\n'), newManifestBytes = Buffer.from(JSON.stringify(candidate) + '\n');
+  const [oldFiles, newFiles] = [[previous, installed, 'app', oldFile, oldManifestBytes],
+    [candidate, source, 'payload', newFile, newManifestBytes]].map(([manifest, root, folder, file, manifestBytes]) => {
+    const snapshots = new Map([[manifestName, observed(file, { bytes: manifestBytes.length, sha256: sha256(manifestBytes) }, 65536)]]);
+    const records = new Map(manifest.files.map(row => [row.path, row]));
+    for (const name of changed) snapshots.set(name, observed(path.join(root, folder, name), records.get(name), 4 * 1024 * 1024));
+    return snapshots;
+  });
+  if (audit(installed, previous).status !== 'current') fail('payload_snapshot_changed');
+  fs.mkdirSync(destination, { mode: 0o700 });
+  for (const [side, files] of [['previous', oldFiles], ['candidate', newFiles]]) {
+    const folder = path.join(destination, side);
+    fs.mkdirSync(folder, { mode: 0o700 });
+    for (const [name, bytes] of files) {
+      const target = path.join(folder, name);
+      fs.writeFileSync(target, bytes, { flag: 'wx', mode: 0o600 });
+      observed(target, { bytes: bytes.length, sha256: sha256(bytes) }, 4 * 1024 * 1024);
+    }
+  }
+  const changes = [...newFiles].map(([name, bytes]) => ({ name, previousSha256: sha256(oldFiles.get(name)), candidateSha256: sha256(bytes) }));
+  const receipt = { format: 'agent-continue-startup-payload-handoff', version: 1, providerVersion: candidate.provider.version,
+    changes, installed: false, activated: false };
+  fs.writeFileSync(path.join(destination, 'handoff.json'), JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
+  return { ok: true, status: 'staged', files: changed.length, installed: false, activated: false };
 }
 
 export function main(args = process.argv.slice(2)) {

@@ -16,15 +16,16 @@ import {
   readOfficialStartupRecord,
   writeOfficialStartupRecord,
 } from './official-startup.mjs';
-import { readOfficialRuntimeBinding, readOfficialTunnelStatus } from './runtime-diagnostics.mjs';
+import { acquireOfficialRuntimeLock, readOfficialRuntimeBinding, readOfficialTunnelStatus } from './runtime-diagnostics.mjs';
 
 const startupStateKeys = ['enabled', 'task', 'entry', 'mechanism', 'helper', 'profile', 'user'];
 const optionKeys = ['platform', 'env', 'startupFile', 'entryFile', 'repairState', 'helperPath', 'nodePath', 'currentSid',
-  'readRecord', 'readTask', 'readEntry', 'readBinding', 'readTunnel', 'executeTask', 'executeEntry', 'writeRecord', 'id', 'action'];
+  'readRecord', 'readTask', 'readEntry', 'readBinding', 'readTunnel', 'readNodeDigest', 'executeTask', 'executeEntry', 'writeRecord', 'id', 'action'];
 const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const quote = value => "'" + value.replaceAll("'", "''") + "'";
 const validID = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value);
+const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const defaultHelperPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'official-startup-maintenance.mjs');
 const notConfigured = Object.freeze({ enabled: 'not-configured', task: 'not-observed', entry: 'not-observed',
   mechanism: 'none', helper: 'not-observed', profile: 'not-observed', user: 'not-observed' });
@@ -53,7 +54,7 @@ async function readCurrentSid(env) {
 }
 
 async function readTask(env) {
-  const script = `$task = Get-ScheduledTask -TaskName ${quote(OFFICIAL_STARTUP_TASK)} -ErrorAction SilentlyContinue; if (-not $task) { 'null' } else { $trigger = if ($task.Triggers.Count -eq 1 -and $task.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger') { 'AtLogon' } else { 'Other' }; [pscustomobject]@{ taskName = $task.TaskName; execute = $task.Actions[0].Execute; arguments = $task.Actions[0].Arguments; actionCount = $task.Actions.Count; userSid = $task.Principal.UserId; logonType = [string]$task.Principal.LogonType; runLevel = [string]$task.Principal.RunLevel; trigger = $trigger; multipleInstances = [string]$task.Settings.MultipleInstances; state = [string]$task.State } | ConvertTo-Json -Compress }`;
+  const script = `$tasks = @(Get-ScheduledTask -TaskPath '\\' -ErrorAction Stop | Where-Object TaskName -eq ${quote(OFFICIAL_STARTUP_TASK)}); if ($tasks.Count -eq 0) { 'null'; return }; if ($tasks.Count -ne 1) { throw 'task_identity_unknown' }; $task = $tasks[0]; $trigger = if ($task.Triggers.Count -eq 1 -and $task.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger') { 'AtLogon' } else { 'Other' }; [pscustomobject]@{ taskName = $task.TaskName; execute = $task.Actions[0].Execute; arguments = $task.Actions[0].Arguments; actionCount = $task.Actions.Count; userSid = $task.Principal.UserId; logonType = [string]$task.Principal.LogonType; runLevel = [string]$task.Principal.RunLevel; trigger = $trigger; multipleInstances = [string]$task.Settings.MultipleInstances; state = [string]$task.State } | ConvertTo-Json -Compress`;
   const output = runPowerShell(env, script).trim();
   if (!output) throw new Error('invalid_task_observation');
   const value = JSON.parse(output);
@@ -63,7 +64,7 @@ async function readTask(env) {
 async function readStartupEntry(env) {
   const file = defaultOfficialStartupEntry(env);
   if (!file) throw new Error('invalid_startup_entry');
-  const script = `$ErrorActionPreference = 'Stop'; $path = ${quote(file)}; if (-not (Test-Path -LiteralPath $path)) { 'null' } else { $shell = New-Object -ComObject WScript.Shell; $entry = $shell.CreateShortcut($path); [pscustomobject]@{ targetPath = $entry.TargetPath; arguments = $entry.Arguments; workingDirectory = $entry.WorkingDirectory; windowStyle = [int]$entry.WindowStyle } | ConvertTo-Json -Compress }`;
+  const script = `$ErrorActionPreference = 'Stop'; $path = ${quote(file)}; $folder = [Environment]::GetFolderPath([Environment+SpecialFolder]::Startup); if (-not $folder -or $folder -ine (Split-Path -Parent $path)) { throw 'startup_folder_not_verified' }; try { $attributes = [IO.File]::GetAttributes($path) } catch [IO.FileNotFoundException] { 'null'; return }; if ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) { throw 'invalid_startup_entry' }; $shell = New-Object -ComObject WScript.Shell; $entry = $shell.CreateShortcut($path); [pscustomobject]@{ targetPath = $entry.TargetPath; arguments = $entry.Arguments; workingDirectory = $entry.WorkingDirectory; windowStyle = [int]$entry.WindowStyle } | ConvertTo-Json -Compress`;
   const output = runPowerShell(env, script).trim();
   if (!output) throw new Error('invalid_startup_entry');
   const value = JSON.parse(output);
@@ -86,20 +87,29 @@ async function executeTask(env, action, task) {
   const name = quote(OFFICIAL_STARTUP_TASK);
   let script;
   if (action === 'register') {
-    script = `$ErrorActionPreference = 'Stop'; $action = New-ScheduledTaskAction -Execute ${quote(task.execute)} -Argument ${quote(task.arguments)}; $trigger = New-ScheduledTaskTrigger -AtLogOn; $principal = New-ScheduledTaskPrincipal -UserId ${quote(task.userSid)} -LogonType Interactive -RunLevel Limited; $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask -TaskName ${name} -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null`;
+    script = `$ErrorActionPreference = 'Stop'; $action = New-ScheduledTaskAction -Execute ${quote(task.execute)} -Argument ${quote(task.arguments)}; $trigger = New-ScheduledTaskTrigger -AtLogOn; $principal = New-ScheduledTaskPrincipal -UserId ${quote(task.userSid)} -LogonType Interactive -RunLevel Limited; $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask -TaskPath '\\' -TaskName ${name} -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null`;
   } else if (action === 'enable') {
-    script = `Enable-ScheduledTask -TaskName ${name} -ErrorAction Stop | Out-Null`;
+    script = `Enable-ScheduledTask -TaskPath '\\' -TaskName ${name} -ErrorAction Stop | Out-Null`;
   } else if (action === 'disable') {
-    script = `Disable-ScheduledTask -TaskName ${name} -ErrorAction Stop | Out-Null`;
+    script = `Disable-ScheduledTask -TaskPath '\\' -TaskName ${name} -ErrorAction Stop | Out-Null`;
   } else throw new Error('invalid_task_action');
   runPowerShell(env, script);
 }
 
-function hashFile(file) {
+function hashFile(file, limit = 1024n * 1024n) {
   try {
     const info = fs.lstatSync(file, { bigint: true });
-    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1n || info.size > 1024 * 1024) return null;
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1n || info.size === 0n || info.size > limit) return null;
     return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch { return null; }
+}
+
+function readCurrentNodeDigest(savedPath) {
+  try {
+    const actual = fs.realpathSync.native(process.execPath).toLowerCase();
+    if (!/^[a-z]:\\/i.test(savedPath) || savedPath.toLowerCase() !== actual ||
+        fs.realpathSync.native(savedPath).toLowerCase() !== actual) return null;
+    return hashFile(savedPath, 128n * 1024n * 1024n);
   } catch { return null; }
 }
 
@@ -114,6 +124,7 @@ function resolveOptions(options = {}, control = false) {
     readTask: (env) => readTask(env), readEntry: (env) => readStartupEntry(env),
     readBinding: file => readOfficialRuntimeBinding(file),
     readTunnel: file => readOfficialTunnelStatus({ repairState: file }),
+    readNodeDigest: readCurrentNodeDigest,
     executeTask: (action, task) => executeTask(process.env, action, task),
     executeEntry: (action, entry) => executeStartupEntry(process.env, action, entry),
     writeRecord: (file, value) => writeOfficialStartupRecord(file, value),
@@ -128,7 +139,7 @@ function resolveOptions(options = {}, control = false) {
       typeof io.helperPath !== 'string' || !path.isAbsolute(io.helperPath) ||
       io.nodePath !== null && typeof io.nodePath !== 'string' || io.currentSid !== null && typeof io.currentSid !== 'string' ||
       typeof io.readRecord !== 'function' || typeof io.readTask !== 'function' || typeof io.readEntry !== 'function' ||
-      typeof io.readBinding !== 'function' || typeof io.readTunnel !== 'function' ||
+      typeof io.readBinding !== 'function' || typeof io.readTunnel !== 'function' || typeof io.readNodeDigest !== 'function' ||
       typeof io.executeTask !== 'function' || typeof io.executeEntry !== 'function' || typeof io.writeRecord !== 'function') {
     throw new Error('invalid_startup_options');
   }
@@ -186,6 +197,14 @@ export async function controlOfficialStartup(action, options = {}) {
   const operation = status => Object.freeze({ id: io.id, action, status });
   const result = async status => Object.freeze({ operation: operation(status), state: await readOfficialStartupStatus(io) });
   if (io.platform !== 'win32' || !io.startupFile || !io.repairState) return result('not-executed');
+  let release;
+  try { release = acquireOfficialRuntimeLock(io.repairState); }
+  catch { return result('not-executed'); }
+  try { return await changeOfficialStartup(action, io, result); }
+  finally { release(); }
+}
+
+async function changeOfficialStartup(action, io, result) {
   let record;
   try { record = await io.readRecord(io.startupFile); }
   catch { return result('not-executed'); }
@@ -256,4 +275,43 @@ export async function controlOfficialStartup(action, options = {}) {
     return result('unknown');
   }
   return result('settled');
+}
+
+export async function rebindDisabledOfficialStartup({ payloadSha256, applyToken = null } = {}, options = {}) {
+  if (!validDigest(payloadSha256) || applyToken !== null && !validDigest(applyToken)) throw new Error('invalid_startup_rebind');
+  const io = resolveOptions(options);
+  const refusal = status => ({ ok: false, status, changed: false });
+  if (io.platform !== 'win32' || !io.startupFile || !io.entryFile || !io.repairState) return refusal('not-observed');
+  let release;
+  if (applyToken !== null) {
+    try { release = acquireOfficialRuntimeLock(io.repairState); }
+    catch { return refusal('busy'); }
+  }
+  try {
+    const record = await io.readRecord(io.startupFile);
+    const state = await readOfficialStartupStatus(io);
+    if (!record || record.enabled !== false || state.enabled !== 'disabled') return refusal('disable-recovery-first');
+    if (state.user !== 'current' || state.profile !== 'bound') return refusal('binding-unverified');
+    if (state.task !== 'not-observed' || state.entry !== 'not-observed') return refusal('startup-registration-present-or-unknown');
+    const helperSha256 = hashFile(io.helperPath);
+    if (!helperSha256) return refusal('installed-helper-unverified');
+    const next = { ...record, helperPath: io.helperPath, helperSha256 };
+    if (record.helperPath === next.helperPath && record.helperSha256 === next.helperSha256) {
+      return { ok: true, status: 'already-bound', changed: false };
+    }
+    const nodeDigest = await io.readNodeDigest(record.nodePath);
+    if (!validDigest(nodeDigest)) return refusal('launch-node-unverified');
+    const token = crypto.createHash('sha256').update(JSON.stringify(['startup-rebind-v1', payloadSha256, nodeDigest, record, next])).digest('hex');
+    if (applyToken === null) return { ok: true, status: 'ready', changed: false, token };
+    if (applyToken !== token) return refusal('review-expired');
+    const binding = await io.readBinding(io.repairState);
+    if (binding?.paused !== false || binding.profileSha256 !== record.profileSha256) return refusal('binding-unverified');
+    try {
+      await io.writeRecord(io.startupFile, next);
+      const observed = await io.readRecord(io.startupFile);
+      if (JSON.stringify(observed) !== JSON.stringify(next)) throw new Error('readback_mismatch');
+    } catch { return { ok: false, status: 'write-unconfirmed', changed: null }; }
+    return { ok: true, status: 'rebound-disabled', changed: true };
+  } catch { return refusal('observation-failed'); }
+  finally { if (release) release(); }
 }

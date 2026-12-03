@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [3.6.7] - 2026-12-02
+
+- Allow read-only first binding to a Dot page that has a unique browser handback control but no composer. A saved opt-in can complete the handback without sending a prompt or advancing the first scheduled send. An unadmitted approval check recovers its idle state if saving the recovery snapshot fails.
+
+- Fix Dot two-step `Always allow` modal confirmation loop and `unknown-modal` false positives (`adapter.js`, `dialog-classifier.js`, `content.js`):
+  - Require a unique foreground approval action. A disabled control, overlapping dialog, or ambiguous action leaves the request for the user instead of falling back to an underlying card.
+  - Follow a persistent grant only to the exact confirmation control mounted by the initial inline click. A delayed, replaced, or still-open confirmation is not granted again. Approval probes recheck their bound run; initial task setup is read-only.
+  - Evaluate open foreground approval modals (`[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]`) strictly before background `recentAssistantTurns` and standalone inline cards in `adapter.js:findApprovalPrompt()`, preventing `[...allowOptions].reverse()` from repeatedly clicking an already-answered background inline card (`surface: "inline-card"`) while a foreground `"Always allow this tool?"` confirmation modal waits untouched.
+  - Attribute `surface: "modal"` using `.closest(...)` when the paired action bar sits inside a dialog wrapper, and recognize `"Always allow this tool?"` / `"Allow future calls to this tool"` in `approvalPromptPattern`.
+  - Normalize split button labels and ignore hidden text in the recognized tool-confirmation wording check, without suppressing a notice solely because it contains hidden approval copy.
+  - Respect `data-agent-continue-allowed` 4s cooldown per card/ancestor in `content.js:hasUnansweredRoutineToolCard()` (scheduling a bounded `recheckAfterMs` instead of spamming duplicate `ROUTINE_APPROVAL_OBSERVED` messages right after a click, while still firing immediately for newly opened foreground confirmation modals).
+  - Add `TC-14` (`tests/dialog-classifier-tests.mjs`) and Playwright two-step Dot upload approval modal + cooldown regression test (`tests/auto-allow-optin-tests.mjs`).
+
 ## [3.6.6] - 2026-12-02
 
 - Eliminate `v3.6.5` Dot page UI freeze on long conversations (`content.js`, `adapter.js`, `dialog-classifier.js`):

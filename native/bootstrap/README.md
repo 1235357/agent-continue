@@ -164,6 +164,29 @@ installation. Exit codes are `0` for `current`, `2` for `upgrade-required`, and
 and manifest-drift filenames; it does not repair, upgrade, delete, reconnect,
 clear pause, or validate the separate working Private Research MCP.
 
+An outdated Windows sign-in recovery binding can be migrated separately from
+the live tunnel. Use the verified current package and the same local Node
+executable recorded by the recovery registration:
+
+1. In Devices, turn **Windows sign-in recovery** off. Verify that its old
+   Startup shortcut and scheduled task are absent. A disabled scheduled task
+   still counts as present; this flow will not remove it or adopt unknown entries.
+2. Run `node .\bin.mjs startup-rebind`. This read-only command verifies the
+   default installed payload against the package, the previous user and profile,
+   and both startup locations. Proceed only if it returns `status: "ready"`.
+3. Review and apply that exact plan with `node .\bin.mjs startup-rebind --apply <token>`.
+   `rebound-disabled` means only the disabled record was updated. In Devices,
+   explicitly enable recovery, verify the startup registration, and verify the
+   result again after a natural sign-in. Rebind does not start the tunnel or
+   clear a pause. If the payload, Node or binding differs, review a fresh plan.
+
+`installed-rebind-unsupported` means the existing files match the supplied
+package, but that version has no rebind entry point. Update to a verified
+package that supports rebind during an approved maintenance window.
+`installed-payload-unverified` instead means the installed files could not be
+verified against the supplied package. Neither response authorizes changes to
+the stored binding or startup registration.
+
 Existing invalid/unreachable channel metadata returns `manager_start_unconfirmed`;
 it is retained for diagnosis, not deleted or replaced automatically. Success means
 the manager answered, not that ChatGPT/Dot tools work. Windows command-only
@@ -460,6 +483,37 @@ default start can use the verified portable cache from installation. An
 explicit `-NodePath` does not fall back. A missing cache or a profile that
 does not verify with either runtime is not repaired automatically. A manual
 pause survives restarting the owner; reconnect explicitly when ready.
+
+For a separate x64/arm64 Windows test installation, prepare its own pinned
+Node from an existing local official Node ZIP:
+
+```powershell
+.\install.ps1 -PrepareIsolatedNode -Consent accept-install `
+  -InstallDir 'C:\AgentContinue-Preview' -PortableNodeArchive 'C:\path\to\verified-node.zip'
+```
+
+This opt-in operation checks the archive and prepares only a per-path toolchain.
+Use the returned `nodePath` as `-NodePath` for the subsequent current-account
+install and for status or control of that same installation. Keep the same
+absolute install path, not an alias. The original installer behavior still
+applies when `-NodePath` is omitted. Preparation does not migrate browser
+bindings, change PATH, create the installation, or activate a tunnel. Separate
+Node executables alone do not isolate the current-account runtime profile or
+the browser's native-host registrations. Do not run an overlapping second
+production owner to migrate an existing installation.
+
+For a fresh **Browser-managed Windows / Current account** installation, you may
+instead append `-PortableNodeArchive '<absolute path to the verified Node ZIP>'`
+to the PowerShell setup command from the extension. The installer validates the
+setup payload, prepares the private interpreter, and uses it for this install
+in one invocation. The existing local confirmation still applies. The option
+does not imply an offline provider or tunnel setup. It is refused for an
+existing installation, a replacement, Administrator setup, or a command that
+also supplies `-NodePath`. It does not change PATH. Node startup overrides in
+the invoking shell are not passed to the installer children; they are restored
+when the PowerShell installer returns. Use the local receipt's
+`isolatedNodePath` as `-NodePath` for subsequent manual status and control
+commands on that installation. The path is not added to the browser setup receipt.
 
 Windows can open a temporary local control page from the same extracted bundle:
 

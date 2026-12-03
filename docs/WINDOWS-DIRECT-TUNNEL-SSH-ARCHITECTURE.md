@@ -43,16 +43,27 @@ the browser permission alone does not install or register a native program.
    elevation. Installation errors do not trigger automatic escalation,
    firewall changes, or an execution-policy bypass.
 4. Once the Windows local MCP runtime (`DesktopCommanderMCP`) and OpenAI official
-   tunnel client (`tunnel-client`) are connected, run the read-only SSH preflight
-   before instructing ChatGPT or Dot to SSH into remote Linux research hosts from Windows:
+   tunnel client (`tunnel-client`) are connected, inspect the Windows host before
+   attempting an enrolled research target:
    ```powershell
-   npx agent-continue ssh-preflight
+   node .\cli.mjs ssh-preflight --local-only
+   node .\cli.mjs ssh-preflight --local-only --require-easyconnect --host 192.0.2.15
    ```
-   (or `node native/bootstrap/bin.mjs ssh-preflight`). This checks `ssh.exe`,
-   parses `~/.ssh/config` (skipping `ProxyJump` inner hops from direct LAN TCP probes),
-   inspects WMI `Win32_NetworkAdapter.NetConnectionStatus === 2` for Sangfor /
-   EasyConnect VNIC adapters, and runs bounded TCP probes. EasyConnect still
-   requires interactive user login (`"欢迎访问"`) before private research IPs are reachable.
+   Replace the documentation-only address with the exact authorized target.
+   `--local-only` is Windows-only. It checks the system `ssh.exe`, the state
+   of the Windows `ssh-agent` service, and the connected EasyConnect adapter.
+   The optional target is a literal IPv4 address and checks the current local
+   route table only. This mode does not load SSH configuration, query agent
+   identities, resolve a hostname, or send a TCP probe. A running service
+   does not establish that the intended identity is loaded or accepted; even
+   with a matching route this report cannot verify SSH authentication or the
+   peer host key. Use separately authorized tests for those stages.
+
+   The legacy `ssh-preflight` invocation without `--local-only` may read
+   `~/.ssh/config` and send bounded TCP probes. For an explicit VPN-only
+   network test, use `--host` with `--require-easyconnect`; a mismatch or an
+   unverified route suppresses TCP. This preflight does not enforce the
+   egress of later SSH commands or replace an OS egress guard.
 5. Browser-managed setup installs paused. After fresh consent and matching
    installation readback, the initiating Setup page may request one connection.
    Unknown or partially installed states require inspection of the original
@@ -95,6 +106,15 @@ separately:
    download and submit only the matching Store ZIP. GitHub publication,
    Store submission, Store approval, and public Store listing are separate
    observations.
+
+The acceptance verifier defaults to a dedicated audit. When the same local
+audit contains unrelated traffic, pass `--audit-source shared` with the
+existing `--audit-log` and acceptance arguments. Use a stable, private
+snapshot if the live file changes during reading. Shared mode checks every
+row's format and pairs only the exact requested call IDs. It does not infer
+the conversation or destination from the audit, use ID prefixes, or excuse
+missing, duplicate, or failed evidence for a selected call. The separate
+call bindings, boot window, and control snapshots are still required.
 
 See [runtime acceptance](RUNTIME-ACCEPTANCE.md) for dated receipts and
 [Windows recovery](WINDOWS-RECOVERY-20261117.md) for the local preflight record.

@@ -259,8 +259,30 @@
     return null;
   }
 
+  function readButtonText(node) {
+    if (!node) return '';
+    if (node.nodeType === 3) return node.data ?? node.nodeValue ?? '';
+    if (node.nodeType !== undefined && node.nodeType !== 1) return '';
+    const tag = String(node.tagName || '').toUpperCase();
+    if (['SVG', 'PATH', 'G', 'CIRCLE', 'RECT', 'LINE', 'POLYGON', 'POLYLINE', 'USE', 'IMG', 'SCRIPT', 'STYLE', 'NOSCRIPT'].includes(tag)) {
+      return '';
+    }
+    if (node.hasAttribute?.('hidden') || node.getAttribute?.('aria-hidden') === 'true') return '';
+    const childNodes = node.childNodes;
+    if (childNodes && childNodes.length > 0) {
+      const parts = [];
+      for (let i = 0; i < childNodes.length; i++) {
+        const piece = readButtonText(childNodes[i]).trim();
+        if (piece) parts.push(piece);
+      }
+      return parts.join(' ').replace(/\s+/g, ' ').trim();
+    }
+    return String(node.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
   function hasUnansweredRoutineToolCard(overlayRoots, styleCache) {
-    if (!document.body) return false;
+    if (!document.body) return { found: false };
+    const nowMs = Date.now();
     const rawDialogs = document.querySelectorAll(overlaySelector);
     const dialogs = [];
     for (let i = 0; i < rawDialogs.length; i++) {
@@ -282,7 +304,7 @@
     for (let i = 0; i < allButtons.length; i++) {
       const btn = allButtons[i];
       if (!btn?.isConnected || btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.childElementCount > 4) continue;
-      const t = btn.textContent?.trim();
+      const t = readButtonText(btn);
       if (!t || t.length > 40 || !denyButtonPattern.test(t)) continue;
       if (btn.closest?.(excludedRoot)) continue;
       if (!isVisibleNonOverlay(btn, { overlayRoots, styleCache })) continue;
@@ -299,7 +321,14 @@
         }
       }
     }
+    const getAllowedTimestamp = node => {
+      if (!node) return 0;
+      const direct = Number(node.getAttribute?.('data-agent-continue-allowed') || 0);
+      const ancestor = Number(node.closest?.('[data-agent-continue-allowed]')?.getAttribute?.('data-agent-continue-allowed') || 0);
+      return Math.max(Number.isFinite(direct) ? direct : 0, Number.isFinite(ancestor) ? ancestor : 0);
+    };
     const roots = [...dialogs, ...recentTurns, ...inlineRoots];
+    let minRecheckMs = Infinity;
     for (let r = 0; r < roots.length; r++) {
       const root = roots[r];
       const fromDialog = dialogSet.has(root);
@@ -316,11 +345,12 @@
         // O(1) fast rejection before visibility/layout work.
         if (el.childElementCount > 4) continue;
         if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
-        const txt = el.textContent?.trim();
+        const rawTxt = String(el.textContent || '');
+        const txt = readButtonText(el);
         if (!txt || txt.length > 80) continue;
         const isCompletedAttr = ['aria-checked', 'aria-pressed', 'aria-selected'].some(a => el.getAttribute(a) === 'true')
           || ['checked', 'selected', 'active'].includes(el.getAttribute('data-state'))
-          || /[✓✔☑]/.test(txt);
+          || /[✓✔☑]/.test(rawTxt);
         const core = txt.replace(/[\s✓✔☑→›↗]+$/g, '').replace(/^(?:\(?[A-D1-4]\)?[\s.:\-]+|[A-D1-4]\s+)/i, '').trim();
         const isAuthBtn = authOrLoginCardPattern.test(core);
         const isDenyBtn = !isAuthBtn && /^(?:deny|decline|reject|don't allow|do not allow|never allow|cancel|拒绝|不允许|取消|驳回)$/i.test(core);
@@ -332,14 +362,25 @@
           continue;
         }
         if (isAuthBtn) { sawAuth = true; break; }
-        if (isDenyBtn) sawDeny = true;
-        else if (isAllowBtn) sawAllow = true;
+        if (isDenyBtn) {
+          sawDeny = true;
+        } else if (isAllowBtn) {
+          const allowedAt = Math.max(getAllowedTimestamp(el), Number(root.getAttribute?.('data-agent-continue-allowed') || 0));
+          const remainingCooldown = allowedAt > 0 ? 4000 - (nowMs - allowedAt) : 0;
+          if (remainingCooldown > 0) {
+            minRecheckMs = Math.min(minRecheckMs, remainingCooldown);
+          } else {
+            sawAllow = true;
+          }
+        }
       }
       if (!sawAuth && !sawCompleted && sawAllow && (sawDeny || toolPromptPattern.test(root.textContent?.slice(0, 600) || ''))) {
-        return true;
+        return { found: true };
       }
     }
-    return false;
+    return Number.isFinite(minRecheckMs)
+      ? { found: false, recheckAfterMs: Math.max(250, Math.ceil(minRecheckMs) + 50) }
+      : { found: false };
   }
 
   function pruneTrackedCardTokens(overlayRoots, styleCache) {
@@ -635,21 +676,26 @@
           let styleCache = new WeakMap();
           let overlayCtx = getOverlayContext(styleCache);
           let notBlockedByAuth = !['session-expired', 'oauth-popup'].includes(context.kind);
-          if (notBlockedByAuth && hasUnansweredRoutineToolCard(overlayCtx.overlayRoots, styleCache)) {
-            const appElapsed = Date.now() - lastRoutineApprovalAt;
-            if (appElapsed < 1500) {
-              scheduleDialogCheck(1500 - appElapsed);
-            } else {
-              lastRoutineApprovalAt = Date.now();
-              const appReply = await safeSendMessage({ type: 'ROUTINE_APPROVAL_OBSERVED' });
-              if (scanCtxEpoch !== scanEpoch || myScanId !== activeScanId) return;
-              if (appReply === null || appReply?.transient === true) {
-                scheduleDialogCheck(1500);
+          if (notBlockedByAuth) {
+            const routineCard = hasUnansweredRoutineToolCard(overlayCtx.overlayRoots, styleCache);
+            if (routineCard.found) {
+              const appElapsed = Date.now() - lastRoutineApprovalAt;
+              if (appElapsed < 1500) {
+                scheduleDialogCheck(1500 - appElapsed);
+              } else {
+                lastRoutineApprovalAt = Date.now();
+                const appReply = await safeSendMessage({ type: 'ROUTINE_APPROVAL_OBSERVED' });
+                if (scanCtxEpoch !== scanEpoch || myScanId !== activeScanId) return;
+                if (appReply === null || appReply?.transient === true) {
+                  scheduleDialogCheck(1500);
+                }
+                context = runClassifyDialogContext();
+                notBlockedByAuth = !['session-expired', 'oauth-popup'].includes(context.kind);
+                styleCache = new WeakMap();
+                overlayCtx = getOverlayContext(styleCache);
               }
-              context = runClassifyDialogContext();
-              notBlockedByAuth = !['session-expired', 'oauth-popup'].includes(context.kind);
-              styleCache = new WeakMap();
-              overlayCtx = getOverlayContext(styleCache);
+            } else if (routineCard.recheckAfterMs) {
+              scheduleDialogCheck(routineCard.recheckAfterMs);
             }
           }
           if (notBlockedByAuth) {

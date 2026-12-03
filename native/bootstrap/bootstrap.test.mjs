@@ -38,6 +38,59 @@ function fakeNpm(root, body) {
   return script;
 }
 
+test('packaged startup rebind rejects invalid apply tokens and refuses drifted Windows payloads without executing them',
+  { skip: !builder || process.platform !== 'win32' }, t => {
+    const { root, packaged } = fixture(t);
+    const localAppData = path.join(root, 'local');
+    const install = path.join(localAppData, 'AgentContinue');
+    const app = path.join(install, 'app');
+    fs.mkdirSync(install, { recursive: true });
+    fs.cpSync(path.join(packaged, 'payload'), app, { recursive: true });
+    fs.copyFileSync(path.join(packaged, 'payload-manifest.json'), path.join(install, 'payload-manifest.json'));
+    const marker = path.join(root, 'installed-module-evaluated');
+    fs.appendFileSync(path.join(app, 'official-startup-runtime.mjs'), `\nfs.writeFileSync(${JSON.stringify(marker)}, 'ran');\n`);
+    const cli = (...args) => childProcess.spawnSync(process.execPath, [path.join(packaged, 'bin.mjs'), 'startup-rebind', ...args], {
+      env: { ...process.env, LOCALAPPDATA: localAppData }, encoding: 'utf8', windowsHide: true, timeout: 10000,
+    });
+    let result = cli('--apply', 'not-a-token');
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { ok: false, error: 'invalid_arguments' });
+    result = cli();
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { ok: false, status: 'installed-payload-unverified', changed: false });
+    assert.equal(fs.existsSync(marker), false);
+    assert.equal(fs.existsSync(path.join(install, 'official-runtime-startup.json')), false);
+  });
+
+test('packaged startup rebind distinguishes a verified legacy Windows runtime from payload drift',
+  { skip: !builder || process.platform !== 'win32' }, t => {
+    const { root, packaged } = fixture(t);
+    const localAppData = path.join(root, 'local');
+    const install = path.join(localAppData, 'AgentContinue');
+    const app = path.join(install, 'app');
+    const payload = path.join(packaged, 'payload');
+    const manifestPath = path.join(packaged, 'payload-manifest.json');
+    const bytes = Buffer.from('export const legacyRuntime = true;\n');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    Object.assign(manifest.files.find(record => record.path === 'official-startup-runtime.mjs'), {
+      bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+    });
+    fs.writeFileSync(path.join(payload, 'official-startup-runtime.mjs'), bytes);
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest) + '\n');
+    fs.mkdirSync(install, { recursive: true });
+    fs.cpSync(payload, app, { recursive: true });
+    fs.copyFileSync(manifestPath, path.join(install, 'payload-manifest.json'));
+
+    for (const args of [[], ['--apply', 'a'.repeat(64)]]) {
+      const result = childProcess.spawnSync(process.execPath, [path.join(packaged, 'bin.mjs'), 'startup-rebind', ...args], {
+        env: { ...process.env, LOCALAPPDATA: localAppData }, encoding: 'utf8', windowsHide: true, timeout: 10000,
+      });
+      assert.equal(result.status, 1, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), { ok: false, status: 'installed-rebind-unsupported', changed: false });
+      assert.equal(fs.existsSync(path.join(install, 'official-runtime-startup.json')), false);
+    }
+  });
+
 const composition = (packaged, npmCli) => ({ packageRoot: packaged, ...(npmCli ? { npmCli } : {}) });
 
 function assertRuntimeImportClosure(payload) {

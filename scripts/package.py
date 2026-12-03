@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 import argparse
 from fnmatch import fnmatchcase
 import hashlib
+import io
 import json
 import os
 import re
@@ -23,6 +24,7 @@ REVIEWED_PDF_VERSION = "6.4.299"
 REVIEWED_PDF_INTEGRITY = "sha512-AVl138zALtfaAPvADulE0PZThbYzCBS79nL4pOSL/6Sm/4AH5A21BD9VHt97OlCuzJuCpmeZtAtkinisF4Vb1g=="
 REVIEWED_PDF_FILE_COUNT = 188
 WINDOWS_PREVIEW_PRIVACY = "docs/WINDOWS-PREVIEW-PRIVACY.md"
+WINDOWS_SETUP_ARCHIVE = "agent-continue-setup.zip"
 WINDOWS_INSTALLER_DOWNLOAD_ORIGINS = (
     "https://github.com",
     "https://release-assets.githubusercontent.com",
@@ -39,7 +41,7 @@ SOURCE_REPOSITORY = "https://github.com/1235357/agent-continue"
 
 RUNTIME_FILES = (
     "manifest.json", "background.js", "browser-wake.js", "admin-browser.js", "admin-control.js", "admin-installation-pause.js", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js", "config.js", "preset.js",
-    "file-import.js", "popup.html", "popup.css", "popup.js", "README.md", "README.zh-CN.md",
+    "file-import.js", "popup.html", "popup.css", "popup.js", "popup-device-status.js", "README.md", "README.zh-CN.md",
     "i18n.js", "i18n-html.js", "i18n-popup.js", "i18n-runtime.js", "static-locale.js",
     "support.html", "support.css", "support.js", "support-info.js", "activity-export.js", "delivery-diagnostics.js",
     "devices.html", "devices.css", "devices.js", "device-control.js", "native-bridge-diagnostics.js",
@@ -87,7 +89,7 @@ class PackageError(ValueError):
     """A release input did not pass the public packaging checks."""
 
 
-def safe_path(root, filename, *, directory=False):
+def safe_path(root, filename, *, directory=False, allow_setup_archive=False):
     """Reject traversal and every symlink component before opening a path."""
     relative = PurePosixPath(filename)
     if (not filename or relative.is_absolute() or relative.as_posix() != filename
@@ -95,7 +97,7 @@ def safe_path(root, filename, *, directory=False):
             or any(part.lower() in BLOCKED_COMPONENTS for part in relative.parts)
             or "\\" in filename or ":" in filename
             or any(ord(character) < 32 for character in filename)
-            or relative.suffix.lower() == ".zip"):
+            or (relative.suffix.lower() == ".zip" and not (allow_setup_archive and filename == WINDOWS_SETUP_ARCHIVE))):
         raise PackageError("A path outside the public release allowlist was requested.")
     current = root
     for index, part in enumerate(relative.parts):
@@ -326,7 +328,55 @@ def verify_distribution_pair(github_archive, store_archive, version):
         raise PackageError("Cannot verify both distribution ZIPs.") from error
 
 
-def project_setup_entry(directory, receipt, version):
+def project_setup_payload_manifest(directory, sums_digest):
+    def bounded(filename, limit):
+        file = safe_path(directory, filename, allow_setup_archive=filename == WINDOWS_SETUP_ARCHIVE)
+        descriptor = os.open(file, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+                raise ValueError("invalid_setup_input")
+            contents = stream.read(limit + 1)
+            if len(contents) != info.st_size:
+                raise ValueError("changed_setup_input")
+            return contents
+
+    setup_name, manifest_name = WINDOWS_SETUP_ARCHIVE, "payload-manifest.json"
+    try:
+        sums = bounded("SHA256SUMS.txt", 65536)
+        if hashlib.sha256(sums).hexdigest() != sums_digest:
+            raise ValueError("changed_setup_sums")
+        pins = {}
+        for line in sums.decode("ascii").splitlines():
+            digest, name = line.split("  ", 1)
+            if name in (setup_name, manifest_name):
+                if name in pins or not re.fullmatch(r"[a-f0-9]{64}", digest):
+                    raise ValueError("invalid_setup_pin")
+                pins[name] = digest
+        archive_bytes = bounded(setup_name, 32 * 1024 * 1024)
+        if hashlib.sha256(archive_bytes).hexdigest() != pins[setup_name]:
+            raise ValueError("changed_setup_archive")
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            matches = [entry for entry in archive.infolist() if entry.filename.lower() == manifest_name]
+            if (len(matches) != 1 or matches[0].filename != manifest_name or matches[0].is_dir()
+                    or not 0 < matches[0].file_size <= 65536):
+                raise ValueError("invalid_setup_manifest")
+            with archive.open(matches[0]) as stream:
+                manifest = stream.read(65537)
+        if (len(manifest) != matches[0].file_size or b"\r" in manifest
+                or hashlib.sha256(manifest).hexdigest() != pins[manifest_name]):
+            raise ValueError("changed_setup_manifest")
+        value = json.loads(manifest)
+        if (not isinstance(value, dict) or value.get("format") != "agent-continue-payload"
+                or type(value.get("version")) is not int or value["version"] != 1
+                or not isinstance(value.get("files"), list) or not value["files"]):
+            raise ValueError("invalid_setup_manifest")
+        return manifest
+    except (OSError, zipfile.BadZipFile, RuntimeError, ValueError, KeyError):
+        raise PackageError("The combined Windows setup payload manifest could not be verified.") from None
+
+
+def project_setup_entry(directory, receipt, version, *, include_payload=False):
     node = shutil.which("node")
     if not node:
         raise PackageError("Node is required to verify the combined Windows setup closure.")
@@ -364,10 +414,13 @@ def project_setup_entry(directory, receipt, version):
             raise ValueError("invalid_graphical_projection")
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         raise PackageError("The combined Windows setup entry could not be verified.") from None
-    return ("export const SETUP_ENTRY_RELEASE = Object.freeze(" +
+    entry_source = ("export const SETUP_ENTRY_RELEASE = Object.freeze(" +
             json.dumps(entry, separators=(",", ":"), ensure_ascii=True) + ");\n" +
             "export const WINDOWS_GRAPHICAL_INSTALLER_RELEASE = Object.freeze(" +
             json.dumps(graphical, separators=(",", ":"), ensure_ascii=True) + ");\n").encode("ascii")
+    if include_payload:
+        return entry_source, project_setup_payload_manifest(Path(directory).resolve(), entry["sumsSha256"])
+    return entry_source
 
 
 def package_release(root, include_source=False, store=False, output_directory=None, *,
@@ -402,7 +455,9 @@ def package_release(root, include_source=False, store=False, output_directory=No
     if setup_release_dir is not None:
         if not (windows_release or windows_preview):
             raise PackageError("Setup entry projection requires an explicit Windows package mode.")
-        cache["setup-entry-release.js"] = project_setup_entry(setup_release_dir, setup_release_receipt, version)
+        entry_source, payload_manifest = project_setup_entry(setup_release_dir, setup_release_receipt, version, include_payload=True)
+        cache["setup-entry-release.js"] = entry_source
+        cache["native/bootstrap/payload-manifest.json"] = payload_manifest
     device_candidate = (
         "nativeMessaging" in manifest.get("optional_permissions", [])
         or "nativeMessaging" in manifest.get("permissions", [])
@@ -454,6 +509,14 @@ def package_release(root, include_source=False, store=False, output_directory=No
     # The cached bytes are exactly those whose preset and vendor hashes passed.
     for filename in sorted(files):
         read_public(root, filename, cache)
+    if windows_preview:
+        # Hash the normalized shipped members before adding the label to the manifest itself.
+        digest = hashlib.sha256()
+        for filename in sorted(runtime_files):
+            digest.update(filename.encode("utf-8") + b"\0")
+            digest.update(hashlib.sha256(shipped_bytes(filename, cache[filename])).digest())
+        manifest["version_name"] += f" ({digest.hexdigest()[:16]})"
+        cache["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     validate_manifest_files(read_json(root, "manifest.json", cache), runtime_files if windows_release else files)
 
     output_directory = root / "dist" if output_directory is None else Path(output_directory)
@@ -489,6 +552,15 @@ def package_release(root, include_source=False, store=False, output_directory=No
     return output
 
 
+def shipped_bytes(filename, contents):
+    # Normalize first-party text, without altering the hash-verified PDF assets.
+    if not filename.startswith("vendor/") and (
+            Path(filename).suffix in {".js", ".mjs", ".json", ".html", ".css", ".md", ".py", ".yml", ".yaml"}
+            or filename == "LICENSE"):
+        return contents.replace(b"\r\n", b"\n")
+    return contents
+
+
 def stage_archive(output, files, cache, *, store):
     """Write deterministic cached bytes without replacing any final archive yet."""
     temporary = None
@@ -503,15 +575,8 @@ def stage_archive(output, files, cache, *, store):
                     member.compress_type = zipfile.ZIP_DEFLATED
                     member.extra = b""
                     member.comment = b""
-                    contents = cache[filename]
-                    # Git checkouts may use CRLF on Windows and LF on CI. Keep
-                    # shipped first-party text identical without altering the
-                    # separately hash-verified upstream PDF asset bytes.
-                    if not filename.startswith("vendor/") and (
-                            Path(filename).suffix in {".js", ".mjs", ".json", ".html", ".css", ".md", ".py", ".yml", ".yaml"}
-                            or filename == "LICENSE"):
-                        contents = contents.replace(b"\r\n", b"\n")
-                    archive.writestr(member, contents, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+                    archive.writestr(member, shipped_bytes(filename, cache[filename]),
+                                     compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
         return temporary
     except BaseException:
         if temporary is not None:

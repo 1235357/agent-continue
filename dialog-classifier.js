@@ -93,12 +93,11 @@
     return false;
   }
 
+  const excludedDialogAncestorSelector = 'article.message-row, [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"], nav, aside, header, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
+
   function isVisibleBlockingDialog(dialog, styleCache = null) {
     if (!dialog || dialog.isConnected === false) return false;
-    if (dialog.closest?.('article.message-row, [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"]')) {
-      return false;
-    }
-    if (dialog.closest?.('nav, aside, header, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]')) {
+    if (dialog.closest?.(excludedDialogAncestorSelector)) {
       return false;
     }
     let dialogStyle = null;
@@ -150,8 +149,38 @@
     }
   }
 
+  function extractButtonText(node) {
+    if (!node) return '';
+    if (node.nodeType === 3) return node.data ?? node.nodeValue ?? '';
+    if (node.nodeType !== undefined && node.nodeType !== 1) return '';
+    const tag = String(node.tagName || '').toUpperCase();
+    if (['SVG', 'PATH', 'G', 'CIRCLE', 'RECT', 'LINE', 'POLYGON', 'POLYLINE', 'USE', 'IMG', 'SCRIPT', 'STYLE', 'NOSCRIPT'].includes(tag)) {
+      return '';
+    }
+    if (node.hasAttribute?.('hidden') || node.getAttribute?.('aria-hidden') === 'true') return '';
+    const childNodes = node.childNodes;
+    if (childNodes && childNodes.length > 0) {
+      const parts = [];
+      for (let i = 0; i < childNodes.length; i++) {
+        const piece = extractButtonText(childNodes[i]).trim();
+        if (piece) parts.push(piece);
+      }
+      return parts.join(' ').replace(/\s+/g, ' ').trim();
+    }
+    const children = node.children;
+    if (children && children.length > 0) {
+      const parts = [];
+      for (let i = 0; i < children.length; i++) {
+        const piece = extractButtonText(children[i]).trim();
+        if (piece) parts.push(piece);
+      }
+      if (parts.length > 0) return parts.join(' ').replace(/\s+/g, ' ').trim();
+    }
+    return String(node.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
   function classifyButtonText(rawInput) {
-    const raw = String(rawInput ?? '').replace(/[\s✓✔☑→›↗]+$/g, '').trim();
+    const raw = String(rawInput ?? '').replace(/[\s✓✔☑→›↗]+$/g, '').replace(/\s+/g, ' ').trim();
     if (!raw || raw.length > 56) return null;
     const badgeNormalized = raw.replace(/^([A-D1-4])(?=[A-Z\u4e00-\u9fa5])/, '$1 ');
     const core = badgeNormalized.replace(/^(?:\(?[A-D1-4]\)?[\s.:\-]+|[A-D1-4]\s+)/i, '').trim().toLowerCase();
@@ -221,14 +250,14 @@
       evidence.push('pathname-matches-auth');
     }
 
-    const loginEl = typeof document !== 'undefined'
-      ? document.querySelector?.('[data-testid="login-button"], form[action*="login"]')
-      : null;
     const composerEl = typeof document !== 'undefined'
       ? (document.getElementById?.('prompt-textarea')
         || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]'))
       : null;
     const hasComposer = Boolean(composerEl);
+    const loginEl = (typeof document !== 'undefined' && (!composerEl || evidence.length > 0))
+      ? document.querySelector?.('[data-testid="login-button"], form[action*="login"]')
+      : null;
 
     if (loginEl && !composerEl) {
       evidence.push('login-form-without-composer');
@@ -249,7 +278,7 @@
     return { _hasComposer: hasComposer };
   }
 
-  function detectOAuthPopup(isDialogVisible, hasComposerHint) {
+  function detectOAuthPopup(isDialogVisible, hasComposerHint, cachedDialogs = null) {
     const evidence = [];
     const hostname = typeof window !== 'undefined' && window.location ? window.location.hostname || '' : '';
     const hasComposer = hasComposerHint !== undefined
@@ -263,9 +292,9 @@
       return { safe: false, kind: 'oauth-popup', evidence, evidenceFlags: ['popup-oauth', hasComposer ? 'composer-present' : 'no-composer'], surface: 'page', composerPresent: hasComposer, confidence: 0.95 };
     }
 
-    if (typeof document === 'undefined' || !document.querySelectorAll) return null;
+    if (typeof document === 'undefined' || (!cachedDialogs && !document.querySelectorAll)) return null;
 
-    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
+    const dialogs = cachedDialogs || document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
 
     for (let i = 0; i < dialogs.length; i++) {
       const dialog = dialogs[i];
@@ -297,7 +326,7 @@
     return null;
   }
 
-  function detectUnknownModal(isDialogVisible, hasComposerHint) {
+  function detectUnknownModal(isDialogVisible, hasComposerHint, cachedDialogs = null) {
     if (typeof document === 'undefined' || !document.querySelectorAll) return null;
 
     const hasComposer = hasComposerHint !== undefined
@@ -305,7 +334,7 @@
       : Boolean(document.getElementById?.('prompt-textarea')
         || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]'));
     const isDot = typeof window !== 'undefined' && typeof window.location?.pathname === 'string' && window.location.pathname.includes('/dots/');
-    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+    const dialogs = cachedDialogs || document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
     const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     let recheckAfterMs = Infinity;
 
@@ -326,7 +355,7 @@
       let hasAllowButton = false;
       if (buttons) {
         for (let j = 0; j < buttons.length; j++) {
-          const btnInfo = classifyButtonText(buttons[j].textContent);
+          const btnInfo = classifyButtonText(extractButtonText(buttons[j]));
           if (btnInfo && btnInfo.kind !== 'deny') {
             hasAllowButton = true;
             break;
@@ -338,8 +367,18 @@
         continue;
       }
 
+      const dlgText = String(dialog.textContent || '').replace(/\s+/g, ' ').trim();
+      // Routine tool-permission confirmation dialogs (including second-step
+      // "Always allow this tool? / Allow future calls to this tool without asking.")
+      // must never be misclassified as unknown-modal.
+      if (dlgText.length <= 1200
+          && /(?:\balways\s+allow\s+this\s+tool\b|\ballow\s+future\s+calls\s+to\s+this\s+tool\b|\ballow\s+chatgpt\s+to\b|\bpermission\s+to\s+(?:use|run|access|connect|read|write)\b|允许未来调用此工具|始终允许此工具|允许\s*chatgpt\s*(?:使用|访问|调用))/i.test(extractButtonText(dialog))
+          && !/(?:recaptcha|hcaptcha|turnstile|captcha|verify\s+you\s+are\s+human|人机验证|图形验证码|\bsession\s+expired\b|会话已过期)/i.test(dlgText)) {
+        firstSeenMap.delete(dialog);
+        continue;
+      }
+
       if (isDot) {
-        const dlgText = dialog.textContent || '';
         if (/(?:sign-in request|take over browser|your dot has control|give control back|return control|接管浏览器|登录请求|归还控制权|交回控制权)/i.test(dlgText)
             && !/(?:recaptcha|hcaptcha|turnstile|captcha|verify you are human|人机验证|图形验证码)/i.test(dlgText)) {
           firstSeenMap.delete(dialog);
@@ -393,10 +432,18 @@
         dialogVisibleCache.set(dialog, res);
         return res;
       };
+      let allDialogs = null;
+      let blockingDialogs = null;
       if (typeof document !== 'undefined' && document.querySelectorAll) {
-        const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
-        for (let i = 0; i < dialogs.length; i++) {
-          if (!isDialogVisible(dialogs[i])) firstSeenMap.delete(dialogs[i]);
+        allDialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
+        blockingDialogs = [];
+        for (let i = 0; i < allDialogs.length; i++) {
+          const dlg = allDialogs[i];
+          const role = dlg.getAttribute?.('role');
+          if (role === 'dialog' || role === 'alertdialog') {
+            blockingDialogs.push(dlg);
+            if (!isDialogVisible(dlg)) firstSeenMap.delete(dlg);
+          }
         }
       }
 
@@ -404,10 +451,10 @@
       if (sessionCtx && sessionCtx.safe === false) return sessionCtx;
       const hasComposerHint = sessionCtx?._hasComposer;
 
-      const oauthCtx = detectOAuthPopup(isDialogVisible, hasComposerHint);
+      const oauthCtx = detectOAuthPopup(isDialogVisible, hasComposerHint, allDialogs);
       if (oauthCtx) return oauthCtx;
 
-      const unknownCtx = detectUnknownModal(isDialogVisible, hasComposerHint);
+      const unknownCtx = detectUnknownModal(isDialogVisible, hasComposerHint, blockingDialogs);
       if (unknownCtx) return unknownCtx;
 
       return { safe: true, kind: 'none', evidence: [], confidence: 1.0 };

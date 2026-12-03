@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { prepareState } from './runtime.mjs';
+import { buildPackage } from '../bootstrap/build-package.mjs';
 import { RUNTIME_FILES } from '../bootstrap/payload-layout.mjs';
 import { verifyOfficialControlSnapshots } from '../bootstrap/acceptance-evidence.mjs';
 
@@ -409,7 +410,6 @@ test('native hosts expose bounded startup status without creating tasks or runti
 
 test('native status reports an unknown startup binding after the saved profile changes', { skip: process.platform !== 'win32' }, async t => {
   const fixture = await hostFixture(t), env = officialHostFixture(fixture);
-  env.SystemRoot = path.join(fixture.base, 'isolated-system-root');
   const profile = path.join(env.APPDATA, 'tunnel-client', 'private-research.yaml');
   const profileSha256 = createHash('sha256').update(fs.readFileSync(profile)).digest('hex');
   const recovery = path.join(env.LOCALAPPDATA, 'AgentContinue');
@@ -796,7 +796,8 @@ test('official runtime revoke and explicit adopt snapshots satisfy acceptance ve
   const operationFile = path.join(f.stateRoot, 'official-runtime-operation.json');
   const capture = (phase, control, operation) => JSON.stringify({
     format: 'agent-continue-official-control-capture', version: 1, phase,
-    observedAt: '2026-11-29T12:00:00.000Z', operationId: JSON.parse(operation).id,
+    observedAt: phase === 'revoked' ? '2026-11-29T12:00:00.000Z' : '2026-11-29T12:00:01.000Z',
+    operationId: JSON.parse(operation).id,
     controlSha256: createHash('sha256').update(control).digest('hex'),
     operationSha256: createHash('sha256').update(operation).digest('hex'),
   }) + '\n';
@@ -820,7 +821,7 @@ test('official runtime revoke and explicit adopt snapshots satisfy acceptance ve
   });
   assert.equal(acceptance.ok, true, JSON.stringify(acceptance));
   assert.deepEqual(acceptance.checks.map(check => check.name),
-    ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture']);
+    ['revoked', 'recovered', 'binding-stable', 'revoked-capture', 'recovered-capture', 'capture-order']);
 });
 
 test('official runtime re-adoption reuses the bound client after revoke stops discovery', { skip: !api }, async t => {
@@ -1047,6 +1048,44 @@ test('official runtime repair requires two consecutive unhealthy observations be
   assert.equal(result.operation.status, 'not-executed');
   assert.equal(result.state.tunnel, 'ready');
   assert.ok(reads >= 2);
+});
+
+test('login recovery never replaces a runtime that started before the repair lock was acquired', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-login-start-only' }));
+  const journal = path.join(f.stateRoot, 'official-runtime-operation.json');
+  const before = fs.readFileSync(journal);
+  const requests = [];
+  for (const client of ['running', 'unknown']) {
+    const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+      id: 'startup-race-' + client, startOnly: true, inspectClient: () => client,
+      fetch: async () => new Response('', { status: 503 }),
+      spawn: (...args) => { requests.push(args); return fakeOfficialChild(); },
+    }));
+    assert.equal(result.operation.status, 'not-executed');
+    assert.deepEqual(fs.readFileSync(journal), before);
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('login recovery can connect a stopped runtime without issuing stop', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f);
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-start-only-stopped' }));
+  let client = 'stopped';
+  const calls = [];
+  const result = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'startup-connect', startOnly: true, inspectClient: () => client,
+    spawn: (_command, args) => {
+      calls.push(args.slice(0, 2));
+      client = 'running';
+      fs.utimesSync(healthFile, new Date(), new Date());
+      return fakeOfficialChild();
+    },
+  }));
+  assert.equal(result.operation.status, 'settled');
+  assert.deepEqual(calls, [['runtimes', 'connect']]);
 });
 
 test('official runtime repair rechecks revocation before stopping an unhealthy client', { skip: !api }, async t => {
@@ -1332,14 +1371,22 @@ test('official doctor refuses ambiguous profiles and missing clients without run
   assert.equal(runs, 0);
 });
 
-test('packaged native payload includes byte-identical diagnostics, startup and host sources', () => {
+test('freshly packaged native payload includes byte-identical diagnostics, startup and host sources', t => {
   for (const name of ['runtime-diagnostics.mjs', 'official-startup.mjs', 'official-startup-runtime.mjs',
     'official-startup-maintenance.mjs', 'device-native-host.mjs']) assert.ok(RUNTIME_FILES.includes(name), name);
-  const manifest = JSON.parse(fs.readFileSync(new URL('../bootstrap/payload-manifest.json', import.meta.url), 'utf8'));
+  const parent = fs.realpathSync.native(os.tmpdir());
+  const root = fs.mkdtempSync(path.join(parent, 'ac-diagnostics-package-'));
+  t.after(() => {
+    assert.equal(path.dirname(fs.realpathSync.native(root)), parent);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const staged = path.join(root, 'package');
+  buildPackage(staged);
+  const manifest = JSON.parse(fs.readFileSync(path.join(staged, 'payload-manifest.json'), 'utf8'));
   for (const name of ['runtime-diagnostics.mjs', 'official-startup.mjs', 'official-startup-runtime.mjs',
     'official-startup-maintenance.mjs', 'device-native-host.mjs']) {
     const source = fs.readFileSync(new URL('./' + name, import.meta.url));
-    const packed = fs.readFileSync(new URL('../bootstrap/payload/' + name, import.meta.url));
+    const packed = fs.readFileSync(path.join(staged, 'payload', name));
     assert.deepEqual(packed, source, name);
     const row = manifest.files.find(value => value.path === name);
     assert.equal(row.bytes, source.length);

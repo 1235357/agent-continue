@@ -11,7 +11,8 @@ import {
   readOfficialStartupRecord,
   writeOfficialStartupRecord,
 } from './official-startup.mjs';
-import { readOfficialStartupStatus, controlOfficialStartup } from './official-startup-runtime.mjs';
+import { readOfficialStartupStatus, controlOfficialStartup, rebindDisabledOfficialStartup } from './official-startup-runtime.mjs';
+import { acquireOfficialRuntimeLock } from './runtime-diagnostics.mjs';
 
 const sid = 'S-1-5-21-100-200-300-1001';
 const profileSha256 = 'b'.repeat(64);
@@ -227,6 +228,70 @@ test('disabling recovery with a changed helper does not authorize that helper', 
   assert.deepEqual(actions, ['disable']);
   assert.deepEqual(fs.readFileSync(f.startupFile), recordAfterDisable);
   assert.deepEqual(fs.readFileSync(f.helperPath), helperBefore);
+});
+
+function rebindFixture(t) {
+  const f = fixture(t);
+  const previous = { ...f.record, enabled: false, helperSha256: '1'.repeat(64) };
+  writeOfficialStartupRecord(f.startupFile, previous);
+  const settings = options(f, { readTask: async () => null, readNodeDigest: () => '2'.repeat(64),
+    executeTask: () => assert.fail('rebind must not change a scheduled task'),
+    executeEntry: () => assert.fail('rebind must not change a startup shortcut') });
+  const proof = { payloadSha256: '3'.repeat(64) };
+  return { f, previous, settings, proof };
+}
+
+test('local startup rebind plans read-only, then replaces the disabled record without enabling it', async t => {
+  const { f, previous, settings, proof } = rebindFixture(t);
+  const plan = await rebindDisabledOfficialStartup(proof, settings);
+  assert.deepEqual(plan, { ok: true, status: 'ready', changed: false, token: plan.token });
+  assert.match(plan.token, /^[a-f0-9]{64}$/);
+  assert.deepEqual(readOfficialStartupRecord(f.startupFile), previous);
+  assert.equal(fs.existsSync(path.join(f.root, 'official-runtime.lock')), false);
+  const applied = await rebindDisabledOfficialStartup({ ...proof, applyToken: plan.token }, settings);
+  assert.deepEqual(applied, { ok: true, status: 'rebound-disabled', changed: true });
+  assert.deepEqual(readOfficialStartupRecord(f.startupFile), { ...f.record, enabled: false });
+  const replay = await rebindDisabledOfficialStartup({ ...proof, applyToken: plan.token }, settings);
+  assert.deepEqual(replay, { ok: true, status: 'already-bound', changed: false });
+});
+
+test('local startup rebind requires a disabled current-user binding and verified absence', async t => {
+  const { f, previous, settings, proof } = rebindFixture(t);
+  const failure = async (overrides, status) => {
+    assert.deepEqual(await rebindDisabledOfficialStartup(proof, { ...settings, ...overrides }), { ok: false, status, changed: false });
+  };
+  await failure({ readRecord: () => f.record }, 'disable-recovery-first');
+  await failure({ currentSid: sid + '1' }, 'binding-unverified');
+  await failure({ readBinding: () => ({ paused: true, profileSha256 }) }, 'binding-unverified');
+  await failure({ readTask: () => ({ ...f.task, state: 'Disabled' }) }, 'startup-registration-present-or-unknown');
+  await failure({ readTask: () => { throw new Error('denied'); } }, 'startup-registration-present-or-unknown');
+  await failure({ readEntry: () => f.observedEntry }, 'startup-registration-present-or-unknown');
+  await failure({ readEntry: () => { throw new Error('denied'); } }, 'startup-registration-present-or-unknown');
+  await failure({ entryFile: null }, 'not-observed');
+  await failure({ readNodeDigest: () => null }, 'launch-node-unverified');
+  assert.deepEqual(readOfficialStartupRecord(f.startupFile), previous);
+});
+
+test('local startup rebind rejects changed payload and launch binary and shares the runtime lock', async t => {
+  const { f, previous, settings, proof } = rebindFixture(t);
+  const { token } = await rebindDisabledOfficialStartup(proof, settings);
+  const apply = { ...proof, applyToken: token };
+  assert.equal((await rebindDisabledOfficialStartup({ ...apply, payloadSha256: '4'.repeat(64) }, settings)).status, 'review-expired');
+  assert.equal((await rebindDisabledOfficialStartup(apply, { ...settings, readNodeDigest: () => '5'.repeat(64) })).status, 'review-expired');
+  const release = acquireOfficialRuntimeLock(settings.repairState);
+  try {
+    assert.equal((await rebindDisabledOfficialStartup(apply, settings)).status, 'busy');
+    assert.equal((await controlOfficialStartup('enable', settings)).operation.status, 'not-executed');
+  } finally { release(); }
+  assert.deepEqual(readOfficialStartupRecord(f.startupFile), previous);
+});
+
+test('local startup rebind never reports success without exact record readback', async t => {
+  const { f, previous, settings, proof } = rebindFixture(t);
+  const { token } = await rebindDisabledOfficialStartup(proof, settings);
+  const result = await rebindDisabledOfficialStartup({ ...proof, applyToken: token }, { ...settings, writeRecord: () => {} });
+  assert.deepEqual(result, { ok: false, status: 'write-unconfirmed', changed: null });
+  assert.deepEqual(readOfficialStartupRecord(f.startupFile), previous);
 });
 
 test('enable falls back to an exact startup shortcut only after task registration is denied', async t => {
