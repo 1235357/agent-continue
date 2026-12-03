@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 import { BROWSER_WAKE_HOST, validPreparedReference } from '../browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_RESTORE, adminBrowserObservation } from '../admin-browser.js';
-import { deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY } from '../device-control.js';
+import { deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY,
+  createOfficialStartupJournal, OFFICIAL_STARTUP_OPERATION_KEY, unresolvedOfficialStartup, sameStartupReceipt } from '../device-control.js';
 import { renderRuntimePayloadState } from '../setup-payload-audit.js';
 
 const source = await fs.readFile(new URL('../devices.js', import.meta.url), 'utf8');
@@ -51,6 +52,7 @@ async function fixture({ browserManaged = false, controlPrepared } = {}) {
     requestingPermission: false, feedback: 'observed', canMutate: true,
   };
   const context = vm.createContext({ renderRuntimePayloadState,
+    createOfficialStartupJournal, OFFICIAL_STARTUP_OPERATION_KEY, unresolvedOfficialStartup, sameStartupReceipt,
     URL, location: { href: 'chrome-extension://jpioilmpbolfokedaefmbfbjeaahfdkl/devices.html' +
       (browserManaged ? '?mode=browser-managed' : '') },
     document: {

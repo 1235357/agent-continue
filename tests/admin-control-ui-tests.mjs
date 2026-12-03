@@ -6,6 +6,7 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from '../admin-control.js';
 import { adminBrowserObservation, adminBrowserPauseRecord } from '../admin-browser.js';
 import { renderRuntimePayloadState } from '../setup-payload-audit.js';
+import * as deviceControl from '../device-control.js';
 
 // Synthetic DOM/worker contract only: no browser, native messaging, disk writes or processes.
 const source = await fs.readFile(new URL('../devices.js', import.meta.url), 'utf8');
@@ -527,7 +528,7 @@ async function fixture({ query = '?mode=browser-managed', granted = true, journa
     await tick();
   };
   const location = new URL('chrome-extension://' + 'a'.repeat(32) + '/devices.html' + query);
-  const context = vm.createContext({ renderRuntimePayloadState,
+  const context = vm.createContext({ ...deviceControl, renderRuntimePayloadState,
     URL, location, console, ...contracts, administratorControlRecord, administratorControlJournal,
     administratorControlSupport, administratorControlStatus,
     addEventListener(name, handler) { pageListeners.set(name, [...(pageListeners.get(name) ?? []), handler]); },

@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { BROWSER_WAKE_HOST } from '../browser-wake.js';
+import { sanitizeNativeBridgeDiagnostic } from '../native-bridge-diagnostics.js';
 
 const clientURL = new URL('../device-control.js', import.meta.url);
 test('device client exists in canonical repository', () => assert.ok(fs.existsSync(clientURL)));
 const client = fs.existsSync(clientURL) ? await import(clientURL) : {};
-const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, controlOfficialStartup, decodeResponse, createDeviceController } = client;
+const { readOfficialStartupOperation } = client;
+const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, decodeResponse, createDeviceController } = client;
 const reply = (request, state = { paused: false, connection: 'ready' }) => ({ ...request, ok: true, state });
 const operation = (id, action = 'reconnect', status = 'in-progress') => ({ id, action, status });
 const envelope = state => reply({ version: 1, id: 'fixture', action: 'status' }, state);
@@ -361,6 +364,251 @@ test('startup controls reject arbitrary actions, hosts and malformed receipts', 
     } }, 'enable', 'fixture', 1000);
     assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
   }
+});
+
+const startupStatusAction = 'official-startup-operation-status';
+const startupOperationReply = (pending, operation) => ({
+  version: 1, id: pending.id, action: startupStatusAction, ok: true, operation,
+});
+
+test('startup operation status queries only the recorded host and preserves each correlated result', async () => {
+  for (const [host, action] of [[HOST, 'enable'], [BROWSER_WAKE_HOST, 'disable']]) {
+    const pending = { id: 'startup-receipt', host, action, replyObserved: false };
+    for (const status of [null, 'in-progress', 'unknown', 'settled', 'not-executed']) {
+      const receipt = status === null ? null : { id: pending.id, action, status };
+      const calls = [];
+      const runtime = { async sendNativeMessage(...args) {
+        calls.push(args);
+        return startupOperationReply(pending, receipt);
+      } };
+      assert.deepEqual(await readOfficialStartupOperation(runtime, pending),
+        { kind: 'observed', operation: receipt });
+      assert.deepEqual(calls, [[host, { version: 1, id: pending.id, action: startupStatusAction, startupAction: action }]]);
+    }
+  }
+});
+
+test('startup operation status rejects invalid pending identities and timeout bounds before transport', async () => {
+  const pending = { id: 'startup-receipt', action: 'enable', host: HOST };
+  let calls = 0;
+  const runtime = { sendNativeMessage() { calls++; } };
+  for (const invalid of [
+    null, {}, Object.create(pending), { ...pending, id: '' }, { ...pending, id: 'bad/id' },
+    { ...pending, action: 'status' }, { ...pending, action: 'constructor' },
+    { ...pending, host: undefined }, { ...pending, host: 'com.agentcontinue.other' },
+  ]) await assert.rejects(readOfficialStartupOperation(runtime, invalid), /^Error: invalid_request$/);
+  for (const timeout of [0, 1.5, Infinity, 120001]) {
+    await assert.rejects(readOfficialStartupOperation(runtime, pending, timeout), /^Error: invalid_request$/);
+  }
+  assert.equal(calls, 0);
+});
+
+test('startup operation status rejects malformed or uncorrelated envelopes and receipts without fallback', async () => {
+  const pending = { id: 'startup-receipt', action: 'enable', host: HOST };
+  const receipt = { id: pending.id, action: pending.action, status: 'settled' };
+  const good = startupOperationReply(pending, receipt);
+  for (const response of [
+    null, { ...good, version: 2 }, { ...good, ok: false }, { ...good, id: 'other' },
+    { ...good, action: 'official-startup-status' }, { ...good, startupAction: pending.action },
+    { version: 1, id: pending.id, action: startupStatusAction, ok: true },
+    { ...good, operation: undefined }, { ...good, operation: [] },
+    { ...good, operation: { ...receipt, id: 'other' } },
+    { ...good, operation: { ...receipt, action: 'disable' } },
+    { ...good, operation: { ...receipt, status: 'unknown-running' } },
+    { ...good, operation: { ...receipt, detail: 'synthetic-private-detail' } },
+  ]) {
+    const hosts = [];
+    const result = await readOfficialStartupOperation({ async sendNativeMessage(host) {
+      hosts.push(host);
+      return response;
+    } }, pending, 1000);
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+    assert.deepEqual(hosts, [HOST]);
+  }
+});
+
+test('startup operation status sanitizes errors and times out once without reporting a late receipt', async () => {
+  const pending = { id: 'startup-receipt', action: 'disable', host: BROWSER_WAKE_HOST };
+  const calls = [], messages = [];
+  let release;
+  const runtime = {
+    sendNativeMessage(host) {
+      calls.push(host);
+      if (calls.length === 1) throw Error('synthetic-private-detail');
+      if (calls.length === 2) return Promise.reject(Error('Specified native messaging host not found.'));
+      return new Promise(resolve => { release = resolve; });
+    },
+    sendMessage(message) { messages.push(message); },
+  };
+  for (const reason of ['transport', 'host-absent', 'timeout']) {
+    assert.deepEqual(await readOfficialStartupOperation(runtime, pending, 5), { kind: 'unavailable', reason });
+  }
+  release(startupOperationReply(pending, null));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [BROWSER_WAKE_HOST, BROWSER_WAKE_HOST, BROWSER_WAKE_HOST]);
+  assert.deepEqual(messages.map(({ type, diagnostic: { durationMs, ...diagnostic } }) => {
+    assert.ok(Number.isSafeInteger(durationMs) && durationMs >= 0);
+    return { type, diagnostic };
+  }), ['transport', 'host-absent', 'timeout'].map(reason => ({
+    type: 'ACTIVITY_DIAGNOSTIC',
+    diagnostic: { code: 'native-bridge', action: startupStatusAction, host: 'device-wake', outcome: 'unavailable', reason },
+  })));
+});
+
+test('startup operation status diagnostics carry only generic attempt metadata', async () => {
+  const pending = { id: 'startup-receipt', action: 'enable', host: HOST };
+  const receipt = { id: pending.id, action: pending.action, status: 'in-progress' };
+  const messages = [];
+  await readOfficialStartupOperation({
+    async sendNativeMessage() { return startupOperationReply(pending, receipt); },
+    sendMessage(message) { messages.push(message); },
+  }, pending, 1000);
+  assert.equal(messages.length, 1);
+  const { type, diagnostic: { durationMs, ...diagnostic } } = messages[0];
+  assert.equal(type, 'ACTIVITY_DIAGNOSTIC');
+  assert.ok(Number.isSafeInteger(durationMs) && durationMs >= 0);
+  assert.deepEqual(diagnostic,
+    { code: 'native-bridge', action: startupStatusAction, host: 'device-control', outcome: 'observed', reason: 'observed' });
+  assert.deepEqual(sanitizeNativeBridgeDiagnostic({
+    ...diagnostic, durationMs, operationId: receipt.id, operationAction: receipt.action,
+    operationStatus: receipt.status, requestId: pending.id, detail: 'synthetic-private-detail',
+  }), { ...diagnostic, durationMs });
+});
+
+test('startup bridge selection prefers the fixed Windows host and probes wake only on verified absence', async () => {
+  const wake = 'com.agentcontinue.device_wake';
+  const state = { enabled: 'not-configured', task: 'not-observed', entry: 'not-observed', mechanism: 'none',
+    helper: 'not-observed', profile: 'not-observed', user: 'not-observed' };
+  const trace = [];
+  for (const [primaryResult, browserManaged, expectedHosts, expected] of [
+    ['valid', true, [HOST], { kind: 'observed', host: HOST }],
+    ['absent', true, [HOST, wake], { kind: 'observed', host: wake }],
+    ['absent', false, [HOST], { kind: 'unavailable', reason: 'host-absent', host: HOST }],
+    ['forbidden', true, [HOST], { kind: 'unavailable', reason: 'transport', host: HOST }],
+    ['transport', true, [HOST], { kind: 'unavailable', reason: 'transport', host: HOST }],
+    ['invalid', true, [HOST], { kind: 'unavailable', reason: 'invalid-response', host: HOST }],
+    ['timeout', true, [HOST], { kind: 'unavailable', reason: 'timeout', host: HOST }],
+  ]) {
+    trace.length = 0;
+    const runtime = { async sendNativeMessage(host, request) {
+      assert.equal(request.action, 'official-startup-status');
+      trace.push(host);
+      if (host === HOST) {
+        if (primaryResult === 'absent') throw Error('Specified native messaging host not found.');
+        if (primaryResult === 'forbidden') throw Error('Access to the specified native messaging host is forbidden.');
+        if (primaryResult === 'transport') throw Error('Native host has exited.');
+        if (primaryResult === 'invalid') return { ...request, ok: true, state: {} };
+        if (primaryResult === 'timeout') return new Promise(() => {});
+      }
+      return { ...request, ok: true, state };
+    } };
+    const result = await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged, timeoutMs: 25 });
+    assert.deepEqual(trace, expectedHosts);
+    assert.deepEqual(result, expected.kind === 'observed' ? { ...expected, state } : expected);
+  }
+});
+
+test('a fresh startup readback reconciles a replied unknown only with verified active or safely inactive state', () => {
+  const enabled = { enabled: 'enabled', task: 'ready', entry: 'not-observed', mechanism: 'task-scheduler',
+    helper: 'valid', profile: 'bound', user: 'current' };
+  const pending = { id: 'startup', action: 'enable', status: 'unknown', replyObserved: true };
+  assert.equal(canResolveOfficialStartupUnknown(pending, enabled), true);
+  assert.equal(canResolveOfficialStartupUnknown(pending,
+    { ...enabled, task: 'disabled', entry: 'ready', mechanism: 'startup-folder' }), true);
+  for (const state of [
+    { ...enabled, user: 'mismatch' }, { ...enabled, profile: 'revoked' }, { ...enabled, helper: 'missing' },
+    { ...enabled, enabled: 'not-configured' }, { ...enabled, task: 'unknown' }, { ...enabled, entry: 'ready' },
+    { ...enabled, entry: 'ready', mechanism: 'conflict' }, { ...enabled, mechanism: 'none' },
+  ]) assert.equal(canResolveOfficialStartupUnknown(pending, state), false);
+  assert.equal(canResolveOfficialStartupUnknown({ ...pending, replyObserved: false }, enabled), false);
+  assert.equal(canResolveOfficialStartupUnknown({ ...pending, status: 'settled' }, enabled), false);
+  const disabled = { ...enabled, enabled: 'disabled', task: 'disabled', mechanism: 'none', helper: 'invalid' };
+  const disable = { ...pending, action: 'disable' };
+  assert.equal(canResolveOfficialStartupUnknown(pending, disabled), true);
+  assert.equal(canResolveOfficialStartupUnknown(pending, { ...enabled, enabled: 'disabled' }), true);
+  assert.equal(canResolveOfficialStartupUnknown(disable, { ...enabled, enabled: 'disabled' }), true);
+  assert.equal(canResolveOfficialStartupUnknown(pending, { ...enabled, enabled: 'disabled', task: 'conflict' }), false);
+  assert.equal(canResolveOfficialStartupUnknown(pending, {
+    ...enabled, enabled: 'disabled', entry: 'ready', mechanism: 'conflict',
+  }), true);
+  assert.equal(canResolveOfficialStartupUnknown(pending, {
+    ...enabled, enabled: 'disabled', entry: 'conflict', mechanism: 'conflict',
+  }), false);
+  assert.equal(canResolveOfficialStartupUnknown(disable, disabled), true);
+  assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, task: 'not-observed' }), true);
+  assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, task: 'ready' }), false);
+  assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, entry: 'ready' }), false);
+  assert.equal(canResolveOfficialStartupUnknown(disable, enabled), false);
+});
+
+test('startup journal serializes tabs, rejects a stale baseline and retains the exact received outcome', async () => {
+  let saved, queue = Promise.resolve();
+  const storage = {
+    async get() { return { [OFFICIAL_STARTUP_OPERATION_KEY]: structuredClone(saved) }; },
+    async set(values) { saved = structuredClone(values[OFFICIAL_STARTUP_OPERATION_KEY]); },
+  };
+  const locks = { request(name, callback) {
+    assert.equal(name, 'agent-continue-official-startup-v1');
+    const work = queue.then(callback);
+    queue = work.catch(() => {});
+    return work;
+  } };
+  const first = createOfficialStartupJournal({ storage, locks });
+  const second = createOfficialStartupJournal({ storage, locks });
+  const a = { id: 'one', action: 'enable', host: HOST };
+  const b = { id: 'two', action: 'disable', host: 'com.agentcontinue.device_wake' };
+  const [sent, rejected] = await Promise.all([first.begin(null, a), second.begin(null, b)]);
+  assert.deepEqual(sent, { ...a, status: 'unknown', replyObserved: false, readbackConfirmed: false });
+  assert.equal(rejected, null);
+  assert.deepEqual(await second.read(), { ok: true, record: sent });
+  assert.equal(await second.recordReply(sent, operation('other', 'enable', 'settled')), null);
+  const enabled = { enabled: 'enabled', task: 'ready', entry: 'not-observed', mechanism: 'task-scheduler',
+    helper: 'valid', profile: 'bound', user: 'current' };
+  assert.equal(await second.confirmReadback(sent, HOST, enabled), null);
+  const received = await first.recordReply(sent, operation('one', 'enable', 'unknown'));
+  assert.equal(received.replyObserved, true);
+  assert.equal(await second.confirmReadback(received, b.host, enabled), null);
+  const confirmed = await second.confirmReadback(received, HOST, enabled);
+  assert.deepEqual(confirmed, { ...received, readbackConfirmed: true });
+  assert.equal(await second.begin(null, b), null);
+  assert.equal(await first.begin(received, b), null);
+  assert.equal(await second.begin(confirmed, b, () => false), null);
+  assert.deepEqual(await second.begin(confirmed, b), { ...b, status: 'unknown', replyObserved: false, readbackConfirmed: false });
+  assert.equal(await first.recordReply(sent, operation('one', 'enable', 'settled')), null);
+  assert.equal((await first.read()).record.id, 'two');
+});
+
+test('startup journal never grants dispatch without an observed write or a usable shared lock', async () => {
+  let saved, mode = 'drops';
+  const storage = {
+    async get() {
+      if (mode === 'readback-down') throw new Error('unreadable journal');
+      return { [OFFICIAL_STARTUP_OPERATION_KEY]: structuredClone(saved) };
+    },
+    async set(values) {
+      if (mode === 'drops') return;
+      saved = structuredClone(values[OFFICIAL_STARTUP_OPERATION_KEY]);
+      if (mode === 'throws-after-write') { mode = 'normal'; throw new Error('lost acknowledgment'); }
+      if (mode === 'fails-readback') mode = 'readback-down';
+    },
+  };
+  const locks = { request: (_, callback) => callback() };
+  const journal = createOfficialStartupJournal({ storage, locks });
+  const request = { id: 'persist', action: 'enable', host: HOST };
+  assert.equal(await createOfficialStartupJournal({ storage }).begin(null, request), null);
+  assert.equal(await journal.begin(null, request), null);
+  mode = 'throws-after-write';
+  assert.equal(await journal.begin(null, request), null);
+  const unsent = (await journal.read()).record;
+  assert.equal(unsent.status, 'not-executed');
+  mode = 'fails-readback';
+  assert.equal(await journal.begin(unsent, { ...request, id: 'unreadable' }), null);
+  mode = 'normal';
+  assert.equal((await journal.read()).record.status, 'unknown');
+  assert.equal(await journal.begin(null, { ...request, id: 'retry' }), null);
+  saved = { ...saved, token: 'malformed' };
+  assert.deepEqual(await journal.read(), { ok: false });
+  assert.equal(await journal.begin(null, request), null);
 });
 
 test('runtime diagnostics reject bad requests and sanitize transport failures', async () => {

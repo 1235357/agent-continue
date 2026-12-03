@@ -86,9 +86,17 @@ try {
     $result=Invoke-ExistingBrowserInstallation $install $extension (Join-Path $root 'archive-only')
     Check (-not $result.ok -and $result.status -ceq 'existing-unconfirmed') 'missing_local_inspection_source_never_downloaded'
     $text=[IO.File]::ReadAllText($source)
-    Check ($text.Contains("if (-not `$script:acReplacePending) { throw 'destination_exists' }")) 'fresh_guard_retained'
-    $dispatch=$text.IndexOf('Invoke-ExistingBrowserInstallation $InstallDir $ExtensionId $PSScriptRoot',[StringComparison]::Ordinal)
-    Check ($dispatch -gt 0 -and $dispatch -lt $text.IndexOf('# Reject a repeated install',[StringComparison]::Ordinal)) 'adoption_before_final_fresh_guard'
+    $calls = @($ast.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true))
+    $dispatch = @($calls | Where-Object { $_.GetCommandName() -ceq 'Invoke-ExistingBrowserInstallation' })
+    $quarantine = @($calls | Where-Object { $_.GetCommandName() -ceq 'Invoke-ExistingInstallQuarantine' })
+    $guard = @($ast.FindAll({param($n)
+        $n -is [Management.Automation.Language.IfStatementAst] -and
+        $n.Clauses[0].Item1.Extent.Text -ceq '-not $script:acReplacePending' -and
+        $n.Clauses[0].Item2.Extent.Text.Contains("throw 'destination_exists'")
+    },$true))
+    Check ($guard.Count -eq 1 -and $quarantine.Count -eq 1 -and
+        $guard[0].Extent.EndOffset -lt $quarantine[0].Extent.StartOffset) 'fresh_guard_retained'
+    Check ($dispatch.Count -eq 1 -and $dispatch[0].Extent.EndOffset -lt $guard[0].Extent.StartOffset) 'adoption_before_final_fresh_guard'
     Check ($text.IndexOf('Assert-BrowserWakeInstallPath $InstallDir',[StringComparison]::Ordinal) -lt
         $text.IndexOf("`$TunnelId = Read-GuidedValue",[StringComparison]::Ordinal)) 'launcher_preflight_before_prompts'
     $inputGate = @($ast.FindAll({param($n)

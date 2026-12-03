@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   OFFICIAL_STARTUP_TASK,
   OFFICIAL_STARTUP_ENTRY,
+  LEGACY_STARTUP_ENTRY_DESCRIPTION,
   defaultOfficialStartupState,
   defaultOfficialStartupEntry,
   buildOfficialStartupEntry,
@@ -106,6 +107,29 @@ test('official startup task inspection accepts only an exact owned definition', 
   for (const change of [{ runLevel: 'Highest' }, { logonType: 'Password' }, { trigger: 'AtStartup' }, { execute: 'C:\\other.exe' }, { actionCount: 2 }, { extra: true }]) {
     assert.equal(parseOfficialStartupTask({ ...task, state: 'Ready', ...change }, task).state, 'conflict');
   }
+});
+
+test('marked ownership rejects legacy or unrelated mechanisms without breaking legacy readback', t => {
+  const f = fixture(t);
+  const marked = { ...record(), bindingId: 'b'.repeat(32) };
+  writeOfficialStartupRecord(f.file, marked);
+  assert.deepEqual(readOfficialStartupRecord(f.file), marked);
+  assert.throws(() => writeOfficialStartupRecord(f.file, { ...marked, bindingId: 'B'.repeat(32) }), /invalid_official_startup_state/);
+
+  const task = buildOfficialStartupTask(marked);
+  const legacyTask = buildOfficialStartupTask(record());
+  assert.equal(parseOfficialStartupTask({ ...task, state: 'Ready' }, task).state, 'ready');
+  assert.equal(parseOfficialStartupTask({ ...legacyTask, state: 'Ready', description: '' }, task).state, 'conflict');
+  assert.equal(parseOfficialStartupTask({ ...legacyTask, state: 'Ready', description: '' }, legacyTask).state, 'ready');
+  assert.equal(parseOfficialStartupTask({ ...task, state: 'Ready' }, legacyTask).state, 'conflict');
+
+  const { entryName: _name, ...entry } = buildOfficialStartupEntry(marked);
+  const legacyEntry = buildOfficialStartupEntry(record());
+  const legacyObservation = { ...entry, description: LEGACY_STARTUP_ENTRY_DESCRIPTION };
+  assert.equal(parseOfficialStartupEntry(entry, entry).state, 'ready');
+  assert.equal(parseOfficialStartupEntry(legacyObservation, entry).state, 'conflict');
+  assert.equal(parseOfficialStartupEntry(legacyObservation, legacyEntry).state, 'ready');
+  assert.equal(parseOfficialStartupEntry(entry, legacyEntry).state, 'conflict');
 });
 
 test('official startup identity requires the exact helper bytes, path and current user', () => {

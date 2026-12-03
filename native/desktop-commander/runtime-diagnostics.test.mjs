@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { prepareState } from './runtime.mjs';
 import { buildPackage } from '../bootstrap/build-package.mjs';
+import { writeStartupOperation } from './official-startup.mjs';
 import { RUNTIME_FILES } from '../bootstrap/payload-layout.mjs';
 import { verifyOfficialControlSnapshots } from '../bootstrap/acceptance-evidence.mjs';
 
@@ -216,9 +217,9 @@ async function hostFixture(t) {
   return { base, app, state, origin: 'chrome-extension://' + extensionId + '/' };
 }
 
-function runHost(fixture, request, origin = fixture.origin, extraArgs = [], env = {}) {
+function runHost(fixture, request, origin = fixture.origin, extraArgs = [], env = {}, nodeArgs = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(fixture.app, 'device-native-host.mjs'), ...extraArgs, origin],
+    const child = spawn(process.execPath, [...nodeArgs, path.join(fixture.app, 'device-native-host.mjs'), ...extraArgs, origin],
       { cwd: fixture.base, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
     const out = [], error = [];
     const timer = setTimeout(() => { child.kill(); reject(new Error('diagnostic_host_timeout')); }, 10000);
@@ -408,8 +409,103 @@ test('native hosts expose bounded startup status without creating tasks or runti
   }
 });
 
+test('native startup operation lookup is read-only, correlated and scoped to the invocation bridge', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  const dir = path.join(env.LOCALAPPDATA, 'AgentContinue');
+  const startupFile = path.join(dir, 'official-runtime-startup.json');
+  writeStartupOperation(startupFile, 'device-wake', 'lookup-exact', 'disable', 'settled');
+  const before = snapshot(dir);
+  const request = { version: 1, id: 'lookup-exact', action: 'official-startup-operation-status', startupAction: 'disable' };
+  const valid = (query, operation) => ({ version: 1, id: query.id, action: query.action, ok: true, operation });
+  for (const [query, args, expected] of [
+    [request, ['--browser-wake'], { id: request.id, action: 'disable', status: 'settled' }],
+    [request, [], null],
+    [{ ...request, id: 'wrong-id' }, ['--browser-wake'], null],
+    [{ ...request, startupAction: 'enable' }, ['--browser-wake'], null],
+  ]) {
+    const result = await runHost(fixture, query, fixture.origin, args, env);
+    assert.equal(result.code, 0, result.error);
+    assert.deepEqual(JSON.parse(result.out.subarray(4).toString('utf8')), valid(query, expected));
+    assert.deepEqual(snapshot(dir), before);
+  }
+  for (const query of [{ ...request, startupAction: 'revoke' }, { ...request, path: 'C:\\other' }]) {
+    const result = await runHost(fixture, query, fixture.origin, ['--browser-wake'], env);
+    assert.equal(result.code, 1);
+    assert.equal(result.out.length, 0);
+    assert.deepEqual(snapshot(dir), before);
+  }
+});
+
+for (const [mode, exitCode, expected] of [['complete', 0, 'settled'], ['interrupt', 78, 'unknown'], ['before-write', 79, 'not-executed']]) {
+  test(`native startup receipt survives a lost reply and process replacement (${mode})`,
+    { skip: process.platform !== 'win32' }, async t => {
+      const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+      const producer = path.join(fixture.base, 'produce-receipt.mjs');
+      const marker = path.join(fixture.base, 'simulated-startup-mutations');
+      fs.writeFileSync(producer, `import fs from 'node:fs';
+import path from 'node:path';
+import { controlOfficialStartup, readOfficialStartupOperation } from './app/official-startup-runtime.mjs';
+const mode = process.argv[2];
+const root = path.join(process.env.LOCALAPPDATA, 'AgentContinue');
+const startupFile = path.join(root, 'official-runtime-startup.json');
+const profileSha256 = 'b'.repeat(64);
+let task = null;
+const result = await controlOfficialStartup('enable', {
+  id: 'host-replacement', bridge: 'device-wake', startupFile,
+  repairState: path.join(root, 'official-runtime.json'),
+  helperPath: path.resolve('app', 'official-startup-maintenance.mjs'),
+  currentSid: 'S-1-5-21-100-200-300-1001',
+  readBinding: () => ({ paused: false, profileSha256 }),
+  readTunnel: () => ({ configuration: 'configured', client: 'stopped' }),
+  readTask: () => {
+    if (mode === 'before-write') {
+      const pending = readOfficialStartupOperation('host-replacement', 'enable', 'device-wake', startupFile);
+      process.exit(pending?.status === 'in-progress' ? 79 : 1);
+    }
+    return task;
+  },
+  readEntry: () => null,
+  executeEntry: () => { throw new Error('real startup shortcut must not be used'); },
+  executeTask: (action, definition) => {
+    if (action !== 'register') throw new Error('unexpected simulated task action');
+    fs.appendFileSync('simulated-startup-mutations', '1', 'utf8');
+    if (mode === 'interrupt') process.exit(78);
+    task = { ...definition, state: 'Ready' };
+  },
+});
+if (result.operation.status !== 'settled') process.exit(1);
+// Deliberately do not send the result back to the browser.
+`);
+      const ran = spawnSync(process.execPath, [producer, mode], {
+        cwd: fixture.base, env: { ...process.env, ...env }, windowsHide: true, encoding: 'utf8', timeout: 10000,
+      });
+      assert.equal(ran.status, exitCode, ran.stderr);
+      assert.equal(ran.stdout, '');
+      if (mode === 'before-write') assert.equal(fs.existsSync(marker), false);
+      else assert.equal(fs.readFileSync(marker, 'utf8'), '1');
+      const recovery = path.join(env.LOCALAPPDATA, 'AgentContinue');
+      const startupFile = path.join(recovery, 'official-runtime-startup.json');
+      if (mode === 'before-write') assert.equal(fs.existsSync(startupFile), false);
+      else assert.equal(JSON.parse(fs.readFileSync(startupFile, 'utf8')).enabled, mode === 'complete');
+      const before = snapshot(recovery);
+      const request = { version: 1, id: 'host-replacement', action: 'official-startup-operation-status', startupAction: 'enable' };
+      const result = await runHost(fixture, request, fixture.origin, ['--browser-wake'], env);
+      assert.equal(result.code, 0, result.error);
+      assert.deepEqual(JSON.parse(result.out.subarray(4).toString('utf8')), {
+        version: 1, id: request.id, action: request.action, ok: true,
+        operation: { id: request.id, action: 'enable', status: expected },
+      });
+      assert.deepEqual(snapshot(recovery), before);
+      if (mode === 'before-write') assert.equal(fs.existsSync(marker), false);
+      else assert.equal(fs.readFileSync(marker, 'utf8'), '1');
+    });
+}
+
 test('native status reports an unknown startup binding after the saved profile changes', { skip: process.platform !== 'win32' }, async t => {
   const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  const systemRoot = path.join(fixture.base, 'isolated-system-root');
+  // Node initializes Windows cryptography before the fixture redirects native probes.
+  const preload = 'data:text/javascript,' + encodeURIComponent(`process.env.SystemRoot = ${JSON.stringify(systemRoot)};`);
   const profile = path.join(env.APPDATA, 'tunnel-client', 'private-research.yaml');
   const profileSha256 = createHash('sha256').update(fs.readFileSync(profile)).digest('hex');
   const recovery = path.join(env.LOCALAPPDATA, 'AgentContinue');
@@ -429,7 +525,7 @@ test('native status reports an unknown startup binding after the saved profile c
   for (const [expected, args] of [['bound', []], ['unknown', ['--browser-wake']]]) {
     if (expected === 'unknown') fs.appendFileSync(profile, '\n');
     const profileBefore = fs.readFileSync(profile);
-    const result = await runHost(fixture, request, fixture.origin, args, env);
+    const result = await runHost(fixture, request, fixture.origin, args, env, ['--import', preload]);
     assert.equal(result.code, 0, result.error);
     assert.equal(result.error, '');
     assert.equal(result.out.readUInt32LE(), result.out.length - 4);

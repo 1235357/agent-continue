@@ -2,7 +2,7 @@ const ACTIONS = new Set([
   'status', 'disconnect-and-pause', 'reconnect', 'repair-saved-connection',
   'runtime-status', 'official-tunnel-status', 'official-tunnel-doctor',
   'official-runtime-adopt', 'official-runtime-repair', 'official-runtime-revoke',
-  'official-startup-status', 'official-startup-enable', 'official-startup-disable',
+  'official-startup-status', 'official-startup-enable', 'official-startup-disable', 'official-startup-operation-status',
   'current-account-setup-status', 'current-account-setup-connect', 'attach-control',
 ]);
 const HOSTS = new Set(['device-control', 'device-wake']);
@@ -111,6 +111,8 @@ export function sanitizeNativeBridgeDiagnostic(value) {
       !OUTCOMES.has(outcome) || !REASONS.has(reason) ||
       !Number.isSafeInteger(durationMs) || durationMs < 0) return null;
   const diagnostic = { code, action, host, outcome, reason, durationMs };
+  // Receipt queries report the bridge attempt, not the pending operation.
+  if (action === 'official-startup-operation-status') return diagnostic;
   const requestId = own(value, 'requestId');
   if (typeof requestId === 'string' && ID.test(requestId)) diagnostic.requestId = requestId;
   const operationId = own(value, 'operationId');

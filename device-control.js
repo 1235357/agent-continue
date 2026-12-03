@@ -1,11 +1,13 @@
-import { BROWSER_DEVICE_MESSAGE } from './browser-wake.js';
+import { BROWSER_DEVICE_MESSAGE, BROWSER_WAKE_HOST } from './browser-wake.js';
 import { sanitizeNativeBridgeDiagnostic } from './native-bridge-diagnostics.js';
 
 export const HOST = 'com.agentcontinue.device_control';
 export const PENDING_KEY = 'deviceControlPendingV1';
 export const PRIORITY_PAUSE_KEY = 'deviceControlPriorityPauseV1';
 export const REVISION_KEY = 'deviceControlRevisionV1';
+export const OFFICIAL_STARTUP_OPERATION_KEY = 'officialStartupOperationV1';
 const LOCK = 'agent-continue-device-control-v1';
+const STARTUP_LOCK = 'agent-continue-official-startup-v1';
 const browserScope = ':browser-managed';
 const validTarget = value => value === null || typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const actions = new Set(['status', 'disconnect-and-pause', 'reconnect', 'repair-saved-connection']);
@@ -298,6 +300,120 @@ export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(
   } catch (error) {
     return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }
+}
+
+export async function readOfficialStartupOperation(runtime, pending, timeoutMs = 5000) {
+  if (!pending || typeof pending !== 'object' || Array.isArray(pending) ||
+      !['id', 'action', 'host'].every(key => Object.hasOwn(pending, key))) throw new Error('invalid_request');
+  const { id, action: startupAction, host } = pending;
+  if (!validID(id) || !['enable', 'disable'].includes(startupAction) || ![HOST, BROWSER_WAKE_HOST].includes(host) ||
+      !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw new Error('invalid_request');
+  const action = 'official-startup-operation-status';
+  const request = Object.freeze({ version: 1, id, action, startupAction });
+  const startedAt = Date.now();
+  let response, timer;
+  try {
+    response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+  } catch (error) {
+    return bridgeUnavailable(runtime, action, host, startedAt, bridgeFailureReason(error));
+  } finally { clearTimeout(timer); }
+
+  const op = response?.operation;
+  if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'operation']) ||
+      response.version !== 1 || response.id !== id || response.action !== action || response.ok !== true ||
+      (op !== null && (!exactKeys(op, ['id', 'action', 'status']) || op.id !== id || op.action !== startupAction ||
+       !['in-progress', 'unknown', 'settled', 'not-executed'].includes(op.status)))) {
+    return bridgeUnavailable(runtime, action, host, startedAt, 'invalid-response');
+  }
+  reportBridgeDiagnostic(runtime, action, host, startedAt, 'observed', 'observed');
+  return { kind: 'observed', operation: op === null ? null : Object.freeze({ id, action: startupAction, status: op.status }) };
+}
+
+export async function observeOfficialStartupBridge(runtime, { allowWake = () => false, timeoutMs = 5000 } = {}) {
+  const current = await readOfficialStartupStatus(runtime, undefined, timeoutMs, HOST);
+  if (current.kind === 'unavailable' && current.reason === 'host-absent' && allowWake() === true) {
+    return { ...await readOfficialStartupStatus(runtime, undefined, timeoutMs, BROWSER_WAKE_HOST), host: BROWSER_WAKE_HOST };
+  }
+  return { ...current, host: HOST };
+}
+
+export const hasOwnedStartupDuplicate = state => Boolean(state && state.mechanism === 'conflict' &&
+  state.task === 'ready' && state.entry === 'ready');
+
+export function canResolveOfficialStartupUnknown(operation, state) {
+  if (operation?.status !== 'unknown' || operation.replyObserved !== true ||
+      !validOfficialStartupState(state) || state.user !== 'current') return false;
+  const taskInactive = ['disabled', 'not-observed'].includes(state.task);
+  const ownedMechanism = state.mechanism === 'task-scheduler' && state.task === 'ready' && state.entry === 'not-observed' ||
+    state.mechanism === 'startup-folder' && taskInactive && state.entry === 'ready';
+  if (!['enable', 'disable'].includes(operation.action)) return false;
+  if (state.enabled === 'disabled') {
+    return ownedMechanism || hasOwnedStartupDuplicate(state) ||
+      state.mechanism === 'none' && taskInactive && state.entry === 'not-observed';
+  }
+  return operation.action === 'enable' && state.enabled === 'enabled' &&
+    state.helper === 'valid' && state.profile === 'bound' && ownedMechanism;
+}
+
+const startupReceiptKeys = ['id', 'action', 'host', 'status', 'replyObserved', 'readbackConfirmed'];
+export const sameStartupReceipt = (left, right) => left === right || Boolean(left && right &&
+  startupReceiptKeys.every(key => left[key] === right[key]));
+const validStartupReceipt = value => exactKeys(value, startupReceiptKeys) && validID(value.id) &&
+  ['enable', 'disable'].includes(value.action) && [HOST, BROWSER_WAKE_HOST].includes(value.host) &&
+  ['unknown', 'settled', 'not-executed'].includes(value.status) && typeof value.replyObserved === 'boolean' &&
+  typeof value.readbackConfirmed === 'boolean' && (!value.readbackConfirmed || value.replyObserved && value.status === 'unknown') &&
+  (value.status !== 'settled' || value.replyObserved);
+export const unresolvedOfficialStartup = receipt => receipt?.status === 'unknown' && !receipt.readbackConfirmed;
+
+export function createOfficialStartupJournal({ storage, locks }) {
+  const supported = typeof locks?.request === 'function' && typeof storage?.get === 'function' &&
+    typeof storage?.set === 'function';
+  async function read() {
+    try {
+      const value = (await storage.get([OFFICIAL_STARTUP_OPERATION_KEY]))[OFFICIAL_STARTUP_OPERATION_KEY] ?? null;
+      return value === null || validStartupReceipt(value) ? { ok: true, record: value } : { ok: false };
+    } catch { return { ok: false }; }
+  }
+  async function change(expected, next, permit = () => true) {
+    if (!supported || !validStartupReceipt(next)) return null;
+    try {
+      return await locks.request(STARTUP_LOCK, async () => {
+        const before = await read();
+        if (!before.ok || !sameStartupReceipt(before.record, expected) || !await permit()) return null;
+        await storage.set({ [OFFICIAL_STARTUP_OPERATION_KEY]: next });
+        const after = await read();
+        return after.ok && sameStartupReceipt(after.record, next) ? after.record : null;
+      });
+    } catch { return null; }
+  }
+  const cancelUnsent = pending => pending && unresolvedOfficialStartup(pending) && !pending.replyObserved
+    ? change(pending, { ...pending, status: 'not-executed' }) : null;
+  return Object.freeze({
+    supported,
+    read,
+    async begin(expected, { id, action, host }, permit) {
+      if (unresolvedOfficialStartup(expected)) return null;
+      const pending = { id, action, host, status: 'unknown', replyObserved: false, readbackConfirmed: false };
+      const admitted = await change(expected, pending, permit);
+      // Only this live admission knows it did not dispatch if persistence was not verified.
+      if (!admitted) await cancelUnsent(pending);
+      return admitted;
+    },
+    recordReply(pending, operation) {
+      if (!pending || !unresolvedOfficialStartup(pending) || pending.replyObserved ||
+          operation?.id !== pending.id || operation?.action !== pending.action) return null;
+      return change(pending, { ...pending, status: operation.status, replyObserved: true });
+    },
+    cancelUnsent,
+    confirmReadback(pending, host, state) {
+      if (!unresolvedOfficialStartup(pending) || pending.host !== host ||
+          !canResolveOfficialStartupUnknown(pending, state)) return null;
+      return change(pending, { ...pending, readbackConfirmed: true });
+    },
+  });
 }
 
 export async function controlOfficialStartup(runtime, action, id = crypto.randomUUID(), timeoutMs = 45000, host = HOST) {

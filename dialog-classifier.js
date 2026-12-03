@@ -131,16 +131,6 @@
     return true;
   }
 
-  function pruneHiddenDialogTimers(styleCache = null) {
-    if (typeof document === 'undefined' || !document.querySelectorAll) return;
-    const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
-    for (let i = 0; i < dialogs.length; i++) {
-      if (!isVisibleBlockingDialog(dialogs[i], styleCache)) {
-        firstSeenMap.delete(dialogs[i]);
-      }
-    }
-  }
-
   function resetDialogTimers() {
     if (typeof document === 'undefined' || !document.querySelectorAll) return;
     const dialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]');
@@ -278,7 +268,7 @@
     return { _hasComposer: hasComposer };
   }
 
-  function detectOAuthPopup(isDialogVisible, hasComposerHint, cachedDialogs = null) {
+  function detectOAuthPopup(dialogs, isDialogVisible, hasComposerHint) {
     const evidence = [];
     const hostname = typeof window !== 'undefined' && window.location ? window.location.hostname || '' : '';
     const hasComposer = hasComposerHint !== undefined
@@ -291,10 +281,6 @@
       evidence.push(`navigated-to-oauth-host:${hostname}`);
       return { safe: false, kind: 'oauth-popup', evidence, evidenceFlags: ['popup-oauth', hasComposer ? 'composer-present' : 'no-composer'], surface: 'page', composerPresent: hasComposer, confidence: 0.95 };
     }
-
-    if (typeof document === 'undefined' || (!cachedDialogs && !document.querySelectorAll)) return null;
-
-    const dialogs = cachedDialogs || document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
 
     for (let i = 0; i < dialogs.length; i++) {
       const dialog = dialogs[i];
@@ -326,24 +312,19 @@
     return null;
   }
 
-  function detectUnknownModal(isDialogVisible, hasComposerHint, cachedDialogs = null) {
-    if (typeof document === 'undefined' || !document.querySelectorAll) return null;
+  function detectUnknownModal(dialogs, hasComposerHint) {
+    if (!dialogs.length) return null;
 
     const hasComposer = hasComposerHint !== undefined
       ? hasComposerHint
       : Boolean(document.getElementById?.('prompt-textarea')
         || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]'));
     const isDot = typeof window !== 'undefined' && typeof window.location?.pathname === 'string' && window.location.pathname.includes('/dots/');
-    const dialogs = cachedDialogs || document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
     const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     let recheckAfterMs = Infinity;
 
     for (let i = 0; i < dialogs.length; i++) {
       const dialog = dialogs[i];
-      if (!isDialogVisible(dialog)) {
-        firstSeenMap.delete(dialog);
-        continue;
-      }
       if (!String(dialog.textContent || '').trim()
           && !dialog.querySelector?.('button, [role="button"], [role="option"], [role="radio"], input, textarea, select, [contenteditable="true"], [role="textbox"], a, label, iframe, img[alt], svg, canvas')) {
         firstSeenMap.delete(dialog);
@@ -432,29 +413,25 @@
         dialogVisibleCache.set(dialog, res);
         return res;
       };
-      let allDialogs = null;
-      let blockingDialogs = null;
-      if (typeof document !== 'undefined' && document.querySelectorAll) {
-        allDialogs = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]');
-        blockingDialogs = [];
-        for (let i = 0; i < allDialogs.length; i++) {
-          const dlg = allDialogs[i];
-          const role = dlg.getAttribute?.('role');
-          if (role === 'dialog' || role === 'alertdialog') {
-            blockingDialogs.push(dlg);
-            if (!isDialogVisible(dlg)) firstSeenMap.delete(dlg);
-          }
-        }
+      const dialogs = typeof document !== 'undefined'
+        ? document.querySelectorAll?.('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]') ?? []
+        : [];
+      const visibleRoleDialogs = [];
+      for (const dialog of dialogs) {
+        const role = dialog.getAttribute('role');
+        if (role !== 'dialog' && role !== 'alertdialog') continue;
+        if (isDialogVisible(dialog)) visibleRoleDialogs.push(dialog);
+        else firstSeenMap.delete(dialog);
       }
 
       const sessionCtx = detectSessionExpired();
       if (sessionCtx && sessionCtx.safe === false) return sessionCtx;
       const hasComposerHint = sessionCtx?._hasComposer;
 
-      const oauthCtx = detectOAuthPopup(isDialogVisible, hasComposerHint, allDialogs);
+      const oauthCtx = detectOAuthPopup(dialogs, isDialogVisible, hasComposerHint);
       if (oauthCtx) return oauthCtx;
 
-      const unknownCtx = detectUnknownModal(isDialogVisible, hasComposerHint, blockingDialogs);
+      const unknownCtx = detectUnknownModal(visibleRoleDialogs, hasComposerHint);
       if (unknownCtx) return unknownCtx;
 
       return { safe: true, kind: 'none', evidence: [], confidence: 1.0 };

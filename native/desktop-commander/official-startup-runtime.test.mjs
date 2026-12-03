@@ -10,8 +10,9 @@ import {
   buildOfficialStartupEntry,
   readOfficialStartupRecord,
   writeOfficialStartupRecord,
+  writeStartupOperation,
 } from './official-startup.mjs';
-import { readOfficialStartupStatus, controlOfficialStartup, rebindDisabledOfficialStartup } from './official-startup-runtime.mjs';
+import { readOfficialStartupStatus, controlOfficialStartup, readOfficialStartupOperation, rebindDisabledOfficialStartup } from './official-startup-runtime.mjs';
 import { acquireOfficialRuntimeLock } from './runtime-diagnostics.mjs';
 
 const sid = 'S-1-5-21-100-200-300-1001';
@@ -48,6 +49,34 @@ function options(f, overrides = {}) {
   };
 }
 
+test('receipt lookup rereads queued phase after writer exits rather than trusting stale preparation', t => {
+  const f = fixture(t);
+  const outcomes = new Map([
+    ['unchanged', 'not-executed'], ['mutating', 'unknown'], ['finished', 'settled'], ['unreadable', 'unknown'],
+  ]);
+  const advance = status => {
+    const id = 'advance-' + status;
+    writeStartupOperation(f.startupFile, 'device-control', id, 'enable', 'preparing');
+    const probe = t.mock.method(process, 'kill', (pid, signal) => {
+      assert.equal(pid, process.pid);
+      assert.equal(signal, 0);
+      if (status === 'mutating' || status === 'finished') {
+        writeStartupOperation(f.startupFile, 'device-control', id, 'enable', 'in-progress');
+      }
+      if (status === 'finished') writeStartupOperation(f.startupFile, 'device-control', id, 'enable', 'settled');
+      if (status === 'unreadable') {
+        const key = createHash('sha256').update(id, 'ascii').digest('hex');
+        fs.writeFileSync(path.join(path.dirname(f.startupFile), 'official-startup-operations', key + '.json'), '{');
+      }
+      throw Object.assign(new Error('synthetic exited writer'), { code: 'ESRCH' });
+    });
+    try {
+      assert.equal(readOfficialStartupOperation(id, 'enable', 'device-control', f.startupFile).status, outcomes.get(status));
+    } finally { probe.mock.restore(); }
+  };
+  for (const status of outcomes.keys()) advance(status);
+});
+
 test('startup status is bounded and distinguishes not-configured state', async t => {
   const f = fixture(t);
   const value = await readOfficialStartupStatus(options(f, { readTask: async () => null }));
@@ -66,6 +95,104 @@ test('startup status child processes fit inside the native diagnostic deadline',
 test('startup task observation preserves the single-action constraint', () => {
   const source = fs.readFileSync(new URL('./official-startup-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /actionCount\s*=\s*\$task\.Actions\.Count/);
+  assert.match(source, /Get-ScheduledTask[^\n]+-ErrorAction Stop/);
+  assert.match(source, /CmdletizationQuery_NotFound,Get-ScheduledTask/);
+  assert.match(source, /\$logon\.Enabled -eq \$true -and \$appliesToPrincipal/);
+  assert.match(source, /\$logon\.UserId -eq \$task\.Principal\.UserId/);
+});
+
+test('startup mutations do not touch either startup mechanism while the official runtime lock is held', async t => {
+  const f = fixture(t);
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  const io = options(f, {
+    executeTask: () => assert.fail('scheduler must not change'),
+    executeEntry: () => assert.fail('shortcut must not change'),
+    writeRecord: () => assert.fail('saved startup configuration must not change'),
+  });
+  const release = acquireOfficialRuntimeLock(io.repairState);
+  try {
+    for (const action of ['enable', 'disable']) {
+      const result = await controlOfficialStartup(action, io);
+      assert.equal(result.operation.status, 'not-executed');
+      assert.deepEqual(readOfficialStartupRecord(f.startupFile), f.record);
+    }
+  } finally { release(); }
+  assert.equal(fs.existsSync(path.join(f.root, 'official-runtime.lock')), false);
+});
+
+test('abandoned official runtime lock has one recovery claimant', t => {
+  const f = fixture(t), io = options(f), file = path.join(f.root, 'official-runtime.lock');
+  fs.writeFileSync(file, JSON.stringify({ format: 'agent-continue-official-lock', version: 1, pid: 12345 }));
+  let recoveryChecks = 0;
+  const release = acquireOfficialRuntimeLock(io.repairState, pid => {
+    assert.equal(pid, 12345);
+    recoveryChecks++;
+    assert.throws(() => acquireOfficialRuntimeLock(io.repairState, () => {
+      assert.fail('contender must not inspect the stale owner with recovery already held');
+    }), /official_control_busy/);
+    return false;
+  });
+  try {
+    assert.equal(recoveryChecks, 1);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pid, process.pid);
+    assert.equal(fs.existsSync(file + '.recovery'), false);
+  } finally { release(); }
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('startup persists the exact bridge request before mutation and recovers the terminal receipt without replay', async t => {
+  const f = fixture(t);
+  const id = 'startup-verify-receipt', bridge = 'device-wake';
+  let task = null, calls = 0;
+  const io = options(f, {
+    id, bridge, readTask: async () => task,
+    executeTask: async (action, definition) => {
+      assert.equal(action, 'register');
+      assert.deepEqual(readOfficialStartupOperation(id, 'enable', bridge, f.startupFile),
+        { id, action: 'enable', status: 'in-progress' });
+      calls++;
+      task = { ...definition, state: 'Ready' };
+    },
+  });
+  const result = await controlOfficialStartup('enable', io);
+  assert.equal(result.operation.status, 'settled');
+  assert.deepEqual(readOfficialStartupOperation(id, 'enable', bridge, f.startupFile), result.operation);
+  assert.equal(readOfficialStartupOperation(id, 'disable', bridge, f.startupFile), null);
+  assert.equal(readOfficialStartupOperation(id, 'enable', 'device-control', f.startupFile), null);
+  assert.equal(readOfficialStartupOperation('unrelated', 'enable', bridge, f.startupFile), null);
+  assert.deepEqual((await controlOfficialStartup('enable', io)).operation, result.operation);
+  assert.equal((await controlOfficialStartup('disable', io)).operation.status, 'not-executed');
+  const disable = await controlOfficialStartup('disable', {
+    ...io, bridge: 'device-control', id: 'later-disable',
+    executeTask: async action => {
+      assert.equal(action, 'disable');
+      task = { ...task, state: 'Disabled' };
+    },
+  });
+  assert.equal(disable.operation.status, 'settled');
+  await controlOfficialStartup('enable', io);
+  assert.equal((await controlOfficialStartup('enable', { ...io, bridge: 'device-control' })).operation.status, 'not-executed');
+  assert.equal(task.state, 'Disabled');
+  assert.equal(readOfficialStartupOperation(id, 'enable', bridge, f.startupFile)?.status, 'settled');
+  assert.equal(calls, 1);
+});
+
+test('startup refuses to mutate when its native receipt cannot be read', async t => {
+  const f = fixture(t), id = 'unreadable';
+  const key = createHash('sha256').update(id, 'ascii').digest('hex');
+  const bad = path.join(path.dirname(f.startupFile), 'official-startup-operations', key + '.json');
+  fs.mkdirSync(path.dirname(bad), { recursive: true });
+  fs.writeFileSync(bad, '{"id":"malformed"}');
+  const io = options(f, {
+    id,
+    readTask: async () => null,
+    executeTask: () => assert.fail('unverified receipt must not change tasks'),
+    executeEntry: () => assert.fail('unverified receipt must not change shortcuts'),
+    writeRecord: () => assert.fail('unverified receipt must not write configuration'),
+  });
+  const result = await controlOfficialStartup('enable', io);
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(fs.existsSync(f.startupFile), false);
 });
 
 test('startup status validates helper, user, profile and exact task definition', async t => {
@@ -76,6 +203,8 @@ test('startup status validates helper, user, profile and exact task definition',
     helper: 'valid', profile: 'bound', user: 'current' });
   const conflict = await readOfficialStartupStatus(options(f, { readTask: async () => ({ ...f.task, runLevel: 'Highest' }) }));
   assert.equal(conflict.task, 'conflict');
+  const wrongTrigger = await readOfficialStartupStatus(options(f, { readTask: async () => ({ ...f.task, trigger: 'Other' }) }));
+  assert.equal(wrongTrigger.task, 'conflict');
   const drift = await readOfficialStartupStatus(options(f, { readBinding: () => ({ paused: false, profileSha256: 'c'.repeat(64) }) }));
   assert.equal(drift.profile, 'drift');
   const revoked = await readOfficialStartupStatus(options(f, { readBinding: () => ({ paused: true, profileSha256 }) }));
@@ -140,8 +269,9 @@ test('enable registers only an exact current-user limited logon task and persist
   }));
   assert.deepEqual(result.operation, { id: 'startup-enable', action: 'enable', status: 'settled' });
   assert.equal(result.state.task, 'ready');
-  assert.deepEqual(calls, [['register', buildOfficialStartupTask({ nodePath: f.record.nodePath, helperPath: f.helperPath, userSid: sid })]]);
   const saved = readOfficialStartupRecord(f.startupFile);
+  assert.match(saved.bindingId, /^[a-f0-9]{32}$/);
+  assert.deepEqual(calls, [['register', buildOfficialStartupTask(saved)]]);
   assert.equal(saved.enabled, true);
   assert.equal(saved.userSid, sid);
   assert.equal(JSON.stringify(result).includes(f.helperPath), false);
@@ -184,27 +314,87 @@ test('enable refuses revoked, drifted, ambiguous and conflicting states without 
 test('enable reuses an exact disabled task instead of registering another', async t => {
   const f = fixture(t), calls = [];
   writeOfficialStartupRecord(f.startupFile, { ...f.record, enabled: false });
+  let taskValue = { ...f.task, state: 'Disabled' };
   const result = await controlOfficialStartup('enable', options(f, {
-    readTask: async () => ({ ...f.task, state: 'Disabled' }),
-    executeTask: async (action, task) => { calls.push([action, task]); },
+    readTask: async () => taskValue,
+    executeTask: async (action, task) => { calls.push([action, task]); taskValue = { ...task, state: 'Ready' }; },
   }));
   assert.equal(result.operation.status, 'settled');
   assert.deepEqual(calls, [['enable', buildOfficialStartupTask({ nodePath: f.record.nodePath, helperPath: f.helperPath, userSid: sid })]]);
 });
 
+test('enable remains disabled when a successful registration cannot be read back', async t => {
+  const f = fixture(t);
+  let commands = 0;
+  const result = await controlOfficialStartup('enable', options(f, {
+    readTask: async () => null,
+    executeTask: async () => { commands++; },
+  }));
+  assert.equal(commands, 1);
+  assert.equal(result.state.enabled, 'disabled');
+  assert.equal(result.state.mechanism, 'none');
+  assert.equal(result.operation.status, 'unknown');
+});
+
+test('enable is unknown when neither task nor fallback shortcut is observed', async t => {
+  const f = fixture(t);
+  let commands = 0;
+  const result = await controlOfficialStartup('enable', options(f, {
+    readTask: async () => null,
+    executeTask: async () => { throw new Error('task_registration_denied'); },
+    executeEntry: async () => { commands++; },
+  }));
+  assert.equal(commands, 1);
+  assert.equal(result.state.entry, 'not-observed');
+  assert.equal(result.operation.status, 'unknown');
+});
+
 test('disable persists false before disabling the exact task even with invalid configuration', async t => {
   const f = fixture(t), calls = [];
   writeOfficialStartupRecord(f.startupFile, f.record);
+  let taskValue = f.task;
   const result = await controlOfficialStartup('disable', options(f, {
+    readTask: async () => taskValue,
     readTunnel: async () => ({ configuration: 'invalid', client: 'stopped', tunnel: 'unknown', paused: false }),
     executeTask: async (action, task) => {
       assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
       calls.push([action, task]);
+      taskValue = { ...task, state: 'Disabled' };
     },
   }));
   assert.equal(result.operation.status, 'settled');
   assert.deepEqual(calls, [['disable', buildOfficialStartupTask({ nodePath: f.record.nodePath, helperPath: f.helperPath, userSid: sid })]]);
   assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
+});
+
+test('disable is unknown when the record is disabled but the task still reads as ready', async t => {
+  const f = fixture(t);
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  let commands = 0;
+  const result = await controlOfficialStartup('disable', options(f, {
+    executeTask: async () => { commands++; },
+  }));
+  assert.equal(commands, 1);
+  assert.equal(result.state.enabled, 'disabled');
+  assert.equal(result.state.task, 'ready');
+  assert.equal(result.operation.status, 'unknown');
+});
+
+test('disable does not treat a failed task query as verified absence', async t => {
+  const f = fixture(t);
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  let attempted = false;
+  const result = await controlOfficialStartup('disable', options(f, {
+    readTask: async () => {
+      if (attempted) throw new Error('SYNTHETIC_READ_FAILURE');
+      return f.task;
+    },
+    executeTask: async () => { attempted = true; },
+  }));
+  assert.equal(attempted, true);
+  assert.equal(result.state.enabled, 'disabled');
+  assert.equal(result.state.task, 'unknown');
+  assert.equal(result.operation.status, 'unknown');
 });
 
 test('disabling recovery with a changed helper does not authorize that helper', async t => {
@@ -301,13 +491,15 @@ test('enable falls back to an exact startup shortcut only after task registratio
     readTask: async () => null,
     readEntry: async () => entryValue,
     executeTask: async () => { throw new Error('task_registration_denied'); },
-    executeEntry: async (action, entry) => { calls.push([action, entry]); entryValue = f.observedEntry; },
+    executeEntry: async (action, entry) => { calls.push([action, entry]); entryValue = { ...f.observedEntry, description: entry.description }; },
   }));
   assert.equal(result.operation.status, 'settled');
   assert.equal(result.state.mechanism, 'startup-folder');
   assert.equal(result.state.entry, 'ready');
-  assert.deepEqual(calls, [['register', f.entry]]);
-  assert.equal(readOfficialStartupRecord(f.startupFile).enabled, true);
+  const saved = readOfficialStartupRecord(f.startupFile);
+  assert.match(saved.bindingId, /^[a-f0-9]{32}$/);
+  assert.deepEqual(calls, [['register', buildOfficialStartupEntry(saved)]]);
+  assert.equal(saved.enabled, true);
 });
 
 test('enable does not fall back for unrelated task failures', async t => {
@@ -318,9 +510,11 @@ test('enable does not fall back for unrelated task failures', async t => {
     executeTask: async () => { throw new Error('SYNTHETIC_PRIVATE_TASK_ERROR'); },
     executeEntry: async () => { calls++; },
   }));
-  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.operation.status, 'unknown');
   assert.equal(calls, 0);
-  assert.equal(fs.existsSync(f.startupFile), false);
+  const { bindingId, ...saved } = readOfficialStartupRecord(f.startupFile);
+  assert.match(bindingId, /^[a-f0-9]{32}$/);
+  assert.deepEqual(saved, { ...f.record, enabled: false });
 });
 
 test('startup shortcut conflicts block enable and disable removes only an exact entry', async t => {
@@ -335,35 +529,117 @@ test('startup shortcut conflicts block enable and disable removes only an exact 
   assert.equal(conflict.operation.status, 'not-executed');
   assert.equal(calls, 0);
   const removed = [];
+  let entryValue = f.observedEntry;
   const result = await controlOfficialStartup('disable', options(f, {
+    id: 'disable-exact-entry',
     readTask: async () => null,
-    readEntry: async () => f.observedEntry,
-    executeEntry: async (action, entry) => { removed.push([action, entry]); },
+    readEntry: async () => entryValue,
+    executeEntry: async (action, entry) => { removed.push([action, entry]); entryValue = null; },
   }));
   assert.equal(result.operation.status, 'settled');
   assert.deepEqual(removed, [['remove', f.entry]]);
   assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
 });
 
-test('task command failure does not invent enabled state', async t => {
+test('task command failure is unknown and does not enable the saved record', async t => {
   const f = fixture(t);
   const result = await controlOfficialStartup('enable', options(f, {
     readTask: async () => null,
     executeTask: async () => { throw new Error('SYNTHETIC_PRIVATE_TASK_ERROR'); },
   }));
-  assert.equal(result.operation.status, 'not-executed');
-  assert.equal(fs.existsSync(f.startupFile), false);
+  assert.equal(result.operation.status, 'unknown');
+  assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
   assert.equal(JSON.stringify(result).includes('SYNTHETIC_PRIVATE_TASK_ERROR'), false);
 });
 
 test('a record write failure after task registration remains unknown', async t => {
   const f = fixture(t);
+  let task = null;
   const result = await controlOfficialStartup('enable', options(f, {
-    readTask: async () => null,
-    writeRecord: () => { throw new Error('SYNTHETIC_PRIVATE_WRITE_ERROR'); },
+    readTask: async () => task,
+    executeTask: async (_, definition) => {
+      assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
+      task = { ...definition, state: 'Ready' };
+    },
+    writeRecord: (file, value) => {
+      if (value.enabled) throw new Error('SYNTHETIC_PRIVATE_WRITE_ERROR');
+      writeOfficialStartupRecord(file, value);
+    },
   }));
   assert.equal(result.operation.status, 'unknown');
+  assert.equal(result.state.enabled, 'disabled');
+  assert.equal(result.state.mechanism, 'task-scheduler');
   assert.equal(JSON.stringify(result).includes('SYNTHETIC_PRIVATE_WRITE_ERROR'), false);
+});
+
+test('first enable neither adopts preexisting Windows mechanisms nor registers before verified inactive state', async t => {
+  for (const mode of ['unowned-task', 'unowned-entry', 'invalid-readback']) {
+    const f = fixture(t);
+    let mutations = 0;
+    const result = await controlOfficialStartup('enable', options(f, {
+      readTask: async () => mode === 'unowned-task' ? f.task : null,
+      readEntry: async () => mode === 'unowned-entry' ? f.observedEntry : null,
+      writeRecord: () => { assert.equal(mode, 'invalid-readback'); },
+      executeTask: () => { mutations++; },
+      executeEntry: () => { mutations++; },
+    }));
+    assert.equal(result.operation.status, mode === 'invalid-readback' ? 'unknown' : 'not-executed');
+    assert.equal(fs.existsSync(f.startupFile), false);
+    assert.equal(mutations, 0);
+  }
+});
+
+test('a matching unmarked task appearing during registration is never armed or disabled', async t => {
+  const f = fixture(t);
+  let taskValue = null;
+  const calls = [];
+  const overrides = {
+    readTask: async () => taskValue,
+    executeTask: async action => {
+      calls.push(action);
+      if (action === 'register') {
+        taskValue = { ...f.task, description: '' };
+        throw new Error('task_already_exists');
+      }
+    },
+  };
+  const first = await controlOfficialStartup('enable', options(f, overrides));
+  assert.equal(first.operation.status, 'unknown');
+  assert.equal(first.state.task, 'conflict');
+  assert.equal(first.state.enabled, 'disabled');
+  const retry = await controlOfficialStartup('enable', options(f, { ...overrides, id: 'startup-enable-retry' }));
+  assert.equal(retry.operation.status, 'not-executed');
+  const disable = await controlOfficialStartup('disable', options(f, { ...overrides, id: 'startup-disable' }));
+  assert.equal(disable.state.task, 'conflict');
+  assert.deepEqual(calls, ['register']);
+  assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
+});
+
+test('write success followed by unreadable readback keeps the marked shortcut', async t => {
+  const f = fixture(t), calls = [];
+  let entry = null, failRead = false;
+  const result = await controlOfficialStartup('enable', options(f, {
+    readTask: async () => null,
+    readEntry: async () => entry,
+    executeTask: async () => { throw new Error('task_registration_denied'); },
+    executeEntry: async (action, expected) => {
+      calls.push(action);
+      entry = { ...f.observedEntry, description: expected.description };
+    },
+    readRecord: file => {
+      if (failRead) { failRead = false; throw new Error('readback_failed'); }
+      return readOfficialStartupRecord(file);
+    },
+    writeRecord: (file, value) => {
+      writeOfficialStartupRecord(file, value);
+      if (value.enabled) failRead = true;
+    },
+  }));
+  assert.equal(result.operation.status, 'unknown');
+  assert.equal(result.state.enabled, 'enabled');
+  assert.equal(result.state.mechanism, 'startup-folder');
+  assert.deepEqual(calls, ['register']);
+  assert.equal(readOfficialStartupRecord(f.startupFile).enabled, true);
 });
 
 test('task enable followed by shortcut cleanup failure remains unknown', async t => {
@@ -380,4 +656,34 @@ test('task enable followed by shortcut cleanup failure remains unknown', async t
   assert.equal(taskValue?.state, 'Ready');
   assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
   assert.equal(JSON.stringify(result).includes('SYNTHETIC_PRIVATE_ENTRY_ERROR'), false);
+});
+
+test('enable preserves the fallback shortcut until the exact task is read back ready', async t => {
+  const f = fixture(t), calls = [];
+  const disabled = { ...f.record, enabled: false };
+  writeOfficialStartupRecord(f.startupFile, disabled);
+  const result = await controlOfficialStartup('enable', options(f, {
+    readTask: async () => null,
+    readEntry: async () => f.observedEntry,
+    executeTask: async action => { calls.push(action); },
+    executeEntry: async action => { calls.push(action); },
+  }));
+  assert.deepEqual(calls, ['register']);
+  assert.equal(result.operation.status, 'unknown');
+  assert.equal(result.state.mechanism, 'startup-folder');
+  assert.deepEqual(readOfficialStartupRecord(f.startupFile), disabled);
+});
+
+test('an already enabled record with a missing mechanism does not create another startup owner', async t => {
+  const f = fixture(t), calls = [];
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  const result = await controlOfficialStartup('enable', options(f, {
+    readTask: async () => null,
+    executeTask: async action => { calls.push(action); },
+    executeEntry: async action => { calls.push(action); },
+  }));
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.state.enabled, 'enabled');
+  assert.equal(result.state.mechanism, 'none');
+  assert.deepEqual(calls, []);
 });
