@@ -435,7 +435,7 @@ test('native startup operation lookup is read-only, correlated and scoped to the
   }
 });
 
-for (const [mode, exitCode, expected] of [['complete', 0, 'settled'], ['interrupt', 78, 'in-progress']]) {
+for (const [mode, exitCode, expected] of [['complete', 0, 'settled'], ['interrupt', 78, 'unknown']]) {
   test(`native startup receipt survives a lost reply and process replacement (${mode})`,
     { skip: process.platform !== 'win32' }, async t => {
       const fixture = await hostFixture(t), env = officialHostFixture(fixture);

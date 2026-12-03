@@ -416,6 +416,28 @@ function writeOfficialOperation(file, id, action, status) {
   writeOfficialRecord(file, { format: officialOperationFormat, version: 1, id, action, status });
 }
 
+function clearAbandonedOfficialLock(file, isAlive) {
+  const recovery = file + '.recovery';
+  let fd;
+  try { fd = fs.openSync(recovery, 'wx', 0o600); }
+  catch { throw new Error('official_control_busy'); }
+  try {
+    // Recheck only after winning exclusive recovery; a stale observation cannot remove a replacement.
+    const record = regularBytes(file, 256);
+    const value = record ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(record.bytes)) : null;
+    if (!exact(value, ['format', 'version', 'pid']) || value.format !== officialLockFormat || value.version !== 1 ||
+        !Number.isInteger(value.pid) || value.pid <= 0 || isAlive(value.pid) !== false) {
+      throw new Error('official_control_busy');
+    }
+    fs.unlinkSync(file);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw new Error('official_control_busy');
+  } finally {
+    fs.closeSync(fd);
+    try { fs.unlinkSync(recovery); } catch {}
+  }
+}
+
 function acquireOfficialLock(file, isAlive) {
   const bytes = JSON.stringify({ format: officialLockFormat, version: 1, pid: process.pid }) + '\n';
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -423,18 +445,7 @@ function acquireOfficialLock(file, isAlive) {
     try { fd = fs.openSync(file, 'wx', 0o600); }
     catch (error) {
       if (error.code !== 'EEXIST') throw new Error('official_control_lock_failed');
-      try {
-        const record = regularBytes(file, 256);
-        const value = record ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(record.bytes)) : null;
-        if (!exact(value, ['format', 'version', 'pid']) || value.format !== officialLockFormat || value.version !== 1 ||
-            !Number.isInteger(value.pid) || value.pid <= 0 || isAlive(value.pid) !== false) {
-          throw new Error('official_control_busy');
-        }
-        fs.unlinkSync(file);
-      } catch (lockError) {
-        if (lockError.code === 'ENOENT') continue;
-        throw new Error('official_control_busy');
-      }
+      clearAbandonedOfficialLock(file, isAlive);
       continue;
     }
     try { fs.writeFileSync(fd, bytes); }
@@ -451,7 +462,7 @@ function acquireOfficialLock(file, isAlive) {
   throw new Error('official_control_busy');
 }
 
-const officialProcessAlive = pid => {
+export const officialProcessAlive = pid => {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'ESRCH' ? false : null; }
 };
 

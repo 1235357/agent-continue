@@ -7,8 +7,9 @@ export const OFFICIAL_STARTUP_ENTRY = 'AgentContinue Official Runtime.lnk';
 const format = 'agent-continue-official-startup';
 const keys = ['format', 'version', 'enabled', 'taskName', 'nodePath', 'helperPath', 'helperSha256', 'userSid', 'profileSha256'];
 const operationFormat = 'agent-continue-official-startup-operation';
-const operationKeys = ['format', 'version', 'bridge', 'id', 'action', 'status'];
+const operationKeys = ['format', 'version', 'bridge', 'id', 'action', 'status', 'writerPid'];
 const bridges = ['device-control', 'device-wake'];
+const maxStartupOperations = 2048;
 const exact = (value, required) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   required.every(key => Object.hasOwn(value, key)) && Object.keys(value).length === required.length;
 const fail = code => { throw new Error(code); };
@@ -92,32 +93,50 @@ function writeStartupJson(file, value) {
 const validOperation = value => exact(value, operationKeys) && value.format === operationFormat &&
   value.version === 1 && bridges.includes(value.bridge) && typeof value.id === 'string' &&
   /^[a-zA-Z0-9_-]{1,64}$/.test(value.id) && ['enable', 'disable'].includes(value.action) &&
-  ['in-progress', 'unknown', 'settled', 'not-executed'].includes(value.status);
+  ['in-progress', 'unknown', 'settled', 'not-executed'].includes(value.status) &&
+  Number.isSafeInteger(value.writerPid) && value.writerPid > 0;
 
-function startupOperationFile(startupFile, bridge) {
-  if (typeof startupFile !== 'string' || !path.isAbsolute(startupFile) || !bridges.includes(bridge)) {
+function startupOperationFile(startupFile, id) {
+  if (typeof startupFile !== 'string' || !path.isAbsolute(startupFile) ||
+      typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) {
     fail('invalid_official_startup_operation');
   }
-  return path.join(path.dirname(startupFile), `official-startup-${bridge}-operation.json`);
+  const key = crypto.createHash('sha256').update(id, 'ascii').digest('hex');
+  return path.join(path.dirname(startupFile), 'official-startup-operations', key + '.json');
 }
 
-export function readStartupOperation(startupFile, bridge) {
-  const file = startupOperationFile(startupFile, bridge);
-  try { fs.lstatSync(file); }
+export function readStartupOperation(startupFile, id) {
+  const file = startupOperationFile(startupFile, id);
+  try {
+    const dir = fs.lstatSync(path.dirname(file));
+    if (!dir.isDirectory() || dir.isSymbolicLink()) fail('invalid_official_startup_operation');
+    fs.lstatSync(file);
+  }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   const bytes = regular(file, 1024);
   if (!bytes) fail('invalid_official_startup_operation');
   const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-  if (!validOperation(value) || value.bridge !== bridge) fail('invalid_official_startup_operation');
-  return Object.freeze({ id: value.id, action: value.action, status: value.status });
+  if (!validOperation(value) || value.id !== id) fail('invalid_official_startup_operation');
+  return Object.freeze({ bridge: value.bridge, id: value.id, action: value.action, status: value.status, writerPid: value.writerPid });
 }
 
 export function writeStartupOperation(startupFile, bridge, id, action, status) {
-  const value = { format: operationFormat, version: 1, bridge, id, action, status };
+  const value = { format: operationFormat, version: 1, bridge, id, action, status, writerPid: process.pid };
   if (!validOperation(value)) fail('invalid_official_startup_operation');
-  writeStartupJson(startupOperationFile(startupFile, bridge), value);
-  const observed = readStartupOperation(startupFile, bridge);
-  if (observed?.id !== id || observed.action !== action || observed.status !== status) fail('official_startup_write_failed');
+  const file = startupOperationFile(startupFile, id);
+  const previous = readStartupOperation(startupFile, id);
+  if (previous && (previous.bridge !== bridge || previous.action !== action ||
+      previous.status !== 'in-progress' || status === 'in-progress' || previous.writerPid !== process.pid)) {
+    fail('official_startup_operation_already_consumed');
+  }
+  if (!previous) {
+    ensureRoot(file);
+    if (fs.readdirSync(path.dirname(file)).length >= maxStartupOperations) fail('official_startup_operation_limit');
+  }
+  writeStartupJson(file, value);
+  const observed = readStartupOperation(startupFile, id);
+  if (observed?.bridge !== bridge || observed.action !== action ||
+      observed.status !== status || observed.writerPid !== process.pid) fail('official_startup_write_failed');
 }
 
 export function buildOfficialStartupTask({ nodePath, helperPath, userSid } = {}) {

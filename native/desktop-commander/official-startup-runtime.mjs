@@ -18,7 +18,7 @@ import {
   writeOfficialStartupRecord,
   writeStartupOperation,
 } from './official-startup.mjs';
-import { acquireOfficialRuntimeLock, readOfficialRuntimeBinding, readOfficialTunnelStatus } from './runtime-diagnostics.mjs';
+import { acquireOfficialRuntimeLock, officialProcessAlive, readOfficialRuntimeBinding, readOfficialTunnelStatus } from './runtime-diagnostics.mjs';
 
 const startupStateKeys = ['enabled', 'task', 'entry', 'mechanism', 'helper', 'profile', 'user'];
 const optionKeys = ['platform', 'env', 'startupFile', 'entryFile', 'repairState', 'helperPath', 'nodePath', 'currentSid',
@@ -220,9 +220,9 @@ export async function controlOfficialStartup(action, options = {}) {
   try {
     let previous;
     try {
-      previous = readStartupOperation(io.startupFile, io.bridge);
-      if (previous?.id === io.id) {
-        const status = previous.action !== action ? 'not-executed' :
+      previous = readStartupOperation(io.startupFile, io.id);
+      if (previous) {
+        const status = previous.action !== action || previous.bridge !== io.bridge ? 'not-executed' :
           previous.status === 'in-progress' ? 'unknown' : previous.status;
         return await result(status);
       }
@@ -239,8 +239,10 @@ export async function controlOfficialStartup(action, options = {}) {
 export function readOfficialStartupOperation(id, action, bridge, startupFile = defaultOfficialStartupState()) {
   if (!validID(id) || !['enable', 'disable'].includes(action)) throw new Error('invalid_startup_control');
   if (!startupFile) return null;
-  const value = readStartupOperation(startupFile, bridge);
-  return value?.id === id && value.action === action ? value : null;
+  const value = readStartupOperation(startupFile, id);
+  if (!value || value.bridge !== bridge || value.action !== action) return null;
+  const status = value.status === 'in-progress' && officialProcessAlive(value.writerPid) === false ? 'unknown' : value.status;
+  return Object.freeze({ id, action, status });
 }
 
 async function changeOfficialStartup(action, io, result) {
