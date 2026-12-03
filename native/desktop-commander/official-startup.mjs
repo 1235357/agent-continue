@@ -6,6 +6,9 @@ export const OFFICIAL_STARTUP_TASK = 'AgentContinue Official Runtime';
 export const OFFICIAL_STARTUP_ENTRY = 'AgentContinue Official Runtime.lnk';
 const format = 'agent-continue-official-startup';
 const keys = ['format', 'version', 'enabled', 'taskName', 'nodePath', 'helperPath', 'helperSha256', 'userSid', 'profileSha256'];
+const operationFormat = 'agent-continue-official-startup-operation';
+const operationKeys = ['format', 'version', 'bridge', 'id', 'action', 'status'];
+const bridges = ['device-control', 'device-wake'];
 const exact = (value, required) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   required.every(key => Object.hasOwn(value, key)) && Object.keys(value).length === required.length;
 const fail = code => { throw new Error(code); };
@@ -69,17 +72,52 @@ export function writeOfficialStartupRecord(file, value) {
       path.win32.basename(value.nodePath).toLowerCase() !== 'node.exe' || !localPath(value.helperPath) ||
       path.win32.basename(value.helperPath) !== 'official-startup-maintenance.mjs' ||
       !hash(value.helperSha256) || !sid(value.userSid) || !hash(value.profileSha256)) fail('invalid_official_startup_state');
+  writeStartupJson(file, value);
+}
+
+function writeStartupJson(file, value) {
   ensureRoot(file);
   const temporary = path.join(path.dirname(file), '.' + path.basename(file) + '.' + crypto.randomUUID() + '.tmp');
   let created = false;
   try {
-    fs.writeFileSync(temporary, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(temporary, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600, flush: true });
     created = true;
     fs.renameSync(temporary, file);
   } catch {
     if (created) { try { fs.unlinkSync(temporary); } catch { } }
     fail('official_startup_write_failed');
   }
+}
+
+const validOperation = value => exact(value, operationKeys) && value.format === operationFormat &&
+  value.version === 1 && bridges.includes(value.bridge) && typeof value.id === 'string' &&
+  /^[a-zA-Z0-9_-]{1,64}$/.test(value.id) && ['enable', 'disable'].includes(value.action) &&
+  ['in-progress', 'unknown', 'settled', 'not-executed'].includes(value.status);
+
+function startupOperationFile(startupFile, bridge) {
+  if (typeof startupFile !== 'string' || !path.isAbsolute(startupFile) || !bridges.includes(bridge)) {
+    fail('invalid_official_startup_operation');
+  }
+  return path.join(path.dirname(startupFile), `official-startup-${bridge}-operation.json`);
+}
+
+export function readStartupOperation(startupFile, bridge) {
+  const file = startupOperationFile(startupFile, bridge);
+  try { fs.lstatSync(file); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  const bytes = regular(file, 1024);
+  if (!bytes) fail('invalid_official_startup_operation');
+  const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  if (!validOperation(value) || value.bridge !== bridge) fail('invalid_official_startup_operation');
+  return Object.freeze({ id: value.id, action: value.action, status: value.status });
+}
+
+export function writeStartupOperation(startupFile, bridge, id, action, status) {
+  const value = { format: operationFormat, version: 1, bridge, id, action, status };
+  if (!validOperation(value)) fail('invalid_official_startup_operation');
+  writeStartupJson(startupOperationFile(startupFile, bridge), value);
+  const observed = readStartupOperation(startupFile, bridge);
+  if (observed?.id !== id || observed.action !== action || observed.status !== status) fail('official_startup_write_failed');
 }
 
 export function buildOfficialStartupTask({ nodePath, helperPath, userSid } = {}) {

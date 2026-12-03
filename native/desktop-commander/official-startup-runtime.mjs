@@ -14,13 +14,15 @@ import {
   parseOfficialStartupEntry,
   parseOfficialStartupTask,
   readOfficialStartupRecord,
+  readStartupOperation,
   writeOfficialStartupRecord,
+  writeStartupOperation,
 } from './official-startup.mjs';
 import { acquireOfficialRuntimeLock, readOfficialRuntimeBinding, readOfficialTunnelStatus } from './runtime-diagnostics.mjs';
 
 const startupStateKeys = ['enabled', 'task', 'entry', 'mechanism', 'helper', 'profile', 'user'];
 const optionKeys = ['platform', 'env', 'startupFile', 'entryFile', 'repairState', 'helperPath', 'nodePath', 'currentSid',
-  'readRecord', 'readTask', 'readEntry', 'readBinding', 'readTunnel', 'executeTask', 'executeEntry', 'writeRecord', 'id', 'action'];
+  'readRecord', 'readTask', 'readEntry', 'readBinding', 'readTunnel', 'executeTask', 'executeEntry', 'writeRecord', 'id', 'action', 'bridge'];
 const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const quote = value => "'" + value.replaceAll("'", "''") + "'";
@@ -128,6 +130,7 @@ function resolveOptions(options = {}, control = false) {
     platform: process.platform, env, startupFile, entryFile: defaultOfficialStartupEntry(env),
     repairState: startupFile ? path.join(path.dirname(startupFile), 'official-runtime.json') : null,
     helperPath: defaultHelperPath, nodePath: process.execPath, currentSid: null,
+    bridge: 'device-control',
     readRecord: file => readOfficialStartupRecord(file),
     readTask: (env) => readTask(env), readEntry: (env) => readStartupEntry(env),
     readBinding: file => readOfficialRuntimeBinding(file),
@@ -143,7 +146,7 @@ function resolveOptions(options = {}, control = false) {
       io.startupFile !== null && (typeof io.startupFile !== 'string' || !path.isAbsolute(io.startupFile)) ||
       io.entryFile !== null && (typeof io.entryFile !== 'string' || !path.isAbsolute(io.entryFile)) ||
       io.repairState !== null && (typeof io.repairState !== 'string' || !path.isAbsolute(io.repairState)) ||
-      typeof io.helperPath !== 'string' || !path.isAbsolute(io.helperPath) ||
+      typeof io.helperPath !== 'string' || !path.isAbsolute(io.helperPath) || !['device-control', 'device-wake'].includes(io.bridge) ||
       io.nodePath !== null && typeof io.nodePath !== 'string' || io.currentSid !== null && typeof io.currentSid !== 'string' ||
       typeof io.readRecord !== 'function' || typeof io.readTask !== 'function' || typeof io.readEntry !== 'function' ||
       typeof io.readBinding !== 'function' || typeof io.readTunnel !== 'function' ||
@@ -214,8 +217,30 @@ export async function controlOfficialStartup(action, options = {}) {
   let release;
   try { release = acquireOfficialRuntimeLock(io.repairState); }
   catch { return result('not-executed'); }
-  try { return await changeOfficialStartup(action, io, result); }
+  try {
+    let previous;
+    try {
+      previous = readStartupOperation(io.startupFile, io.bridge);
+      if (previous?.id === io.id) {
+        const status = previous.action !== action ? 'not-executed' :
+          previous.status === 'in-progress' ? 'unknown' : previous.status;
+        return await result(status);
+      }
+      writeStartupOperation(io.startupFile, io.bridge, io.id, action, 'in-progress');
+    } catch { return await result('not-executed'); }
+    const outcome = await changeOfficialStartup(action, io, result);
+    try { writeStartupOperation(io.startupFile, io.bridge, io.id, action, outcome.operation.status); }
+    catch { return Object.freeze({ ...outcome, operation: operation('unknown') }); }
+    return outcome;
+  }
   finally { release(); }
+}
+
+export function readOfficialStartupOperation(id, action, bridge, startupFile = defaultOfficialStartupState()) {
+  if (!validID(id) || !['enable', 'disable'].includes(action)) throw new Error('invalid_startup_control');
+  if (!startupFile) return null;
+  const value = readStartupOperation(startupFile, bridge);
+  return value?.id === id && value.action === action ? value : null;
 }
 
 async function changeOfficialStartup(action, io, result) {

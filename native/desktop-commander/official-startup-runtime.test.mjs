@@ -11,7 +11,7 @@ import {
   readOfficialStartupRecord,
   writeOfficialStartupRecord,
 } from './official-startup.mjs';
-import { readOfficialStartupStatus, controlOfficialStartup } from './official-startup-runtime.mjs';
+import { readOfficialStartupStatus, controlOfficialStartup, readOfficialStartupOperation } from './official-startup-runtime.mjs';
 import { acquireOfficialRuntimeLock } from './runtime-diagnostics.mjs';
 
 const sid = 'S-1-5-21-100-200-300-1001';
@@ -89,6 +89,46 @@ test('startup mutations do not touch either startup mechanism while the official
     }
   } finally { release(); }
   assert.equal(fs.existsSync(path.join(f.root, 'official-runtime.lock')), false);
+});
+
+test('startup persists the exact bridge request before mutation and recovers the terminal receipt without replay', async t => {
+  const f = fixture(t);
+  const id = 'startup-verify-receipt', bridge = 'device-wake';
+  let task = null, calls = 0;
+  const io = options(f, {
+    id, bridge, readTask: async () => task,
+    executeTask: async (action, definition) => {
+      assert.equal(action, 'register');
+      assert.deepEqual(readOfficialStartupOperation(id, 'enable', bridge, f.startupFile),
+        { id, action: 'enable', status: 'in-progress' });
+      calls++;
+      task = { ...definition, state: 'Ready' };
+    },
+  });
+  const result = await controlOfficialStartup('enable', io);
+  assert.equal(result.operation.status, 'settled');
+  assert.deepEqual(readOfficialStartupOperation(id, 'enable', bridge, f.startupFile), result.operation);
+  assert.equal(readOfficialStartupOperation(id, 'disable', bridge, f.startupFile), null);
+  assert.equal(readOfficialStartupOperation(id, 'enable', 'device-control', f.startupFile), null);
+  assert.equal(readOfficialStartupOperation('unrelated', 'enable', bridge, f.startupFile), null);
+  assert.deepEqual((await controlOfficialStartup('enable', io)).operation, result.operation);
+  assert.equal((await controlOfficialStartup('disable', io)).operation.status, 'not-executed');
+  assert.equal(calls, 1);
+});
+
+test('startup refuses to mutate when its native receipt cannot be read', async t => {
+  const f = fixture(t), bad = path.join(path.dirname(f.startupFile), 'official-startup-device-control-operation.json');
+  fs.mkdirSync(path.dirname(bad));
+  fs.writeFileSync(bad, '{"id":"malformed"}');
+  const io = options(f, {
+    readTask: async () => null,
+    executeTask: () => assert.fail('unverified receipt must not change tasks'),
+    executeEntry: () => assert.fail('unverified receipt must not change shortcuts'),
+    writeRecord: () => assert.fail('unverified receipt must not write configuration'),
+  });
+  const result = await controlOfficialStartup('enable', io);
+  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(fs.existsSync(f.startupFile), false);
 });
 
 test('startup status validates helper, user, profile and exact task definition', async t => {
@@ -358,6 +398,7 @@ test('startup shortcut conflicts block enable and disable removes only an exact 
   const removed = [];
   let entryValue = f.observedEntry;
   const result = await controlOfficialStartup('disable', options(f, {
+    id: 'disable-exact-entry',
     readTask: async () => null,
     readEntry: async () => entryValue,
     executeEntry: async (action, entry) => { removed.push([action, entry]); entryValue = null; },

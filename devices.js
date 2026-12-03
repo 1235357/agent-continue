@@ -1,5 +1,5 @@
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
-import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
+import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
@@ -133,6 +133,7 @@ const catalog = {
   '未执行登录恢复变更。': 'The sign-in recovery change was not executed.',
   '登录恢复操作结果未知；不会自动重试。': 'The sign-in recovery outcome is unknown; there is no automatic retry.',
   '登录恢复操作记录不可用或已变化；未发送新的操作。': 'The sign-in recovery operation record is unavailable or changed. No new operation was sent.',
+  '已从原本机桥接读回上次操作的回执；未重新发送操作。': 'The original bridge returned the previous operation receipt. The operation was not sent again.',
   '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。':
     'A read-only check verified the current configuration. The previous operation remains unconfirmed and was not retried.',
   '登录恢复请求被拒绝；结果未确认，不会自动重试。':
@@ -1462,8 +1463,24 @@ async function checkOfficialStartupStatus() {
       officialStartupControlFeedback = '登录恢复操作记录不可用或已变化；未发送新的操作。';
       return;
     }
-    const pending = unresolvedOfficialStartup(snapshot.record) ? snapshot.record : null;
+    let journalReceipt = snapshot.record;
+    let pending = unresolvedOfficialStartup(journalReceipt) ? journalReceipt : null;
     const pinnedHost = pending?.host;
+    let recoveredReceipt = false;
+    if (pending && !pending.replyObserved) {
+      const response = await readOfficialStartupOperation(runtime, pending);
+      if (!stillEligible()) return;
+      if (response.kind === 'observed' && response.operation && response.operation.status !== 'in-progress') {
+        const saved = await officialStartupJournal.recordReply(pending, response.operation);
+        if (saved) {
+          recoveredReceipt = saved.status !== 'unknown';
+          journalReceipt = saved;
+          pending = unresolvedOfficialStartup(saved) ? saved : null;
+          await refreshOfficialStartupJournal();
+        }
+        if (!stillEligible()) return;
+      }
+    }
     const result = pinnedHost
       ? { ...await readOfficialStartupStatus(runtime, undefined, 5000, pinnedHost), host: pinnedHost }
       : await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged && stillEligible() });
@@ -1475,7 +1492,6 @@ async function checkOfficialStartupStatus() {
         if (!stillEligible()) return;
         if (official.kind === 'observed') tunnelForFirstEnable = official.state;
       }
-      let journalReceipt = snapshot.record;
       const readbackConfirmed = pending?.host === result.host && canResolveOfficialStartupUnknown(pending, result.state)
         ? await officialStartupJournal.confirmReadback(pending, result.host, result.state) : null;
       if (!stillEligible()) return;
@@ -1490,6 +1506,8 @@ async function checkOfficialStartupStatus() {
       const helperUnavailable = ['enabled', 'disabled'].includes(enabled) && ['invalid', 'missing'].includes(helper);
       if (readbackConfirmed) {
         officialStartupControlFeedback = '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。';
+      } else if (recoveredReceipt) {
+        officialStartupControlFeedback = '已从原本机桥接读回上次操作的回执；未重新发送操作。';
       } else {
         officialStartupControlFeedback = officialStartupOutcomeUnresolved() ?
           '登录恢复操作结果未知；不会自动重试。' : helperUnavailable ?

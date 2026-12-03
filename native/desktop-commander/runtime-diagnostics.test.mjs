@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { prepareState } from './runtime.mjs';
+import { writeStartupOperation } from './official-startup.mjs';
 import { RUNTIME_FILES } from '../bootstrap/payload-layout.mjs';
 import { verifyOfficialControlSnapshots } from '../bootstrap/acceptance-evidence.mjs';
 
@@ -404,6 +405,33 @@ test('native hosts expose bounded startup status without creating tasks or runti
     assert.deepEqual(response, { ...request, ok: true, state: { enabled: 'not-configured', task: 'not-observed',
       entry: 'not-observed', mechanism: 'none', helper: 'not-observed', profile: 'not-observed', user: 'not-observed' } });
     assert.deepEqual(snapshot(fixture.state), before);
+  }
+});
+
+test('native startup operation lookup is read-only, correlated and scoped to the invocation bridge', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+  const dir = path.join(env.LOCALAPPDATA, 'AgentContinue');
+  const startupFile = path.join(dir, 'official-runtime-startup.json');
+  writeStartupOperation(startupFile, 'device-wake', 'lookup-exact', 'disable', 'settled');
+  const before = snapshot(dir);
+  const request = { version: 1, id: 'lookup-exact', action: 'official-startup-operation-status', startupAction: 'disable' };
+  const valid = (query, operation) => ({ version: 1, id: query.id, action: query.action, ok: true, operation });
+  for (const [query, args, expected] of [
+    [request, ['--browser-wake'], { id: request.id, action: 'disable', status: 'settled' }],
+    [request, [], null],
+    [{ ...request, id: 'wrong-id' }, ['--browser-wake'], null],
+    [{ ...request, startupAction: 'enable' }, ['--browser-wake'], null],
+  ]) {
+    const result = await runHost(fixture, query, fixture.origin, args, env);
+    assert.equal(result.code, 0, result.error);
+    assert.deepEqual(JSON.parse(result.out.subarray(4).toString('utf8')), valid(query, expected));
+    assert.deepEqual(snapshot(dir), before);
+  }
+  for (const query of [{ ...request, startupAction: 'revoke' }, { ...request, path: 'C:\\other' }]) {
+    const result = await runHost(fixture, query, fixture.origin, ['--browser-wake'], env);
+    assert.equal(result.code, 1);
+    assert.equal(result.out.length, 0);
+    assert.deepEqual(snapshot(dir), before);
   }
 });
 

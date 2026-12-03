@@ -302,6 +302,36 @@ export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(
   } finally { clearTimeout(timer); }
 }
 
+export async function readOfficialStartupOperation(runtime, pending, timeoutMs = 5000) {
+  if (!pending || typeof pending !== 'object' || Array.isArray(pending) ||
+      !['id', 'action', 'host'].every(key => Object.hasOwn(pending, key))) throw new Error('invalid_request');
+  const { id, action: startupAction, host } = pending;
+  if (!validID(id) || !['enable', 'disable'].includes(startupAction) || ![HOST, BROWSER_WAKE_HOST].includes(host) ||
+      !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000) throw new Error('invalid_request');
+  const action = 'official-startup-operation-status';
+  const request = Object.freeze({ version: 1, id, action, startupAction });
+  const startedAt = Date.now();
+  let response, timer;
+  try {
+    response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+  } catch (error) {
+    return bridgeUnavailable(runtime, action, host, startedAt, bridgeFailureReason(error));
+  } finally { clearTimeout(timer); }
+
+  const op = response?.operation;
+  if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'operation']) ||
+      response.version !== 1 || response.id !== id || response.action !== action || response.ok !== true ||
+      (op !== null && (!exactKeys(op, ['id', 'action', 'status']) || op.id !== id || op.action !== startupAction ||
+       !['in-progress', 'unknown', 'settled', 'not-executed'].includes(op.status)))) {
+    return bridgeUnavailable(runtime, action, host, startedAt, 'invalid-response');
+  }
+  reportBridgeDiagnostic(runtime, action, host, startedAt, 'observed', 'observed');
+  return { kind: 'observed', operation: op === null ? null : Object.freeze({ id, action: startupAction, status: op.status }) };
+}
+
 export async function observeOfficialStartupBridge(runtime, { allowWake = () => false, timeoutMs = 5000 } = {}) {
   const current = await readOfficialStartupStatus(runtime, undefined, timeoutMs, HOST);
   if (current.kind === 'unavailable' && current.reason === 'host-absent' && allowWake() === true) {

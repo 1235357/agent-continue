@@ -5,7 +5,7 @@ const matchesOrigin = (args, origin) => args[0] === origin &&
   (args.length === 1 || process.platform === 'win32' && args.length === 2 && /^--parent-window=\d{1,20}$/.test(args[1]));
 
 const preparedActions = new Set(['prepared-review', 'prepared-revoke']);
-const diagnosticActions = new Set(['runtime-status', 'official-tunnel-status', 'official-tunnel-doctor', 'official-startup-status']);
+const diagnosticActions = new Set(['runtime-status', 'official-tunnel-status', 'official-tunnel-doctor', 'official-startup-status', 'official-startup-operation-status']);
 const officialRuntimeActions = new Map([
   ['official-runtime-adopt', 'adopt'],
   ['official-runtime-repair', 'repair'],
@@ -19,7 +19,9 @@ const directActions = new Set([...diagnosticActions, ...officialRuntimeActions.k
 const exact = (value,keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key=>Object.hasOwn(value,key));
 const validDiagnostic = (request, action) => action === request?.action && directActions.has(action) &&
-  (exact(request,['version','id','action']) || action === 'runtime-status' &&
+  (action === 'official-startup-operation-status'
+    ? exact(request,['version','id','action','startupAction']) && ['enable','disable'].includes(request.startupAction)
+    : exact(request,['version','id','action']) || action === 'runtime-status' &&
     exact(request,['version','id','action','payloadManifest']) && request.payloadManifest !== null &&
     typeof request.payloadManifest === 'object' && !Array.isArray(request.payloadManifest)) && request.version === 1 &&
   typeof request.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(request.id);
@@ -29,7 +31,7 @@ function officialRepairStatePath() {
     ? path.join(process.env.LOCALAPPDATA, 'AgentContinue', 'official-runtime.json') : null;
 }
 
-async function dispatchRuntimeRequest(request, binding, observeManager) {
+async function dispatchRuntimeRequest(request, binding, observeManager, bridge = 'device-control') {
   const diagnostics = await import('./runtime-diagnostics.mjs');
   if (request.action === 'runtime-status') {
     const [state, payload] = await Promise.all([
@@ -50,9 +52,13 @@ async function dispatchRuntimeRequest(request, binding, observeManager) {
     const startup = await import('./official-startup-runtime.mjs');
     return { state: await startup.readOfficialStartupStatus() };
   }
+  if (request.action === 'official-startup-operation-status') {
+    const startup = await import('./official-startup-runtime.mjs');
+    return { operation: startup.readOfficialStartupOperation(request.id, request.startupAction, bridge) };
+  }
   if (officialStartupActions.has(request.action)) {
     const startup = await import('./official-startup-runtime.mjs');
-    const result = await startup.controlOfficialStartup(officialStartupActions.get(request.action), { id: request.id });
+    const result = await startup.controlOfficialStartup(officialStartupActions.get(request.action), { id: request.id, bridge });
     return { state: result.state, operation: result.operation };
   }
   const result = await diagnostics.controlOfficialRuntime(officialRuntimeActions.get(request.action), {
@@ -101,7 +107,7 @@ export async function serveBrowserWake({ input, output, origin, args, startOwner
         const response = await sendDeviceRequest(binding, { version: 1, id: request.id.slice(0, 48) + '-manager', action: 'status' }, { timeoutMs: 1000 });
         return response?.ok === true ? { paused: response.state?.paused, connection: response.state?.connection } : null;
       } catch { return null; }
-    });
+    }, 'device-wake');
     binding.assertCurrent();
     await writeFrame(output, { version: 1, id: request.id, action, ok: true, ...payload });
     return;
