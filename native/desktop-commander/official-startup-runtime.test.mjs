@@ -67,6 +67,8 @@ test('startup task observation preserves the single-action constraint', () => {
   assert.match(source, /actionCount\s*=\s*\$task\.Actions\.Count/);
   assert.match(source, /Get-ScheduledTask[^\n]+-ErrorAction Stop/);
   assert.match(source, /CmdletizationQuery_NotFound,Get-ScheduledTask/);
+  assert.match(source, /\$logon\.Enabled -eq \$true -and \$appliesToPrincipal/);
+  assert.match(source, /\$logon\.UserId -eq \$task\.Principal\.UserId/);
 });
 
 test('startup status validates helper, user, profile and exact task definition', async t => {
@@ -77,6 +79,8 @@ test('startup status validates helper, user, profile and exact task definition',
     helper: 'valid', profile: 'bound', user: 'current' });
   const conflict = await readOfficialStartupStatus(options(f, { readTask: async () => ({ ...f.task, runLevel: 'Highest' }) }));
   assert.equal(conflict.task, 'conflict');
+  const wrongTrigger = await readOfficialStartupStatus(options(f, { readTask: async () => ({ ...f.task, trigger: 'Other' }) }));
+  assert.equal(wrongTrigger.task, 'conflict');
   const drift = await readOfficialStartupStatus(options(f, { readBinding: () => ({ paused: false, profileSha256: 'c'.repeat(64) }) }));
   assert.equal(drift.profile, 'drift');
   const revoked = await readOfficialStartupStatus(options(f, { readBinding: () => ({ paused: true, profileSha256 }) }));

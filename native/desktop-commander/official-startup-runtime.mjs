@@ -63,7 +63,14 @@ async function readTask(env) {
       throw
     }
     if (-not $task -or @($task).Count -ne 1) { throw 'invalid_task_observation' }
-    $trigger = if ($task.Triggers.Count -eq 1 -and $task.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger') { 'AtLogon' } else { 'Other' }
+    $trigger = 'Other'
+    if ($task.Triggers.Count -eq 1) {
+      $logon = $task.Triggers[0]
+      $appliesToPrincipal = [string]::IsNullOrEmpty($logon.UserId) -or $logon.UserId -eq $task.Principal.UserId
+      if ($logon.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' -and $logon.Enabled -eq $true -and $appliesToPrincipal) {
+        $trigger = 'AtLogon'
+      }
+    }
     [pscustomobject]@{ taskName = $task.TaskName; execute = $task.Actions[0].Execute; arguments = $task.Actions[0].Arguments; actionCount = $task.Actions.Count; userSid = $task.Principal.UserId; logonType = [string]$task.Principal.LogonType; runLevel = [string]$task.Principal.RunLevel; trigger = $trigger; multipleInstances = [string]$task.Settings.MultipleInstances; state = [string]$task.State } | ConvertTo-Json -Compress
   `;
   const output = runPowerShell(env, script).trim();

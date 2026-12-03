@@ -132,7 +132,8 @@ const catalog = {
     'Sign-in recovery was disabled; the matching scheduled task was disabled and only the app-owned exact Startup shortcut was removed. Device access or prompt scheduling was not changed.',
   '未执行登录恢复变更。': 'The sign-in recovery change was not executed.',
   '登录恢复操作结果未知；不会自动重试。': 'The sign-in recovery outcome is unknown; there is no automatic retry.',
-  '只读复查已验证当前登录恢复配置；未重试之前的操作。': 'A read-only check verified the current configuration. The previous operation was not retried.',
+  '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。':
+    'A read-only check verified the current configuration. The previous operation remains unconfirmed and was not retried.',
   '登录恢复请求被拒绝；结果未确认，不会自动重试。':
     'The sign-in recovery request was rejected; the outcome is unconfirmed and will not be retried automatically.',
   '无法确认登录恢复操作结果；不会自动重试。':
@@ -1390,11 +1391,15 @@ function renderOfficialTunnelDiagnostics(state = controller.getState()) {
   }
 }
 
+function officialStartupOutcomeUnresolved() {
+  return officialStartupOperation?.status === 'unknown' && officialStartupOperation.readbackConfirmed !== true;
+}
+
 function officialStartupActionPermitted(action, state = controller.getState()) {
   const value = officialStartupDiagnostic?.state;
   if (!runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupDiagnosticStale || officialStartupControlBusy ||
       officialControlBusy || officialOperation?.status === 'in-progress' || !value ||
-      officialStartupOperation?.status === 'unknown' || pendingAction || pendingOfficialAction) return false;
+      officialStartupOutcomeUnresolved() || pendingAction || pendingOfficialAction) return false;
   if (action === 'disable') return ['enabled', 'disabled'].includes(value.enabled) &&
     (['ready', 'disabled'].includes(value.task) || value.entry === 'ready') &&
     ['task-scheduler', 'startup-folder', 'none'].includes(value.mechanism) && value.user === 'current';
@@ -1442,11 +1447,11 @@ async function checkOfficialStartupStatus() {
       officialStartupDiagnosticStale = false;
       const { enabled, helper } = result.state;
       const helperUnavailable = ['enabled', 'disabled'].includes(enabled) && ['invalid', 'missing'].includes(helper);
-      if (canResolveOfficialStartupUnknown(officialStartupOperation, result.state)) {
-        officialStartupOperation = null;
-        officialStartupControlFeedback = '只读复查已验证当前登录恢复配置；未重试之前的操作。';
+      if (officialStartupOutcomeUnresolved() && canResolveOfficialStartupUnknown(officialStartupOperation, result.state)) {
+        officialStartupOperation.readbackConfirmed = true;
+        officialStartupControlFeedback = '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。';
       } else {
-        officialStartupControlFeedback = officialStartupOperation?.status === 'unknown' ?
+        officialStartupControlFeedback = officialStartupOutcomeUnresolved() ?
           '登录恢复操作结果未知；不会自动重试。' : helperUnavailable ?
             '登录助手不可用，无法在下次登录时用它恢复连接。这不表示当前隧道已断开。请从可信的 Agent Continue 发布包核对登录助手，再点“检查登录恢复”。' :
             '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。';
@@ -1471,29 +1476,33 @@ async function checkOfficialStartupStatus() {
 async function executeOfficialStartupControl(action) {
   if (!officialStartupActionPermitted(action)) return;
   const revision = ++officialStartupControlSequence, id = crypto.randomUUID();
+  officialStartupOperation = { id, action, status: 'unknown' };
   officialStartupControlBusy = true;
   officialStartupControlFeedback = action === 'enable' ? '正在启用登录恢复。' : '正在停用登录恢复。';
   render();
   try {
     const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
     const result = await controlOfficialStartup(globalThis.chrome?.runtime, action, id, 45000, host);
+    if (officialStartupOperation?.id === id && result.kind === 'observed') {
+      officialStartupOperation = { ...result.operation, replyObserved: true };
+    }
     if (revision !== officialStartupControlSequence || !runtimeDiagnosticEligible()) return;
     if (result.kind === 'observed') {
       officialStartupDiagnostic = result;
-      officialStartupOperation = { ...result.operation, replyObserved: true };
       officialStartupControlFeedback = result.operation.status === 'unknown' ? '登录恢复操作结果未知；不会自动重试。' :
         result.operation.status === 'not-executed' ? '未执行登录恢复变更。' :
         action === 'enable' ? '登录恢复已启用；需在一次自然登录后验证，不代表隧道或调用已成功。' :
         '登录恢复已停用；已停用匹配的计划任务，仅移除本应用拥有的精确 Startup 快捷方式；未更改设备访问或提示词调度。';
     } else {
       officialStartupDiagnostic = null;
-      officialStartupOperation = { id, action, status: 'unknown' };
       officialStartupControlFeedback = result.kind === 'rejected' ? '登录恢复请求被拒绝；结果未确认，不会自动重试。' :
         '无法确认登录恢复操作结果；不会自动重试。';
     }
   } finally {
-    officialStartupControlBusy = false;
-    render();
+    if (revision === officialStartupControlSequence) {
+      officialStartupControlBusy = false;
+      render();
+    }
   }
 }
 
@@ -1741,7 +1750,7 @@ function invalidateRuntimeDiagnostics(feedback = '尚未检查 MCP 与隧道。'
   officialStartupDiagnosticBusy = false;
   officialStartupDiagnosticStale = false;
   officialStartupControlBusy = false;
-  officialStartupControlFeedback = officialStartupOperation?.status === 'unknown' ? '登录恢复操作结果未知；不会自动重试。' :
+  officialStartupControlFeedback = officialStartupOutcomeUnresolved() ? '登录恢复操作结果未知；不会自动重试。' :
     feedback === '未获得本机桥接权限；未发起诊断。' ? feedback : '尚未检查登录恢复。';
   pendingOfficialAction = null;
   pendingOfficialStartupAction = null;

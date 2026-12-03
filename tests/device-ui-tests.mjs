@@ -167,6 +167,7 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
           }
           if (['official-startup-enable', 'official-startup-disable'].includes(request.action)) {
             mock.startupControlCalls.push({ host, request });
+            if (mock.holdStartupControl) await new Promise(resolve => { mock.releaseStartupControl = resolve; });
             if (mock.startupControlMode === 'transport') throw Error('C:\\private\\secret');
             if (mock.startupControlMode === 'reject') return { ...request, ok: false };
             if (mock.startupControlMode === 'invalid') return { ...request, ok: true, state: {}, operation: { id: request.id, action: 'enable', status: 'settled', output: 'C:\\private\\secret' } };
@@ -1126,10 +1127,38 @@ try {
       assert.equal(await disable.isDisabled(), true);
       await check.click();
       await page.waitForFunction(() => !document.querySelector('#officialStartupDisable').disabled);
-      assert.match(await page.locator('#startupFeedback').textContent(), /verified the current configuration/i);
+      assert.match(await page.locator('#startupFeedback').textContent(), /verified the current configuration.*remains unconfirmed/i);
       assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 1);
       assert.deepEqual(fixture.errors, []);
       pass('verified readback unlocks a replied unknown startup operation without replay');
+    } finally { await fixture.context.close(); }
+  }
+  {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', startupControlMode: 'unknown',
+      query: '?mode=browser-managed', account: 'current',
+      startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = fixture;
+    try {
+      const check = page.locator('#checkOfficialStartup'), enable = page.locator('#officialStartupEnable');
+      await page.locator('.startup-recovery > summary').click();
+      await check.click();
+      await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
+      await page.evaluate(() => { __deviceMock.holdStartupControl = true; });
+      await enable.click();
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => typeof __deviceMock.releaseStartupControl === 'function');
+      await page.locator('#account-administrator').check();
+      await page.locator('#account-current').check();
+      await check.click();
+      await page.waitForFunction(() => document.querySelector('#startupEnabled').textContent === 'Disabled');
+      assert.equal(await enable.isDisabled(), true);
+      await page.evaluate(() => { __deviceMock.releaseStartupControl(); });
+      await page.waitForFunction(() => __deviceMock.startupState.enabled === 'enabled');
+      await check.click();
+      await page.waitForFunction(() => !document.querySelector('#officialStartupDisable').disabled);
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 1);
+      assert.deepEqual(fixture.errors, []);
+      pass('switching accounts preserves an in-flight startup lock until the matching reply and readback');
     } finally { await fixture.context.close(); }
   }
   {
