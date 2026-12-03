@@ -184,7 +184,14 @@ export async function controlOfficialStartup(action, options = {}) {
   try { io = resolveOptions({ ...options, action, id: options?.id }, true); }
   catch { throw new Error('invalid_startup_control'); }
   const operation = status => Object.freeze({ id: io.id, action, status });
-  const result = async status => Object.freeze({ operation: operation(status), state: await readOfficialStartupStatus(io) });
+  const result = async status => {
+    const state = await readOfficialStartupStatus(io);
+    const observed = state.user === 'current' && (action === 'enable'
+      ? state.enabled === 'enabled' && state.helper === 'valid' && state.profile === 'bound' &&
+        ['task-scheduler', 'startup-folder'].includes(state.mechanism)
+      : state.enabled === 'disabled' && state.mechanism === 'none');
+    return Object.freeze({ operation: operation(status === 'settled' && !observed ? 'unknown' : status), state });
+  };
   if (io.platform !== 'win32' || !io.startupFile || !io.repairState) return result('not-executed');
   let record;
   try { record = await io.readRecord(io.startupFile); }

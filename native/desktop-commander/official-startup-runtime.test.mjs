@@ -183,27 +183,70 @@ test('enable refuses revoked, drifted, ambiguous and conflicting states without 
 test('enable reuses an exact disabled task instead of registering another', async t => {
   const f = fixture(t), calls = [];
   writeOfficialStartupRecord(f.startupFile, { ...f.record, enabled: false });
+  let taskValue = { ...f.task, state: 'Disabled' };
   const result = await controlOfficialStartup('enable', options(f, {
-    readTask: async () => ({ ...f.task, state: 'Disabled' }),
-    executeTask: async (action, task) => { calls.push([action, task]); },
+    readTask: async () => taskValue,
+    executeTask: async (action, task) => { calls.push([action, task]); taskValue = { ...task, state: 'Ready' }; },
   }));
   assert.equal(result.operation.status, 'settled');
   assert.deepEqual(calls, [['enable', buildOfficialStartupTask({ nodePath: f.record.nodePath, helperPath: f.helperPath, userSid: sid })]]);
 });
 
+test('enable is unknown when a successful registration cannot be read back', async t => {
+  const f = fixture(t);
+  let commands = 0;
+  const result = await controlOfficialStartup('enable', options(f, {
+    readTask: async () => null,
+    executeTask: async () => { commands++; },
+  }));
+  assert.equal(commands, 1);
+  assert.equal(result.state.enabled, 'enabled');
+  assert.equal(result.state.mechanism, 'none');
+  assert.equal(result.operation.status, 'unknown');
+});
+
+test('enable is unknown when neither task nor fallback shortcut is observed', async t => {
+  const f = fixture(t);
+  let commands = 0;
+  const result = await controlOfficialStartup('enable', options(f, {
+    readTask: async () => null,
+    executeTask: async () => { throw new Error('task_registration_denied'); },
+    executeEntry: async () => { commands++; },
+  }));
+  assert.equal(commands, 1);
+  assert.equal(result.state.entry, 'not-observed');
+  assert.equal(result.operation.status, 'unknown');
+});
+
 test('disable persists false before disabling the exact task even with invalid configuration', async t => {
   const f = fixture(t), calls = [];
   writeOfficialStartupRecord(f.startupFile, f.record);
+  let taskValue = f.task;
   const result = await controlOfficialStartup('disable', options(f, {
+    readTask: async () => taskValue,
     readTunnel: async () => ({ configuration: 'invalid', client: 'stopped', tunnel: 'unknown', paused: false }),
     executeTask: async (action, task) => {
       assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
       calls.push([action, task]);
+      taskValue = { ...task, state: 'Disabled' };
     },
   }));
   assert.equal(result.operation.status, 'settled');
   assert.deepEqual(calls, [['disable', buildOfficialStartupTask({ nodePath: f.record.nodePath, helperPath: f.helperPath, userSid: sid })]]);
   assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
+});
+
+test('disable is unknown when the record is disabled but the task still reads as ready', async t => {
+  const f = fixture(t);
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  let commands = 0;
+  const result = await controlOfficialStartup('disable', options(f, {
+    executeTask: async () => { commands++; },
+  }));
+  assert.equal(commands, 1);
+  assert.equal(result.state.enabled, 'disabled');
+  assert.equal(result.state.task, 'ready');
+  assert.equal(result.operation.status, 'unknown');
 });
 
 test('disabling recovery with a changed helper does not authorize that helper', async t => {
@@ -270,10 +313,11 @@ test('startup shortcut conflicts block enable and disable removes only an exact 
   assert.equal(conflict.operation.status, 'not-executed');
   assert.equal(calls, 0);
   const removed = [];
+  let entryValue = f.observedEntry;
   const result = await controlOfficialStartup('disable', options(f, {
     readTask: async () => null,
-    readEntry: async () => f.observedEntry,
-    executeEntry: async (action, entry) => { removed.push([action, entry]); },
+    readEntry: async () => entryValue,
+    executeEntry: async (action, entry) => { removed.push([action, entry]); entryValue = null; },
   }));
   assert.equal(result.operation.status, 'settled');
   assert.deepEqual(removed, [['remove', f.entry]]);
