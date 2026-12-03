@@ -534,6 +534,7 @@
   let lastTakeoverIsModal = false;
   let lastExceptionMaskToken = null;
   let lastExceptionMaskCount = 0;
+  let initializationRetryKind = null;
   let lastTakeoverMaskToken = null;
   let lastTakeoverMaskCount = 0;
 
@@ -573,6 +574,7 @@
           let context = runClassifyDialogContext();
           if (context.recheckAfterMs) scheduleDialogCheck(context.recheckAfterMs);
           const kind = context.safe ? null : context.kind;
+          if (!kind) initializationRetryKind = null;
           if (kind !== lastKind) {
             lastKind = kind;
             if (!kind) {
@@ -587,7 +589,13 @@
                 ...(typeof context?.composerPresent === 'boolean' ? { composerPresent: context.composerPresent } : {}),
               });
               if (scanCtxEpoch !== scanEpoch || myScanId !== activeScanId) return;
-              if (exReply === null || exReply?.transient === true) {
+              if (exReply?.initializationPending === true) {
+                if (lastKind === kind && initializationRetryKind !== kind) {
+                  initializationRetryKind = kind;
+                  lastKind = null;
+                  scheduleDialogCheck(1500);
+                }
+              } else if (exReply === null || exReply?.transient === true) {
                 if (lastKind === kind) {
                   lastKind = null;
                   scheduleDialogCheck(1500);
@@ -697,6 +705,7 @@
         lastTakeoverIsModal = false;
         lastExceptionMaskToken = null;
         lastExceptionMaskCount = 0;
+        initializationRetryKind = null;
         lastTakeoverMaskToken = null;
         lastTakeoverMaskCount = 0;
         lastScanAt = 0;

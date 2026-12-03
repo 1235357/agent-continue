@@ -10,6 +10,36 @@ const fixture = source.slice(0, boundary).replace('import.meta.url', JSON.string
 const { harness, copy, deferred, delay, until } = await import(`data:text/javascript;base64,${Buffer.from(`${fixture}\nexport { harness, copy, deferred, delay, until };`).toString('base64')}`);
 const alarmName = 'agent-continue-heartbeat';
 
+test('a dialog report exposes only a pre-dispatch initialization failure as retryable', async () => {
+  const original = await harness();
+  await original.start({ prompt: 'SYNTHETIC_DIALOG', startImmediately: false });
+  const gate = deferred();
+  let failures = 0;
+  const worker = await harness({
+    skipReady: true,
+    session: copy(original.state.session),
+    local: copy(original.state.local),
+    async beforeStorageGet(area, key) {
+      if (area === 'local' && key === 'resumeJob' && failures === 0) {
+        failures++;
+        await gate.promise;
+        throw new Error('synthetic initialization read failure');
+      }
+    },
+  });
+  const tab = worker.state.tabs.get(7);
+  const sender = { id: 'synthetic-extension', frameId: 0, url: tab.url, tab };
+  const alert = { type: 'DIALOG_EXCEPTION', kind: 'unknown-modal' };
+  const first = worker.message(alert, sender);
+  gate.resolve();
+  assert.deepEqual(copy(await first), { ok: false, initializationPending: true });
+  assert.equal(failures, 1);
+  assert.equal((worker.state.local.logs ?? []).filter(row => row.event === 'exception-detected').length, 0);
+  assert.equal((await worker.message(alert, sender)).ok, true);
+  assert.equal((worker.state.local.logs ?? []).filter(row => row.event === 'exception-detected').length, 1);
+  assert.equal(worker.sends().length, 0);
+});
+
 for (const failureArea of ['session', 'local']) for (const restartKind of ['worker', 'browser']) {
   test(`initialization ${failureArea} persistence failure recovers in the same worker before ${restartKind} restart`, { timeout: 5000 }, async t => {
     const original = await harness();

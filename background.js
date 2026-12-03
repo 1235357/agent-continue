@@ -2784,7 +2784,11 @@ async function dispatch(message, sender, version) {
       message?.type === ADMIN_BROWSER_PAUSE_STATUS || message?.type === ADMIN_BROWSER_PAUSE_RECONCILE) {
     return administratorBrowser?.handleMessage(message, sender) ?? null;
   }
-  await ensureInitialized();
+  try { await ensureInitialized(); }
+  catch (error) {
+    if (message?.type === 'DIALOG_EXCEPTION') return { ok: false, initializationPending: true };
+    throw error;
+  }
   if (!message || typeof message.type !== 'string') throw fail(t('无效请求。'));
   const ownExtensionPage = chrome.runtime.id && sender.id === chrome.runtime.id && typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
   if (['PREPARE_START', 'CANCEL_START', 'START', 'PAUSE', 'RESUME', 'CLEAR_DATA', 'SAVE_DRAFT', 'SAVE_TEMPLATES'].includes(message.type) && !ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
