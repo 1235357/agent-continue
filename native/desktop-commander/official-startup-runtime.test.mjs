@@ -65,6 +65,8 @@ test('startup status child processes fit inside the native diagnostic deadline',
 test('startup task observation preserves the single-action constraint', () => {
   const source = fs.readFileSync(new URL('./official-startup-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /actionCount\s*=\s*\$task\.Actions\.Count/);
+  assert.match(source, /Get-ScheduledTask[^\n]+-ErrorAction Stop/);
+  assert.match(source, /CmdletizationQuery_NotFound,Get-ScheduledTask/);
 });
 
 test('startup status validates helper, user, profile and exact task definition', async t => {
@@ -249,6 +251,23 @@ test('disable is unknown when the record is disabled but the task still reads as
   assert.equal(result.operation.status, 'unknown');
 });
 
+test('disable does not treat a failed task query as verified absence', async t => {
+  const f = fixture(t);
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  let attempted = false;
+  const result = await controlOfficialStartup('disable', options(f, {
+    readTask: async () => {
+      if (attempted) throw new Error('SYNTHETIC_READ_FAILURE');
+      return f.task;
+    },
+    executeTask: async () => { attempted = true; },
+  }));
+  assert.equal(attempted, true);
+  assert.equal(result.state.enabled, 'disabled');
+  assert.equal(result.state.task, 'unknown');
+  assert.equal(result.operation.status, 'unknown');
+});
+
 test('disabling recovery with a changed helper does not authorize that helper', async t => {
   const f = fixture(t), actions = [];
   writeOfficialStartupRecord(f.startupFile, f.record);
@@ -296,7 +315,7 @@ test('enable does not fall back for unrelated task failures', async t => {
     executeTask: async () => { throw new Error('SYNTHETIC_PRIVATE_TASK_ERROR'); },
     executeEntry: async () => { calls++; },
   }));
-  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.operation.status, 'unknown');
   assert.equal(calls, 0);
   assert.equal(fs.existsSync(f.startupFile), false);
 });
@@ -324,13 +343,13 @@ test('startup shortcut conflicts block enable and disable removes only an exact 
   assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
 });
 
-test('task command failure does not invent enabled state', async t => {
+test('task command failure is unknown and does not enable the saved record', async t => {
   const f = fixture(t);
   const result = await controlOfficialStartup('enable', options(f, {
     readTask: async () => null,
     executeTask: async () => { throw new Error('SYNTHETIC_PRIVATE_TASK_ERROR'); },
   }));
-  assert.equal(result.operation.status, 'not-executed');
+  assert.equal(result.operation.status, 'unknown');
   assert.equal(fs.existsSync(f.startupFile), false);
   assert.equal(JSON.stringify(result).includes('SYNTHETIC_PRIVATE_TASK_ERROR'), false);
 });
@@ -359,4 +378,19 @@ test('task enable followed by shortcut cleanup failure remains unknown', async t
   assert.equal(taskValue?.state, 'Ready');
   assert.equal(readOfficialStartupRecord(f.startupFile).enabled, false);
   assert.equal(JSON.stringify(result).includes('SYNTHETIC_PRIVATE_ENTRY_ERROR'), false);
+});
+
+test('enable preserves the fallback shortcut until the exact task is read back ready', async t => {
+  const f = fixture(t), calls = [];
+  writeOfficialStartupRecord(f.startupFile, f.record);
+  const result = await controlOfficialStartup('enable', options(f, {
+    readTask: async () => null,
+    readEntry: async () => f.observedEntry,
+    executeTask: async action => { calls.push(action); },
+    executeEntry: async action => { calls.push(action); },
+  }));
+  assert.deepEqual(calls, ['register']);
+  assert.equal(result.operation.status, 'unknown');
+  assert.equal(result.state.mechanism, 'startup-folder');
+  assert.deepEqual(readOfficialStartupRecord(f.startupFile), f.record);
 });

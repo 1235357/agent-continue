@@ -24,6 +24,7 @@ const optionKeys = ['platform', 'env', 'startupFile', 'entryFile', 'repairState'
 const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const quote = value => "'" + value.replaceAll("'", "''") + "'";
+const startupTaskTarget = `-TaskName ${quote(OFFICIAL_STARTUP_TASK)} -TaskPath ${quote('\\')}`;
 const validID = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value);
 const defaultHelperPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'official-startup-maintenance.mjs');
 const notConfigured = Object.freeze({ enabled: 'not-configured', task: 'not-observed', entry: 'not-observed',
@@ -53,7 +54,18 @@ async function readCurrentSid(env) {
 }
 
 async function readTask(env) {
-  const script = `$task = Get-ScheduledTask -TaskName ${quote(OFFICIAL_STARTUP_TASK)} -ErrorAction SilentlyContinue; if (-not $task) { 'null' } else { $trigger = if ($task.Triggers.Count -eq 1 -and $task.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger') { 'AtLogon' } else { 'Other' }; [pscustomobject]@{ taskName = $task.TaskName; execute = $task.Actions[0].Execute; arguments = $task.Actions[0].Arguments; actionCount = $task.Actions.Count; userSid = $task.Principal.UserId; logonType = [string]$task.Principal.LogonType; runLevel = [string]$task.Principal.RunLevel; trigger = $trigger; multipleInstances = [string]$task.Settings.MultipleInstances; state = [string]$task.State } | ConvertTo-Json -Compress }`;
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    try { $task = Get-ScheduledTask ${startupTaskTarget} -ErrorAction Stop }
+    catch {
+      if ($_.FullyQualifiedErrorId -eq 'CmdletizationQuery_NotFound,Get-ScheduledTask' -and
+          $_.CategoryInfo.Category -eq 'ObjectNotFound') { 'null'; return }
+      throw
+    }
+    if (-not $task -or @($task).Count -ne 1) { throw 'invalid_task_observation' }
+    $trigger = if ($task.Triggers.Count -eq 1 -and $task.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger') { 'AtLogon' } else { 'Other' }
+    [pscustomobject]@{ taskName = $task.TaskName; execute = $task.Actions[0].Execute; arguments = $task.Actions[0].Arguments; actionCount = $task.Actions.Count; userSid = $task.Principal.UserId; logonType = [string]$task.Principal.LogonType; runLevel = [string]$task.Principal.RunLevel; trigger = $trigger; multipleInstances = [string]$task.Settings.MultipleInstances; state = [string]$task.State } | ConvertTo-Json -Compress
+  `;
   const output = runPowerShell(env, script).trim();
   if (!output) throw new Error('invalid_task_observation');
   const value = JSON.parse(output);
@@ -83,14 +95,13 @@ async function executeStartupEntry(env, action, entry) {
 }
 
 async function executeTask(env, action, task) {
-  const name = quote(OFFICIAL_STARTUP_TASK);
   let script;
   if (action === 'register') {
-    script = `$ErrorActionPreference = 'Stop'; $action = New-ScheduledTaskAction -Execute ${quote(task.execute)} -Argument ${quote(task.arguments)}; $trigger = New-ScheduledTaskTrigger -AtLogOn; $principal = New-ScheduledTaskPrincipal -UserId ${quote(task.userSid)} -LogonType Interactive -RunLevel Limited; $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask -TaskName ${name} -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null`;
+    script = `$ErrorActionPreference = 'Stop'; $action = New-ScheduledTaskAction -Execute ${quote(task.execute)} -Argument ${quote(task.arguments)}; $trigger = New-ScheduledTaskTrigger -AtLogOn; $principal = New-ScheduledTaskPrincipal -UserId ${quote(task.userSid)} -LogonType Interactive -RunLevel Limited; $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask ${startupTaskTarget} -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null`;
   } else if (action === 'enable') {
-    script = `Enable-ScheduledTask -TaskName ${name} -ErrorAction Stop | Out-Null`;
+    script = `Enable-ScheduledTask ${startupTaskTarget} -ErrorAction Stop | Out-Null`;
   } else if (action === 'disable') {
-    script = `Disable-ScheduledTask -TaskName ${name} -ErrorAction Stop | Out-Null`;
+    script = `Disable-ScheduledTask ${startupTaskTarget} -ErrorAction Stop | Out-Null`;
   } else throw new Error('invalid_task_action');
   runPowerShell(env, script);
 }
@@ -234,7 +245,7 @@ export async function controlOfficialStartup(action, options = {}) {
     const identity = officialStartupIdentityDecision({ record, helperPath: io.helperPath, helperSha256: helperHash, userSid: sid });
     if (!identity.allowed || record.profileSha256 !== binding.profileSha256) return result('not-executed');
   }
-  let next, entryCreated = false, taskChanged = false;
+  let next, entryCreated = false, mechanismMayHaveChanged = false;
   try {
     next = record ?? { format: 'agent-continue-official-startup', version: 1, enabled: false,
       taskName: OFFICIAL_STARTUP_TASK, nodePath, helperPath: io.helperPath, helperSha256: helperHash,
@@ -243,10 +254,10 @@ export async function controlOfficialStartup(action, options = {}) {
     const entry = buildOfficialStartupEntry({ nodePath: next.nodePath, helperPath: next.helperPath });
     let taskReady = state.task === 'ready';
     if (state.task === 'not-observed' || state.task === 'disabled') {
+      mechanismMayHaveChanged = true;
       try {
         await io.executeTask(state.task === 'not-observed' ? 'register' : 'enable', task);
         taskReady = true;
-        taskChanged = true;
       } catch (error) {
         if (error?.message !== 'task_registration_denied') throw error;
         if (state.entry === 'not-observed') {
@@ -255,8 +266,13 @@ export async function controlOfficialStartup(action, options = {}) {
         }
       }
     }
-    if (taskReady && state.entry === 'ready') await io.executeEntry('remove', entry);
-  } catch { return result(taskChanged ? 'unknown' : 'not-executed'); }
+    if (taskReady && state.entry === 'ready') {
+      if (mechanismMayHaveChanged &&
+          parseOfficialStartupTask(await io.readTask(io.env), task).state !== 'ready') return result('unknown');
+      mechanismMayHaveChanged = true;
+      await io.executeEntry('remove', entry);
+    }
+  } catch { return result(mechanismMayHaveChanged ? 'unknown' : 'not-executed'); }
   try { await io.writeRecord(io.startupFile, { ...next, enabled: true }); }
   catch {
     if (entryCreated) { try { await io.executeEntry('remove', buildOfficialStartupEntry({ nodePath: next.nodePath, helperPath: next.helperPath })); } catch { } }

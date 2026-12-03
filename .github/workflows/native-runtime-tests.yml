@@ -188,6 +188,9 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - name: Verify Windows startup recovery readback
+        if: runner.os == 'Windows'
+        run: node --test official-startup-runtime.test.mjs
       - name: Verify fresh current-account setup with local fixtures only
         run: node --test ../../tests/current-account-setup-tests.mjs ../../tests/current-account-native-protocol-tests.mjs ../../tests/current-account-setup-integration-tests.mjs ../../tests/current-account-installer-runner-tests.mjs
       - uses: actions/setup-python@v6
