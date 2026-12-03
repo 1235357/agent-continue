@@ -1111,6 +1111,28 @@ try {
     } finally { await fixture.context.close(); }
   }
   {
+    const fixture = await createPage({ granted: true, uiLanguage: 'en', startupControlMode: 'unknown',
+      startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = fixture;
+    try {
+      const check = page.locator('#checkOfficialStartup'), disable = page.locator('#officialStartupDisable');
+      await page.locator('.startup-recovery > summary').click();
+      await check.click();
+      await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
+      await page.locator('#officialStartupEnable').click();
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 1 &&
+        /unknown/i.test(document.querySelector('#startupFeedback').textContent));
+      assert.equal(await disable.isDisabled(), true);
+      await check.click();
+      await page.waitForFunction(() => !document.querySelector('#officialStartupDisable').disabled);
+      assert.match(await page.locator('#startupFeedback').textContent(), /verified the current configuration/i);
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 1);
+      assert.deepEqual(fixture.errors, []);
+      pass('verified readback unlocks a replied unknown startup operation without replay');
+    } finally { await fixture.context.close(); }
+  }
+  {
     const fixture = await createPage({ granted: true, uiLanguage: 'en', startupControlMode: 'transport',
       startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
     const { page } = fixture;
@@ -1120,8 +1142,18 @@ try {
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1);
       await page.locator('#officialStartupEnable').click();
       await page.locator('#confirmOperation').click();
-      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 1);
+      await page.waitForFunction(() => __deviceMock.startupControlCalls.length === 1 &&
+        /unavailable|failed|unknown/i.test(document.querySelector('#startupFeedback').textContent));
       assert.match(await page.locator('#startupFeedback').textContent(), /unavailable|failed|unknown/i);
+      await page.evaluate(() => {
+        Object.assign(__deviceMock.startupState, { enabled: 'enabled', task: 'ready', entry: 'not-observed',
+          mechanism: 'task-scheduler' });
+      });
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 2 &&
+        document.querySelector('#startupEnabled').textContent === 'Enabled');
+      assert.equal(await page.locator('#officialStartupDisable').isDisabled(), true);
+      assert.equal(await page.evaluate(() => __deviceMock.startupControlCalls.length), 1);
       assert.doesNotMatch(await page.locator('body').innerText(), /C:\\private/);
       assert.deepEqual(fixture.errors, []);
       pass('startup transport failure stays bounded and does not expose private details');

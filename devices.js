@@ -1,5 +1,5 @@
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
-import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, controlOfficialStartup } from './device-control.js';
+import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, controlOfficialStartup, canResolveOfficialStartupUnknown } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
@@ -132,6 +132,7 @@ const catalog = {
     'Sign-in recovery was disabled; the matching scheduled task was disabled and only the app-owned exact Startup shortcut was removed. Device access or prompt scheduling was not changed.',
   '未执行登录恢复变更。': 'The sign-in recovery change was not executed.',
   '登录恢复操作结果未知；不会自动重试。': 'The sign-in recovery outcome is unknown; there is no automatic retry.',
+  '只读复查已验证当前登录恢复配置；未重试之前的操作。': 'A read-only check verified the current configuration. The previous operation was not retried.',
   '登录恢复请求被拒绝；结果未确认，不会自动重试。':
     'The sign-in recovery request was rejected; the outcome is unconfirmed and will not be retried automatically.',
   '无法确认登录恢复操作结果；不会自动重试。':
@@ -1441,10 +1442,15 @@ async function checkOfficialStartupStatus() {
       officialStartupDiagnosticStale = false;
       const { enabled, helper } = result.state;
       const helperUnavailable = ['enabled', 'disabled'].includes(enabled) && ['invalid', 'missing'].includes(helper);
-      officialStartupControlFeedback = officialStartupOperation?.status === 'unknown' ?
-        '登录恢复操作结果未知；不会自动重试。' : helperUnavailable ?
-          '登录助手不可用，无法在下次登录时用它恢复连接。这不表示当前隧道已断开。请从可信的 Agent Continue 发布包核对登录助手，再点“检查登录恢复”。' :
-          '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。';
+      if (canResolveOfficialStartupUnknown(officialStartupOperation, result.state)) {
+        officialStartupOperation = null;
+        officialStartupControlFeedback = '只读复查已验证当前登录恢复配置；未重试之前的操作。';
+      } else {
+        officialStartupControlFeedback = officialStartupOperation?.status === 'unknown' ?
+          '登录恢复操作结果未知；不会自动重试。' : helperUnavailable ?
+            '登录助手不可用，无法在下次登录时用它恢复连接。这不表示当前隧道已断开。请从可信的 Agent Continue 发布包核对登录助手，再点“检查登录恢复”。' :
+            '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。';
+      }
     } else {
       officialStartupDiagnosticStale = true;
       officialStartupControlFeedback = result.reason === 'invalid-response' && officialStartupDiagnostic ?
@@ -1474,7 +1480,7 @@ async function executeOfficialStartupControl(action) {
     if (revision !== officialStartupControlSequence || !runtimeDiagnosticEligible()) return;
     if (result.kind === 'observed') {
       officialStartupDiagnostic = result;
-      officialStartupOperation = result.operation;
+      officialStartupOperation = { ...result.operation, replyObserved: true };
       officialStartupControlFeedback = result.operation.status === 'unknown' ? '登录恢复操作结果未知；不会自动重试。' :
         result.operation.status === 'not-executed' ? '未执行登录恢复变更。' :
         action === 'enable' ? '登录恢复已启用；需在一次自然登录后验证，不代表隧道或调用已成功。' :

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 const clientURL = new URL('../device-control.js', import.meta.url);
 test('device client exists in canonical repository', () => assert.ok(fs.existsSync(clientURL)));
 const client = fs.existsSync(clientURL) ? await import(clientURL) : {};
-const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, controlOfficialStartup, decodeResponse, createDeviceController } = client;
+const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, controlOfficialStartup, canResolveOfficialStartupUnknown, decodeResponse, createDeviceController } = client;
 const reply = (request, state = { paused: false, connection: 'ready' }) => ({ ...request, ok: true, state });
 const operation = (id, action = 'reconnect', status = 'in-progress') => ({ id, action, status });
 const envelope = state => reply({ version: 1, id: 'fixture', action: 'status' }, state);
@@ -361,6 +361,29 @@ test('startup controls reject arbitrary actions, hosts and malformed receipts', 
     } }, 'enable', 'fixture', 1000);
     assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
   }
+});
+
+test('a fresh startup readback clears only a replied unknown operation with verified desired state', () => {
+  const enabled = { enabled: 'enabled', task: 'ready', entry: 'not-observed', mechanism: 'task-scheduler',
+    helper: 'valid', profile: 'bound', user: 'current' };
+  const pending = { id: 'startup', action: 'enable', status: 'unknown', replyObserved: true };
+  assert.equal(canResolveOfficialStartupUnknown(pending, enabled), true);
+  assert.equal(canResolveOfficialStartupUnknown(pending,
+    { ...enabled, task: 'disabled', entry: 'ready', mechanism: 'startup-folder' }), true);
+  for (const state of [
+    { ...enabled, user: 'mismatch' }, { ...enabled, profile: 'revoked' }, { ...enabled, helper: 'missing' },
+    { ...enabled, enabled: 'disabled' }, { ...enabled, task: 'unknown' }, { ...enabled, entry: 'ready' },
+    { ...enabled, entry: 'ready', mechanism: 'conflict' }, { ...enabled, mechanism: 'none' },
+  ]) assert.equal(canResolveOfficialStartupUnknown(pending, state), false);
+  assert.equal(canResolveOfficialStartupUnknown({ ...pending, replyObserved: false }, enabled), false);
+  assert.equal(canResolveOfficialStartupUnknown({ ...pending, status: 'settled' }, enabled), false);
+  const disabled = { ...enabled, enabled: 'disabled', task: 'disabled', mechanism: 'none', helper: 'invalid' };
+  const disable = { ...pending, action: 'disable' };
+  assert.equal(canResolveOfficialStartupUnknown(disable, disabled), true);
+  assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, task: 'not-observed' }), true);
+  assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, task: 'ready' }), false);
+  assert.equal(canResolveOfficialStartupUnknown(disable, { ...disabled, entry: 'ready' }), false);
+  assert.equal(canResolveOfficialStartupUnknown(disable, enabled), false);
 });
 
 test('runtime diagnostics reject bad requests and sanitize transport failures', async () => {

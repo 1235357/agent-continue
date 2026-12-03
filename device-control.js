@@ -300,6 +300,18 @@ export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(
   } finally { clearTimeout(timer); }
 }
 
+export function canResolveOfficialStartupUnknown(operation, state) {
+  if (operation?.status !== 'unknown' || operation.replyObserved !== true ||
+      !validOfficialStartupState(state) || state.user !== 'current') return false;
+  const taskInactive = ['disabled', 'not-observed'].includes(state.task);
+  if (operation.action === 'disable') {
+    return state.enabled === 'disabled' && state.mechanism === 'none' && taskInactive && state.entry === 'not-observed';
+  }
+  if (operation.action !== 'enable' || state.enabled !== 'enabled' || state.helper !== 'valid' || state.profile !== 'bound') return false;
+  return state.mechanism === 'task-scheduler' && state.task === 'ready' && state.entry === 'not-observed' ||
+    state.mechanism === 'startup-folder' && taskInactive && state.entry === 'ready';
+}
+
 export async function controlOfficialStartup(runtime, action, id = crypto.randomUUID(), timeoutMs = 45000, host = HOST) {
   const bridgeAction = officialStartupControlActions[action];
   if (!bridgeAction || !validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
