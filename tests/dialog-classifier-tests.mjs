@@ -96,14 +96,18 @@ class FakeElement {
     if (s === '#prompt-textarea') return this.getAttribute('id') === 'prompt-textarea';
     if (s === 'article.message-row') return this.tagName === 'ARTICLE' && (this.attributes.class || '').split(/\s+/).includes('message-row');
     if (s === 'form[action*="login"]') return this.tagName === 'FORM' && (this.getAttribute('action') || '').includes('login');
-    const eqAttr = s.match(/^\[([a-zA-Z0-9_-]+)="([^"]*)"\]$/);
-    if (eqAttr) return this.getAttribute(eqAttr[1]) === eqAttr[2];
+    const eqAttr = s.match(/^(?:([a-z]+))?\[([a-zA-Z0-9_-]+)="([^"]*)"\]$/);
+    if (eqAttr) {
+      if (eqAttr[1] && this.tagName !== eqAttr[1].toUpperCase()) return false;
+      return this.getAttribute(eqAttr[2]) === eqAttr[3];
+    }
     const hasAttr = s.match(/^\[([a-zA-Z0-9_-]+)\]$/);
     if (hasAttr) return this.hasAttribute(hasAttr[1]);
-    const starAttr = s.match(/^(?:([a-z]+))?\[([a-zA-Z0-9_-]+)\*="([^"]*)"\]$/);
+    const starAttr = s.match(/^(?:([a-z]+))?\[([a-zA-Z0-9_-]+)\*="([^"]*)"(?:\s+i)?\]$/);
     if (starAttr) {
       if (starAttr[1] && this.tagName !== starAttr[1].toUpperCase()) return false;
-      return (this.getAttribute(starAttr[2]) || '').includes(starAttr[3]);
+      const val = this.getAttribute(starAttr[2]) || '';
+      return s.endsWith(' i]') ? val.toLowerCase().includes(starAttr[3].toLowerCase()) : val.includes(starAttr[3]);
     }
     const endAttr = s.match(/^\[([a-zA-Z0-9_-]+)\$="([^"]*)"\]$/);
     if (endAttr) return (this.getAttribute(endAttr[1]) || '').endsWith(endAttr[2]);
@@ -763,6 +767,81 @@ test('TC-15: Long >1200-char MCP tool permission modal and aria-label/chat allow
     assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
     fakePerfNow += 6500;
     assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+  } finally {
+    Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
+  }
+});
+
+test('TC-16: Non-modal Radix popover with composer never emits unknown-modal while modal/composerless/CAPTCHA popovers still alert', () => {
+  doc.title = 'ChatGPT';
+  window.location.hostname = 'chatgpt.com';
+  window.location.pathname = '/dots/radix-popover';
+  const origPerfNow = performance.now;
+  let fakePerfNow = 300_000;
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => fakePerfNow });
+  const setupPage = withComposer => {
+    doc.body = new FakeElement('body');
+    doc.elementsById.clear();
+    if (withComposer) {
+      const composer = new FakeElement('div', { 'data-composer-markdown': '', role: 'textbox', contenteditable: 'true' });
+      composer.getBoundingClientRect = () => ({ width: 600, height: 40 });
+      doc.body.appendChild(composer);
+    }
+  };
+  try {
+    // 1. Non-modal Radix popover (data-side + popper wrapper) alongside active composer -> safe
+    setupPage(true);
+    const popper = new FakeElement('div', { 'data-radix-popper-content-wrapper': '' });
+    const popover = new FakeElement('div', { role: 'dialog', 'data-side': 'bottom', 'data-state': 'open' }, 'Model selector: GPT-5 Pro');
+    popover.getBoundingClientRect = () => ({ width: 260, height: 180 });
+    popover.appendChild(new FakeElement('button', {}, 'Details'));
+    popper.appendChild(popover);
+    doc.body.appendChild(popper);
+    assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    fakePerfNow += 6500;
+    assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    assert.equal(globalThis.__agentContinueFirstSeenMap.has(popover), false);
+
+    // 2. Real aria-modal="true" dialog with data-side STILL alerts unknown-modal after 5s
+    setupPage(true);
+    const modal = new FakeElement('div', { role: 'dialog', 'aria-modal': 'true', 'data-side': 'bottom' }, 'Blocking workspace notice');
+    modal.getBoundingClientRect = () => ({ width: 420, height: 200 });
+    modal.appendChild(new FakeElement('button', {}, 'Got it'));
+    doc.body.appendChild(modal);
+    assert.equal(classifyDialogContext({ reset: true }).kind, 'none');
+    fakePerfNow += 6500;
+    assert.equal(classifyDialogContext().kind, 'unknown-modal');
+
+    // 3. Non-modal popover on composerless page STILL alerts unknown-modal after 5s
+    setupPage(false);
+    const noComposerPop = new FakeElement('div', { role: 'dialog', 'data-side': 'right' }, 'Workspace unavailable');
+    noComposerPop.getBoundingClientRect = () => ({ width: 300, height: 180 });
+    noComposerPop.appendChild(new FakeElement('button', {}, 'Reload'));
+    doc.body.appendChild(noComposerPop);
+    assert.equal(classifyDialogContext({ reset: true }).kind, 'none');
+    fakePerfNow += 6500;
+    assert.equal(classifyDialogContext().kind, 'unknown-modal');
+
+    // 4. Popover containing CAPTCHA text + Continue button MUST NOT be suppressed
+    setupPage(true);
+    const captchaPop = new FakeElement('div', { role: 'dialog', 'data-side': 'bottom' }, 'Please verify you are human to continue');
+    captchaPop.getBoundingClientRect = () => ({ width: 320, height: 220 });
+    captchaPop.appendChild(new FakeElement('button', {}, 'Continue'));
+    doc.body.appendChild(captchaPop);
+    assert.equal(classifyDialogContext({ reset: true }).kind, 'none');
+    fakePerfNow += 6500;
+    assert.equal(classifyDialogContext().kind, 'unknown-modal');
+
+    // 5. Popover containing password input + Continue button MUST NOT be suppressed
+    setupPage(true);
+    const pwPop = new FakeElement('div', { role: 'dialog', 'data-side': 'bottom' }, 'Re-enter credentials');
+    pwPop.getBoundingClientRect = () => ({ width: 320, height: 220 });
+    pwPop.appendChild(new FakeElement('input', { type: 'password' }));
+    pwPop.appendChild(new FakeElement('button', {}, 'Continue'));
+    doc.body.appendChild(pwPop);
+    assert.equal(classifyDialogContext({ reset: true }).kind, 'none');
+    fakePerfNow += 6500;
+    assert.equal(classifyDialogContext().kind, 'unknown-modal');
   } finally {
     Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
   }

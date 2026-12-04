@@ -364,19 +364,24 @@
           }
         }
       }
-      if (hasAllowButton) {
+      const dlgText = String(dialog.textContent || '').replace(/\s+/g, ' ').trim();
+      const hasCaptchaOrSessionText = /(?:recaptcha|hcaptcha|turnstile|captcha|verify\s+you\s+are\s+human|人机验证|图形验证码|\bsession\s+expired\b|会话已过期)/i.test(dlgText);
+      const hasSensitiveWidget = Boolean(dialog.querySelector?.(
+        'input[type="password"], input[autocomplete="one-time-code"], iframe[src*="captcha" i], iframe[src*="turnstile" i], iframe[src*="hcaptcha" i], iframe[src*="recaptcha" i]'
+      ));
+
+      if (hasAllowButton && !hasCaptchaOrSessionText && !hasSensitiveWidget) {
         firstSeenMap.delete(dialog);
         continue;
       }
 
-      const dlgText = String(dialog.textContent || '').replace(/\s+/g, ' ').trim();
       // Routine tool-permission confirmation dialogs (including second-step
       // "Always allow this tool? / Allow future calls to this tool without asking.")
       // must never be misclassified as unknown-modal, even with longer MCP payloads.
       const visibleDlgText = extractButtonText(dialog, 4000);
       if (visibleDlgText
           && /(?:\balways\s+allow\s+(?:this\s+(?:tool|action|command|server)|future\s+calls)\b|\ballow\s+future\s+calls\s+to\s+(?:this|the)\s+tool\b|\ballow\s+(?:chatgpt|dot)\s+to\b|\ballow\s+(?:upload|download)\s+(?:to|from)\b|\bwants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|\bpermission\s+to\s+(?:use|run|access|connect|read|write|execute)\b|\bconfirm\s+(?:this\s+)?(?:tool|command|action)\b|允许未来调用(?:此|该)?工具|始终允许(?:此|该)?(?:工具|操作|命令)|允许\s*(?:chatgpt|dot)\s*(?:使用|访问|调用|运行|执行))/i.test(visibleDlgText)
-          && !/(?:recaptcha|hcaptcha|turnstile|captcha|verify\s+you\s+are\s+human|人机验证|图形验证码|\bsession\s+expired\b|会话已过期)/i.test(dlgText)) {
+          && !hasCaptchaOrSessionText && !hasSensitiveWidget) {
         firstSeenMap.delete(dialog);
         continue;
       }
@@ -390,6 +395,18 @@
       }
       if (dialog.querySelector?.('[data-composer-input], [data-composer-markdown], #prompt-textarea, [role="textbox"][contenteditable="true"]')
           && !/(?:sign\s*in|log\s*in|session\s*expired|oauth|recaptcha|hcaptcha|turnstile|captcha|verify\s+you\s+are\s+human|登录|会话已过期|人机验证)/i.test(dialog.textContent || '')) {
+        firstSeenMap.delete(dialog);
+        continue;
+      }
+      // Non-modal Radix popovers (model pickers, workspace/tool popovers) render
+      // role="dialog" without aria-modal="true" alongside the active composer.
+      if (hasComposer
+          && dialog.getAttribute('role') === 'dialog'
+          && dialog.getAttribute('aria-modal') !== 'true'
+          && (dialog.hasAttribute?.('data-side') || dialog.closest?.('[data-radix-popper-content-wrapper]'))
+          && !hasCaptchaOrSessionText
+          && !hasSensitiveWidget
+          && !/(?:sign\s*in|log\s*in|oauth|登录|授权登录)/i.test(dlgText)) {
         firstSeenMap.delete(dialog);
         continue;
       }

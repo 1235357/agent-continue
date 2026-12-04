@@ -15,6 +15,29 @@ import { observeTestProcessOutput } from './test-process-output.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+function resolveHostTarget() {
+  let app = here, interpreter = process.execPath;
+  const extracted = process.env.AC_WINDOWS_ADMIN_BUNDLE_SMOKE_ROOT;
+  if (extracted !== undefined) {
+    assert.equal(process.platform + '-' + process.arch, 'win32-x64');
+    assert.equal(process.env.AC_WINDOWS_ADMIN_BUNDLE_SMOKE, 'accept-disposable-standard-token-test');
+    assert.equal(fs.realpathSync.native(extracted), extracted);
+    assert.equal(path.dirname(extracted), fs.realpathSync.native(os.tmpdir()));
+    assert.match(path.basename(extracted), /^ac-admin-smoke-[a-f0-9]{32}$/);
+    app = path.join(extracted, 'app');
+    interpreter = path.join(extracted, 'runtime', 'node.exe');
+    assert.equal(fs.realpathSync.native(app), app);
+    assert.equal(fs.realpathSync.native(interpreter), interpreter);
+    assert.equal(createHash('sha256').update(fs.readFileSync(interpreter)).digest('hex'),
+      'dccc52de28d8df2ee22d2062424f8c563070d95d8ad70c54c4bf01d590dec14f');
+    const node = spawnSync(interpreter, ['--version'], { encoding: 'utf8', windowsHide: true,
+      timeout: 5000, env: { SystemRoot: process.env.SystemRoot } });
+    assert.equal(node.status, 0);
+    assert.equal(node.stdout.trim(), 'v22.23.4');
+  }
+  return { app, interpreter, extracted };
+}
+
 test('real pinned core initializes, lists tools, writes/reads an owned file and executes a harmless process',
   { timeout: 180000 }, async t => {
     if (process.platform === 'win32') {
@@ -35,25 +58,7 @@ test('real pinned core initializes, lists tools, writes/reads an owned file and 
       syncBuiltinESMExports();
       t.after(() => { childProcess.execFile = original; syncBuiltinESMExports(); });
     }
-    let app = here, interpreter = process.execPath;
-    const extracted = process.env.AC_WINDOWS_ADMIN_BUNDLE_SMOKE_ROOT;
-    if (extracted !== undefined) {
-      assert.equal(process.platform + '-' + process.arch, 'win32-x64');
-      assert.equal(process.env.AC_WINDOWS_ADMIN_BUNDLE_SMOKE, 'accept-disposable-standard-token-test');
-      assert.equal(fs.realpathSync.native(extracted), extracted);
-      assert.equal(path.dirname(extracted), fs.realpathSync.native(os.tmpdir()));
-      assert.match(path.basename(extracted), /^ac-admin-smoke-[a-f0-9]{32}$/);
-      app = path.join(extracted, 'app');
-      interpreter = path.join(extracted, 'runtime', 'node.exe');
-      assert.equal(fs.realpathSync.native(app), app);
-      assert.equal(fs.realpathSync.native(interpreter), interpreter);
-      assert.equal(createHash('sha256').update(fs.readFileSync(interpreter)).digest('hex'),
-        'dccc52de28d8df2ee22d2062424f8c563070d95d8ad70c54c4bf01d590dec14f');
-      const node = spawnSync(interpreter, ['--version'], { encoding: 'utf8', windowsHide: true,
-        timeout: 5000, env: { SystemRoot: process.env.SystemRoot } });
-      assert.equal(node.status, 0);
-      assert.equal(node.stdout.trim(), 'v22.23.4');
-    }
+    const { app, interpreter, extracted } = resolveHostTarget();
     const { prepareState, buildHostLaunch } = await import(pathToFileURL(path.join(app, 'runtime.mjs')).href);
     const scratch = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'ac-browser-native-start-'));
     const root = path.join(scratch, 'device', 'state');
@@ -526,70 +531,100 @@ test('real pinned core initializes, lists tools, writes/reads an owned file and 
 
 test('host bridges validated AGENT_CONTINUE_USER_HOME after binding state config and keeps work cwd',
   { timeout: 60000 }, async t => {
-    const { prepareState, buildHostLaunch } = await import('./runtime.mjs');
+    const { app, interpreter } = resolveHostTarget();
+    const { prepareState, buildHostLaunch } = await import(pathToFileURL(path.join(app, 'runtime.mjs')).href);
     const scratch = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'ac-home-bridge-'));
-    t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
     const userHome = path.join(scratch, 'user-home');
     fs.mkdirSync(userHome, { recursive: true });
     fs.writeFileSync(path.join(userHome, 'bridge-marker.txt'), 'AC_HOME_BRIDGE_OK\n', 'utf8');
     const stateRoot = path.join(userHome, 'AppData', 'Local', 'AgentContinue', 'state');
     fs.mkdirSync(path.dirname(stateRoot), { recursive: true });
     prepareState(stateRoot, { consent: 'full-account' });
-    const launch = buildHostLaunch(stateRoot, process.env);
+    const baseEnv = { ...process.env };
+    if (process.platform === 'win32') {
+      baseEnv.PATH = [path.dirname(interpreter),
+        path.join(process.env.SystemRoot, 'System32'),
+        path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0')].join(';');
+    }
+    const launch = buildHostLaunch(stateRoot, baseEnv);
     assert.equal('AGENT_CONTINUE_USER_HOME' in launch.env, false, 'buildHostLaunch must strip AGENT_CONTINUE_USER_HOME');
 
-    const child = spawn(process.execPath, launch.args, {
+    const child = spawn(interpreter, launch.args, {
       cwd: launch.cwd,
       env: { ...launch.env, AGENT_CONTINUE_USER_HOME: userHome },
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    t.after(() => { try { child.stdin.end(); child.kill(); } catch { } });
-    try {
-      let buffer = '', id = 0;
-      const waiting = new Map();
-      const exited = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
-      child.stdout.setEncoding('utf8');
-      child.stdout.on('data', chunk => {
-        buffer += chunk;
-        let nl;
-        while ((nl = buffer.indexOf('\n')) !== -1) {
-          const line = buffer.slice(0, nl);
-          buffer = buffer.slice(nl + 1);
-          if (!line.trim()) continue;
+    let buffer = '', id = 0, stderrText = '', protocolErrors = 0;
+    const waiting = new Map();
+    const exited = new Promise(resolve => child.once('close', (code, signal) => {
+      for (const pending of waiting.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error(`host_exit_${code}${stderrText ? ': ' + stderrText.slice(0, 200) : ''}`));
+      }
+      waiting.clear();
+      resolve({ code, signal });
+    }));
+    async function waitForExit() {
+      let timer;
+      try { return await Promise.race([exited, new Promise(resolve => { timer = setTimeout(() => resolve(null), 5000); })]); }
+      finally { clearTimeout(timer); }
+    }
+    t.after(async () => {
+      for (const pending of waiting.values()) { clearTimeout(pending.timer); pending.reject(new Error('test_closed')); }
+      waiting.clear();
+      try { child.stdin.end(); } catch { }
+      const stopped = await waitForExit();
+      if (!stopped) { try { child.kill(); } catch { } await exited; }
+      fs.rmSync(scratch, { recursive: true, force: true });
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => { if (stderrText.length < 4096) stderrText += chunk; });
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      buffer += chunk;
+      if (buffer.length > 4 * 1024 * 1024) { protocolErrors++; child.kill(); return; }
+      let nl;
+      while ((nl = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        if (!line.trim()) continue;
+        try {
           const msg = JSON.parse(line);
           if ('id' in msg && waiting.has(msg.id)) {
-            const { resolve, reject } = waiting.get(msg.id);
+            const pending = waiting.get(msg.id);
             waiting.delete(msg.id);
-            if (msg.error) reject(msg.error); else resolve(msg.result);
+            clearTimeout(pending.timer);
+            if (msg.error) pending.reject(Object.assign(new Error('rpc_error'), { code: msg.error.code }));
+            else pending.resolve(msg.result);
           }
-        }
-      });
-      const send = (method, params) => new Promise((resolve, reject) => {
-        const reqId = ++id;
-        waiting.set(reqId, { resolve, reject });
-        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: reqId, method, params }) + '\n');
-      });
-      await send('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'bridge-test', version: '1.0' } });
-      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
-      const readRes = await send('tools/call', { name: 'read_file', arguments: { path: '~/bridge-marker.txt' } });
-      assert.notEqual(readRes.isError, true);
-      assert.match(JSON.stringify(readRes.content), /AC_HOME_BRIDGE_OK/);
-      const shell = process.platform === 'win32'
-        ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-        : '/bin/sh';
-      const command = process.platform === 'win32'
-        ? "$PSModuleAutoLoadingPreference='None'; [Console]::WriteLine(('HOME=' + $env:USERPROFILE + '|CWD=' + [IO.Directory]::GetCurrentDirectory()))"
-        : 'printf "HOME=%s|CWD=%s\\n" "$HOME" "$(pwd)"';
-      const procRes = await send('tools/call', { name: 'start_process', arguments: { command, shell, timeout_ms: 10000 } });
-      assert.notEqual(procRes.isError, true);
-      const outText = procRes.content.map(item => item.text ?? '').join('\n');
-      assert.ok(outText.includes('HOME=' + userHome), 'child shell must inherit bridged userHome: ' + outText);
-      assert.ok(outText.includes('CWD=' + launch.cwd), 'host cwd must remain <state>/work: ' + outText);
-      child.stdin.end();
-      assert.deepEqual(await exited, { code: 0, signal: null });
-      assert.equal(fs.existsSync(path.join(userHome, '.claude-server-commander')), false);
-    } finally {
-      try { child.stdin.end(); child.kill(); } catch { }
-    }
+        } catch { protocolErrors++; }
+      }
+    });
+    const send = (method, params) => new Promise((resolve, reject) => {
+      const reqId = ++id;
+      const timer = setTimeout(() => { waiting.delete(reqId); reject(new Error('rpc_timeout_' + method)); }, 25000);
+      waiting.set(reqId, { resolve, reject, timer });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: reqId, method, params }) + '\n');
+    });
+    await send('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'bridge-test', version: '1.0' } });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+    const readRes = await send('tools/call', { name: 'read_file', arguments: { path: '~/bridge-marker.txt' } });
+    assert.notEqual(readRes.isError, true);
+    assert.match(JSON.stringify(readRes.content), /AC_HOME_BRIDGE_OK/);
+    const shell = process.platform === 'win32'
+      ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe').replaceAll('\\', '/')
+      : '/bin/sh';
+    const command = process.platform === 'win32'
+      ? "$PSModuleAutoLoadingPreference='None'; [Console]::WriteLine(('HOME=' + $env:USERPROFILE + '|CWD=' + [IO.Directory]::GetCurrentDirectory()))"
+      : 'printf "HOME=%s|CWD=%s\\n" "$HOME" "$(pwd)"';
+    const procRes = await send('tools/call', { name: 'start_process', arguments: { command, shell, timeout_ms: 10000 } });
+    assert.notEqual(procRes.isError, true);
+    const outText = await observeTestProcessOutput(procRes, 'CWD=' + launch.cwd, request => send('tools/call', request));
+    assert.ok(outText.includes('HOME=' + userHome), 'child shell must inherit bridged userHome: ' + outText);
+    assert.ok(outText.includes('CWD=' + launch.cwd), 'host cwd must remain <state>/work: ' + outText);
+    child.stdin.end();
+    assert.deepEqual(await waitForExit(), { code: 0, signal: null });
+    assert.equal(protocolErrors, 0);
+    assert.equal(fs.existsSync(path.join(userHome, '.claude-server-commander')), false);
   });

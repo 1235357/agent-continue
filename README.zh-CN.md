@@ -4,7 +4,7 @@
 
 向一个已有的 ChatGPT 或 Your dot 会话定时发送自定义提示词。Windows 版本还提供需单独安装、明确授权的文件、Shell 与进程工具。
 
-**3.7.0 正式发布：修复 ChatGPT / Dot 实机 `autoAllow` 二步及异步弹窗阻塞与 `unknown-modal` 误报（`adapter.js` / `dialog-classifier.js` / `content.js`），新增 Windows 一键隧道初始化（`stdio_send_initialized_notification` 防 409）、Entra ID (`S-1-12-1-...`) 自启动恢复、当前账户 OpenSSH/`HOME` 桥接与 EasyConnect 分流预检 · Manifest V3 · 免费 · MIT 开源**
+**3.7.1 正式发布：优化 Dot 长会话发送前 DOM 扫描耗时并消除良性 Radix 浮层 `unknown-modal` 误报（`adapter.js` / `dialog-classifier.js`），修复 Windows 引导安装与发布流水线（`install.ps1` / `stdio.test.mjs` / `.gitattributes`），内置一键 Windows MCP 隧道初始化（`stdio_send_initialized_notification` 防 409）、Entra ID (`S-1-12-1-...`) 自启动恢复、当前账户 OpenSSH/`HOME` 桥接与 EasyConnect 分流预检 · Manifest V3 · 免费 · MIT 开源**
 
 [Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga) · [GitHub Releases](https://github.com/1235357/agent-continue/releases) · [源码](https://github.com/1235357/agent-continue) · [更新记录](CHANGELOG.md) · [隐私说明（英文）](PRIVACY.md)
 

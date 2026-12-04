@@ -713,24 +713,45 @@ try {
     Initialize-InstallerModules
 
     # Pins cover executable bytes; an inherited Node startup hook is not part of the verified payload.
-    # Allow ONLY the pinned offline loopback preload for unstamped local fixture execution.
+    # Allow ONLY the pinned offline loopback preload for local non-administrator fixture execution.
     $pinnedLoopbackPreloadSha256 = '9b7bffeaee008968b4d4e2cc46557d7fd7f3a730e7cdc06024bf073a62fe4e02'
+    function Test-NoReparseChain([string]$TargetPath) {
+        if ([string]::IsNullOrEmpty($TargetPath)) { return $false }
+        $info = Get-Item -LiteralPath $TargetPath -Force -ErrorAction SilentlyContinue
+        if ($null -eq $info) { return $false }
+        for ($entry = $info; $null -ne $entry; $entry = $(if ($entry -is [IO.FileInfo]) { $entry.Directory } else { $entry.Parent })) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        }
+        return $true
+    }
     function Test-PinnedLoopbackPreload([string]$OptionsValue) {
-        if ($script:acReleaseTag -cne '' -or $script:acRemote) { return $false }
-        if ($OptionsValue -cnotmatch '\A--import=(file:///[^\r\n"]+/guided-loopback-preload\.mjs)\z') { return $false }
+        if ($Administrator -or $script:acAdministratorInstallerSha256 -cne '' -or
+            $PayloadBase -cne '' -or $ExpectedSumsSha256 -cne '' -or
+            [string]::IsNullOrEmpty($PSScriptRoot)) { return $false }
+        if ($OptionsValue -cnotmatch '\A--import=(file:///[A-Za-z]:/[^\s"''\\?#\x00-\x1f\x7f]+/guided-loopback-preload\.mjs)\z') { return $false }
+        $preloadUriText = $Matches[1]
+        $origin = [Environment]::GetEnvironmentVariable('AC_GUIDED_ORIGIN', 'Process')
+        if ($null -eq $origin -or $origin -cnotmatch '\Ahttp://127\.0\.0\.1:([1-9][0-9]{0,4})\z') { return $false }
+        $port = [int]$Matches[1]
+        if ($port -lt 1 -or $port -gt 65535) { return $false }
+        $guidedRootRaw = [Environment]::GetEnvironmentVariable('AC_GUIDED_ROOT', 'Process')
+        if ([string]::IsNullOrEmpty($guidedRootRaw) -or $guidedRootRaw -cnotmatch '\A[A-Za-z]:\\') { return $false }
         try {
-            $uri = [uri]$Matches[1]
-            if (-not $uri.IsAbsoluteUri -or -not $uri.IsFile -or $uri.IsUnc) { return $false }
+            $guidedRoot = [IO.Path]::GetFullPath($guidedRootRaw).TrimEnd('\', '/')
+            if ([IO.Path]::GetFileName($guidedRoot) -cnotmatch '\Aagentcontinue-tunnel-.+\z') { return $false }
+            if (-not (Test-Path -LiteralPath $guidedRoot -PathType Container) -or -not (Test-NoReparseChain $guidedRoot)) { return $false }
+            $scriptDir = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\', '/')
+            if (-not $scriptDir.StartsWith(($guidedRoot + '\'), [StringComparison]::OrdinalIgnoreCase)) { return $false }
+            $adjacentBin = [IO.Path]::Combine($scriptDir, 'bin.mjs')
+            if (-not (Test-Path -LiteralPath $adjacentBin -PathType Leaf) -or -not (Test-NoReparseChain $adjacentBin)) { return $false }
+            $uri = [uri]$preloadUriText
+            if (-not $uri.IsAbsoluteUri -or -not $uri.IsFile -or $uri.IsUnc -or
+                -not [string]::IsNullOrEmpty($uri.Query) -or -not [string]::IsNullOrEmpty($uri.Fragment)) { return $false }
             $preloadPath = [IO.Path]::GetFullPath($uri.LocalPath)
             if ([IO.Path]::GetFileName($preloadPath) -cne 'guided-loopback-preload.mjs') { return $false }
             $parentDir = [IO.Path]::GetDirectoryName($preloadPath)
             if (-not $parentDir -or [IO.Path]::GetFileName($parentDir) -cne 'test-fixtures') { return $false }
-            if (-not (Test-Path -LiteralPath $preloadPath -PathType Leaf)) { return $false }
-            $fileItem = Get-Item -LiteralPath $preloadPath -Force
-            $dirItem = Get-Item -LiteralPath $parentDir -Force
-            if (($fileItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
-            if ($fileItem.Length -lt 1 -or $fileItem.Length -gt 262144) { return $false }
+            if (-not (Test-Path -LiteralPath $preloadPath -PathType Leaf) -or -not (Test-NoReparseChain $preloadPath)) { return $false }
             $stream = [IO.File]::Open($preloadPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
             try {
                 if ($stream.Length -lt 1 -or $stream.Length -gt 262144) { return $false }

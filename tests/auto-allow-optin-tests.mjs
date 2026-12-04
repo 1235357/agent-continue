@@ -1817,6 +1817,51 @@ document.querySelector('button[aria-label="Send"]').addEventListener('click', ()
     assert.ok(obsCheck.routines >= 1);
     assert.equal(obsCheck.exceptions, 0);
 
+    // 6. Long 200-turn Dot thread with 40 historical disabled Deny cards + newest active standalone card
+    await page.evaluate(() => {
+      document.getElementById('obs-mcp-modal')?.remove();
+      const feed = document.getElementById('conversation');
+      for (let i = 0; i < 120; i++) {
+        const u = document.createElement('article');
+        u.className = 'message-row self';
+        u.setAttribute('data-message-id', `acct~dot~Msg~u${i + 2}`);
+        u.innerHTML = `<div class="message-body">Prompt ${i}</div>`;
+        const a = document.createElement('article');
+        a.className = 'message-row';
+        a.setAttribute('data-message-id', `acct~dot~Msg~a${i + 2}`);
+        a.innerHTML = `<div class="message-body">Reply ${i}</div>`;
+        feed.append(u, a);
+        if (i < 40) {
+          const hist = document.createElement('div');
+          hist.className = 'hist-approval-card';
+          hist.innerHTML = '<p>Allow Dot to run read_file?</p>'
+            + '<button type="button" disabled>Always allow</button>'
+            + '<button type="button" disabled>Deny</button>';
+          feed.append(hist);
+        }
+      }
+      const olderActive = document.createElement('div');
+      olderActive.className = 'standalone-active-card';
+      olderActive.innerHTML = '<p>Allow Dot to run older_tool?</p>'
+        + '<button id="older-active-allow" type="button">Always allow</button>'
+        + '<button type="button">Deny</button>';
+      olderActive.querySelector('#older-active-allow').addEventListener('click', () => window.__clicks.push('older-active'));
+      const newestActive = document.createElement('div');
+      newestActive.className = 'standalone-active-card';
+      newestActive.innerHTML = '<p>Allow Dot to run newest_tool?</p>'
+        + '<button id="newest-active-allow" type="button">Always allow</button>'
+        + '<button type="button">Deny</button>';
+      newestActive.querySelector('#newest-active-allow').addEventListener('click', () => window.__clicks.push('newest-active'));
+      feed.append(olderActive, newestActive);
+    });
+    const t0 = performance.now();
+    const heavyRes = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'heavy-dot-perf' });
+    const heavyMs = performance.now() - t0;
+    assert.equal(heavyRes.diagnosticCode, 'auto-allowed-prompt');
+    assert.equal(await page.evaluate(() => window.__clicks.at(-1)), 'newest-active',
+      'newest standalone Dot card must win over older active cards and 40 historical disabled cards');
+    assert.ok(heavyMs < 3000, `Heavy Dot check should stay fast (<3000ms), got ${Math.round(heavyMs)}ms`);
+
     await ctx.close();
   } finally {
     await browser.close();

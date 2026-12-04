@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [3.7.1] - 2026-12-04
+
+### Fixed
+- Fixed Windows guided ConPTY CI timeouts and tightened `NODE_OPTIONS` preload pinning (`native/bootstrap/install.ps1`, `.gitattributes`, `tests/windows-installer-recovery-tests.mjs`): enforce `text eol=lf` on `native/desktop-commander/test-fixtures/guided-loopback-preload.mjs`, allow local `--source-only` / preview-kit `install.ps1` (never combined releases, `-Administrator`, or remote runs) to keep the exact SHA-256-pinned loopback preload only when scoped to a canonical non-reparse `AC_GUIDED_ROOT` and loopback `AC_GUIDED_ORIGIN`, reject whitespace/query/fragment parser-differential smuggling, and move the preload test matrix under the CI-executed `installer ` prefix.
+- Fixed Windows administrator bundle smoke test failure in `Release extension` (`native/desktop-commander/stdio.test.mjs`): resolve `AC_WINDOWS_ADMIN_BUNDLE_SMOKE_ROOT` (`app/` + `runtime/node.exe`), sanitize `PATH`, poll `start_process` output via `observeTestProcessOutput`, reject pending RPC promises on early exit, and await child shutdown before temp cleanup.
+- Reduced long-thread ChatGPT / Dot pre-send latency and `unknown-modal` noise (`adapter.js`, `dialog-classifier.js`, `tests/auto-allow-optin-tests.mjs`, `tests/dialog-classifier-tests.mjs`): remove redundant `:has([data-message-author-role="user"])` from Dot `userSelector`, fast-path `currentOverlayScope()` when at most one editor exists (avoiding forced layout), cache ancestor hidden checks within each synchronous `styleCache` pass, skip duplicate pre-send approval/assistant scans when no attachment removal or interrupt ran, bound reverse Dot standalone `"Deny"` card discovery to active controls, and suppress benign non-modal Radix popovers alongside the composer while preserving CAPTCHA, password, OAuth, composerless, and modal alerts.
+
 ## [3.7.0] - 2026-12-03
 
 ### Fixed

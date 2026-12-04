@@ -242,12 +242,36 @@ export async function pageAction(args) {
     return false;
   };
 
+  const ancestorHiddenCaches = new WeakMap();
   const visible = (element, styleCache = null) => {
     if (!element || !element.isConnected) return false;
     const cache = styleCache || new WeakMap();
-    for (let node = element; node; node = node.parentElement) {
-      if (isNodeHiddenOrClosed(node, cache)) return false;
+    let ancestorCache = null;
+    if (styleCache && typeof styleCache.get === 'function') {
+      ancestorCache = ancestorHiddenCaches.get(styleCache);
+      if (!ancestorCache) {
+        ancestorCache = new WeakMap();
+        ancestorHiddenCaches.set(styleCache, ancestorCache);
+      }
     }
+    const trail = ancestorCache ? [] : null;
+    let hidden = false;
+    for (let node = element; node; node = node.parentElement) {
+      if (ancestorCache && ancestorCache.has(node)) {
+        hidden = ancestorCache.get(node);
+        break;
+      }
+      if (isNodeHiddenOrClosed(node, cache)) {
+        hidden = true;
+        if (ancestorCache) ancestorCache.set(node, true);
+        break;
+      }
+      if (trail) trail.push(node);
+    }
+    if (trail && trail.length) {
+      for (let i = 0; i < trail.length; i++) ancestorCache.set(trail[i], hidden);
+    }
+    if (hidden) return false;
     if (document.visibilityState === 'hidden') return true;
     if (hasPositiveElementBox(element)) return true;
     try {
@@ -319,6 +343,10 @@ export async function pageAction(args) {
     return { editor: pool[0], allEditors: editors };
   };
   const currentOverlayScope = (styleCache = null) => {
+    // Fast path: when at most one editor exists in the DOM, secondary-composer
+    // overlay roots are always empty, avoiding forced layout from visible().
+    const rawEditors = document.querySelectorAll(editorSelector);
+    if (rawEditors.length <= 1) return el => Boolean(el?.closest?.(overlaySelector));
     const { editor: mainEditor, allEditors } = resolveMainEditor(styleCache);
     const roots = [];
     if (mainEditor && allEditors.length > 1) {
@@ -381,7 +409,7 @@ export async function pageAction(args) {
   const takeoverIdleSendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="发送"], button[type="submit"]:not([aria-label*="feedback" i]):not([aria-label*="反馈"])';
   const modernSelector = role => `[data-chatgpt-search-unit-key$=":${role}"][data-chatgpt-search-message-ids]`;
   const userSelector = isDot
-    ? '[data-message-author-role="user"], article.message-row.self .message-body, article.message-row.self, article.self .message-body, article.self, [data-testid^="conversation-turn-"]:has([data-message-author-role="user"])'
+    ? '[data-message-author-role="user"], article.message-row.self .message-body, article.message-row.self, article.self .message-body, article.self'
     : `[data-message-author-role="user"], ${modernSelector('user')}`;
   const assistantSelector = isDot
     ? '[data-message-author-role="assistant"], article.message-row:not(.self) .message-body'
@@ -455,9 +483,11 @@ export async function pageAction(args) {
     return fallbackIdentity;
   };
 
-  const assistantState = () => {
-    const styleCache = new WeakMap();
-    const scope = { styleCache, isInOverlay: currentOverlayScope(styleCache) };
+  const assistantState = (externalScope = null) => {
+    const scope = externalScope || (() => {
+      const styleCache = new WeakMap();
+      return { styleCache, isInOverlay: currentOverlayScope(styleCache) };
+    })();
     const messages = messageNodes('assistant', scope);
     return { assistantToken: messageKey(messages.at(-1)), assistantCount: messages.length };
   };
@@ -473,7 +503,7 @@ export async function pageAction(args) {
     ...(diagnosticCode ? { diagnosticCode } : {}),
     ...(meta && typeof meta === 'object' ? meta : {}),
     identity: identity(),
-    ...(['sent', 'manual-sent'].includes(status) ? beforeAssistant : assistantState()) };
+    ...(['sent', 'manual-sent'].includes(status) ? (beforeAssistant || assistantState()) : assistantState()) };
   };
   const samePage = () => {
     if (normalizeUrl(location.href) !== expectedUrl) { if (pageMatched) metrics.counters.documentChanges++; pageMatched = false; return false; }
@@ -1345,9 +1375,21 @@ export async function pageAction(args) {
         : (args.autoAllow === true || args.autoAuthorizeTakeover === true
           ? document.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]')
           : []);
-      for (let i = 0; i < candidateButtons.length; i++) {
+      const isActionableControl = btn => Boolean(
+        btn?.isConnected
+        && !btn.disabled
+        && !btn.matches?.(':disabled')
+        && !btn.closest?.('[inert], [aria-disabled="true"]')
+        && btn.getAttribute?.('aria-busy') !== 'true'
+        && btn.getAttribute?.('data-loading') !== 'true'
+        && !['aria-checked', 'aria-pressed', 'aria-selected'].some(attr => btn.getAttribute?.(attr) === 'true')
+        && !['checked', 'selected', 'active'].includes(btn.getAttribute?.('data-state'))
+        && btn.getAttribute?.('data-selected') !== 'true'
+      );
+      const standaloneRoots = [];
+      for (let i = candidateButtons.length - 1; i >= 0 && standaloneRoots.length < 12; i--) {
         const el = candidateButtons[i];
-        if (!el?.isConnected || el.childElementCount > 4) continue;
+        if (!el?.isConnected || el.childElementCount > 4 || !isActionableControl(el)) continue;
         const txt = el.textContent?.trim();
         if (!txt || txt.length > 40 || !/^(?:deny|decline|reject|don't allow|do not allow|never allow|拒绝|不允许|驳回)$/i.test(txt)) continue;
         if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector) || isInOverlay(el) || !visible(el, styleCache)) continue;
@@ -1356,12 +1398,25 @@ export async function pageAction(args) {
           if (curr.closest?.(excludedSelector) || curr.closest?.(sidebarSelector) || isInOverlay(curr)) break;
           if ((curr.textContent || '').length > 4000) break;
           if (curr.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) break;
-          if (!pageRoots.includes(curr) && !pageRoots.some(r => r.contains(curr)) && curr.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]').length >= 2) {
-            pageRoots.push(curr);
-            break;
+          if (pageRoots.includes(curr) || pageRoots.some(r => r.contains(curr))
+              || standaloneRoots.includes(curr) || standaloneRoots.some(r => r.contains(curr))) break;
+          const cardControls = curr.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]');
+          if (cardControls.length >= 2) {
+            let hasOtherActionable = false;
+            for (let k = 0; k < cardControls.length; k++) {
+              if (cardControls[k] !== el && isActionableControl(cardControls[k])) {
+                hasOtherActionable = true;
+                break;
+              }
+            }
+            if (hasOtherActionable) {
+              standaloneRoots.unshift(curr);
+              break;
+            }
           }
         }
       }
+      if (standaloneRoots.length) pageRoots.push(...standaloneRoots);
     }
 
     const pageMatch = pageRoots.length ? evaluateRoots(pageRoots) : null;
@@ -1517,8 +1572,8 @@ export async function pageAction(args) {
   if (args.mode !== 'send' || !clean(args.prompt)) return result('blocked', '没有可发送的文字。');
   const beforeMessages = new Set();
   const beforeKeys = new Set();
-  const rememberVisibleHistory = () => {
-    for (const node of messageNodes('user')) {
+  const rememberVisibleHistory = (externalScope = null) => {
+    for (const node of messageNodes('user', externalScope)) {
       beforeMessages.add(node);
       const key = messageKey(node);
       if (key) beforeKeys.add(key);
@@ -1528,7 +1583,6 @@ export async function pageAction(args) {
   rememberVisibleHistory();
   if (!await stillAllowed()) return result('cancelled', '本次执行已取消。');
 
-  beforeAssistant = assistantState();
   const previousFocus = document.activeElement;
   let inserted = false;
   let insertedDraftSnapshot = null;
@@ -1669,8 +1723,10 @@ export async function pageAction(args) {
     }
     if (!submitting || !samePage() || !sameComposer()) return;
     // Capture before the site's trusted handler clears or remounts the composer.
-    rememberVisibleHistory();
-    beforeAssistant = assistantState();
+    const manualScopeCache = new WeakMap();
+    const manualScope = { styleCache: manualScopeCache, isInOverlay: currentOverlayScope(manualScopeCache) };
+    rememberVisibleHistory(manualScope);
+    beforeAssistant = assistantState(manualScope);
     latchManual(true);
   };
 
@@ -2262,33 +2318,43 @@ export async function pageAction(args) {
     const beforeInterruptApproval = checkAndHandleApprovalPrompt();
     if (beforeInterruptApproval) return beforeInterruptApproval;
     if (busy()) return isDotPaused() ? pausedResult() : result('busy', 'Agent 仍在运行。', 'agent-busy');
-    if (hasAttachment() && args.persistentDelivery === true && !await detachAttachments())
-      return result('blocked', '发送控件当前不可用，稍后自动检查。', 'commit-not-dispatched');
+    let ranPreSendWork = false;
+    if (hasAttachment() && args.persistentDelivery === true) {
+      ranPreSendWork = true;
+      if (!await detachAttachments()) return result('blocked', '发送控件当前不可用，稍后自动检查。', 'commit-not-dispatched');
+    }
     if (hasAttachment()) return protectedDraft('输入框有附件，本次不提交。');
 
     const interruptedResult = await interrupt();
     if (interruptedResult) return interruptedResult;
+    if (interrupted) ranPreSendWork = true;
 
     if (!samePage() || !withinDeadline() || !keepComposer() || !editable()) return result('blocked', '输入框当前不可用，稍后重试。');
     if (hasAttachment()) return protectedDraft('输入框有附件，本次不提交。');
 
-    if (approvalRequiresRun && !await stillAllowed()) return result('cancelled', '本次执行已取消。');
-    const preCommitApprovalOutcome = checkAndHandleApprovalPrompt();
-    if (preCommitApprovalOutcome) return preCommitApprovalOutcome;
+    if (ranPreSendWork) {
+      if (approvalRequiresRun && !await stillAllowed()) return result('cancelled', '本次执行已取消。');
+      const preCommitApprovalOutcome = checkAndHandleApprovalPrompt();
+      if (preCommitApprovalOutcome) return preCommitApprovalOutcome;
+    }
 
     if (args.modelCommit === true) {
       preparationStarted = true;
       progress('prepare', 'starting');
-      beforeAssistant = assistantState();
-      rememberVisibleHistory();
+      const commitScopeCache = new WeakMap();
+      const commitScope = { styleCache: commitScopeCache, isInOverlay: currentOverlayScope(commitScopeCache) };
+      beforeAssistant = assistantState(commitScope);
+      rememberVisibleHistory(commitScope);
       const receiptBoundaryToken = crypto.randomUUID();
       const receiptEvent = 'agent-continue-receipt-' + receiptBoundaryToken;
       let receiptBoundarySeen = false;
       const captureReceiptBoundary = event => {
         if (manualPending || !samePage() || !withinDeadline() || !keepComposer() || event.target !== editor) return;
         // Union with earlier history: virtualized rows must not become new receipts.
-        rememberVisibleHistory();
-        beforeAssistant = assistantState();
+        const boundaryScopeCache = new WeakMap();
+        const boundaryScope = { styleCache: boundaryScopeCache, isInOverlay: currentOverlayScope(boundaryScopeCache) };
+        rememberVisibleHistory(boundaryScope);
+        beforeAssistant = assistantState(boundaryScope);
         receiptBoundarySeen = true;
         extensionBoundary = true;
         // Bind adopted content only at the validated synchronous dispatch boundary.
@@ -2639,9 +2705,11 @@ export async function pageAction(args) {
     if (!useKeyboardOnly && observedSend && !sendButton && args.persistentDelivery !== true && !isDot) return result('blocked', '发送按钮已不可用。');
     if (!readyPayload()) return result('blocked', '输入框内容尚未稳定，稍后自动检查。', 'commit-not-dispatched');
 
-    beforeAssistant = assistantState();
+    const dispatchScopeCache = new WeakMap();
+    const dispatchScope = { styleCache: dispatchScopeCache, isInOverlay: currentOverlayScope(dispatchScopeCache) };
+    beforeAssistant = assistantState(dispatchScope);
     mutable();
-    rememberVisibleHistory();
+    rememberVisibleHistory(dispatchScope);
 
     const clickButton = btn => {
       mutable();

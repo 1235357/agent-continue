@@ -3,3 +3,6 @@ native/bootstrap/native-publishers.json text eol=lf
 
 # Windows login recovery pins this helper by raw SHA-256.
 native/desktop-commander/official-startup-maintenance.mjs text eol=lf
+
+# Windows guided installer tests pin this loopback fixture by raw SHA-256.
+native/desktop-commander/test-fixtures/guided-loopback-preload.mjs text eol=lf

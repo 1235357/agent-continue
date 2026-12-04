@@ -703,7 +703,7 @@ exit $LASTEXITCODE`, `browser-refusal-${flags.split(' ')[0]}`);
   });
 }
 
-test('install.ps1 pins the guided loopback preload digest and strips tampered preloads', windows, async t => {
+test('installer pins the guided loopback preload digest and strips combined, tampered, smuggled, or unscoped preloads', windows, async t => {
   const preloadFile = fileURLToPath(new URL('../native/desktop-commander/test-fixtures/guided-loopback-preload.mjs', import.meta.url));
   const preloadDigest = createHash('sha256').update(fs.readFileSync(preloadFile)).digest('hex');
   const ps1Source = fs.readFileSync(installer, 'utf8');
@@ -711,22 +711,91 @@ test('install.ps1 pins the guided loopback preload digest and strips tampered pr
   assert.ok(pinMatch, 'install.ps1 must pin guided-loopback-preload.mjs SHA-256');
   assert.equal(pinMatch[1], preloadDigest);
 
-  const root = fixture(t), copy = path.join(root, 'install.ps1');
+  const root = fixture(t);
+  const guidedRoot = path.join(root, 'agentcontinue-tunnel-preload');
+  const sourcePkg = path.join(guidedRoot, 'package');
+  const combinedPkg = path.join(guidedRoot, 'combined');
+  const installTarget = path.join(guidedRoot, 'install');
+  fs.mkdirSync(sourcePkg, { recursive: true });
+  fs.mkdirSync(combinedPkg, { recursive: true });
+
+  // 1. Source-only stamped install.ps1 (acReleaseTag set, acAdministratorInstallerSha256 empty)
+  const sourcePs1 = path.join(sourcePkg, 'install.ps1');
+  fs.writeFileSync(sourcePs1, ps1Source.replace("$script:acReleaseTag = ''", "$script:acReleaseTag = 'v3.7.1'"));
+  fs.writeFileSync(path.join(sourcePkg, 'bin.mjs'), 'console.log(JSON.stringify({ options: process.env.NODE_OPTIONS ?? null }));\n');
+  pinFixtureEntry(sourcePkg);
+
+  // 2. Combined-release stamped install.ps1 (acAdministratorInstallerSha256 populated)
+  const combinedPs1 = path.join(combinedPkg, 'install.ps1');
+  fs.writeFileSync(combinedPs1, ps1Source
+    .replace("$script:acReleaseTag = ''", "$script:acReleaseTag = 'v3.7.1'")
+    .replace("$script:acAdministratorInstallerSha256 = ''", `$script:acAdministratorInstallerSha256 = '${'a'.repeat(64)}'`));
+  fs.writeFileSync(path.join(combinedPkg, 'bin.mjs'), 'console.log(JSON.stringify({ options: process.env.NODE_OPTIONS ?? null }));\n');
+  pinFixtureEntry(combinedPkg);
+
+  // 3. Tampered preload fixture + whitespace-smuggled directory path containing genuine bytes
   const fakeDir = path.join(root, 'test-fixtures');
   const fakePreload = path.join(fakeDir, 'guided-loopback-preload.mjs');
-  fs.copyFileSync(installer, copy);
   fs.mkdirSync(fakeDir, { recursive: true });
   fs.writeFileSync(fakePreload, '// tampered preload fixture\n');
-  fs.writeFileSync(path.join(root, 'bin.mjs'), 'console.log(JSON.stringify({ options: process.env.NODE_OPTIONS ?? null }));\n');
-  pinFixtureEntry(root);
+  const smuggleDir = path.join(root, 'pwn.mjs --title=x', 'test-fixtures');
+  const smugglePreload = path.join(smuggleDir, 'guided-loopback-preload.mjs');
+  fs.mkdirSync(smuggleDir, { recursive: true });
+  fs.copyFileSync(preloadFile, smugglePreload);
+
   const { pathToFileURL } = await import('node:url');
+  const realUrl = pathToFileURL(preloadFile).href;
   const fakeUrl = pathToFileURL(fakePreload).href;
+  const smuggleRawUrl = 'file:///' + smugglePreload.replaceAll('\\', '/');
+  const archiveStub = path.join(guidedRoot, 'release.zip');
+  const cacheStub = path.join(guidedRoot, 'npm-cache');
+
   const result = await runPowerShell(t, root, `
-$env:NODE_OPTIONS='--import=${fakeUrl}'
-& ${quote(copy)} -DeviceAction browser-installer-status -InstallDir ${quote(path.join(root, 'unused'))} -NodePath ${quote(process.execPath)}
+$env:AC_GUIDED_ROOT=${quote(guidedRoot)}
+$env:AC_GUIDED_INSTALL=${quote(installTarget)}
+$env:AC_GUIDED_ARCHIVE=${quote(archiveStub)}
+$env:AC_GUIDED_NPM_CACHE=${quote(cacheStub)}
+$env:AC_GUIDED_ORIGIN='http://127.0.0.1:43210'
+
+$env:NODE_OPTIONS='--import=${realUrl}'
+$allowed = (& ${quote(sourcePs1)} -DeviceAction browser-installer-status -InstallDir ${quote(installTarget)} -NodePath ${quote(process.execPath)})
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-if ($env:NODE_OPTIONS -cne '--import=${fakeUrl}') { throw 'caller_environment_not_restored' }
-exit 0`, 'preload-tamper-strip');
+if ($env:NODE_OPTIONS -cne '--import=${realUrl}') { throw 'caller_env_not_restored_allowed' }
+
+$combined = (& ${quote(combinedPs1)} -DeviceAction browser-installer-status -InstallDir ${quote(installTarget)} -NodePath ${quote(process.execPath)})
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($env:NODE_OPTIONS -cne '--import=${realUrl}') { throw 'caller_env_not_restored_combined' }
+
+$env:NODE_OPTIONS='--import=${smuggleRawUrl}'
+$smuggled = (& ${quote(sourcePs1)} -DeviceAction browser-installer-status -InstallDir ${quote(installTarget)} -NodePath ${quote(process.execPath)})
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($env:NODE_OPTIONS -cne '--import=${smuggleRawUrl}') { throw 'caller_env_not_restored_smuggled' }
+
+$env:NODE_OPTIONS='--import=${fakeUrl}'
+$tampered = (& ${quote(sourcePs1)} -DeviceAction browser-installer-status -InstallDir ${quote(installTarget)} -NodePath ${quote(process.execPath)})
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($env:NODE_OPTIONS -cne '--import=${fakeUrl}') { throw 'caller_env_not_restored_tampered' }
+
+$env:AC_GUIDED_ORIGIN=''
+$env:NODE_OPTIONS='--import=${realUrl}'
+$unscoped = (& ${quote(sourcePs1)} -DeviceAction browser-installer-status -InstallDir ${quote(installTarget)} -NodePath ${quote(process.execPath)})
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($env:NODE_OPTIONS -cne '--import=${realUrl}') { throw 'caller_env_not_restored_unscoped' }
+
+@{
+  allowed = ($allowed | ConvertFrom-Json).options
+  combined = ($combined | ConvertFrom-Json).options
+  smuggled = ($smuggled | ConvertFrom-Json).options
+  tampered = ($tampered | ConvertFrom-Json).options
+  unscoped = ($unscoped | ConvertFrom-Json).options
+} | ConvertTo-Json -Compress
+exit 0`, 'preload-pin-matrix');
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { options: null });
+  assert.deepEqual(JSON.parse(result.stdout), {
+    allowed: `--import=${realUrl}`,
+    combined: null,
+    smuggled: null,
+    tampered: null,
+    unscoped: null,
+  });
 });
