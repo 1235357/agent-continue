@@ -9,6 +9,7 @@ import {
   detectSshExecutable,
   inspectWindowsSshAgentService,
   inspectEasyConnectVnic,
+  inspectEasyConnectSplitRouting,
   probeTcpPort,
   runSshPreflight,
 } from './ssh-preflight.mjs';
@@ -295,4 +296,49 @@ test('detectSshExecutable handles POSIX and Windows cleanly', () => {
     existsSync: target => target === 'C:\\Windows\\System32\\OpenSSH\\ssh.exe',
   });
   assert.deepEqual(win, { available: true, path: 'C:\\Windows\\System32\\OpenSSH\\ssh.exe' });
+});
+
+test('split-routing preflight uses combined Route+Interface metric and warns without blocking direct SSH', async () => {
+  const connectedVnic = {
+    platform: 'win32', inspectionAvailable: true, anyConnected: true,
+    adapters: [{ name: 'Sangfor SSL VNIC', netConnectionId: 'Ethernet 6', netConnectionStatus: 2, connected: true }],
+  };
+  const split = inspectEasyConnectSplitRouting({
+    platform: 'win32',
+    easyConnectVnic: connectedVnic,
+    runDefaultRouteCommand: () => ({
+      status: 0,
+      stdout: JSON.stringify([
+        { DestinationPrefix: '0.0.0.0/0', InterfaceAlias: 'Wi-Fi', EffectiveMetric: 35 },
+        { DestinationPrefix: '0.0.0.0/0', InterfaceAlias: 'Ethernet 6', EffectiveMetric: 280 },
+      ]),
+    }),
+  });
+  assert.deepEqual(split, { inspected: true, defaultRouteUsesEasyConnect: false, matchingAliases: [] });
+
+  for (const prefix of ['0.0.0.0/0', '0.0.0.0/1', '::/0']) {
+    const report = await runSshPreflight({
+      ...guardedPreflight,
+      checkSplitRouting: true,
+      runRouteCommand: () => ({ status: 0, stdout: '"Ethernet 6"' }),
+      runDefaultRouteCommand: () => ({
+        status: 0,
+        stdout: JSON.stringify([
+          { DestinationPrefix: prefix, InterfaceAlias: 'Ethernet 6', EffectiveMetric: 5 },
+          { DestinationPrefix: '0.0.0.0/0', InterfaceAlias: 'Wi-Fi', EffectiveMetric: 35 },
+        ]),
+      }),
+      probeTcp: async () => ({ reachable: true }),
+    });
+    assert.equal(report.summary.readyForDirectSsh, true, prefix);
+    assert.deepEqual(report.summary.blockers, [], prefix);
+    assert.deepEqual(report.summary.warnings, ['easyconnect_default_route_not_split'], prefix);
+    assert.deepEqual(report.splitRouting, {
+      inspected: true, defaultRouteUsesEasyConnect: true, matchingAliases: ['ethernet 6'],
+    }, prefix);
+  }
+});
+
+test('bin main parses --check-split-routing alongside existing flags', async () => {
+  await assert.rejects(main(['ssh-preflight', '--check-split-routing', '--check-split-routing']), /invalid_arguments/);
 });

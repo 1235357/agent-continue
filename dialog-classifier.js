@@ -139,7 +139,7 @@
     }
   }
 
-  function extractButtonText(node) {
+  function extractButtonText(node, maxChars = 0) {
     if (!node) return '';
     if (node.nodeType === 3) return node.data ?? node.nodeValue ?? '';
     if (node.nodeType !== undefined && node.nodeType !== 1) return '';
@@ -151,27 +151,40 @@
     const childNodes = node.childNodes;
     if (childNodes && childNodes.length > 0) {
       const parts = [];
+      let collected = 0;
       for (let i = 0; i < childNodes.length; i++) {
-        const piece = extractButtonText(childNodes[i]).trim();
-        if (piece) parts.push(piece);
+        const remaining = maxChars > 0 ? Math.max(0, maxChars - collected) : 0;
+        if (maxChars > 0 && remaining === 0) break;
+        const piece = extractButtonText(childNodes[i], remaining).trim();
+        if (piece) {
+          parts.push(piece);
+          collected += piece.length + 1;
+        }
       }
       return parts.join(' ').replace(/\s+/g, ' ').trim();
     }
     const children = node.children;
     if (children && children.length > 0) {
       const parts = [];
+      let collected = 0;
       for (let i = 0; i < children.length; i++) {
-        const piece = extractButtonText(children[i]).trim();
-        if (piece) parts.push(piece);
+        const remaining = maxChars > 0 ? Math.max(0, maxChars - collected) : 0;
+        if (maxChars > 0 && remaining === 0) break;
+        const piece = extractButtonText(children[i], remaining).trim();
+        if (piece) {
+          parts.push(piece);
+          collected += piece.length + 1;
+        }
       }
       if (parts.length > 0) return parts.join(' ').replace(/\s+/g, ' ').trim();
     }
-    return String(node.textContent || '').replace(/\s+/g, ' ').trim();
+    const text = String(node.textContent || '').replace(/\s+/g, ' ').trim();
+    return maxChars > 0 && text.length > maxChars ? text.slice(0, maxChars) : text;
   }
 
   function classifyButtonText(rawInput) {
     const raw = String(rawInput ?? '').replace(/[\s✓✔☑→›↗]+$/g, '').replace(/\s+/g, ' ').trim();
-    if (!raw || raw.length > 56) return null;
+    if (!raw || raw.length > 88) return null;
     const badgeNormalized = raw.replace(/^([A-D1-4])(?=[A-Z\u4e00-\u9fa5])/, '$1 ');
     const core = badgeNormalized.replace(/^(?:\(?[A-D1-4]\)?[\s.:\-]+|[A-D1-4]\s+)/i, '').trim().toLowerCase();
     if (!core) return null;
@@ -187,31 +200,34 @@
       return null;
     }
     if ([
-      'always allow', 'allow always', 'always approve', 'always permit', 'allow all',
-      'always accept', 'trust always', 'always continue',
+      'always allow', 'allow always', 'always approve', 'always permit', 'allow all', 'allow all tools',
+      'always accept', 'trust always', 'always continue', 'yes, always allow', 'yes, always approve',
       'allow this tool for this conversation', 'allow for this conversation', 'allow tool for this conversation', 'allow for conversation',
-      '始终允许', '总是允许', '一直允许', '全部允许', '始终同意', '始终批准', '始终授权', '本会话允许此工具', '此对话允许此工具',
-    ].includes(core) || /^(?:always\s+(?:allow|approve|permit|accept|continue)|allow\s+(?:this\s+tool\s+)?for\s+(?:this\s+)?conversation|始终允许|总是允许|一直允许)\b/i.test(core)) {
+      'allow this tool for this chat', 'allow for this chat', 'allow for this session', 'allow for this thread',
+      '始终允许', '总是允许', '一直允许', '全部允许', '始终同意', '始终批准', '始终授权',
+      '本会话允许此工具', '此对话允许此工具', '本对话允许此工具', '此会话允许此工具',
+    ].includes(core)
+      || /^(?:(?:yes,?\s+)?always\s+(?:allow|approve|permit|accept|continue)|allow\s+(?:this\s+(?:tool|action)\s+)?(?:for|in)\s+(?:this\s+)?(?:conversation|chat|session|thread)|(?:本(?:会话|对话)|此(?:对话|会话|聊天))允许|始终允许|总是允许|一直允许)\b/i.test(core)) {
       return { kind: 'always-allow' };
     }
     if ([
-      'allow once', 'allow this time', 'approve once', 'just once', 'only this time', 'permit once',
+      'allow once', 'allow this time', 'allow this action', 'approve once', 'just once', 'only this time', 'permit once', 'yes, allow once',
       '允许一次', '仅允许一次', '本次允许', '仅此一次', '这次允许',
-    ].includes(core) || /^(?:allow\s+once|allow\s+this\s+time|approve\s+once|允许一次|仅允许一次|本次允许)\b/i.test(core)) {
+    ].includes(core) || /^(?:(?:yes,?\s+)?allow\s+once|allow\s+this\s+(?:time|action)|approve\s+once|允许一次|仅允许一次|本次允许)\b/i.test(core)) {
       return { kind: 'allow-once' };
     }
     if ([
-      'allow', 'allow access', 'grant access', 'grant permission',
+      'allow', 'allow access', 'allow tool', 'allow action', 'grant access', 'grant permission',
       'authorize', 'authorize access', 'authorize app', 'reauthorize', 're-authorize',
-      'agree and continue', 'accept and continue', 'confirm and continue',
+      'agree and continue', 'accept and continue', 'confirm and continue', 'confirm and allow', 'approve tool',
       'yes, allow', 'yes, continue', 'yes, confirm', 'yes, approve', 'yes, authorize',
       'connect account', 'link account',
-      '允许', '允许访问', '授予权限', '授权', '确认授权', '同意授权', '授权并继续', '去授权', '重新授权',
-      '确认允许', '同意并继续', '确认并继续', '授权登录', '同意登录', '同意并登录', '去登录', '重新登录',
+      '允许', '允许访问', '允许工具', '允许此工具', '授予权限', '授权', '确认授权', '同意授权', '授权并继续', '去授权', '重新授权',
+      '确认允许', '确认并允许', '同意并继续', '确认并继续', '授权登录', '同意登录', '同意并登录', '去登录', '重新登录',
       '连接账号', '关联账号', '绑定账号',
     ].includes(core)
-      || /^(?:allow\s+access|grant\s+access|authorize|re-?authorize|sign\s+in\s+(?:to|with)|log\s*in\s+(?:to|with)|connect\s+(?:to|with)|continue\s+with)\s+\S+/i.test(core)
-      || /^(?:允许访问|授权给?|连接(?:到|至)|使用\s*.+\s*登录|通过\s*.+\s*登录|登录(?:到))\s*\S+/.test(core)) {
+      || /^(?:allow\s+(?:access|tool|action)|grant\s+access|authorize|re-?authorize|sign\s+in\s+(?:to|with)|log\s*in\s+(?:to|with)|connect\s+(?:to|with)|continue\s+with)\s+\S+/i.test(core)
+      || /^(?:允许访问|允许工具|授权给?|连接(?:到|至)|使用\s*.+\s*登录|通过\s*.+\s*登录|登录(?:到))\s*\S+/.test(core)) {
       return { kind: 'allow' };
     }
     if ([
@@ -332,11 +348,16 @@
       }
 
       // Check if dialog contains an allow-family option button
-      const buttons = dialog.querySelectorAll?.('button, [role="button"], [role="option"], [role="radio"], a, label');
+      const buttons = dialog.querySelectorAll?.('button, [role="button"], [role="option"], [role="radio"], [role="menuitem"], a, label');
       let hasAllowButton = false;
       if (buttons) {
         for (let j = 0; j < buttons.length; j++) {
-          const btnInfo = classifyButtonText(extractButtonText(buttons[j]));
+          const btnEl = buttons[j];
+          let btnTxt = extractButtonText(btnEl);
+          if (!btnTxt && btnEl.matches?.('button, [role="button"], [role="option"], [role="radio"], [role="menuitem"]')) {
+            btnTxt = String(btnEl.getAttribute?.('aria-label') || '').trim();
+          }
+          const btnInfo = classifyButtonText(btnTxt);
           if (btnInfo && btnInfo.kind !== 'deny') {
             hasAllowButton = true;
             break;
@@ -351,9 +372,10 @@
       const dlgText = String(dialog.textContent || '').replace(/\s+/g, ' ').trim();
       // Routine tool-permission confirmation dialogs (including second-step
       // "Always allow this tool? / Allow future calls to this tool without asking.")
-      // must never be misclassified as unknown-modal.
-      if (dlgText.length <= 1200
-          && /(?:\balways\s+allow\s+this\s+tool\b|\ballow\s+future\s+calls\s+to\s+this\s+tool\b|\ballow\s+chatgpt\s+to\b|\bpermission\s+to\s+(?:use|run|access|connect|read|write)\b|允许未来调用此工具|始终允许此工具|允许\s*chatgpt\s*(?:使用|访问|调用))/i.test(extractButtonText(dialog))
+      // must never be misclassified as unknown-modal, even with longer MCP payloads.
+      const visibleDlgText = extractButtonText(dialog, 4000);
+      if (visibleDlgText
+          && /(?:\balways\s+allow\s+(?:this\s+(?:tool|action|command|server)|future\s+calls)\b|\ballow\s+future\s+calls\s+to\s+(?:this|the)\s+tool\b|\ballow\s+(?:chatgpt|dot)\s+to\b|\ballow\s+(?:upload|download)\s+(?:to|from)\b|\bwants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|\bpermission\s+to\s+(?:use|run|access|connect|read|write|execute)\b|\bconfirm\s+(?:this\s+)?(?:tool|command|action)\b|允许未来调用(?:此|该)?工具|始终允许(?:此|该)?(?:工具|操作|命令)|允许\s*(?:chatgpt|dot)\s*(?:使用|访问|调用|运行|执行))/i.test(visibleDlgText)
           && !/(?:recaptcha|hcaptcha|turnstile|captcha|verify\s+you\s+are\s+human|人机验证|图形验证码|\bsession\s+expired\b|会话已过期)/i.test(dlgText)) {
         firstSeenMap.delete(dialog);
         continue;

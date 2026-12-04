@@ -255,6 +255,87 @@ export function probeTcpPort(host, port, { timeoutMs = 1500, connect = net.creat
   });
 }
 
+function lookupWindowsDefaultRoutes(runSync = spawnSync) {
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+  const powershell = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+    "$prefixes = @('0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1', '::/0')",
+    "$ifaces = @{}; foreach ($i in @(Get-NetIPInterface -ErrorAction SilentlyContinue)) { $ifaces[[string]$i.InterfaceIndex + '|' + [string]$i.AddressFamily] = [int]$i.InterfaceMetric }",
+    '$routes = @(Get-NetRoute -ErrorAction SilentlyContinue | Where-Object { $prefixes -contains $_.DestinationPrefix } | ForEach-Object {',
+    '  $k = [string]$_.InterfaceIndex + \'|\' + [string]$_.AddressFamily',
+    '  $im = if ($ifaces.ContainsKey($k)) { $ifaces[$k] } else { 0 }',
+    '  [pscustomobject]@{ DestinationPrefix = $_.DestinationPrefix; InterfaceAlias = $_.InterfaceAlias; EffectiveMetric = ([int]$_.RouteMetric + $im) }',
+    '})',
+    '$routes | ConvertTo-Json -Compress',
+  ].join('; ');
+  try {
+    const result = runSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+      encoding: 'utf8', shell: false, windowsHide: true, timeout: 5000,
+    });
+    if (result?.error || result?.status !== 0 || typeof result.stdout !== 'string') return null;
+    const trimmed = result.stdout.trim();
+    if (!trimmed) return [];
+    const parsed = JSON.parse(trimmed);
+    const items = Array.isArray(parsed) ? parsed : [parsed];
+    return items.filter(item => item && typeof item.DestinationPrefix === 'string' &&
+      typeof item.InterfaceAlias === 'string' && Number.isFinite(Number(item.EffectiveMetric)));
+  } catch {
+    return null;
+  }
+}
+
+export function inspectEasyConnectSplitRouting({
+  platform = process.platform,
+  easyConnectVnic,
+  runDefaultRouteCommand = spawnSync,
+} = {}) {
+  if (platform !== 'win32') {
+    return { inspected: true, defaultRouteUsesEasyConnect: false, matchingAliases: [] };
+  }
+  if (!easyConnectVnic?.inspectionAvailable) {
+    return { inspected: true, defaultRouteUsesEasyConnect: null, matchingAliases: [] };
+  }
+  if (!easyConnectVnic.anyConnected) {
+    return { inspected: true, defaultRouteUsesEasyConnect: false, matchingAliases: [] };
+  }
+  const routes = lookupWindowsDefaultRoutes(runDefaultRouteCommand);
+  if (routes === null) {
+    return { inspected: true, defaultRouteUsesEasyConnect: null, matchingAliases: [] };
+  }
+  const connectedAliases = new Set(
+    (easyConnectVnic.adapters ?? [])
+      .filter(adapter => adapter?.connected && typeof adapter.netConnectionId === 'string' && adapter.netConnectionId.trim())
+      .map(adapter => adapter.netConnectionId.trim().toLowerCase()),
+  );
+  const byPrefix = new Map();
+  for (const route of routes) {
+    const prefix = route.DestinationPrefix.trim();
+    const alias = route.InterfaceAlias.trim().toLowerCase();
+    const metric = Number(route.EffectiveMetric);
+    if (!prefix || !alias) continue;
+    const current = byPrefix.get(prefix);
+    if (!current || metric < current.metric) {
+      byPrefix.set(prefix, { metric, aliases: new Set([alias]) });
+    } else if (metric === current.metric) {
+      current.aliases.add(alias);
+    }
+  }
+  const matched = new Set();
+  for (const winner of byPrefix.values()) {
+    for (const alias of winner.aliases) {
+      if (connectedAliases.has(alias)) matched.add(alias);
+    }
+  }
+  const matchingAliases = [...matched].sort();
+  return {
+    inspected: true,
+    defaultRouteUsesEasyConnect: matchingAliases.length > 0,
+    matchingAliases,
+  };
+}
+
 function lookupWindowsRouteAlias(ipv4, runSync = spawnSync) {
   const systemRoot = process.env.SystemRoot || 'C:\\Windows';
   const powershell = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -304,6 +385,11 @@ export async function runSshPreflight(options = {}) {
 
   const sshExecutable = checkSsh({ platform, allowPathLookup: !localOnly });
   const easyConnectVnic = checkVnic({ platform });
+  const checkSplitRouting = options.checkSplitRouting === true || typeof options.runDefaultRouteCommand === 'function';
+  const splitRouting = checkSplitRouting
+    ? inspectEasyConnectSplitRouting({ platform, easyConnectVnic, runDefaultRouteCommand: options.runDefaultRouteCommand })
+    : null;
+  const splitWarnings = splitRouting?.defaultRouteUsesEasyConnect === true ? ['easyconnect_default_route_not_split'] : [];
 
   let routeBlocker;
   if (requireEasyConnect) {
@@ -338,8 +424,10 @@ export async function runSshPreflight(options = {}) {
       windowsSshAgentService: state,
       easyConnectVnicConnected: easyConnectVnic.inspectionAvailable ? easyConnectVnic.anyConnected : null,
       easyConnectRouteSelected: requireEasyConnect && routeBlocker !== 'easyconnect_route_unverified' ? !routeBlocker : null,
+      ...(splitRouting ? { splitRouting } : {}),
       summary: {
         readyForDirectSsh: false, hostIdentityVerified: false, authenticationVerified: false, blockers,
+        ...(splitRouting ? { warnings: splitWarnings } : {}),
       },
     };
   }
@@ -419,6 +507,9 @@ export async function runSshPreflight(options = {}) {
     blockers.push('target_tcp_unreachable');
     recommendations.push(`Check EasyConnect VPN or network route for unreachable target(s): ${unreachable.map(p => `${p.host}:${p.port}`).join(', ')}.`);
   }
+  if (splitRouting?.defaultRouteUsesEasyConnect === true) {
+    recommendations.push(`EasyConnect currently captures default route(s) (${splitRouting.matchingAliases.join(', ')}); verify split routing keeps api.openai.com and chatgpt.com direct.`);
+  }
 
   return {
     ok: true,
@@ -431,6 +522,7 @@ export async function runSshPreflight(options = {}) {
       hosts,
     },
     easyConnectVnic,
+    ...(splitRouting ? { splitRouting } : {}),
     probes,
     skippedHosts,
     summary: {
@@ -438,6 +530,7 @@ export async function runSshPreflight(options = {}) {
       hostIdentityVerified: false,
       authenticationVerified: false,
       blockers,
+      ...(splitRouting ? { warnings: splitWarnings } : {}),
       recommendations,
     },
   };

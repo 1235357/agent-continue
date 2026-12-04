@@ -991,7 +991,9 @@ test('boot readiness observer allows an omitted MCP audit path', { skip: process
   assert.equal(value.Version, 5);
   assert.equal(value.StartupRepairReceipt, null);
   assert.equal(['Online', 'LoginRequired', 'Starting', 'Unknown'].includes(value.EasyConnectLoginState), true);
-  assert.equal(Number.isFinite(Date.parse(value.EasyConnectLoginObservedAt)), true);
+  assert.equal(value.EasyConnectLoginState === 'Unknown'
+    ? value.EasyConnectLoginObservedAt === null
+    : Number.isFinite(Date.parse(value.EasyConnectLoginObservedAt)), true);
   assert.equal(value.EasyConnectAutoLoginObservedAt === null || Number.isFinite(Date.parse(value.EasyConnectAutoLoginObservedAt)), true);
   assert.equal(value.McpAuditFile, null);
   assert.deepEqual(value.ActionsTaken, []);

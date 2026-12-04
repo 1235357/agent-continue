@@ -31,7 +31,8 @@ test('sealed Windows profile pins the interpreter, import fence and private cred
     api_key: 'file:' + path.join(bundleRoot + '.secrets', 'runtime.key') });
   const argv = [path.join(bundleRoot, 'runtime', 'node.exe'), '--no-global-search-paths', '--import',
     pathToFileURL(path.join(state, 'startup-imports.mjs')).href, path.join(bundleRoot, 'app', 'host.mjs'), '--state-dir', state];
-  assert.equal(profile.mcp.commands[0].command, argv.map(value => '"' + value.replaceAll('\\', '/') + '"').join(' '));
+    assert.equal(profile.mcp.commands[0].command, argv.map(value => '"' + value.replaceAll('\\', '/') + '"').join(' '));
+  assert.equal(profile.mcp.stdio_send_initialized_notification, true);
   assert.equal(profile.mcp.stdio_failure_policy, 'exit');
   assert.equal(profile.admin_ui.open_browser, false);
   assert.equal(profile.health.listen_addr, '127.0.0.1:0');
@@ -54,6 +55,7 @@ check('profile points only to official API and fixed stdio core without embedded
   assert.equal(profile.mcp.commands.length, 1);
   assert.equal(profile.mcp.commands[0].channel, 'main');
   assert.match(profile.mcp.commands[0].command, /host\.mjs/);
+  assert.equal(profile.mcp.stdio_send_initialized_notification, true);
   assert.equal(profile.mcp.stdio_failure_policy, 'exit');
   assert.equal(profile.log.http_raw_unsafe, false);
   assert.ok(!fs.existsSync(path.join(root, 'tunnel.yaml')));
@@ -211,4 +213,45 @@ check('key references cannot name state or provider-source files', t => {
   for (const key of [path.join(root, 'consent.json'), path.join(here, 'upstream-pin.json')]) {
     assert.throws(() => api.createProfileDocument(root, { tunnelId, runtimeKeyFile: key }), /overlapping_profile_inputs/);
   }
+});
+
+check('legacy tunnel profiles upgrade atomically to emit notifications/initialized while rejecting tampering', async t => {
+  const { base, root } = scratch(t), key = path.join(base, 'runtime.key');
+  fs.writeFileSync(key, 'synthetic', { mode: 0o600 });
+  const { isolated, executable } = await fixtureAPI(base);
+  isolated.writeTunnelProfile(root, { tunnelId, runtimeKeyFile: key, tunnelExecutable: executable });
+  assert.deepEqual(isolated.upgradeLegacyTunnelProfile(root), { ok: true, upgraded: false });
+
+  const profileFile = path.join(root, 'tunnel.yaml');
+  const current = JSON.parse(fs.readFileSync(profileFile, 'utf8'));
+  const legacy = {
+    ...current,
+    mcp: { commands: current.mcp.commands, stdio_failure_policy: current.mcp.stdio_failure_policy },
+  };
+  fs.writeFileSync(profileFile, JSON.stringify(legacy, null, 2) + '\n', { mode: 0o600 });
+  assert.throws(() => isolated.inspectTunnelProfile(root), /binding_changed/);
+  assert.deepEqual(isolated.upgradeLegacyTunnelProfile(root), { ok: true, upgraded: true });
+  assert.deepEqual(isolated.inspectTunnelProfile(root), { configured: true, activation: 'not-observed', authenticationVerified: false });
+  assert.equal(JSON.parse(fs.readFileSync(profileFile, 'utf8')).mcp.stdio_send_initialized_notification, true);
+  assert.deepEqual(isolated.upgradeLegacyTunnelProfile(root), { ok: true, upgraded: false });
+
+  const tampered = { ...legacy, mcp: { commands: [{ channel: 'main', command: 'echo tampered' }], stdio_failure_policy: 'exit' } };
+  fs.writeFileSync(profileFile, JSON.stringify(tampered, null, 2) + '\n', { mode: 0o600 });
+  assert.throws(() => isolated.upgradeLegacyTunnelProfile(root), /invalid_profile_upgrade/);
+});
+
+check('profileEnvironment forwards validated non-state caller home without altering buildHostLaunch', t => {
+  const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-profile-caller-home-'));
+  t.after(() => fs.rmSync(outer, { recursive: true, force: true }));
+  const realOuter = fs.realpathSync.native(outer);
+  const stateUnderOuter = path.join(realOuter, 'AppData', 'Local', 'AgentContinue', 'state');
+  fs.mkdirSync(path.dirname(stateUnderOuter), { recursive: true });
+  prepareState(stateUnderOuter, { consent: 'full-account' });
+
+  const env = api.profileEnvironment(stateUnderOuter, { PATH: 'keep-path', HOME: realOuter, USERPROFILE: realOuter });
+  assert.equal(env.AGENT_CONTINUE_USER_HOME, realOuter);
+  assert.equal(env.HOME, path.join(stateUnderOuter, 'home'));
+
+  const inside = api.profileEnvironment(stateUnderOuter, { HOME: path.join(stateUnderOuter, 'home'), USERPROFILE: path.join(stateUnderOuter, 'home') });
+  assert.equal('AGENT_CONTINUE_USER_HOME' in inside, false);
 });

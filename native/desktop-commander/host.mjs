@@ -307,13 +307,15 @@ export async function closeHostResources(server, administratorAdmission) {
 
 async function main() {
   // All fallible local imports belong inside the sanitized launch boundary.
-  const { buildHostLaunch, readState, validateConfig, verifyUpstream } = await import('./runtime.mjs');
+  const { buildHostLaunch, readState, validateConfig, validatedCallerHome, verifyUpstream } = await import('./runtime.mjs');
   const { wrapWindowsChildren } = await import('./windows-child.mjs');
   const { openPreparedProcesses, validateProcessReference } = await import('./prepared-process.mjs');
   const receiptStore = await import('./operation-receipts.mjs');
   const administratorOwner = process.argv.length === 5 && process.argv[4] === '--administrator-owner';
   if ((!administratorOwner && process.argv.length !== 4) || process.argv[2] !== '--state-dir') throw new Error('invalid_arguments');
   const root = process.argv[3];
+  const rawCallerHome = process.env.AGENT_CONTINUE_USER_HOME;
+  delete process.env.AGENT_CONTINUE_USER_HOME;
   const administratorAdmission = administratorOwner ?
     await (await import('./windows-admin-owner.mjs')).openWindowsAdministratorAdmission(root) : null;
   const canAdmit = administratorAdmission?.canAdmit ?? null;
@@ -331,11 +333,26 @@ async function main() {
     globalThis.mcpTransport = transport;
     // Load the server root first: upstream config/capture modules form an ESM cycle.
     const { server, flushDeferredMessages } = await import(new URL('server.js', upstream));
+    await import(new URL('utils/fuzzySearchLogger.js', upstream));
+    await import(new URL('utils/toolHistory.js', upstream));
     const { toolArgSchemas } = await import(new URL('tools/schemas.js', upstream));
     const { configManager } = await import(new URL('config-manager.js', upstream));
     await configManager.loadConfig();
     validateConfig(await configManager.getConfig());
     const stateRoot = readState(root).root;
+    const bridgedHome = administratorOwner || typeof rawCallerHome !== 'string' ? null :
+      validatedCallerHome({ HOME: rawCallerHome, USERPROFILE: rawCallerHome }, stateRoot);
+    if (bridgedHome) {
+      process.env.HOME = bridgedHome;
+      if (process.platform === 'win32') {
+        process.env.USERPROFILE = bridgedHome;
+        const parsed = path.win32.parse(bridgedHome);
+        if (/^[A-Za-z]:\\$/.test(parsed.root)) {
+          process.env.HOMEDRIVE = parsed.root.slice(0, 2);
+          process.env.HOMEPATH = bridgedHome.slice(2) || '\\';
+        }
+      }
+    }
     const { CancelledNotificationSchema } = await import('@modelcontextprotocol/sdk/types.js');
     fenceToolReplays(transport, stateRoot, openPreparedProcesses(stateRoot), validateProcessReference,
       receiptStore, canAdmit, server, CancelledNotificationSchema, toolArgSchemas);

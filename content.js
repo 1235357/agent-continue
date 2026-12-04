@@ -28,7 +28,7 @@
   } catch {}
 
   const authOrLoginCardPattern = /\b(?:sign\s*in|log\s*in|login|oauth|re-?authorize|authorize\s+(?:app|with)|connect\s+(?:account|your)|link\s+account|password|2fa)\b|登录|授权登录|同意登录|连接账号|关联账号|绑定账号|密码/i;
-  const toolPromptPattern = /\b(?:always\s+allow|allow\s+once|allow\s+(?:this\s+tool\s+)?for\s+(?:this\s+)?conversation|allow\s+upload|allow|allow\s+this\s+time|approve|always\s+approve)\b|始终允许|总是允许|允许一次|允许|本会话允许此工具|此对话允许此工具/i;
+  const toolPromptPattern = /\b(?:always\s+allow|allow\s+once|allow\s+(?:this\s+(?:tool|action)\s+)?(?:for|in)\s+(?:this\s+)?(?:conversation|chat|session|thread)|allow\s+(?:chatgpt|dot)\s+to|allow\s+(?:upload|download)|wants\s+to\s+(?:use|call|run|access|read|write|execute|connect)|permission\s+to\s+(?:use|run|access|connect|read|write|execute)|confirm\s+(?:this\s+)?(?:tool|command|action)|allow\s+this\s+time|approve|always\s+approve|allow)\b|始终允许|总是允许|允许一次|允许|本(?:会话|对话)允许|此(?:对话|会话|聊天)允许/i;
   const closedSignInCardPattern = /\bsign[\s-]?in\s+request\s+(?:closed|completed|canceled|cancelled|dismissed|done)\b|登录请求\s*(?:已关闭|已完成|已取消|已结束)/i;
   const stripClosedSignInLines = value => String(value ?? '').split(/\r?\n/).filter(line => !closedSignInCardPattern.test(line)).join('\n');
   const takeoverRequestPattern = /把控制权交回|交回控制权|归还控制权|请.*完成(?:GitHub|OAuth|页面|登录|授权|两步验证|2FA|验证).*交回|请.*手动登录|请.*接管.*登录|完成授权并|请回复.*授权|接管浏览器|请求接管|需要(?:你|您)?接管|请(?:你|您)?(?:先|帮忙)?(?:接管|登录|授权)|请确认我(?:可以|是否|能否)|请确认(?:后|能否|是否可)|请确认.*(?:接受|继续|执行|提交|推送|安装|配置|运行|操作|处理|clone|PR)|需要(?:你|您)?确认(?:我)?(?:可以|是否|能否)|是否(?:允许|同意|需要)我|请.{0,12}(?:提供|输入|完成).{0,12}(?:两步验证|2FA|验证码|口令)|需要(?:你|您)?.{0,12}(?:提供|输入|完成|确认).{0,12}(?:两步验证|2FA|验证码|口令)|登录请求(?!\s*(?:已关闭|已完成|已取消|已结束))|请先完成.{0,16}(?:登录|授权|验证|2FA)|需要(?:你|您)?手动完成.{0,16}(?:登录|授权|验证|2FA)|\b(?:give|hand)\s+(?:me\s+)?control\s+back\b|\bhand\s+back\s+control\b|\breturn\s+(?:browser\s+)?control\b|\btake\s+over\s+(?:the\s+)?browser\b|\btake\s+over\s+and\s+(?:sign\s+in|log\s+in|authenticate|verify)\b|\b(?:please\s+confirm|confirm)\s+(?:that\s+)?(?:I\s+can|I\s+may|I\s+should|whether\s+I|if\s+I|before\s+I|to\s+proceed)\b|\b(?:should|shall|may)\s+I\s+(?:proceed|continue|accept|push|open|create|submit|install|run|clone|merge)\b|\bawaiting\s+your\s+(?:confirmation|approval|go-ahead)\b|\b(?:please|could\s+you|need\s+you\s+to)\s+(?:[\w'-]+\s+){0,4}(?:take\s+over|sign\s+in|log\s+in|2fa|two-factor|verification\s+code|one-time\s+code)\b|\b(?:sign\s+in|log\s+in)\s+to\s+[a-z0-9.-]+\b|\bsign[\s-]?in\s+request\b(?!\s*(?:closed|completed|canceled|cancelled|dismissed|done))|\byour\s+dot\s+(?:needs|wants)\s+you\s+to\s+(?:sign\s+in|log\s+in|take\s+over|verify)\b|\bcomplete\s+(?:the\s+)?(?:sign[\s-]?in|log[\s-]?in|login|authentication|authorization|2fa|two-factor).*(?:control|continue|proceed)\b/i;
@@ -289,10 +289,10 @@
       for (let depth = 0; depth < 6 && curr && curr !== document.body && curr !== document.documentElement; depth++, curr = curr.parentElement) {
         if (curr.getAttribute('aria-hidden') === 'true' || curr.closest?.(excludedRoot)) break;
         const len = (curr.textContent || '').length;
-        if (len > 1500) break;
+        if (len > 4000) break;
         if (!isVisibleNonOverlay(curr, { overlayRoots, styleCache })) break;
         if (curr.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) break;
-        if (toolPromptPattern.test(curr.textContent?.slice(0, 800) || '')) {
+        if (toolPromptPattern.test(curr.textContent?.slice(0, 4000) || '')) {
           inlineRoots.push(curr);
           break;
         }
@@ -323,15 +323,16 @@
         if (el.childElementCount > 4) continue;
         if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
         const rawTxt = String(el.textContent || '');
-        const txt = readButtonText(el);
-        if (!txt || txt.length > 80) continue;
+        let txt = readButtonText(el);
+        if (!txt) txt = String(el.getAttribute?.('aria-label') || '').trim();
+        if (!txt || txt.length > 88) continue;
         const isCompletedAttr = ['aria-checked', 'aria-pressed', 'aria-selected'].some(a => el.getAttribute(a) === 'true')
           || ['checked', 'selected', 'active'].includes(el.getAttribute('data-state'))
           || /[✓✔☑]/.test(rawTxt);
         const core = txt.replace(/[\s✓✔☑→›↗]+$/g, '').replace(/^(?:\(?[A-D1-4]\)?[\s.:\-]+|[A-D1-4]\s+)/i, '').trim();
         const isAuthBtn = authOrLoginCardPattern.test(core);
         const isDenyBtn = !isAuthBtn && /^(?:deny|decline|reject|don't allow|do not allow|never allow|cancel|拒绝|不允许|取消|驳回)$/i.test(core);
-        const isAllowBtn = !isAuthBtn && !isDenyBtn && /^(?:always\s+(?:allow|approve|permit|accept)|allow\s+(?:once|this\s+time)|allow\s+(?:this\s+tool\s+)?for\s+(?:this\s+)?conversation|allow|approve|始终允许|总是允许|允许一次|本次允许|允许|批准|本会话允许此工具|此对话允许此工具)$/i.test(core);
+        const isAllowBtn = !isAuthBtn && !isDenyBtn && /^(?:(?:yes,?\s+)?always\s+(?:allow|approve|permit|accept|continue)(?:\s+\S.*)?|allow\s+(?:once|this\s+(?:time|action)|always|all(?:\s+tools)?|tool|action|access)|allow\s+(?:this\s+(?:tool|action)\s+)?(?:for|in)\s+(?:this\s+)?(?:conversation|chat|session|thread)|yes,?\s+(?:allow(?:\s+once)?|approve|confirm)|confirm\s+and\s+allow|allow|approve(?:\s+tool)?|confirm|始终允许.*|总是允许.*|一直允许.*|允许一次|本次允许|允许(?:访问|工具|此工具)?|批准|确认(?:允许|并允许)?|本(?:会话|对话)允许.*|此(?:对话|会话|聊天)允许.*)$/i.test(core);
         if (!isCompletedAttr && !isAuthBtn && !isDenyBtn && !isAllowBtn) continue;
         if (!isVisibleNonOverlay(el, { allowOverlay: fromDialog, overlayRoots, styleCache })) continue;
         if (isCompletedAttr) {
@@ -351,7 +352,7 @@
           }
         }
       }
-      if (!sawAuth && !sawCompleted && sawAllow && (sawDeny || toolPromptPattern.test(root.textContent?.slice(0, 600) || ''))) {
+      if (!sawAuth && !sawCompleted && sawAllow && (sawDeny || toolPromptPattern.test(root.textContent?.slice(0, 4000) || ''))) {
         return { found: true };
       }
     }

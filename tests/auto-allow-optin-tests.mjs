@@ -1624,3 +1624,201 @@ document.getElementById('card-always').addEventListener('click', () => {
     await browser.close();
   }
 });
+
+test('Playwright: Dot async/direct Always allow modals, leading SVG icons, long MCP payloads, conversation-vs-once priority, and benign non-tool dialogs', async () => {
+  const classifierSrc = fs.readFileSync(path.join(root, 'dialog-classifier.js'), 'utf8');
+  const contentSrc = fs.readFileSync(path.join(root, 'content.js'), 'utf8');
+  const browser = await playwright.chromium.launch({
+    headless: true,
+    executablePath: process.env.TEST_CHROMIUM_PATH || undefined,
+    args: ['--no-sandbox'],
+  });
+  try {
+    const ctx = await browser.newContext();
+    const url = 'https://chatgpt.com/dots/0319a868-live-fix';
+    await ctx.route('**/*', route => route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><html><body>
+<main id="conversation">
+  <article class="message-row self" data-message-id="acct~dot~Msg~u1"><div class="message-body">Start</div></article>
+  <article class="message-row" data-message-id="acct~dot~Msg~a1"><div class="message-body">Running MCP check...</div></article>
+</main>
+<div data-composer-root><div data-composer-body><div data-composer-input>
+  <div data-composer-markdown contenteditable="true" role="textbox" aria-label="Message"></div>
+</div><button type="button" aria-label="Send">Send</button></div></div>
+<script>
+window.__clicks = [];
+window.__sends = [];
+window.chrome = {
+  runtime: {
+    sendMessage: async msg => msg?.type === 'CHECK_RUN' ? { ok: true, allowed: true, runDeadline: Date.now() + 20000 } : { ok: true },
+  },
+};
+const editor = document.querySelector('[data-composer-markdown]');
+document.querySelector('button[aria-label="Send"]').addEventListener('click', () => {
+  const txt = editor.innerText;
+  window.__sends.push(txt);
+  editor.replaceChildren();
+  const row = document.createElement('article');
+  row.className = 'message-row self';
+  row.dataset.messageId = 'acct~dot~Msg~u-sent-' + window.__sends.length;
+  row.innerHTML = '<div class="message-body">' + txt + '</div>';
+  document.getElementById('conversation').appendChild(row);
+});
+</script>
+</body></html>`,
+    }));
+
+    const page = await ctx.newPage();
+    await page.goto(url);
+    const base = {
+      expectedUrl: url, targetIdentity: 'acct~dot', sendMethod: 'button',
+      autoAllow: true, autoAuthorizeTakeover: true, persistentDelivery: true, unlimitedReadiness: true,
+      runId: 'live-fix-run', runDeadline: Date.now() + 20000, stopMarkers: [],
+    };
+
+    // 1. Benign non-tool [role="dialog"] without aria-modal="true" (exact live trace pattern: role-dialog + composer-present)
+    // must NOT stall autoAllow: true with approval-required; message must send cleanly.
+    await page.evaluate(() => {
+      const popover = document.createElement('div');
+      popover.id = 'radix-popover-dialog';
+      popover.setAttribute('role', 'dialog');
+      popover.style.cssText = 'position:fixed;top:12px;right:12px;width:240px;height:80px;background:#111;color:#fff;';
+      popover.innerHTML = '<div>Workspace MCP status: connected</div>';
+      document.body.appendChild(popover);
+    });
+    const sendWithBenignDialog = await page.evaluate(pageAction, { ...base, mode: 'send', prompt: 'Continue after popover' });
+    assert.equal(sendWithBenignDialog.status, 'sent', JSON.stringify(sendWithBenignDialog));
+    assert.deepEqual(await page.evaluate(() => window.__sends), ['Continue after popover']);
+
+    // 2. Async React two-step confirmation modal (25ms after inline click) + leading <svg> icon + >1500-char MCP payload
+    await page.evaluate(() => {
+      document.getElementById('radix-popover-dialog')?.remove();
+      const card = document.createElement('div');
+      card.id = 'async-inline-card';
+      card.innerHTML = '<div>Allow Dot to call desktop_commander:start_process? ' + 'x'.repeat(1600) + '</div>'
+        + '<button id="async-card-allow" type="button">Always allow</button>'
+        + '<button type="button">Deny</button>';
+      card.querySelector('#async-card-allow').addEventListener('click', () => {
+        window.__clicks.push('inline-always');
+        setTimeout(() => {
+          const dlg = document.createElement('div');
+          dlg.id = 'async-confirm-modal';
+          dlg.setAttribute('role', 'dialog');
+          dlg.setAttribute('aria-modal', 'true');
+          dlg.style.cssText = 'position:fixed;inset:0;margin:auto;width:440px;height:220px;background:#222;color:#fff;z-index:50;';
+          dlg.innerHTML = '<h2>Always allow this tool?</h2><p>Allow future calls to this tool without asking.</p>'
+            + '<button type="button">Cancel</button>'
+            + '<button id="async-modal-always" type="button"><svg width="14" height="14"><path d="M1 1"/></svg><span>Always</span><span>allow</span></button>';
+          dlg.querySelector('#async-modal-always').addEventListener('click', () => {
+            window.__clicks.push('modal-always');
+            dlg.remove();
+            card.remove();
+          });
+          document.body.appendChild(dlg);
+        }, 25);
+      });
+      document.querySelector('#conversation').appendChild(card);
+    });
+    const step1 = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'async-step-1' });
+    assert.equal(step1.diagnosticCode, 'auto-allowed-prompt');
+    assert.equal(step1.surface, 'inline-card');
+    await page.waitForSelector('#async-confirm-modal');
+
+    const step2 = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'async-step-2' });
+    assert.equal(step2.diagnosticCode, 'auto-allowed-prompt', 'async React confirmation modal must be granted cleanly');
+    assert.equal(step2.surface, 'modal');
+    assert.equal(step2.optionKind, 'always-allow');
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ['inline-always', 'modal-always']);
+
+    // 3. Standalone direct "Always allow this tool?" modal (without any preceding inline click) + repeated closed cycle
+    for (const seq of [1, 2]) {
+      await page.evaluate(n => {
+        const dlg = document.createElement('div');
+        dlg.id = 'direct-modal-' + n;
+        dlg.setAttribute('role', 'dialog');
+        dlg.setAttribute('aria-modal', 'true');
+        dlg.style.cssText = 'position:fixed;inset:0;margin:auto;width:440px;height:220px;background:#222;color:#fff;z-index:50;';
+        dlg.innerHTML = '<h2>Always allow this tool?</h2><p>Allow future calls to this tool without asking.</p>'
+          + '<button type="button">Cancel</button>'
+          + '<button id="direct-always-' + n + '" type="button"><svg width="14" height="14"><path d="M2 2"/></svg>Always allow</button>';
+        dlg.querySelector('#direct-always-' + n).addEventListener('click', () => {
+          window.__clicks.push('direct-' + n);
+          dlg.remove();
+        });
+        document.body.appendChild(dlg);
+      }, seq);
+      const res = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'direct-' + seq });
+      assert.equal(res.diagnosticCode, 'auto-allowed-prompt');
+      assert.equal(res.surface, 'modal');
+      assert.equal(res.optionKind, 'always-allow');
+      // Run one intermediate check while closed so closed-transition state updates cleanly
+      if (seq === 1) {
+        const idle = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'between-direct' });
+        assert.equal(idle.status, 'ready');
+      }
+    }
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ['inline-always', 'modal-always', 'direct-1', 'direct-2']);
+
+    // 4. Dialog with BOTH "Allow this tool for this conversation" and "Allow once" must pick allow-conversation (priority 3 > 2)
+    await page.evaluate(() => {
+      const dlg = document.createElement('div');
+      dlg.id = 'conv-vs-once-modal';
+      dlg.setAttribute('role', 'dialog');
+      dlg.setAttribute('aria-modal', 'true');
+      dlg.style.cssText = 'position:fixed;inset:0;margin:auto;width:440px;height:220px;background:#222;color:#fff;z-index:50;';
+      dlg.innerHTML = '<p>Allow Dot to run read_file?</p>'
+        + '<button id="opt-conv" type="button">Allow this tool for this conversation</button>'
+        + '<button id="opt-once" type="button">Allow once</button>'
+        + '<button type="button">Deny</button>';
+      dlg.querySelector('#opt-conv').addEventListener('click', () => { window.__clicks.push('conv'); dlg.remove(); });
+      dlg.querySelector('#opt-once').addEventListener('click', () => { window.__clicks.push('once'); dlg.remove(); });
+      document.body.appendChild(dlg);
+    });
+    const convRes = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'conv-vs-once' });
+    assert.equal(convRes.diagnosticCode, 'auto-allowed-prompt');
+    assert.equal(convRes.surface, 'modal');
+    assert.equal(convRes.optionKind, 'allow-conversation');
+    assert.equal(await page.evaluate(() => window.__clicks.at(-1)), 'conv');
+
+    // 5. Verify classifier + content observer recognize the >1500-char MCP dialog without emitting unknown-modal
+    const obsCheck = await page.evaluate(async ({ cSrc, sSrc }) => {
+      const dlg = document.createElement('div');
+      dlg.id = 'obs-mcp-modal';
+      dlg.setAttribute('role', 'dialog');
+      dlg.style.cssText = 'position:fixed;inset:0;margin:auto;width:440px;height:220px;background:#222;color:#fff;z-index:50;';
+      dlg.innerHTML = '<p>Allow Dot to call write_file? ' + 'Y'.repeat(1600) + '</p>'
+        + '<button type="button">Cancel</button>'
+        + '<button type="button">Always allow</button>';
+      document.body.appendChild(dlg);
+      window.__sentMessages = [];
+      window.__listeners = [];
+      globalThis.chrome = {
+        runtime: {
+          id: 'test-live-mcp-obs',
+          onMessage: { addListener: fn => window.__listeners.push(fn) },
+          sendMessage: async msg => { window.__sentMessages.push(msg); return { ok: true }; },
+          connect: () => ({ onDisconnect: { addListener: () => {} } }),
+        },
+      };
+      delete globalThis.__agentContinueContentRuntimeId;
+      new Function(cSrc)();
+      new Function(sSrc)();
+      for (const fn of window.__listeners) fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, () => {});
+      await new Promise(r => setTimeout(r, 450));
+      return {
+        classified: globalThis.__agentContinueClassifyDialog(),
+        routines: window.__sentMessages.filter(m => m?.type === 'ROUTINE_APPROVAL_OBSERVED').length,
+        exceptions: window.__sentMessages.filter(m => m?.type === 'DIALOG_EXCEPTION').length,
+      };
+    }, { cSrc: classifierSrc, sSrc: contentSrc });
+    assert.equal(obsCheck.classified.kind, 'none');
+    assert.ok(obsCheck.routines >= 1);
+    assert.equal(obsCheck.exceptions, 0);
+
+    await ctx.close();
+  } finally {
+    await browser.close();
+  }
+});

@@ -721,3 +721,49 @@ test('TC-14: Dot second-step confirmation modal ("Always allow this tool?") with
     Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
   }
 });
+
+test('TC-15: Long >1200-char MCP tool permission modal and aria-label/chat allow buttons never emit unknown-modal', () => {
+  doc.title = 'ChatGPT';
+  window.location.hostname = 'chatgpt.com';
+  window.location.pathname = '/dots/mcp-long-modal';
+  const origPerfNow = performance.now;
+  let fakePerfNow = 200_000;
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => fakePerfNow });
+  const setupComposer = () => {
+    doc.body = new FakeElement('body');
+    doc.elementsById.clear();
+    const composer = new FakeElement('div', { 'data-composer-input': '1', role: 'textbox', contenteditable: 'true' });
+    composer.getBoundingClientRect = () => ({ width: 600, height: 40 });
+    doc.body.appendChild(composer);
+  };
+  try {
+    setupComposer();
+    const modal = new FakeElement('div', { role: 'dialog', 'aria-modal': 'true' });
+    modal.getBoundingClientRect = () => ({ width: 460, height: 320 });
+    modal.appendChild(new FakeElement('h2', {}, 'Allow Dot to run start_process?'));
+    modal.appendChild(new FakeElement('pre', {}, 'command=' + 'A'.repeat(1600)));
+    const allowChat = new FakeElement('button', {}, 'Allow for this chat');
+    modal.appendChild(new FakeElement('button', {}, 'Cancel'));
+    modal.appendChild(allowChat);
+    doc.body.appendChild(modal);
+
+    assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    fakePerfNow += 6500;
+    assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+
+    setupComposer();
+    const ariaModal = new FakeElement('div', { role: 'dialog' });
+    ariaModal.getBoundingClientRect = () => ({ width: 420, height: 220 });
+    ariaModal.appendChild(new FakeElement('p', {}, 'Desktop Commander wants to run read_file with payload: ' + 'X'.repeat(1500)));
+    const iconBtn = new FakeElement('button', { 'aria-label': 'Always allow' }, '');
+    ariaModal.appendChild(iconBtn);
+    ariaModal.appendChild(new FakeElement('button', {}, 'Deny'));
+    doc.body.appendChild(ariaModal);
+
+    assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    fakePerfNow += 6500;
+    assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+  } finally {
+    Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
+  }
+});

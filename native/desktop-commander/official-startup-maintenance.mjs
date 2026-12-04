@@ -8,6 +8,7 @@ import {
   officialStartupIdentityDecision,
   officialStartupRepairDecision,
   readOfficialStartupRecord,
+  validUserSid,
 } from './official-startup.mjs';
 
 const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -82,8 +83,8 @@ export async function currentUserSid(env = process.env) {
   const whoami = path.win32.join(systemRoot, 'System32', 'whoami.exe');
   const output = await run(whoami, ['/user', '/fo', 'csv', '/nh'], env);
   if (typeof output !== 'string') return null;
-  const match = output.match(/^"[^"]+","(S-1-5-(?:21-\d+-\d+-\d+|\d+)-\d+)"\r?\n?$/);
-  return match?.[1] ?? null;
+  const match = output.match(/^"[^"]+","([^"\r\n]+)"\r?\n?$/);
+  return match && validUserSid(match[1]) ? match[1] : null;
 }
 
 async function main() {

@@ -74,8 +74,11 @@ def validate(members):
     if any(name != GUIDE and not name.startswith(("AgentContinue/", "WindowsSetup/")) for name in members):
         fail("unexpected_preview_member")
     manifest = json.loads(members["AgentContinue/manifest.json"])
+    version = manifest.get("version") if isinstance(manifest, dict) else None
+    version_name = manifest.get("version_name") if isinstance(manifest, dict) else None
     if (not isinstance(manifest, dict) or manifest.get("manifest_version") != 3 or "key" in manifest
-            or manifest.get("version_name") != f'{manifest.get("version")} Windows device preview'):
+            or not isinstance(version, str) or not version or not isinstance(version_name, str)
+            or not re.fullmatch(rf"{re.escape(version)} Windows device preview(?: \([0-9a-f]{{16}}\))?", version_name)):
         fail("not_windows_preview")
     setup = {name.removeprefix("WindowsSetup/"): data for name, data in members.items()
              if name.startswith("WindowsSetup/") and name != "WindowsSetup/SHA256SUMS.txt"}

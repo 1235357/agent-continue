@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [3.7.0] - 2026-12-03
+
+### Fixed
+- Fixed live ChatGPT / Dot `autoAllow` modal approval deadlocks and `unknown-modal` false alerts (`adapter.js`, `dialog-classifier.js`, `content.js`): stop letting unrelated benign `[role="dialog"]` popovers trigger `approval-required` under `autoAllow: true`, allow standalone and async React-mounted `"Always allow this tool?"` confirmation modals (including leading-SVG icons and `>1200`-char MCP tool payloads) to be granted automatically while only suppressing stuck in-place re-renders, distinguish `allow-conversation` priority above `allow-once`, and align classifier/observer tool-dialog recognition.
+- Added `mcp.stdio_send_initialized_notification: true` to `profile.mjs` and `Stage-WindowsAdministratorBundle.ps1` so newly provisioned `tunnel-client` profiles do not hit HTTP `409 -32002 mcp_initialization_required`, plus explicit `upgradeLegacyTunnelProfile` (`setup-cli.mjs repair-profile`) for pre-v3.6.7 profiles.
+- Extended Windows user SID validation (`official-startup*.mjs`) to accept Entra ID / Microsoft Account SIDs (`S-1-12-1-...`) alongside SAM/AD `S-1-5-21-...` accounts, unblocking sign-in self-recovery on Entra-linked Windows accounts.
+- Bridged real current-user `HOME`, `USERPROFILE`, `HOMEDRIVE`, and `HOMEPATH` in `host.mjs` after pinning `.claude-server-commander` configuration inside `<state>/home`, unlocking user `~/.ssh` and PowerShell paths, and raised default `fileWriteLineLimit` from `50` to `250`.
+- Added opt-in `--check-split-routing` warning support to `ssh-preflight.mjs` / `bin.mjs` for detecting EasyConnect default-route captures across `0.0.0.0/0`, `/1`, and `::/0`.
+- Fixed Windows preview kit `version_name` regex (`scripts/build-windows-preview-kit.py`), pinned-preload `NODE_OPTIONS` regression (`native/bootstrap/install.ps1`), and `Unknown` EasyConnect login timestamp test (`tests/acceptance-evidence-tests.mjs`).
+- Extended the built-in Devices maintenance prompt (`devices.js`) and Windows setup guide (`setup.html`, `docs/WINDOWS-PREVIEW-START.md`) with current-user OpenSSH, split-routing preflight, and ChatGPT `Refresh` steps.
+
 ## [3.6.7] - 2026-12-02
 
 - Allow read-only first binding to a Dot page that has a unique browser handback control but no composer. A saved opt-in can complete the handback without sending a prompt or advancing the first scheduled send. An unadmitted approval check recovers its idle state if saving the recovery snapshot fails.

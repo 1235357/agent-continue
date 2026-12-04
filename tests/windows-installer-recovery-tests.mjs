@@ -702,3 +702,31 @@ exit $LASTEXITCODE`, `browser-refusal-${flags.split(' ')[0]}`);
     assert.equal(result.stderr.trim(), 'agent_continue_install_failed: invalid_manager_arguments');
   });
 }
+
+test('install.ps1 pins the guided loopback preload digest and strips tampered preloads', windows, async t => {
+  const preloadFile = fileURLToPath(new URL('../native/desktop-commander/test-fixtures/guided-loopback-preload.mjs', import.meta.url));
+  const preloadDigest = createHash('sha256').update(fs.readFileSync(preloadFile)).digest('hex');
+  const ps1Source = fs.readFileSync(installer, 'utf8');
+  const pinMatch = /\$pinnedLoopbackPreloadSha256\s*=\s*'([a-f0-9]{64})'/.exec(ps1Source);
+  assert.ok(pinMatch, 'install.ps1 must pin guided-loopback-preload.mjs SHA-256');
+  assert.equal(pinMatch[1], preloadDigest);
+
+  const root = fixture(t), copy = path.join(root, 'install.ps1');
+  const fakeDir = path.join(root, 'test-fixtures');
+  const fakePreload = path.join(fakeDir, 'guided-loopback-preload.mjs');
+  fs.copyFileSync(installer, copy);
+  fs.mkdirSync(fakeDir, { recursive: true });
+  fs.writeFileSync(fakePreload, '// tampered preload fixture\n');
+  fs.writeFileSync(path.join(root, 'bin.mjs'), 'console.log(JSON.stringify({ options: process.env.NODE_OPTIONS ?? null }));\n');
+  pinFixtureEntry(root);
+  const { pathToFileURL } = await import('node:url');
+  const fakeUrl = pathToFileURL(fakePreload).href;
+  const result = await runPowerShell(t, root, `
+$env:NODE_OPTIONS='--import=${fakeUrl}'
+& ${quote(copy)} -DeviceAction browser-installer-status -InstallDir ${quote(path.join(root, 'unused'))} -NodePath ${quote(process.execPath)}
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($env:NODE_OPTIONS -cne '--import=${fakeUrl}') { throw 'caller_environment_not_restored' }
+exit 0`, 'preload-tamper-strip');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { options: null });
+});

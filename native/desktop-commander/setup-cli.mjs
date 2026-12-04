@@ -4,6 +4,7 @@ const commands = new Map([
   ['prepare', new Set(['--state-dir', '--consent'])],
   ['configure', new Set(['--state-dir', '--tunnel-id', '--runtime-key-file', '--tunnel-client'])],
   ['inspect', new Set(['--state-dir'])],
+  ['repair-profile', new Set(['--state-dir'])],
 ]);
 
 function fail() { throw new Error('setup_failed'); }
@@ -47,6 +48,12 @@ async function main(args) {
     if (!result || result.configured !== true || result.activated !== false ||
         result.authenticationVerified !== false) fail();
     return { ok: true, configured: true, activated: false, authenticationVerified: false };
+  }
+  if (command === 'repair-profile') {
+    const { upgradeLegacyTunnelProfile } = await import('./profile.mjs');
+    const result = upgradeLegacyTunnelProfile(root);
+    if (!result || result.ok !== true || typeof result.upgraded !== 'boolean') fail();
+    return { ok: true, upgraded: result.upgraded };
   }
   const { inspectTunnelProfile } = await import('./profile.mjs');
   const result = inspectTunnelProfile(root);

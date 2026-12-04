@@ -713,11 +713,54 @@ try {
     Initialize-InstallerModules
 
     # Pins cover executable bytes; an inherited Node startup hook is not part of the verified payload.
+    # Allow ONLY the pinned offline loopback preload for unstamped local fixture execution.
+    $pinnedLoopbackPreloadSha256 = '9b7bffeaee008968b4d4e2cc46557d7fd7f3a730e7cdc06024bf073a62fe4e02'
+    function Test-PinnedLoopbackPreload([string]$OptionsValue) {
+        if ($script:acReleaseTag -cne '' -or $script:acRemote) { return $false }
+        if ($OptionsValue -cnotmatch '\A--import=(file:///[^\r\n"]+/guided-loopback-preload\.mjs)\z') { return $false }
+        try {
+            $uri = [uri]$Matches[1]
+            if (-not $uri.IsAbsoluteUri -or -not $uri.IsFile -or $uri.IsUnc) { return $false }
+            $preloadPath = [IO.Path]::GetFullPath($uri.LocalPath)
+            if ([IO.Path]::GetFileName($preloadPath) -cne 'guided-loopback-preload.mjs') { return $false }
+            $parentDir = [IO.Path]::GetDirectoryName($preloadPath)
+            if (-not $parentDir -or [IO.Path]::GetFileName($parentDir) -cne 'test-fixtures') { return $false }
+            if (-not (Test-Path -LiteralPath $preloadPath -PathType Leaf)) { return $false }
+            $fileItem = Get-Item -LiteralPath $preloadPath -Force
+            $dirItem = Get-Item -LiteralPath $parentDir -Force
+            if (($fileItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+            if ($fileItem.Length -lt 1 -or $fileItem.Length -gt 262144) { return $false }
+            $stream = [IO.File]::Open($preloadPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            try {
+                if ($stream.Length -lt 1 -or $stream.Length -gt 262144) { return $false }
+                $bytes = New-Object byte[] ([int]$stream.Length)
+                $offset = 0
+                while ($offset -lt $bytes.Length) {
+                    $read = $stream.Read($bytes, $offset, $bytes.Length - $offset)
+                    if ($read -le 0) { return $false }
+                    $offset += $read
+                }
+            } finally {
+                $stream.Dispose()
+            }
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try {
+                $actual = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
+                return $actual -ceq $pinnedLoopbackPreloadSha256
+            } finally {
+                $sha.Dispose()
+            }
+        } catch {
+            return $false
+        }
+    }
     foreach ($name in @('NODE_OPTIONS','NODE_PATH','NODE_REPL_EXTERNAL_MODULE','NODE_CHANNEL_FD',
         'NODE_CHANNEL_SERIALIZATION_MODE','NODE_V8_COVERAGE','NODE_COMPILE_CACHE','NODE_REDIRECT_WARNINGS',
         'NODE_EXTRA_CA_CERTS','OPENSSL_CONF','OPENSSL_MODULES','SSLKEYLOGFILE')) {
         $value = [Environment]::GetEnvironmentVariable($name, 'Process')
         if ($null -ne $value) {
+            if ($name -ceq 'NODE_OPTIONS' -and (Test-PinnedLoopbackPreload $value)) { continue }
             $script:acSavedNodeEnvironment[$name] = $value
             [Environment]::SetEnvironmentVariable($name, $null, 'Process')
         }

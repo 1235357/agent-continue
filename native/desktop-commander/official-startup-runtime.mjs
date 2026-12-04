@@ -16,6 +16,7 @@ import {
   parseOfficialStartupTask,
   readOfficialStartupRecord,
   readStartupOperation,
+  validUserSid,
   writeOfficialStartupRecord,
   writeStartupOperation,
 } from './official-startup.mjs';
@@ -53,8 +54,8 @@ async function readCurrentSid(env) {
   const result = spawnSync(whoami, ['/user', '/fo', 'csv', '/nh'],
     { encoding: 'utf8', env, windowsHide: true, timeout: 3000 });
   if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return null;
-  const match = result.stdout.match(/^"[^"]+","(S-1-5-(?:21-\d+-\d+-\d+|\d+)-\d+)"\r?\n?$/);
-  return match?.[1] ?? null;
+  const match = result.stdout.match(/^"[^"]+","([^"\r\n]+)"\r?\n?$/);
+  return match && validUserSid(match[1]) ? match[1] : null;
 }
 
 async function readTask(env) {

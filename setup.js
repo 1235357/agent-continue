@@ -155,6 +155,7 @@ const catalog = {
   'PowerShell（支持补装便携 Node）': 'PowerShell (can provision portable Node)',
   '暂停与恢复': 'Pause and reconnect',
   '使用便携 Node 时的管理命令': 'Manage with portable Node',
+  '如需浏览器的开机与重开自恢复能力，请在解压后的 WindowsSetup 目录改用带 -BrowserManaged 的 PowerShell 引导命令，并在设备页连接后复制内置 Dot 自检与 SSH 维护提示词。': 'For Chrome wake recovery and current-user OpenSSH setup, run the -BrowserManaged PowerShell guided command inside your extracted WindowsSetup folder, connect from Devices, and copy the built-in Dot self-check, SSH, and maintenance prompt.',
   '安装成功后，如果终端提示可选配对：输入 PAIR 生成配对凭证，或按 Enter 保留连接而不配对。': 'If the terminal offers pairing after a successful install: Type PAIR to generate a pairing ticket; Enter keeps the connection without pairing.',
   '输入 PAIR 后，同一终端会显示一条临时配对凭证，不会自动打开浏览器。只将整行 ACPAIR1 凭证粘贴到扩展控制面板，不要分享。': 'PAIR displays a temporary pairing ticket in the same terminal. No browser opens automatically. Paste the entire ACPAIR1 line into the extension controls only. Do not share it.',
   '打开扩展控制面板': 'Open extension controls',

@@ -289,7 +289,7 @@ test('enable ignores a polluted PATH when discovering the current user and Node'
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], 'register');
   assert.equal(calls[0][1].execute, process.execPath);
-  assert.match(calls[0][1].userSid, /^S-1-5-/);
+  assert.match(calls[0][1].userSid, /^S-1-(?:5-21-|12-1-)/);
 });
 
 test('enable refuses revoked, drifted, ambiguous and conflicting states without task mutation', async t => {

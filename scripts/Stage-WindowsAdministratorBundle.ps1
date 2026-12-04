@@ -480,7 +480,11 @@ function New-AdministratorHostedDocument([string]$BundleRoot, [string]$StateRoot
         health=[ordered]@{listen_addr='127.0.0.1:0';url_file=[IO.Path]::Combine($StateRoot,'health.url')}
         admin_ui=[ordered]@{open_browser=$false}
         log=[ordered]@{level='warn';format='json';file=[IO.Path]::Combine($StateRoot,'native-tunnel.log');http_raw_unsafe=$false}
-        mcp=[ordered]@{commands=@([ordered]@{channel='main';command=$command});stdio_failure_policy='exit'}
+        mcp=[ordered]@{
+            commands=@([ordered]@{channel='main';command=$command})
+            stdio_send_initialized_notification=$true
+            stdio_failure_policy='exit'
+        }
     }
 }
 

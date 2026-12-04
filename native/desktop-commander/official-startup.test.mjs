@@ -47,6 +47,17 @@ test('official startup record round-trips and rejects extra fields', t => {
   assert.throws(() => readOfficialStartupRecord(f.file), /invalid_official_startup_state/);
 });
 
+test('official startup record accepts Entra ID SIDs and rejects invalid or group SIDs', t => {
+  const f = fixture(t);
+  const entraRecord = { ...record(), userSid: 'S-1-12-1-100-200-300-1001' };
+  writeOfficialStartupRecord(f.file, entraRecord);
+  assert.deepEqual(readOfficialStartupRecord(f.file), entraRecord);
+  for (const badSid of ['S-1-5-32-544', 'S-1-5-18', 'S-1-12-1-01-2-3-4', 'S-1-12-1-4294967296-2-3-4', 'S-1-5-21-100-200-300']) {
+    fs.writeFileSync(f.file, JSON.stringify({ ...record(), userSid: badSid }) + '\n');
+    assert.throws(() => readOfficialStartupRecord(f.file), /invalid_official_startup_state/, badSid);
+  }
+});
+
 test('official startup record rejects relative paths, weak hashes and malformed SIDs', t => {
   const f = fixture(t);
   for (const change of [

@@ -221,7 +221,7 @@ test('login SID discovery ignores a polluted PATH', { skip: process.platform !==
   const api = await import('./official-startup-maintenance.mjs');
   assert.equal(typeof api.currentUserSid, 'function');
   const sid = await api.currentUserSid({ SystemRoot: process.env.SystemRoot || 'C:\\Windows', PATH: '' });
-  assert.match(sid, /^S-1-5-/);
+  assert.match(sid, /^S-1-(?:5-21-|12-1-)/);
 });
 
 test('login maintenance rejects malformed repair receipts without exposing details', async () => {

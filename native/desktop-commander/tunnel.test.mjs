@@ -580,6 +580,7 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
       const actual = JSON.parse(fs.readFileSync(profilePath, 'utf8'));
       assert.equal(actual.mcp.commands.length, 1);
       assert.equal(actual.mcp.commands[0].channel, 'main');
+      assert.equal(actual.mcp.stdio_send_initialized_notification, true);
       assert.equal(actual.mcp.stdio_failure_policy, 'exit');
       assert.equal(actual.mcp.commands[0].command.replace(/(?<= )(--[a-z-]+)(?= )/g, '"$1"'), profile.mcp.commands[0].command);
       assert.deepEqual({ ...actual, mcp: profile.mcp }, profile);

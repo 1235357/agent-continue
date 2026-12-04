@@ -277,3 +277,14 @@ test('inspect accepts only boolean configuration with unobserved activation and 
   output(run(root, ['inspect', '--state-dir', path.join(root, 'state')], entry),
     { ok: true, configured: true, activation: 'not-observed', authenticationVerified: false });
 });
+
+test('repair-profile validates its profile upgrade boundary cleanly', t => {
+  const root = scratch(t);
+  const entry = copiedCLI(root);
+  fs.writeFileSync(path.join(root, 'profile.mjs'), 'export function upgradeLegacyTunnelProfile() { return { ok: true, upgraded: true }; }\n');
+  output(run(root, ['repair-profile', '--state-dir', path.join(root, 'state')], entry), { ok: true, upgraded: true });
+  fs.writeFileSync(path.join(root, 'profile.mjs'), 'export function upgradeLegacyTunnelProfile() { return { ok: true, upgraded: false, extra: "drop" }; }\n');
+  output(run(root, ['repair-profile', '--state-dir', path.join(root, 'state')], entry), { ok: true, upgraded: false });
+  fs.writeFileSync(path.join(root, 'profile.mjs'), 'export function upgradeLegacyTunnelProfile() { return { ok: false, upgraded: true }; }\n');
+  output(run(root, ['repair-profile', '--state-dir', path.join(root, 'state')], entry), failure);
+});

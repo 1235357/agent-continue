@@ -887,6 +887,8 @@ try {
       assert.match(prompt, /ChatGPT Plugins/);
       assert.match(prompt, /select.{0,30}Refresh|Refresh.{0,40}connection/i);
       assert.match(prompt, /do not re-register|never re-register|without re-registering/i);
+      assert.match(prompt, /ssh-preflight --local-only --check-split-routing/);
+      assert.match(prompt, /~\/\.ssh\/config/);
       await page.locator('.maintenance-handoff > summary').click();
       await page.locator('#copyOfficialMaintenancePrompt').click();
       await page.waitForFunction(() => __deviceMock.clipboard.length === 1);

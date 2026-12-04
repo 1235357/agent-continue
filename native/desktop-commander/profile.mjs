@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readState, buildHostLaunch, verifyUpstream } from './runtime.mjs';
+import { readState, buildHostLaunch, validatedCallerHome, verifyUpstream } from './runtime.mjs';
 
 const pins = JSON.parse(fs.readFileSync(new URL('./tunnel-pins.json', import.meta.url), 'utf8'));
 const sourceRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -71,7 +71,11 @@ function profileDocument(root, { tunnelId, runtimeKeyFile }, argv) {
     health: { listen_addr: '127.0.0.1:0', url_file: path.join(root, 'health.url') },
     admin_ui: { open_browser: false },
     log: { level: 'warn', format: 'json', file: path.join(root, 'native-tunnel.log'), http_raw_unsafe: false },
-    mcp: { commands: [{ channel: 'main', command: argv.map(quote).join(' ') }], stdio_failure_policy: 'exit' },
+    mcp: {
+      commands: [{ channel: 'main', command: argv.map(quote).join(' ') }],
+      stdio_send_initialized_notification: true,
+      stdio_failure_policy: 'exit',
+    },
   };
 }
 
@@ -189,11 +193,69 @@ export function inspectTunnelProfile(root) {
   return { configured: Boolean(loadBinding(root)), activation: 'not-observed', authenticationVerified: false };
 }
 
+export function upgradeLegacyTunnelProfile(root) {
+  let verifiedRoot, names, receiptBytes, input, currentBytes;
+  try {
+    verifiedRoot = readState(root).root;
+    names = bindingPaths(verifiedRoot);
+    if (!entryExists(names.profile) || !entryExists(names.receipt)) fail('invalid_profile_upgrade');
+    receiptBytes = readRecord(names.receipt);
+    const receipt = receiptBytes.value;
+    const privateRuntime = receipt?.version === 2;
+    if (!exact(receipt, ['format', 'version', 'tunnelId', 'runtimeKeyFile', 'tunnelExecutable',
+        ...(privateRuntime ? ['hostRuntime'] : [])]) || receipt.format !== 'agent-continue-tunnel-binding' ||
+        ![1, 2].includes(receipt.version) || (privateRuntime && receipt.hostRuntime !== 'install-private')) {
+      fail('invalid_profile_upgrade');
+    }
+    input = profileInputs({
+      tunnelId: receipt.tunnelId,
+      runtimeKeyFile: receipt.runtimeKeyFile,
+      ...(privateRuntime ? { privateRuntime: true } : {}),
+    });
+    rejectReservedKeyLocation(verifiedRoot, input.runtimeKeyFile);
+    checkKeyReference(input.runtimeKeyFile);
+    rejectClientOverlap(input.runtimeKeyFile, receipt.tunnelExecutable);
+    verifyTunnelExecutable(receipt.tunnelExecutable);
+    verifyUpstream();
+    currentBytes = readRecord(names.profile).bytes;
+  } catch {
+    fail('invalid_profile_upgrade');
+  }
+  const expectedCurrent = createProfileDocument(verifiedRoot, input);
+  const currentSerialized = serialize(expectedCurrent);
+  if (currentBytes === currentSerialized) {
+    if (inspectTunnelProfile(verifiedRoot).configured !== true) fail('invalid_profile_upgrade');
+    return { ok: true, upgraded: false };
+  }
+  const expectedLegacy = {
+    ...expectedCurrent,
+    mcp: {
+      commands: expectedCurrent.mcp.commands,
+      stdio_failure_policy: expectedCurrent.mcp.stdio_failure_policy,
+    },
+  };
+  if (currentBytes !== serialize(expectedLegacy)) fail('invalid_profile_upgrade');
+  const tmp = path.join(verifiedRoot, '.tunnel.yaml.' + process.pid + '.' + crypto.randomUUID() + '.tmp');
+  let created = false;
+  try {
+    fs.writeFileSync(tmp, currentSerialized, { flag: 'wx', mode: 0o600 });
+    created = true;
+    fs.renameSync(tmp, names.profile);
+  } catch {
+    if (created) { try { fs.unlinkSync(tmp); } catch { } }
+    fail('invalid_profile_upgrade');
+  }
+  if (inspectTunnelProfile(verifiedRoot).configured !== true) fail('invalid_profile_upgrade');
+  return { ok: true, upgraded: true };
+}
+
 export function profileEnvironment(root, parent = process.env) {
   const env = buildHostLaunch(root, parent).env;
   for (const key of Object.keys(env)) {
     if (/^(?:CONTROL_PLANE_.*|TUNNEL_CLIENT_.*|MCP_.*|HARPOON_.*|HEALTH_.*|ADMIN_UI_.*|CLOUDFLARED_.*|TRACING_.*|LOG_.*|FORWARD_REQUEST_ID|ALLOW_REMOTE_UI|OPEN_WEB_UI|PID_FILE|CA_BUNDLE|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|PROXY_CHECK_INTERVAL)$/i.test(key)) delete env[key];
   }
+  const callerHome = validatedCallerHome(parent, root);
+  if (callerHome) env.AGENT_CONTINUE_USER_HOME = callerHome;
   return env;
 }
 

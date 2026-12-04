@@ -141,7 +141,7 @@ export async function main(args) {
   }
   if (args[0] === 'ssh-preflight') {
     const allowed = { '--timeout-ms': 'timeoutMs', '--ssh-config': 'sshConfigPath', '--host': 'targetHost', '--port': 'targetPort' };
-    if (args.length > 11) throw new Error('invalid_arguments');
+    if (args.length > 12) throw new Error('invalid_arguments');
     const options = {};
     for (let index = 1; index < args.length;) {
       const arg = args[index++];
@@ -151,6 +151,10 @@ export async function main(args) {
       }
       if (arg === '--local-only' && !options.localOnly) {
         options.localOnly = true;
+        continue;
+      }
+      if (arg === '--check-split-routing' && !options.checkSplitRouting) {
+        options.checkSplitRouting = true;
         continue;
       }
       const key = Object.hasOwn(allowed, arg) ? allowed[arg] : undefined;

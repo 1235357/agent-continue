@@ -90,6 +90,8 @@ uncertain installation to work around these limits.
 
 After installation, choose **Already installed? Open Devices** in Setup, or open **Manage devices > Browser-managed Windows**. Select **Allow local bridge access** and approve Chrome's Native Messaging prompt. Start a new browser session if Chrome already attempted startup before registration. Choose **Check status**, then **Reconnect** for the first connection.
 
+Generated `tunnel.yaml` profiles include `mcp.stdio_send_initialized_notification: true` (preventing ChatGPT `409 -32002 mcp_initialization_required`), bind Desktop Commander's disabled-telemetry configuration inside `%LOCALAPPDATA%\AgentContinue\state\home`, and bridge the current Windows user's `HOME` and `USERPROFILE` so PowerShell, `~/.ssh/config`, and OpenSSH work directly. Use **Official runtime controls > Maintenance handoff** on Devices to copy the built-in Dot self-check, `ssh-preflight --local-only --check-split-routing` (EasyConnect split-routing check), and maintenance prompt; enable sign-in recovery (`S-1-5-21-...` and Microsoft/Entra ID `S-1-12-1-...` accounts are both supported).
+
 After the first connection, reopening Chrome with the extension enabled can restore the tunnel without a terminal window or a separate startup task. Chrome starts the registered local runtime; the extension alone is not the tunnel client. **Disconnect and pause** persists across browser sessions and requires a manual **Reconnect**. You can also revoke the browser permission in Chrome to prevent future wake attempts. Never start a second manager for the same tunnel.
 
 ## 5. Verify hosted access separately

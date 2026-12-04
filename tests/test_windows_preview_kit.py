@@ -54,6 +54,16 @@ class WindowsPreviewKitTests(unittest.TestCase):
                     kit.verify(path)
 
     def test_rejects_wrong_manifest_and_mismatched_setup(self):
+        members = kit.read_archive(self.archive)
+        members.pop(kit.CHECKSUMS)
+        manifest_name = "AgentContinue/manifest.json"
+        digested = json.loads(members[manifest_name])
+        digested["version_name"] = f"{digested['version']} Windows device preview ({'a' * 16})"
+        members[manifest_name] = json.dumps(digested).encode("utf-8")
+        digested_path = self.root / "digested.zip"
+        self.write_archive(digested_path, members)
+        kit.verify(digested_path)
+
         for mutation, expected in (("manifest", "not_windows_preview"), ("setup", "setup_digest_mismatch")):
             with self.subTest(mutation=mutation):
                 path = self.root / "mismatch.zip"

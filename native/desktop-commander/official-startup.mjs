@@ -15,7 +15,16 @@ const exact = (value, required) => value !== null && typeof value === 'object' &
   required.every(key => Object.hasOwn(value, key)) && Object.keys(value).length === required.length;
 const fail = code => { throw new Error(code); };
 const hash = value => /^[a-f0-9]{64}$/.test(value);
-const sid = value => typeof value === 'string' && /^S-1-5-(?:21-\d+-\d+-\d+|\d+)-\d+$/.test(value);
+const u32 = value => /^(?:0|[1-9]\d{0,9})$/.test(value) && Number(value) <= 0xFFFFFFFF;
+export function validUserSid(value) {
+  if (typeof value !== 'string') return false;
+  const parts = value.split('-');
+  return parts.length === 8 && parts[0] === 'S' && parts[1] === '1' && (
+    parts[2] === '5' && parts[3] === '21' ||
+    parts[2] === '12' && parts[3] === '1'
+  ) && parts.slice(4).every(u32);
+}
+const sid = validUserSid;
 const localPath = value => typeof value === 'string' && value.isWellFormed() && path.win32.isAbsolute(value) &&
   !/[\x00-\x1f\x7f"]/.test(value) && path.win32.normalize(value) === value;
 const validBindingId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);

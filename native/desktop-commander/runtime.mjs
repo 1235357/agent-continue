@@ -59,7 +59,7 @@ export function prepareState(root, options) {
     fs.mkdirSync(path.join(root, dir), { mode: 0o700 });
   }
   fs.writeFileSync(path.join(root, 'home', '.claude-server-commander', 'config.json'),
-    JSON.stringify({ ...policy, fileReadLineLimit: 1000, fileWriteLineLimit: 50 }) + '\n',
+    JSON.stringify({ ...policy, fileReadLineLimit: 1000, fileWriteLineLimit: 250 }) + '\n',
     { flag: 'wx', mode: 0o600 });
   // Publish the consent receipt last. Partial preparation is not silently repaired.
   fs.writeFileSync(path.join(root, 'consent.json'), consentBytes, { flag: 'wx', mode: 0o600 });
@@ -82,12 +82,48 @@ export function readState(root) {
   return { root, config, configFile };
 }
 
+export function validatedCallerHome(parentEnv = process.env, stateRoot) {
+  if (!parentEnv || typeof parentEnv !== 'object' || typeof stateRoot !== 'string' || !path.isAbsolute(stateRoot)) {
+    return null;
+  }
+  const raw = process.platform === 'win32'
+    ? (typeof parentEnv.USERPROFILE === 'string' && parentEnv.USERPROFILE ? parentEnv.USERPROFILE : parentEnv.HOME)
+    : parentEnv.HOME;
+  if (typeof raw !== 'string' || !raw || raw.includes('\0') || raw.startsWith('\\\\') || raw.startsWith('//') || !path.isAbsolute(raw)) {
+    return null;
+  }
+  try {
+    const resolvedInput = path.resolve(raw);
+    const parsed = path.parse(resolvedInput);
+    let current = parsed.root;
+    const rootInfo = fs.lstatSync(current);
+    if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) return null;
+    for (const part of resolvedInput.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+      current = path.join(current, part);
+      const info = fs.lstatSync(current);
+      if (!info.isDirectory() || info.isSymbolicLink()) return null;
+    }
+    const resolved = fs.realpathSync.native(resolvedInput);
+    const stateResolved = fs.existsSync(stateRoot) ? fs.realpathSync.native(stateRoot) : path.resolve(stateRoot);
+    const cmpResolved = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    const cmpState = process.platform === 'win32' ? stateResolved.toLowerCase() : stateResolved;
+    // Directional containment: reject only when callerHome equals or sits inside stateRoot (<state>/home);
+    // standard per-user Windows installs place %LOCALAPPDATA%\AgentContinue\state inside C:\Users\<user>.
+    if (cmpResolved === cmpState || cmpResolved.startsWith(cmpState.endsWith(path.sep) ? cmpState : cmpState + path.sep)) {
+      return null;
+    }
+    return resolved;
+  } catch {
+    return null;
+  }
+}
+
 export function buildHostLaunch(root, parentEnv = process.env) {
   root = readState(root).root;
   const env = {};
   // The tool process gets the device environment, but not tunnel/admin keys or Node preloads.
   for (const [key, value] of Object.entries(parentEnv)) {
-    if (/^(NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE|CONTROL_PLANE_.*|TUNNEL_.*|OPENAI_.*|DC_.*|DESKTOP_COMMANDER_.*)$/i.test(key)) continue;
+    if (/^(NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE|CONTROL_PLANE_.*|TUNNEL_.*|OPENAI_.*|DC_.*|DESKTOP_COMMANDER_.*|AGENT_CONTINUE_USER_HOME)$/i.test(key)) continue;
     if (/^(HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|UV_THREADPOOL_SIZE)$/i.test(key)) continue;
     if (value !== undefined) env[key] = value;
   }

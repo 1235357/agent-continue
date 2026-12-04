@@ -1,34 +1,32 @@
-# 给接手同事的入口（2026-12-03）
+# 给接手同事的入口（2026-12-03 · v3.7.0）
 
-请先读 [最新的 Windows 与定时续办交接清单](./2026-12-03-WINDOWS-AND-SCHEDULER-HANDOFF.zh-CN.md)。当前目标由用户暂停；本次同步的是 **`v3.6.7`** 开发候选，不是正式安装、换绑、研究会话授权或发布的许可。
+请先读 [v3.7.0 发版交接总结](./2026-12-03-v3.7.0-HANDOFF.md) 与 [Windows 与定时续办交接清单](./2026-12-03-WINDOWS-AND-SCHEDULER-HANDOFF.zh-CN.md)。当前已同步推送 **`v3.7.0`** 到 `origin/main`。
 
 背景和实现细节参考：
 
-1. [v3.6.7 技术记录](./2026-12-02-v3.6.7-HANDOFF.md)（弹窗、浏览器绑定、Windows 安装及逐轮验证）
-2. [docs/handoffs/2026-12-02-v3.6.6-HANDOFF.md](./2026-12-02-v3.6.6-HANDOFF.md)（v3.6.6 长会话 Dot 首页卡死性能根因与百倍级提速修复）
-3. [docs/handoffs/2026-12-02-v3.6.5-HANDOFF.md](./2026-12-02-v3.6.5-HANDOFF.md)（v3.6.5 Revision 10 观察器/遥测/闹钟相位修复与受保护官方连接记录）
-4. [docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md](../DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md)（Revision 10 完整设计与验收契约）
-5. [docs/handoffs/2026-11-28-AGENT-CONTINUE-RETROSPECTIVE.zh-CN.md](./2026-11-28-AGENT-CONTINUE-RETROSPECTIVE.zh-CN.md)（全流程实战复盘与原则）
-6. [docs/DEVELOPMENT-SETUP.md](../DEVELOPMENT-SETUP.md)（开发环境一键安装、VS Code 配置、扩展热加载与全量测试矩阵）
-7. [实际验收口径](../RUNTIME-ACCEPTANCE.md)（按同一次开机、确切会话、只读审计和明确授权核对）
-8. [CONTRIBUTING.md](../../CONTRIBUTING.md) 与 [CHANGELOG.md](../../CHANGELOG.md)
+1. [v3.7.0 技术交接](./2026-12-03-v3.7.0-HANDOFF.md) 与 [v3.7.0 设计文档](../DESIGN-v3.7.0-ONE-CLICK-TUNNEL-SETUP.md)（实机 `autoAllow` 弹窗放行 + 一键 Windows MCP/SSH/Entra ID SID 修复）
+2. [v3.6.7 技术记录](./2026-12-02-v3.6.7-HANDOFF.md)（弹窗优先级、只读首绑与持久化许可绑定）
+3. [docs/handoffs/2026-12-02-v3.6.6-HANDOFF.md](./2026-12-02-v3.6.6-HANDOFF.md)（v3.6.6 长会话 Dot 首页卡死性能根因与百倍级提速修复）
+4. [docs/handoffs/2026-12-02-v3.6.5-HANDOFF.md](./2026-12-02-v3.6.5-HANDOFF.md)（v3.6.5 Revision 10 观察器/遥测/闹钟相位修复与受保护官方连接记录）
+5. [docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md](../DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md)（Revision 10 完整设计与验收契约）
+6. [docs/handoffs/2026-11-28-AGENT-CONTINUE-RETROSPECTIVE.zh-CN.md](./2026-11-28-AGENT-CONTINUE-RETROSPECTIVE.zh-CN.md)（全流程实战复盘与原则）
+7. [docs/DEVELOPMENT-SETUP.md](../DEVELOPMENT-SETUP.md)（开发环境一键安装、VS Code 配置、扩展热加载与全量测试矩阵）
+8. [实际验收口径](../RUNTIME-ACCEPTANCE.md)（按同一次开机、确切会话、只读审计和明确授权核对）
+9. [CONTRIBUTING.md](../../CONTRIBUTING.md) 与 [CHANGELOG.md](../../CHANGELOG.md)
 
 ## 本地开发与预览边界
 
 按[开发环境说明](../DEVELOPMENT-SETUP.md)配置隔离环境。仓库根目录临时加载只适合开发；不能充当确切发布候选的验收。不要为验收绕过被阻止的扩展管理入口，也不要在生产配置中擅自替换已加载版本。
 
-## 当前核心进展与严禁破坏的不变量（v3.6.7）
+## 当前核心进展与严禁破坏的不变量（v3.7.0）
 
-1. **v3.6.7 候选针对两步工具确认被底层卡片遮挡的问题**：
-   - **背景**：背景上传卡未卸载、前景显示第二层工具确认时，旧扫描顺序可能重复识别底层卡片。
-   - **修复**：
-     - [`adapter.js`](../../adapter.js)：`findApprovalPrompt()` 将前景对话框（`dialogs` 倒序）严格拆分为第一优先级评估；命中即直接返回，不再被底层 `recentAssistantTurns` / `inlineRoots` 倒序遮蔽；`surface` 改用 `.closest(...)` 准确归因 `'modal'`；`approvalPromptPattern` 补充 `"Always allow this tool?"` / `"Allow future calls to this tool"`。
-     - [`dialog-classifier.js`](../../dialog-classifier.js)：归一化按键可见文字，识别特定的工具确认弹窗措辞；无法归类的界面仍按未知处理。
-     - [`content.js`](../../content.js)：`hasUnansweredRoutineToolCard()` 尊重卡片 `data-agent-continue-allowed` 4s 冷却，避免点击内联卡后立即重复上报 `ROUTINE_APPROVAL_OBSERVED`，同时对无冷却的前景二次确认弹窗立即触发响应。
-
-2. **v3.6.6 与 v3.6.5 已落地基线**：
-   - **v3.6.6 性能修复**（短期单次扫描 `styleCache`/`currentOverlayScope`、`display: contents` 有界剪枝、`SCAN_DIALOG_CONTEXT` 同步 ACK、`MutationObserver` 过滤 `.typing-indicator`/`[aria-busy]`/`svg`）。
-   - **v3.6.5 Revision 10**（`card:${userCount}:` 模态 token 状态机、`syncAlarm()` `earlyShortRetry` 60s 相位对齐、`checkRun()` 取消子原因归因、`incidentDeliveries` 有界净化、受保护官方运行时基线 `e38d630`）。
+1. **v3.7.0 实机 `autoAllow` 弹窗放行与 `unknown-modal` 修复（`adapter.js` / `dialog-classifier.js` / `content.js`）**：
+   - 无关良性 `[role="dialog"]` 浮层不再在 `autoAllow: true` 下阻断发送或误报 `approval-required`。
+   - 独立及 React 异步挂载的 `"Always allow this tool?"` 确认弹窗（含前置 `<svg>` 图标、拆分 `<span>`、长 `>1200` 字符 MCP payload）均能自动点击（优先 `always-allow` > `allow-conversation` > `allow-once` > `allow`），仅抑制原地卡死的重渲染，并在弹窗打开 `>5s` 时杜绝 `unknown-modal` 误报。
+2. **v3.7.0 Windows 一键隧道初始化与当前账户执行修复（见 [DESIGN-v3.7.0](../DESIGN-v3.7.0-ONE-CLICK-TUNNEL-SETUP.md)）**：
+   - `profile.mjs` 与 `Stage-WindowsAdministratorBundle.ps1` 自动写入 `mcp.stdio_send_initialized_notification: true` 消除 HTTP `409 -32002`，并提供 `setup-cli.mjs repair-profile`。
+   - `official-startup*.mjs` 支持 Entra ID / MSA 用户 SID（`S-1-12-1-...`）；`host.mjs` + `runtime.mjs` + `profile.mjs` 在 `<state>/home` 配置锁定后桥接真实用户 `HOME`/`USERPROFILE` 解锁 `~/.ssh`，默认 `fileWriteLineLimit` 提升至 `250`。
+   - `ssh-preflight.mjs` / `bin.mjs` 支持 `--check-split-routing`；`build-windows-preview-kit.py`、`install.ps1` 固定 `NODE_OPTIONS` 预加载白名单与 `acceptance-evidence-tests.mjs` 回归全部修复。
 
 3. **安全边界与测试硬约束（严禁破坏）**：
    - `DEFAULT_CONFIG` 中 `autoAllow` / `autoAuthorizeTakeover` 默认必须为 `false`；真实 CAPTCHA 控件必须暂停；未知提交绝不盲重放。

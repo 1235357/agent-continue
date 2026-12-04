@@ -31,6 +31,7 @@ check('preparation creates private isolated state, not an active tunnel or crede
   assert.equal(state.config.telemetryEnabled, false);
   assert.deepEqual(state.config.allowedDirectories, []);
   assert.deepEqual(state.config.blockedCommands, []);
+  assert.equal(state.config.fileWriteLineLimit, 250);
   assert.equal(state.config.welcomeOnboardingEligible, false);
   assert.equal(state.config.pendingWelcomeOnboarding, false);
   assert.equal(fs.existsSync(path.join(root, 'runtime.key')), false);

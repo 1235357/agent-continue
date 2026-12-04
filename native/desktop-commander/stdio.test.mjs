@@ -523,3 +523,73 @@ test('real pinned core initializes, lists tools, writes/reads an owned file and 
       managedProcessVerified: Boolean(managedStop), windowsToken, extractedBundle: extracted !== undefined,
       stdinCloseExit: stopped.code }));
   });
+
+test('host bridges validated AGENT_CONTINUE_USER_HOME after binding state config and keeps work cwd',
+  { timeout: 60000 }, async t => {
+    const { prepareState, buildHostLaunch } = await import('./runtime.mjs');
+    const scratch = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'ac-home-bridge-'));
+    t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+    const userHome = path.join(scratch, 'user-home');
+    fs.mkdirSync(userHome, { recursive: true });
+    fs.writeFileSync(path.join(userHome, 'bridge-marker.txt'), 'AC_HOME_BRIDGE_OK\n', 'utf8');
+    const stateRoot = path.join(userHome, 'AppData', 'Local', 'AgentContinue', 'state');
+    fs.mkdirSync(path.dirname(stateRoot), { recursive: true });
+    prepareState(stateRoot, { consent: 'full-account' });
+    const launch = buildHostLaunch(stateRoot, process.env);
+    assert.equal('AGENT_CONTINUE_USER_HOME' in launch.env, false, 'buildHostLaunch must strip AGENT_CONTINUE_USER_HOME');
+
+    const child = spawn(process.execPath, launch.args, {
+      cwd: launch.cwd,
+      env: { ...launch.env, AGENT_CONTINUE_USER_HOME: userHome },
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    t.after(() => { try { child.stdin.end(); child.kill(); } catch { } });
+    try {
+      let buffer = '', id = 0;
+      const waiting = new Map();
+      const exited = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', chunk => {
+        buffer += chunk;
+        let nl;
+        while ((nl = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, nl);
+          buffer = buffer.slice(nl + 1);
+          if (!line.trim()) continue;
+          const msg = JSON.parse(line);
+          if ('id' in msg && waiting.has(msg.id)) {
+            const { resolve, reject } = waiting.get(msg.id);
+            waiting.delete(msg.id);
+            if (msg.error) reject(msg.error); else resolve(msg.result);
+          }
+        }
+      });
+      const send = (method, params) => new Promise((resolve, reject) => {
+        const reqId = ++id;
+        waiting.set(reqId, { resolve, reject });
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: reqId, method, params }) + '\n');
+      });
+      await send('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'bridge-test', version: '1.0' } });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+      const readRes = await send('tools/call', { name: 'read_file', arguments: { path: '~/bridge-marker.txt' } });
+      assert.notEqual(readRes.isError, true);
+      assert.match(JSON.stringify(readRes.content), /AC_HOME_BRIDGE_OK/);
+      const shell = process.platform === 'win32'
+        ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+        : '/bin/sh';
+      const command = process.platform === 'win32'
+        ? "$PSModuleAutoLoadingPreference='None'; [Console]::WriteLine(('HOME=' + $env:USERPROFILE + '|CWD=' + [IO.Directory]::GetCurrentDirectory()))"
+        : 'printf "HOME=%s|CWD=%s\\n" "$HOME" "$(pwd)"';
+      const procRes = await send('tools/call', { name: 'start_process', arguments: { command, shell, timeout_ms: 10000 } });
+      assert.notEqual(procRes.isError, true);
+      const outText = procRes.content.map(item => item.text ?? '').join('\n');
+      assert.ok(outText.includes('HOME=' + userHome), 'child shell must inherit bridged userHome: ' + outText);
+      assert.ok(outText.includes('CWD=' + launch.cwd), 'host cwd must remain <state>/work: ' + outText);
+      child.stdin.end();
+      assert.deepEqual(await exited, { code: 0, signal: null });
+      assert.equal(fs.existsSync(path.join(userHome, '.claude-server-commander')), false);
+    } finally {
+      try { child.stdin.end(); child.kill(); } catch { }
+    }
+  });
