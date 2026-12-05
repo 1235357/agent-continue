@@ -69,7 +69,7 @@ test('source gives post-exit drain its own budget without clipping to child life
 });
 
 function fixture(t, { hostScript } = {}) {
-  const temporary = fs.realpathSync(os.tmpdir());
+  const temporary = fs.realpathSync.native(os.tmpdir());
   const root = fs.mkdtempSync(path.join(temporary, 'ac-native-launcher-'));
   const identity = fs.lstatSync(root, { bigint: true });
   const app = path.join(root, "app '[quoted] ; \u6d4b\u8bd5");
@@ -181,7 +181,7 @@ process.stdin.on('data', chunk => {
     if (retain) { t.diagnostic('Retained temporary fixture: nested child closure unconfirmed'); return; }
     const current = fs.lstatSync(root, { bigint: true });
     assert.equal(path.dirname(root), temporary); assert.match(path.basename(root), /^ac-native-launcher-/);
-    assert.equal(fs.realpathSync(root), root); assert.ok(current.isDirectory() && !current.isSymbolicLink());
+    assert.equal(fs.realpathSync.native(root), root); assert.ok(current.isDirectory() && !current.isSymbolicLink());
     assert.equal(current.dev, identity.dev); assert.equal(current.ino, identity.ino);
     await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 30 });
   });

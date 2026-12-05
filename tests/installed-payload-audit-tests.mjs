@@ -16,7 +16,7 @@ const script = path.join(repo, 'scripts', 'audit-installed-payload.mjs');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-payload-audit-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'ac-payload-audit-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const packageRoot = path.join(root, 'package');
   const installDir = path.join(root, 'installed');

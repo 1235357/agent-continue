@@ -17,7 +17,7 @@ test('zero-dependency acquisition API and package builder exist', () => { assert
 const check = (name, run) => test(name, { skip: !api || !builder }, run);
 
 function fixture(t) {
-  const temporary = fs.realpathSync(os.tmpdir());
+  const temporary = fs.realpathSync.native(os.tmpdir());
   const root = fs.mkdtempSync(path.join(temporary, 'agent-bootstrap-test-'));
   t.after(() => {
     assert.equal(path.dirname(path.resolve(root)), temporary);

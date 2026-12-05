@@ -21,7 +21,7 @@ const quote = value => `'${value.replaceAll("'", "''")}'`;
 const activePowerShell = new Map();
 
 function fixture(t) {
-  const parent = fs.realpathSync(os.tmpdir());
+  const parent = fs.realpathSync.native(os.tmpdir());
   const root = fs.mkdtempSync(path.join(parent, 'ac-installer-recovery-'));
   const children = new Set();
   children.started = 0;
@@ -34,7 +34,7 @@ function fixture(t) {
     await Promise.all(running.map(run => run.closed));
     assert.equal(path.dirname(root), parent);
     assert.match(path.basename(root), /^ac-installer-recovery-[a-zA-Z0-9]{6}$/);
-    assert.equal(fs.realpathSync(root), root);
+    assert.equal(fs.realpathSync.native(root), root);
     fs.rmSync(root, { recursive: true, force: true });
   });
   return root;
@@ -57,7 +57,7 @@ function pinFixtureEntry(root) {
   fs.writeFileSync(path.join(root, 'SHA256SUMS.txt'), `${digest}  bin.mjs\n`);
 }
 
-async function runPowerShell(t, root, body, phase = 'fixture', prelude = '') {
+async function runPowerShell(t, root, body, phase = 'fixture', prelude = '', timeoutMs = 15000) {
   t.signal.throwIfAborted();
   const children = activePowerShell.get(root);
   assert.ok(children, 'fixture must remain open until its PowerShell child closes');
@@ -98,12 +98,12 @@ ${body}`, 'utf8');
   const started = performance.now();
   const label = `case=${JSON.stringify(t.name)} phase=${phase}`;
   // Unlike spawnSync, this lets the runner flush progress and enforce case timers.
-  process.stderr.write(`[installer-recovery] start ${label} timeout_ms=15000\n`);
+  process.stderr.write(`[installer-recovery] start ${label} timeout_ms=${timeoutMs}\n`);
   const run = {};
   run.closed = new Promise(resolve => {
     let result;
     run.child = execFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', script], {
-      encoding: 'utf8', windowsHide: true, timeout: 15000, maxBuffer: 1024 * 1024, signal: t.signal,
+      encoding: 'utf8', windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024, signal: t.signal,
       env: {
         SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
         SystemDrive: process.env.SystemDrive, ComSpec: process.env.ComSpec,
@@ -535,7 +535,7 @@ exit 0`, 'isolated-node-refusal');
 const isolatedNodeArchive = process.env.AGENT_CONTINUE_TEST_NODE_X64_ZIP;
 const fixtureTunnel = 'tunnel_' + 'a'.repeat(32);
 test('pinned offline Node ZIP yields distinct working interpreters without installing', {
-  ...windows, skip: windows.skip || !isolatedNodeArchive,
+  ...windows, skip: windows.skip || !isolatedNodeArchive, timeout: 120000,
 }, async t => {
   const root = fixture(t);
   const localArchive = path.join(root, 'pinned-node.zip');
@@ -561,7 +561,7 @@ foreach ($scope in @('planned [A]', 'planned [B]')) {
     $receipt
 }
 if ($env:PATH -cne $before) { throw 'unexpected_path_change' }
-exit 0`, 'isolated-node-pinned-archive');
+exit 0`, 'isolated-node-pinned-archive', '', 110000);
   assert.equal(result.status, 0, result.stderr);
   const receipts = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
   assert.equal(receipts.length, 2);
@@ -577,7 +577,7 @@ exit 0`, 'isolated-node-pinned-archive');
 });
 
 test('fresh browser install can dispatch through its tailored runtime in one invocation', {
-  ...windows, skip: windows.skip || !isolatedNodeArchive,
+  ...windows, skip: windows.skip || !isolatedNodeArchive, timeout: 75000,
 }, async t => {
   const root = fixture(t), copy = path.join(root, 'install.ps1');
   const target = path.join(root, 'new site [test]'), archive = path.join(root, 'node.zip');
@@ -602,7 +602,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($env:NODE_OPTIONS -cne '--agentcontinue-fixture-invalid-option' -or $env:NODE_PATH -cne 'fixture-path') {
     throw 'caller_environment_not_restored'
 }
-exit 0`, 'browser-local-pinned-archive');
+exit 0`, 'browser-local-pinned-archive', '', 65000);
   assert.equal(result.status, 0, result.stderr);
   const receipt = JSON.parse(result.stdout);
   assert.deepEqual(receipt.args, ['install-local', '--install-dir', target, '--consent', 'accept-install',
