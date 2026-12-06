@@ -393,6 +393,46 @@ export async function inspectExistingBrowserWake({ installDir, extensionId }, { 
   }
 }
 
+/**
+ * Synchronize the companion HKCU Edge NativeMessagingHosts entry without touching foreign values.
+ * @param {object} options
+ * @returns {object}
+ */
+export function syncEdgeNativeHost({ host, manifestPath, registry = createWinRegistry(), allowCreate = true } = {}) {
+  if (typeof host !== 'string' || !/^[A-Za-z0-9._]+$/.test(host) ||
+      typeof manifestPath !== 'string' || !safeLocalPath(manifestPath)) {
+    fail('invalid_arguments');
+  }
+  const edgePlan = view => ({
+    hive: 'HKCU',
+    view,
+    keyPath: 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\' + host,
+    regSzValue: manifestPath,
+  });
+  let matched = false;
+  for (const view of ['32', '64']) {
+    let record;
+    try { record = registry.inspect(edgePlan(view)); }
+    catch { return { ok: false, status: 'error', host, path: manifestPath, error: 'registry_unconfirmed' }; }
+    if (!record || typeof record.present !== 'boolean') {
+      return { ok: false, status: 'error', host, path: manifestPath, error: 'registry_unconfirmed' };
+    }
+    if (!record.present) continue;
+    if (typeof record.value !== 'string' || record.value !== manifestPath) {
+      return { ok: false, status: 'conflict', host, path: manifestPath };
+    }
+    matched = true;
+  }
+  if (matched) return { ok: true, status: 'already-present', host, path: manifestPath };
+  if (!allowCreate) return { ok: true, status: 'absent', host, path: manifestPath };
+  let written = false;
+  try { written = registry.createOnly(edgePlan('32')); }
+  catch { return { ok: false, status: 'error', host, path: manifestPath, error: 'registry_create_failed' }; }
+  return written
+    ? { ok: true, status: 'written', host, path: manifestPath }
+    : { ok: false, status: 'conflict', host, path: manifestPath };
+}
+
 export async function registerBrowserWake({ installDir, extensionId, consent }, { packageRoot, signal } = {}) {
   if (consent !== 'accept-browser-wake') fail('consent_required');
   if (process.platform !== 'win32') fail('unsupported_platform');
@@ -416,5 +456,13 @@ export async function registerBrowserWake({ installDir, extensionId, consent }, 
     try { fs.lstatSync(path.join(binding.root, name)); fail('browser_wake_owner_present'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  return publishBrowserWake({ app, binding, node: resolveLocalPath(process.execPath), registry: createWinRegistry() });
+  const resolvedNode = resolveLocalPath(process.execPath);
+  const registry = createWinRegistry();
+  const result = publishBrowserWake({ app, binding, node: resolvedNode, registry });
+  // Companion Edge key keeps the Chrome 4-view layout and 7-key installer receipt unchanged.
+  try {
+    const { manifest } = browserWakeLayout({ app, binding, node: resolvedNode });
+    syncEdgeNativeHost({ host: HOST, manifestPath: manifest, registry, allowCreate: true });
+  } catch {}
+  return result;
 }

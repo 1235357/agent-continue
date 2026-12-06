@@ -254,7 +254,17 @@ export async function main(args) {
     const result = runRegistration({ plan, approvals, now, execute,
       registry: createWinRegistry(),
       ...(execute ? { echo: { keyPath: plan.keyPath, regSzValue: plan.regSzValue } } : {}) });
-    return { ok: true, extensionId: input.extensionId, ...result };
+    let edgeRegistration;
+    if (execute && input.os === 'windows' && plan.hive === 'HKCU' && ['written', 'already-present'].includes(result?.status)) {
+      const manifestPath = path.join(input.installRoot, 'native-host.json');
+      try {
+        const { syncEdgeNativeHost } = await import('./browser-wake-registration.mjs');
+        edgeRegistration = syncEdgeNativeHost({ host: HOST_NAME, manifestPath, registry: createWinRegistry(), allowCreate: true });
+      } catch {
+        edgeRegistration = { ok: false, status: 'error', host: HOST_NAME, path: manifestPath, error: 'registry_unconfirmed' };
+      }
+    }
+    return { ok: true, extensionId: input.extensionId, ...result, ...(edgeRegistration ? { edgeRegistration } : {}) };
   }
   if (args[0] === 'status' || args[0] === 'verify') {
     const { executeStatusCommand } = await import('./registration-status.mjs');

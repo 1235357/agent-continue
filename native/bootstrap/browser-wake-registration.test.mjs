@@ -1050,3 +1050,90 @@ export async function registerBrowserWake(input){
       /^Error: browser_wake_registry_conflict$/);
     assert.deepEqual(registry.calls, ['inspect', 'preflight']);
   });
+
+test('syncEdgeNativeHost registers companion Edge HKCU entry cleanly without overwriting foreign entries', () => {
+  const manifestPath = 'C:\\Users\\demo\\AppData\\Local\\AgentContinue\\app\\browser-wake\\host.json';
+  const values = new Map(), createCalls = [];
+  const registry = {
+    inspect(plan) {
+      assert.equal(plan.hive, 'HKCU');
+      assert.equal(plan.keyPath, 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.agentcontinue.device_wake');
+      const k = plan.view + ':' + plan.keyPath;
+      return values.has(k) ? { present: true, value: values.get(k) } : { present: false };
+    },
+    createOnly(plan) {
+      createCalls.push(plan);
+      assert.equal(plan.view, '32');
+      values.set(plan.view + ':' + plan.keyPath, plan.regSzValue);
+      return true;
+    },
+  };
+  assert.throws(() => browserWake.syncEdgeNativeHost({ host: 'bad-host', manifestPath, registry }), /invalid_arguments/);
+  assert.throws(() => browserWake.syncEdgeNativeHost({ host: hostName, manifestPath: 'relative/host.json', registry }), /invalid_arguments/);
+  assert.deepEqual(browserWake.syncEdgeNativeHost({ host: hostName, manifestPath, registry, allowCreate: false }),
+    { ok: true, status: 'absent', host: hostName, path: manifestPath });
+  assert.equal(createCalls.length, 0);
+  assert.deepEqual(browserWake.syncEdgeNativeHost({ host: hostName, manifestPath, registry }),
+    { ok: true, status: 'written', host: hostName, path: manifestPath });
+  assert.equal(createCalls.length, 1);
+  assert.deepEqual(browserWake.syncEdgeNativeHost({ host: hostName, manifestPath, registry }),
+    { ok: true, status: 'already-present', host: hostName, path: manifestPath });
+  assert.equal(createCalls.length, 1);
+
+  const foreignKey = '64:HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.agentcontinue.device_wake';
+  values.set(foreignKey, 'C:\\OtherApp\\host.json');
+  assert.deepEqual(browserWake.syncEdgeNativeHost({ host: hostName, manifestPath, registry }),
+    { ok: false, status: 'conflict', host: hostName, path: manifestPath });
+  assert.equal(values.get(foreignKey), 'C:\\OtherApp\\host.json');
+
+  values.set(foreignKey, null);
+  assert.deepEqual(browserWake.syncEdgeNativeHost({ host: hostName, manifestPath, registry }),
+    { ok: false, status: 'conflict', host: hostName, path: manifestPath });
+
+  const brokenInspect = { inspect() { throw Error('denied'); }, createOnly() { throw Error('denied'); } };
+  assert.deepEqual(browserWake.syncEdgeNativeHost({ host: hostName, manifestPath, registry: brokenInspect }),
+    { ok: false, status: 'error', host: hostName, path: manifestPath, error: 'registry_unconfirmed' });
+  const brokenCreate = { inspect() { return { present: false }; }, createOnly() { throw Error('denied'); } };
+  assert.deepEqual(browserWake.syncEdgeNativeHost({ host: hostName, manifestPath, registry: brokenCreate }),
+    { ok: false, status: 'error', host: hostName, path: manifestPath, error: 'registry_create_failed' });
+});
+
+test('bin.mjs register --execute on Windows also invokes companion Edge host registration safely',
+  { skip: process.platform !== 'win32' }, async t => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'ac-bin-reg-edge-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const installDir = 'C:\\Users\\demo\\AppData\\Local\\AgentContinue';
+  fs.copyFileSync(new URL('./bin.mjs', import.meta.url), path.join(root, 'bin.mjs'));
+  fs.copyFileSync(new URL('./browser-wake-registration.mjs', import.meta.url), path.join(root, 'browser-wake-registration.mjs'));
+  const launcher = path.join(root, 'native-launcher.exe');
+  fs.writeFileSync(launcher, 'MZ');
+  fs.writeFileSync(path.join(root, 'native-host.json'), JSON.stringify({
+    name: 'com.agentcontinue.device_control', type: 'stdio',
+    allowed_origins: ['chrome-extension://' + extensionId + '/'], path: launcher,
+  }));
+  const writes = [];
+  const mocks = {
+    'payload-layout.mjs': 'export const BOOTSTRAP_VERSION="fixture";',
+    'client-acquisition.mjs': 'export const acquireClient=()=>{}, validateClientInput=()=>{};',
+    'device-enrollment.mjs': 'export const enrollSshTarget=()=>{};',
+    'device-setup.mjs': 'export const setupServer=()=>{}, setupManager=()=>{}, setupDevice=()=>{}, observeLocalManagerOperation=()=>{}, requestLocalManager=()=>{}, readSetupRequest=()=>{}, validateSetupRequest=()=>{}, startLocalManager=()=>{};',
+    'bootstrap.mjs': 'export const stageRuntime=()=>{}, resolveLocalPath=v=>v, verifyProviderStage=async()=>{};',
+    'install-plan.mjs': 'export const HOST_NAME="com.agentcontinue.device_control";',
+    'registration-plan.mjs': 'export const registrationPlan=({name,hive,view,manifestPath})=>({hive,view,keyPath:hive+"\\\\Software\\\\Google\\\\Chrome\\\\NativeMessagingHosts\\\\"+name,regSzValue:manifestPath});',
+    'registration-execution.mjs': 'export const issueRegistrationApproval=()=>({ok:true}); export const runRegistration=({execute})=>({mode:execute?"executed":"dry-run",status:"written"});',
+    'registry-win.mjs': `export const writes=[]; export function createWinRegistry(){ return { inspect(){return {present:false};}, createOnly(p){writes.push(p); return true;} }; }`,
+  };
+  for (const [name, src] of Object.entries(mocks)) fs.writeFileSync(path.join(root, name), src);
+  const { main } = await import(pathToFileURL(path.join(root, 'bin.mjs')).href);
+  const dry = await main(['register', '--os', 'windows', '--install-dir', root, '--extension-id', extensionId, '--view', '64']);
+  assert.equal(Object.hasOwn(dry, 'edgeRegistration'), false);
+  const exec = await main(['register', '--os', 'windows', '--install-dir', root, '--extension-id', extensionId, '--view', '64', '--execute', '--consent', 'accept-install']);
+  assert.equal(exec.ok, true);
+  assert.equal(exec.status, 'written');
+  assert.equal(exec.edgeRegistration.status, 'written');
+  assert.equal(exec.edgeRegistration.host, 'com.agentcontinue.device_control');
+  const regMod = await import(pathToFileURL(path.join(root, 'registry-win.mjs')).href);
+  assert.equal(regMod.writes.length, 1);
+  assert.equal(regMod.writes[0].keyPath, 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.agentcontinue.device_control');
+  assert.ok(installDir.length > 0 && writes.length === 0);
+});

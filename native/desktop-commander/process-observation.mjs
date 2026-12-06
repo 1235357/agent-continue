@@ -43,7 +43,7 @@ async function windowsQuery(field, pid) {
   try {
     stdout = await new Promise((resolve, reject) => execFile(path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-        windowsHide: true, shell: false, timeout: 5000, maxBuffer: 65536, encoding: 'utf8',
+        windowsHide: true, shell: false, timeout: 12000, maxBuffer: 65536, encoding: 'utf8',
         env: { SystemRoot: root, WINDIR: root, TEMP: temporary, TMP: temporary,
           PSModulePath: path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') },
       }, (error, out, stderr) => error || stderr ? reject(new Error('process_observation_failed')) : resolve(out)));
