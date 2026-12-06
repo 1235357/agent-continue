@@ -80,7 +80,7 @@ export function createOfficialBrowserRecovery({
   }
 
   async function writeSession(session) {
-    if (typeof storageSession?.set !== 'function') return true;
+    if (typeof storageSession?.set !== 'function') return false;
     try {
       await storageSession.set({ [OFFICIAL_RECOVERY_SESSION_KEY]: normalizeSession(session) });
       return true;
@@ -245,9 +245,8 @@ export function createOfficialBrowserRecovery({
           return { recovered: false, reason: 'block-clear-failed' };
         }
 
-        const stillUnhealthy = result.operation.status === 'settled'
-          ? needsOfficialRepair(result.state)
-          : needsOfficialRepair(probe.state);
+        const nextState = result.state ?? probe.state;
+        const stillUnhealthy = needsOfficialRepair(nextState);
         if (!stillUnhealthy) {
           await writeSession({ ...session, checked: true, ready: true, lastAt: Date.now() });
           await clearRetryAlarm();

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [3.8.0] - 2026-12-05
+
+### Added
+- Added browser-open official OpenAI MCP tunnel auto-recovery in the service worker (`official-browser-recovery.js`, `background.js`): coalesces `chrome.runtime.onStartup` and initial startup under a shared Web Lock (`agent-continue-official-recovery-v1`), probes read-only across `device_control` -> `device_wake`, repairs only explicitly consented, unpaused, unhealthy configured runtimes with up to 2 bounded `>= 0.5` min alarm retries, and emits sanitized `native-bridge` diagnostics.
+- Added full-tab device/setup enforcement and one-stop consented recovery in `devices.html` / `devices.js` and `setup.html` / `setup.js`:
+  - `popup.js` unconditionally opens `setup.html` and `devices.html?mode=browser-managed` as full browser tabs, and `ensureFullTabView()` promotes popup renders before modifying history or attaching listeners.
+  - Expanded all primary `<details>` panels by default across Devices (5 panels) and Setup (7 top-level panels while keeping `#existingMcpDetails`, `#localControlDetails` / unset `#localControlFrame`, and nested advanced disclosures closed, and preserving the Screen-1 `320x600` consent and copy visibility).
+  - Added `#officialEnableAutoRecovery` (`devices.html`, `devices.js`) with unlocked inner repair execution, pre-persisted `officialRuntimeRepairBlockedV1`, ID-based `storage.onChanged` self-echo suppression, separate `observedRuntimeHost` vs `observedOfficialHost` tracking, and cross-bridge read-only fallback (`device_control` <-> `device_wake` across `popup-device-status.js`, `setup.js`, and `devices.js` while keeping journal-pinned startup checks zero-fallback).
+- Added Microsoft Edge companion `HKCU\Software\Microsoft\Edge\NativeMessagingHosts` registration (`syncEdgeNativeHost` in `native/bootstrap/browser-wake-registration.mjs` and `bin.mjs register --execute`) while preserving Chrome 4-view planning, install receipts, and read-only `-Uninstall` dry-run behavior.
+
+### Fixed
+- Raised Windows process-query `Add-Type` timeout in `native/desktop-commander/process-observation.mjs` (`5000ms` -> `12000ms`) and normalized 8.3 short `TEMP` paths and portable Node ZIP timeouts across Windows recovery and payload audit test suites.
+
 ## [3.7.1] - 2026-12-04
 
 ### Fixed

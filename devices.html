@@ -35,26 +35,28 @@
       </dl>
       <p id="officialFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未检查现有 MCP 与官方隧道。">Existing MCP and official tunnel have not been checked.</p>
       <div class="actions"><button type="button" id="checkOfficialTunnelStatus" data-i18n="检查现有 MCP 与官方隧道" disabled>Check existing MCP and official tunnel</button></div>
-      <details class="official-doctor">
+      <details class="official-doctor" open>
         <summary data-i18n="官方 CLI 诊断">Official CLI diagnostics</summary>
         <p class="muted" data-i18n="仅手动运行官方 tunnel-client doctor --json；只显示检查 ID 与 PASS/FAIL/SKIP，不显示原始描述、路径或隧道标识。">Runs the official tunnel-client doctor --json only on demand. It shows only check IDs and PASS/FAIL/SKIP, never raw descriptions, paths or tunnel identifiers.</p>
         <div class="actions"><button type="button" id="runOfficialDoctor" data-i18n="运行官方 doctor" disabled>Run official doctor</button></div>
         <p id="officialDoctorFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未运行官方 doctor。">Official doctor has not been run.</p>
         <ul id="officialDoctorChecks" aria-live="polite"></ul>
       </details>
-      <details class="official-runtime-controls">
+      <details class="official-runtime-controls" open>
         <summary data-i18n="官方运行时控制">Official runtime controls</summary>
         <p class="muted" data-i18n="仅复用当前用户已有的官方 profile、隧道编号、MCP 命令和设备端密钥引用；不创建隧道、不要求管理员提权、不更改提示词调度。">Reuses only the current user's existing official profile, tunnel ID, MCP command, and device-side key reference. It does not create a tunnel, request administrator elevation, or change prompt scheduling.</p>
+        <p id="officialRecoveryGuide" class="muted" data-i18n="点击下方按钮将按步骤申请并保存本机自动恢复：若当前官方 profile 尚未绑定则先启用，未配置登录恢复时配置当前用户登录后恢复，开启浏览器打开时自动修复开关，并在隧道未就绪时执行一次修复。">Use the button below to configure consent-gated local auto-recovery: adopt an unbound official profile if needed, set up current-user sign-in recovery, turn on browser-launch auto-repair, and run a repair if the tunnel is not ready.</p>
         <label class="consent" for="officialRuntimeAutoRepair"><input id="officialRuntimeAutoRepair" type="checkbox" disabled><span data-i18n="自动修复官方运行时">Automatically repair official runtime</span></label>
         <p class="muted" data-i18n="默认关闭。仅在已启用、配置有效、未撤销且隧道未就绪或 MCP 初始化失败时尝试修复；结果未知时不会自动重试。">Off by default. Repairs only an adopted, configured, unpaused runtime whose tunnel is not ready or whose MCP initialization failed. An unknown outcome is never retried automatically.</p>
         <div class="actions">
+          <button type="button" id="officialEnableAutoRecovery" aria-haspopup="dialog" data-i18n="开启开机与浏览器自动恢复" disabled>Enable reboot &amp; browser auto-recovery</button>
           <button type="button" id="officialRuntimeAdopt" aria-haspopup="dialog" data-i18n="启用现有官方运行时" disabled>Adopt existing official runtime</button>
           <button type="button" id="officialRuntimeRepair" aria-haspopup="dialog" data-i18n="修复官方运行时" disabled>Repair official runtime</button>
           <button type="button" id="officialRuntimeRevoke" aria-haspopup="dialog" data-i18n="撤销官方运行时设备访问" disabled>Revoke official runtime device access</button>
         </div>
         <p id="officialRuntimeFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未更改官方运行时。">The official runtime has not been changed.</p>
       </details>
-      <details class="startup-recovery">
+      <details class="startup-recovery" open>
         <summary data-i18n="登录后自动恢复">Recover after sign-in</summary>
         <p class="muted" data-i18n="仅当前用户、Interactive、Limited、AtLogon；复用已绑定 profile。未启用、暂停/撤销、profile 漂移、未知修复或任务冲突均不会启动。">Current user only, Interactive, Limited, AtLogon, reusing the bound profile. It does not start when disabled, paused/revoked, drifted, unknown, or conflicting.</p>
         <p class="muted" data-i18n="优先使用 AtLogon 计划任务；若 Windows 拒绝非提权用户创建任务，则回退到当前用户 Startup 文件夹中的精确快捷方式。两种方式都不会请求管理员提权。">AtLogon Task Scheduler is preferred. If Windows denies task creation for the non-elevated user, recovery falls back to an exact shortcut in the current user's Startup folder. Neither method requests administrator elevation.</p>
@@ -74,7 +76,7 @@
         </div>
         <p id="startupFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未检查登录恢复。">Sign-in recovery has not been checked.</p>
       </details>
-      <details class="maintenance-handoff">
+      <details class="maintenance-handoff" open>
         <summary data-i18n="交给 Dot 或 ChatGPT 维护">Hand off maintenance to Dot or ChatGPT</summary>
         <p data-i18n="复制内置提示词，让对话端使用官方 CLI 检查、修复并维护现有隧道；不要粘贴密钥或私人审计内容。">Copy the built-in prompt so the chat can inspect, repair and maintain the existing tunnel with the official CLI. Do not paste keys or private audit contents.</p>
         <label for="officialMaintenancePrompt" data-i18n="维护提示词">Maintenance prompt</label>
@@ -161,7 +163,7 @@
       </label>
       <p id="administrator-boundary" class="muted" data-i18n="此选项不安装或授权运行端，不启动首次连接，也不解除本机暂停。关闭此选项不会取消已受理的启动或暂停现有连接；需要停止时请使用断开并暂停。">This does not install or authorize the runtime, start a first connection, or clear a local pause. Turning it off does not cancel an accepted startup or pause an existing connection; use Disconnect and pause to stop.</p>
     </section>
-    <details id="device-advanced" class="advanced">
+    <details id="device-advanced" class="advanced" open>
       <summary data-i18n="高级设置与诊断">Advanced setup and diagnostics</summary>
       <div class="actions">
         <button type="button" id="permission-check" data-i18n="重新核对浏览器权限" aria-describedby="permission-feedback" disabled>Check browser permission</button>

@@ -73,6 +73,30 @@ const catalog = {
     'The official runtime request was rejected; the outcome is unconfirmed and will not be retried automatically.',
   '无法确认官方运行时操作结果；不会自动重试。':
     'The official runtime outcome could not be confirmed; there is no automatic retry.',
+  '点击下方按钮将按步骤申请并保存本机自动恢复：若当前官方 profile 尚未绑定则先启用，未配置登录恢复时配置当前用户登录后恢复，开启浏览器打开时自动修复开关，并在隧道未就绪时执行一次修复。':
+    'Use the button below to configure consent-gated local auto-recovery: adopt an unbound official profile if needed, set up current-user sign-in recovery, turn on browser-launch auto-repair, and run a repair if the tunnel is not ready.',
+  '开启开机与浏览器自动恢复': 'Enable reboot & browser auto-recovery',
+  '正在启用开机与浏览器自动恢复。': 'Enabling reboot and browser auto-recovery.',
+  '将按需绑定当前用户的官方 profile，开启浏览器的重启/开机后自动修复开关，并在未启用时配置当前用户登录后恢复（优先 AtLogon 计划任务，若被拒则用精确 Startup 快捷方式），并在隧道未就绪时尝试修复；不会创建新隧道、请求管理员提权或修改提示词调度/对话授权。是否继续？':
+    'This adopts your current user\'s existing official profile if unbound, turns on browser-launch auto-repair, configures current-user sign-in recovery (AtLogon Task Scheduler first, falling back to an exact Startup shortcut), and repairs if the tunnel is not ready. It will not unpause a revoked runtime, create a tunnel, request administrator elevation, or change prompt scheduling or chat grants. Continue?',
+  '当前不满足开启自动恢复条件；请先检查桥接、profile 与登录恢复状态。':
+    'Conditions for enabling auto-recovery are not met; check bridge, profile, and sign-in recovery status first.',
+  '登录恢复操作结果未知；请先在登录恢复区核对后再试。':
+    'Sign-in recovery operation outcome is unknown; verify it in Sign-in recovery before retrying.',
+  '启用登录恢复前未能读取状态；自动修复保持关闭。':
+    'Could not read sign-in recovery status before enabling; automatic repair remains off.',
+  '启用登录恢复未完成；自动修复保持关闭。':
+    'Sign-in recovery setup did not complete; automatic repair remains off.',
+  '已完成配置，但刷新隧道状态失败；请手动检查官方隧道状态。':
+    'Recovery settings saved, but refreshing tunnel status failed; check official tunnel status manually.',
+  '已开启开机与浏览器自动恢复；当前官方隧道已就绪。':
+    'Reboot and browser auto-recovery are enabled; the official tunnel is ready.',
+  '已开启开机与浏览器自动恢复；当前官方隧道尚未就绪，请检查状态。':
+    'Reboot and browser auto-recovery are enabled, but the official tunnel is not ready yet; check tunnel status.',
+  '现有 MCP 与官方隧道只读检查已完成（已自动切换到可用本机桥接）；不代表对话授权或远端调用成功。':
+    'Read-only check of existing MCP and official tunnel completed (automatically fell back to the working local bridge); this does not prove chat authorization or remote tool calls.',
+  '官方运行时操作状态已更新；请查看当前状态。':
+    'Official runtime operation status was updated; check the current state.',
   '无法读取官方运行时安全记录；修复保持禁用。': 'The official runtime safety record could not be read; repair remains disabled.',
   '无法保存官方运行时安全记录；修复保持禁用。': 'The official runtime safety record could not be saved; repair remains disabled.',
   '自动修复设置保存失败；已恢复原设置。': 'Could not save the automatic repair setting; the previous setting was restored.',
@@ -419,7 +443,7 @@ const catalog = {
   '原生桥接拒绝了请求；未确认设备操作结果。': 'The native bridge rejected the request; no device action outcome is confirmed.',
   '原生主机未注册。浏览器权限与本机安装是独立步骤。': 'The native host is not registered. Browser permission and local installation are separate steps.',
   '找不到桥接': 'Bridge not found',
-  'Chrome 找不到当前账户的本机桥接。重新安装前，请打开安装指南核对现有设置。': 'Chrome could not find the local bridge for the current account. Open the Installation guide to check the existing setup before reinstalling.',
+  'Chrome/Edge 找不到当前账户的本机桥接。重新安装前，请打开安装指南核对现有设置。': 'Chrome or Edge could not find the local bridge for the current account. Open the Installation guide to check the existing setup before reinstalling.',
   '请求超时。结果未知；不会自动重试或重新连接。': 'The request timed out. The outcome is unknown; there is no automatic retry or reconnect.',
   '响应未通过协议或关联校验。状态和操作结果仍未知。': 'The response failed protocol or correlation checks. State and action outcome remain unknown.',
   '无法联系原生控制桥。原因未知，不能据此判断已安装或已断开。': 'Cannot contact the native bridge. The cause is unknown; this does not establish installation or disconnection.',
@@ -487,17 +511,35 @@ let officialDoctorFeedback = '尚未运行官方 doctor。';
 let officialMaintenanceFeedbackKey = '';
 const OFFICIAL_AUTO_REPAIR_KEY = 'officialRuntimeAutoRepairV1';
 const OFFICIAL_REPAIR_BLOCK_KEY = 'officialRuntimeRepairBlockedV1';
+const OFFICIAL_RECOVERY_LOCK_NAME = 'agent-continue-official-recovery-v1';
+const OFFICIAL_ACTION_BUTTON_IDS = {
+  adopt: 'officialRuntimeAdopt',
+  repair: 'officialRuntimeRepair',
+  revoke: 'officialRuntimeRevoke',
+  'enable-recovery': 'officialEnableAutoRecovery',
+};
 const validOfficialRepairBlock = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === 3 && typeof value.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value.id) &&
   value.action === 'repair' && value.status === 'unknown';
+let observedRuntimeHost = null;
+let observedOfficialHost = null, officialFallbackUsed = false, officialTunnelDiagnosticPromise = null;
+let officialRecoveryMutex = Promise.resolve();
+const selfWrittenRepairIds = new Set(), selfClearedRepairIds = new Set();
+let selfClearingMalformedCount = 0, lastKnownRepairBlockPresent = false;
 let officialAutoRepairEnabled = false, officialAutoRepairLoaded = false, officialAutoRepairPreferenceFailed = false;
 let officialControlBusy = false, officialControlSequence = 0, officialOperation = null, officialOperationStorageReady = false, officialOperationSaveFailed = false;
 let officialLastRepairAt = 0, officialLastPollAt = 0, officialControlFeedback = '尚未更改官方运行时。';
-const officialActionLabels = { adopt: '启用现有官方运行时', repair: '修复官方运行时', revoke: '撤销官方运行时设备访问' };
+const officialActionLabels = {
+  adopt: '启用现有官方运行时',
+  repair: '修复官方运行时',
+  revoke: '撤销官方运行时设备访问',
+  'enable-recovery': '开启开机与浏览器自动恢复',
+};
 const officialActionRisk = {
   adopt: '启用会绑定当前用户已有的官方 profile，并明确恢复设备访问；不会创建隧道或授予对话权限。是否继续？',
   repair: '修复只复用已绑定的 profile、隧道编号、MCP 命令和设备端密钥引用；不会解除撤销或授予对话权限。是否继续？',
   revoke: '撤销会禁止此官方运行时的后续设备访问，并停止当前活动隧道、中断 Dot 的设备调用；不会暂停提示词调度或更改对话授权。是否继续？',
+  'enable-recovery': '将按需绑定当前用户的官方 profile，开启浏览器的重启/开机后自动修复开关，并在未启用时配置当前用户登录后恢复（优先 AtLogon 计划任务，若被拒则用精确 Startup 快捷方式），并在隧道未就绪时尝试修复；不会创建新隧道、请求管理员提权或修改提示词调度/对话授权。是否继续？',
 };
 let officialStartupDiagnostic = null, officialStartupDiagnosticBusy = false, officialStartupDiagnosticSequence = 0, officialStartupDiagnosticStale = false;
 let officialStartupControlBusy = false, officialStartupControlSequence = 0, officialStartupOperation = null;
@@ -523,6 +565,24 @@ const runtimeLabelKeys = {
   ready: '就绪', running: '运行中', stopped: '已停止', ambiguous: '多实例歧义', unknown: '未知', stale: '过期', unreachable: '不可达',
   idle: '未观测到发现流程', failed: '失败', 'not-observed': '未观测', 'not-configured': '未配置',
 };
+async function ensureFullTabView() {
+  if (typeof globalThis.chrome?.tabs?.getCurrent !== 'function' ||
+      typeof globalThis.chrome?.tabs?.create !== 'function' ||
+      globalThis.top !== globalThis.window) return false;
+  let currentTab = null;
+  try { currentTab = await globalThis.chrome.tabs.getCurrent(); } catch { return false; }
+  if (currentTab) return false;
+  try {
+    const created = await globalThis.chrome.tabs.create({ url: globalThis.location.href });
+    if (Number.isInteger(created?.id)) {
+      globalThis.close?.();
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+async function startDevicesPage() {
 const initialParams = new URL(globalThis.location.href).searchParams;
 const accounts = initialParams.getAll('account');
 const accountHint = accounts.length === 1 && ['current', 'administrator'].includes(accounts[0]) &&
@@ -1339,17 +1399,54 @@ function runtimeRepairEligible() {
     state.manager === 'stopped' && state.paused === false && state.tunnel !== 'ready';
 }
 
-function officialActionPermitted(action, state = controller.getState()) {
+function needsOfficialRepair(value) {
+  return Boolean(
+    value &&
+    value.mcp === 'configured' &&
+    value.configuration === 'configured' &&
+    value.paused === false &&
+    (
+      (value.client === 'stopped' && (value.tunnel !== 'ready' || value.mcpHealth === 'failed')) ||
+      (value.client === 'running' && (['unreachable', 'stale'].includes(value.tunnel) || value.mcpHealth === 'failed'))
+    )
+  );
+}
+
+function officialActionPermitted(action, state = controller.getState(), { ignoreControlBusy = false } = {}) {
   const value = officialTunnelDiagnostic?.state;
-  if (!runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy || officialTunnelDiagnosticStale || officialControlBusy || !value ||
+  if (!runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy || officialTunnelDiagnosticStale ||
+      (!ignoreControlBusy && officialControlBusy) || !value ||
       value.mcp !== 'configured' || value.configuration !== 'configured' ||
       officialOperation?.status === 'in-progress') return false;
   if (action === 'adopt') return ['running', 'stopped'].includes(value.client);
   if (action === 'repair') {
-    const unhealthy = value.client === 'stopped'
-      ? value.tunnel !== 'ready' || value.mcpHealth === 'failed'
-      : value.client === 'running' && (['unreachable', 'stale'].includes(value.tunnel) || value.mcpHealth === 'failed');
-    return officialOperationStorageReady && unhealthy && value.paused === false && officialOperation?.status !== 'unknown';
+    return officialOperationStorageReady && needsOfficialRepair(value) && officialOperation?.status !== 'unknown';
+  }
+  if (action === 'enable-recovery') {
+    if (!officialOperationStorageReady || officialOperation?.status === 'unknown' ||
+        !officialStartupJournalReady || officialStartupDiagnosticBusy ||
+        officialStartupControlBusy || officialStartupOutcomeUnresolved()) return false;
+    const st = officialStartupDiagnostic?.state;
+    if (value.paused === true || st?.profile === 'revoked' || st?.enabled === 'invalid') return false;
+    if (!st || ['not-observed', 'not-adopted'].includes(st.profile)) {
+      if (value.paused !== null && value.paused !== false) return false;
+    } else if (value.paused !== false) {
+      return false;
+    }
+    const needsAdopt = !st || st.profile !== 'bound' || !['enabled', 'disabled'].includes(st.enabled);
+    if (needsAdopt) {
+      if (!['running', 'stopped'].includes(value.client)) return false;
+      if (st && st.profile === 'bound' && st.enabled === 'not-configured' && value.paused !== false) return false;
+    } else if (st.enabled === 'disabled') {
+      const helperOk = st.helper === 'valid' && st.user === 'current' &&
+        (st.mechanism === 'startup-folder' ? st.entry === 'ready'
+          : ['task-scheduler', 'none'].includes(st.mechanism) && ['disabled', 'ready', 'not-observed'].includes(st.task));
+      if (!helperOk) return false;
+    } else if (st.helper !== 'valid' || st.user !== 'current' ||
+        st.mechanism === 'conflict' || st.task === 'conflict' || st.entry === 'conflict') {
+      return false;
+    }
+    return needsAdopt || !officialAutoRepairEnabled || st.enabled !== 'enabled' || needsOfficialRepair(value);
   }
   return action === 'revoke' && value.paused !== null;
 }
@@ -1383,14 +1480,14 @@ function renderOfficialTunnelDiagnostics(state = controller.getState()) {
   text('officialFeedback', t(officialTunnelDiagnosticFeedback));
   $('officialMaintenancePrompt').value = officialMaintenancePrompt;
   text('officialMaintenanceFeedback', t(officialMaintenanceFeedbackKey));
-  $('checkOfficialTunnelStatus').disabled = !runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy;
+  $('checkOfficialTunnelStatus').disabled = !runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy || officialControlBusy;
   $('officialRuntimeAutoRepair').checked = officialAutoRepairEnabled;
   $('officialRuntimeAutoRepair').disabled = !state.initialized || officialControlBusy;
   text('officialRuntimeFeedback', t(officialOperationSaveFailed ? '无法保存官方运行时安全记录；修复保持禁用。' :
     !officialOperationStorageReady ? '无法读取官方运行时安全记录；修复保持禁用。' :
     officialAutoRepairPreferenceFailed ? '自动修复设置保存失败；已恢复原设置。' : officialControlFeedback));
-  for (const action of ['adopt', 'repair', 'revoke']) {
-    $('officialRuntime' + action[0].toUpperCase() + action.slice(1)).disabled = !officialActionPermitted(action, state);
+  for (const [action, buttonId] of Object.entries(OFFICIAL_ACTION_BUTTON_IDS)) {
+    $(buttonId).disabled = !officialActionPermitted(action, state);
   }
   if (pendingOfficialAction && !officialActionPermitted(pendingOfficialAction, state)) {
     pendingOfficialAction = null;
@@ -1411,10 +1508,10 @@ async function refreshOfficialStartupJournal() {
   return snapshot;
 }
 
-function officialStartupActionPermitted(action, state = controller.getState()) {
+function officialStartupActionPermitted(action, state = controller.getState(), { ignoreControlBusy = false } = {}) {
   const value = officialStartupDiagnostic?.state;
   if (!runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupDiagnosticStale || officialStartupControlBusy ||
-      officialControlBusy || officialOperation?.status === 'in-progress' || !value ||
+      (!ignoreControlBusy && officialControlBusy) || officialOperation?.status === 'in-progress' || !value ||
       !officialStartupJournal.supported || !officialStartupJournalReady ||
       !sameStartupReceipt(officialStartupDiagnostic.journalReceipt, officialStartupOperation) ||
       officialStartupOutcomeUnresolved() || pendingAction || pendingOfficialAction) return false;
@@ -1441,7 +1538,7 @@ function renderOfficialStartup(state = controller.getState()) {
     text(id, t(value ? officialStartupLabelKeys[value[key]] : '未验证'));
   }
   text('startupFeedback', t(officialStartupControlFeedback));
-  $('checkOfficialStartup').disabled = !runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupControlBusy;
+  $('checkOfficialStartup').disabled = !runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupControlBusy || officialControlBusy;
   $('officialStartupEnable').disabled = !officialStartupActionPermitted('enable', state);
   $('officialStartupDisable').disabled = !officialStartupActionPermitted('disable', state);
   if (pendingOfficialStartupAction && !officialStartupActionPermitted(pendingOfficialStartupAction, state)) {
@@ -1450,7 +1547,7 @@ function renderOfficialStartup(state = controller.getState()) {
   }
 }
 
-async function checkOfficialStartupStatus() {
+async function checkOfficialStartupStatus({ preferredFallbackHost = null } = {}) {
   const state = controller.getState();
   if (!runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupControlBusy) return;
   const revision = ++officialStartupDiagnosticSequence;
@@ -1485,10 +1582,18 @@ async function checkOfficialStartupStatus() {
         if (!stillEligible()) return;
       }
     }
-    const result = pinnedHost
+    let result = pinnedHost
       ? { ...await readOfficialStartupStatus(runtime, undefined, 5000, pinnedHost), host: pinnedHost }
       : await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged && stillEligible() });
     if (!stillEligible()) return;
+    if (!pinnedHost && result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason) &&
+        preferredFallbackHost && preferredFallbackHost !== result.host) {
+      const fallback = await readOfficialStartupStatus(runtime, undefined, 5000, preferredFallbackHost);
+      if (!stillEligible()) return;
+      if (fallback.kind === 'observed') {
+        result = { ...fallback, host: preferredFallbackHost };
+      }
+    }
     if (result.kind === 'observed') {
       let tunnelForFirstEnable = null;
       if (result.state.enabled === 'not-configured' && !pending) {
@@ -1588,39 +1693,365 @@ async function executeOfficialStartupControl(action) {
   }
 }
 
+async function withOfficialRecoveryLock(work) {
+  if (typeof globalThis.navigator?.locks?.request === 'function') {
+    return globalThis.navigator.locks.request(OFFICIAL_RECOVERY_LOCK_NAME, work);
+  }
+  const next = officialRecoveryMutex.then(work, work);
+  officialRecoveryMutex = next.catch(() => undefined);
+  return next;
+}
+
+async function writeOfficialRepairBlock(nextValue) {
+  if (nextValue != null) {
+    selfWrittenRepairIds.add(nextValue.id);
+    try {
+      await adminStorage.set({ [OFFICIAL_REPAIR_BLOCK_KEY]: nextValue });
+      lastKnownRepairBlockPresent = true;
+      officialOperationStorageReady = true;
+      officialOperationSaveFailed = false;
+    } catch (error) {
+      selfWrittenRepairIds.delete(nextValue.id);
+      throw error;
+    }
+    return;
+  }
+  const existing = (await adminStorage.get([OFFICIAL_REPAIR_BLOCK_KEY]))[OFFICIAL_REPAIR_BLOCK_KEY];
+  if (existing == null) {
+    lastKnownRepairBlockPresent = false;
+    officialOperationStorageReady = true;
+    officialOperationSaveFailed = false;
+    return;
+  }
+  const existingId = typeof existing?.id === 'string' ? existing.id : null;
+  if (existingId) selfClearedRepairIds.add(existingId);
+  else selfClearingMalformedCount++;
+  try {
+    await adminStorage.set({ [OFFICIAL_REPAIR_BLOCK_KEY]: null });
+    lastKnownRepairBlockPresent = false;
+    officialOperationStorageReady = true;
+    officialOperationSaveFailed = false;
+  } catch (error) {
+    if (existingId) selfClearedRepairIds.delete(existingId);
+    else selfClearingMalformedCount = Math.max(0, selfClearingMalformedCount - 1);
+    throw error;
+  }
+}
+
+async function executeOfficialRepairUnderLock({ revision, activeHost, automatic = false }) {
+  const stillCurrent = () => revision === officialControlSequence && runtimeDiagnosticEligible();
+  const runtime = globalThis.chrome?.runtime;
+  let existing;
+  try {
+    existing = (await adminStorage.get([OFFICIAL_REPAIR_BLOCK_KEY]))[OFFICIAL_REPAIR_BLOCK_KEY];
+  } catch {
+    if (stillCurrent()) {
+      officialOperation = null;
+      officialOperationStorageReady = false;
+      officialOperationSaveFailed = true;
+      officialControlFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+    }
+    return { kind: 'storage-failed' };
+  }
+  if (!stillCurrent()) return { kind: 'cancelled' };
+  if (existing != null) {
+    if (validOfficialRepairBlock(existing)) {
+      officialOperation = Object.freeze({ id: existing.id, action: 'repair', status: 'unknown' });
+      lastKnownRepairBlockPresent = true;
+      officialOperationStorageReady = true;
+      officialOperationSaveFailed = false;
+      officialControlFeedback = '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。';
+    } else {
+      officialOperation = null;
+      lastKnownRepairBlockPresent = false;
+      officialOperationStorageReady = false;
+      officialControlFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+    }
+    return { kind: 'blocked' };
+  }
+
+  let probeHost = activeHost;
+  let probe = await readOfficialTunnelStatus(runtime, undefined, 5000, activeHost);
+  if (probe.kind === 'unavailable' && ['host-absent', 'transport'].includes(probe.reason)) {
+    const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const alternateHost = activeHost === preferredHost ? (preferredHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST) : preferredHost;
+    const fallback = await readOfficialTunnelStatus(runtime, undefined, 5000, alternateHost);
+    if (fallback.kind === 'observed') {
+      probe = fallback;
+      probeHost = alternateHost;
+      observedOfficialHost = alternateHost;
+    }
+  }
+  if (!stillCurrent()) return { kind: 'cancelled' };
+  if (probe.kind !== 'observed') {
+    officialTunnelDiagnosticStale = true;
+    if (stillCurrent()) {
+      officialControlFeedback = automatic
+        ? '已完成配置，但刷新隧道状态失败；请手动检查官方隧道状态。'
+        : '无法刷新现有 MCP 与官方隧道；显示上次成功状态。';
+    }
+    return { kind: 'probe-unavailable' };
+  }
+  officialTunnelDiagnostic = probe;
+  officialTunnelDiagnosticStale = false;
+  if (!officialActionPermitted('repair', controller.getState(), { ignoreControlBusy: true })) {
+    if (stillCurrent()) {
+      const s = probe.state;
+      officialControlFeedback = automatic
+        ? (s.paused === false && s.mcp === 'configured' && s.configuration === 'configured' &&
+            s.tunnel === 'ready' && s.mcpHealth !== 'failed'
+          ? '已开启开机与浏览器自动恢复；当前官方隧道已就绪。'
+          : '已开启开机与浏览器自动恢复；当前官方隧道尚未就绪，请检查状态。')
+        : '尚未更改官方运行时。';
+    }
+    return { kind: 'not-permitted' };
+  }
+
+  const id = crypto.randomUUID();
+  try {
+    await writeOfficialRepairBlock({ id, action: 'repair', status: 'unknown' });
+  } catch {
+    if (stillCurrent()) {
+      officialOperation = null;
+      officialOperationStorageReady = false;
+      officialOperationSaveFailed = true;
+      officialControlFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+    }
+    return { kind: 'storage-failed' };
+  }
+
+  officialControlFeedback = automatic ? '正在自动修复官方运行时。' : '正在修复官方运行时。';
+  render();
+  const result = await controlOfficialRuntime(runtime, 'repair', id, 45000, probeHost);
+  officialLastRepairAt = Date.now();
+  if (result.kind === 'observed' && ['settled', 'not-executed'].includes(result.operation.status)) {
+    try {
+      await writeOfficialRepairBlock(null);
+    } catch {
+      if (stillCurrent()) {
+        officialOperation = { id, action: 'repair', status: 'unknown' };
+        officialOperationStorageReady = false;
+        officialOperationSaveFailed = true;
+      }
+      return result;
+    }
+  }
+  if (!stillCurrent()) return { kind: 'cancelled' };
+  if (result.kind === 'observed') {
+    officialTunnelDiagnostic = { kind: 'observed', state: result.state };
+    officialOperation = result.operation;
+    officialControlFeedback = result.operation.status === 'unknown' ? '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。' :
+      result.operation.status === 'not-executed' ? '未执行；未建立就绪或对话访问。' :
+      result.operation.status === 'in-progress' ? '官方运行时操作仍在进行；结果未确认。' :
+      '官方运行时修复已收尾；请以当前健康状态为准，不代表对话授权或调用成功。';
+  } else {
+    officialOperation = { id, action: 'repair', status: 'unknown' };
+    officialControlFeedback = result.kind === 'rejected' ? '官方运行时请求被拒绝；结果未确认，不会自动重试。' :
+      '无法确认官方运行时操作结果；不会自动重试。';
+  }
+  return result;
+}
+
 async function executeOfficialControl(action, automatic = false) {
   if (!officialActionPermitted(action)) return;
   const revision = officialControlSequence, id = crypto.randomUUID();
   officialControlBusy = true;
   officialOperationSaveFailed = false;
+  officialAutoRepairPreferenceFailed = false;
   officialControlFeedback = automatic ? '正在自动修复官方运行时。' :
-    action === 'adopt' ? '正在启用官方运行时。' : action === 'repair' ? '正在修复官方运行时。' : '正在撤销官方运行时设备访问。';
+    action === 'adopt' ? '正在启用官方运行时。' :
+    action === 'repair' ? '正在修复官方运行时。' :
+    action === 'enable-recovery' ? '正在启用开机与浏览器自动恢复。' :
+    '正在撤销官方运行时设备访问。';
   render();
   try {
-    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
-    const result = await controlOfficialRuntime(globalThis.chrome?.runtime, action, id, 45000, host);
-    if (revision !== officialControlSequence || !runtimeDiagnosticEligible()) return;
-    if (result.kind === 'observed') {
-      officialTunnelDiagnostic = { kind: 'observed', state: result.state };
-      officialOperation = result.operation;
-      officialControlFeedback = result.operation.status === 'unknown' ? '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。' :
-        result.operation.status === 'not-executed' ? '未执行；未建立就绪或对话访问。' :
-        result.operation.status === 'in-progress' ? '官方运行时操作仍在进行；结果未确认。' :
-        action === 'adopt' ? '已启用现有官方运行时；未创建隧道，也不代表对话授权或调用成功。' :
-        action === 'repair' ? '官方运行时修复已收尾；请以当前健康状态为准，不代表对话授权或调用成功。' :
-        '官方运行时设备访问已撤销；提示词调度未更改。';
-    } else {
-      officialOperation = { id, action, status: 'unknown' };
-      officialControlFeedback = result.kind === 'rejected' ? '官方运行时请求被拒绝；结果未确认，不会自动重试。' :
-        '无法确认官方运行时操作结果；不会自动重试。';
-    }
-    try { await saveOfficialRepairBlock(officialOperation); }
-    catch {
-      officialOperationStorageReady = false;
-      officialOperationSaveFailed = true;
-    }
+    await withOfficialRecoveryLock(async () => {
+      const stillCurrent = () => revision === officialControlSequence && runtimeDiagnosticEligible();
+      if (!stillCurrent()) return;
+      const runtime = globalThis.chrome?.runtime;
+      const activeHost = observedOfficialHost || (browserManaged ? BROWSER_WAKE_HOST : HOST);
+
+      if (action === 'repair') {
+        await executeOfficialRepairUnderLock({ revision, activeHost, automatic });
+        return;
+      }
+
+      if (action === 'enable-recovery') {
+        let existingBlock;
+        try {
+          existingBlock = (await adminStorage.get([OFFICIAL_REPAIR_BLOCK_KEY]))[OFFICIAL_REPAIR_BLOCK_KEY];
+        } catch {
+          if (stillCurrent()) {
+            officialOperationStorageReady = false;
+            officialOperationSaveFailed = true;
+            officialControlFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+          }
+          return;
+        }
+        if (!stillCurrent()) return;
+        if (existingBlock != null) {
+          if (validOfficialRepairBlock(existingBlock)) {
+            officialOperation = Object.freeze({ id: existingBlock.id, action: 'repair', status: 'unknown' });
+            lastKnownRepairBlockPresent = true;
+            officialOperationStorageReady = true;
+            officialControlFeedback = '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。';
+          } else {
+            officialOperationStorageReady = false;
+            lastKnownRepairBlockPresent = false;
+            officialControlFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+          }
+          return;
+        }
+        if (officialStartupOutcomeUnresolved()) {
+          officialControlFeedback = '登录恢复操作结果未知；请先在登录恢复区核对后再试。';
+          return;
+        }
+
+        const stBefore = officialStartupDiagnostic?.state;
+        if (!stBefore || stBefore.profile !== 'bound' || !['enabled', 'disabled'].includes(stBefore.enabled)) {
+          const adoptResult = await controlOfficialRuntime(runtime, 'adopt', crypto.randomUUID(), 45000, activeHost);
+          if (adoptResult.kind === 'observed' && adoptResult.operation.status === 'settled') {
+            try {
+              await writeOfficialRepairBlock(null);
+            } catch {
+              officialOperationStorageReady = false;
+              officialOperationSaveFailed = true;
+              if (stillCurrent()) officialControlFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+              return;
+            }
+          }
+          if (!stillCurrent()) return;
+          if (adoptResult.kind === 'observed') {
+            officialTunnelDiagnostic = { kind: 'observed', state: adoptResult.state };
+            officialOperation = adoptResult.operation;
+            officialControlFeedback = adoptResult.operation.status === 'unknown' ? '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。' :
+              adoptResult.operation.status === 'not-executed' ? '未执行；未建立就绪或对话访问。' :
+              adoptResult.operation.status === 'in-progress' ? '官方运行时操作仍在进行；结果未确认。' :
+              '已启用现有官方运行时；未创建隧道，也不代表对话授权或调用成功。';
+          } else {
+            officialOperation = { id: crypto.randomUUID(), action: 'adopt', status: 'unknown' };
+            officialControlFeedback = adoptResult.kind === 'rejected' ? '官方运行时请求被拒绝；结果未确认，不会自动重试。' :
+              '无法确认官方运行时操作结果；不会自动重试。';
+          }
+          if (!(adoptResult.kind === 'observed' && adoptResult.operation.status === 'settled')) return;
+        }
+
+        await checkOfficialStartupStatus({ preferredFallbackHost: activeHost });
+        if (!stillCurrent()) return;
+        if (officialStartupDiagnosticStale || officialStartupDiagnostic?.kind !== 'observed') {
+          officialControlFeedback = '启用登录恢复前未能读取状态；自动修复保持关闭。';
+          return;
+        }
+
+        const st = officialStartupDiagnostic.state;
+        const startupHost = officialStartupDiagnostic.host;
+        if (['disabled', 'not-configured'].includes(st.enabled)) {
+          if (!officialStartupActionPermitted('enable', controller.getState(), { ignoreControlBusy: true })) {
+            officialControlFeedback = '启用登录恢复未完成；自动修复保持关闭。';
+            return;
+          }
+          const pending = await officialStartupJournal.begin(
+            officialStartupDiagnostic.journalReceipt,
+            { id: crypto.randomUUID(), action: 'enable', host: startupHost },
+            () => true,
+          );
+          if (!pending) {
+            await refreshOfficialStartupJournal();
+            if (stillCurrent()) officialControlFeedback = '启用登录恢复未完成；自动修复保持关闭。';
+            return;
+          }
+          if (!stillCurrent()) {
+            await officialStartupJournal.cancelUnsent(pending);
+            return;
+          }
+          const enableResult = await controlOfficialStartup(runtime, 'enable', pending.id, 45000, startupHost);
+          const saved = enableResult.kind === 'observed'
+            ? await officialStartupJournal.recordReply(pending, enableResult.operation)
+            : null;
+          await refreshOfficialStartupJournal();
+          await checkOfficialStartupStatus({ preferredFallbackHost: startupHost });
+          if (!stillCurrent()) return;
+          if (!saved || enableResult.kind !== 'observed' || enableResult.operation.status !== 'settled') {
+            officialControlFeedback = '启用登录恢复未完成；自动修复保持关闭。';
+            return;
+          }
+        }
+
+        const verifiedSt = officialStartupDiagnostic?.state;
+        const startupVerified = Boolean(
+          verifiedSt &&
+          verifiedSt.profile === 'bound' &&
+          verifiedSt.enabled === 'enabled' &&
+          verifiedSt.helper === 'valid' &&
+          verifiedSt.user === 'current' &&
+          verifiedSt.mechanism !== 'conflict' &&
+          verifiedSt.task !== 'conflict' &&
+          verifiedSt.entry !== 'conflict'
+        );
+        if (!startupVerified) {
+          officialControlFeedback = '启用登录恢复未完成；自动修复保持关闭。';
+          return;
+        }
+
+        const previousAutoRepair = officialAutoRepairEnabled;
+        try {
+          await adminStorage.set({ [OFFICIAL_AUTO_REPAIR_KEY]: true });
+          officialAutoRepairEnabled = true;
+          officialAutoRepairPreferenceFailed = false;
+          if (!stillCurrent()) return;
+        } catch {
+          officialAutoRepairEnabled = previousAutoRepair;
+          officialAutoRepairPreferenceFailed = true;
+          if (stillCurrent()) officialControlFeedback = '启用登录恢复未完成；自动修复保持关闭。';
+          return;
+        }
+
+        if (officialTunnelDiagnosticBusy && officialTunnelDiagnosticPromise) await officialTunnelDiagnosticPromise;
+        officialTunnelDiagnosticSequence++;
+        officialTunnelDiagnosticBusy = false;
+        officialTunnelDiagnosticPromise = null;
+        await checkOfficialTunnelStatus();
+        if (!stillCurrent()) return;
+        if (officialTunnelDiagnosticStale || !officialTunnelDiagnostic?.state) {
+          officialControlFeedback = '已完成配置，但刷新隧道状态失败；请手动检查官方隧道状态。';
+          return;
+        }
+        const s = officialTunnelDiagnostic.state;
+        if (needsOfficialRepair(s)) {
+          await executeOfficialRepairUnderLock({ revision, activeHost: observedOfficialHost || activeHost, automatic: true });
+        } else if (s.paused === false && s.mcp === 'configured' && s.configuration === 'configured' && s.tunnel === 'ready' && s.mcpHealth !== 'failed') {
+          officialControlFeedback = '已开启开机与浏览器自动恢复；当前官方隧道已就绪。';
+        } else {
+          officialControlFeedback = '已开启开机与浏览器自动恢复；当前官方隧道尚未就绪，请检查状态。';
+        }
+        return;
+      }
+
+      const result = await controlOfficialRuntime(runtime, action, id, 45000, activeHost);
+      if (result.kind === 'observed' && result.operation.status === 'settled') {
+        try { await saveOfficialRepairBlock(result.operation); }
+        catch {
+          officialOperationStorageReady = false;
+          officialOperationSaveFailed = true;
+        }
+      }
+      if (!stillCurrent()) return;
+      if (result.kind === 'observed') {
+        officialTunnelDiagnostic = { kind: 'observed', state: result.state };
+        officialOperation = result.operation;
+        officialControlFeedback = result.operation.status === 'unknown' ? '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。' :
+          result.operation.status === 'not-executed' ? '未执行；未建立就绪或对话访问。' :
+          result.operation.status === 'in-progress' ? '官方运行时操作仍在进行；结果未确认。' :
+          action === 'adopt' ? '已启用现有官方运行时；未创建隧道，也不代表对话授权或调用成功。' :
+          '官方运行时设备访问已撤销；提示词调度未更改。';
+      } else {
+        officialOperation = { id, action, status: 'unknown' };
+        officialControlFeedback = result.kind === 'rejected' ? '官方运行时请求被拒绝；结果未确认，不会自动重试。' :
+          '无法确认官方运行时操作结果；不会自动重试。';
+      }
+    });
   } finally {
-    if (action === 'repair') officialLastRepairAt = Date.now();
+    if (action === 'repair' || action === 'enable-recovery') officialLastRepairAt = Date.now();
     officialLastPollAt = 0;
     officialControlBusy = false;
     render();
@@ -1631,22 +2062,24 @@ async function saveOfficialRepairBlock(operation) {
   const blocked = operation?.action === 'repair' && operation.status === 'unknown';
   const cleared = operation && ['adopt', 'revoke'].includes(operation.action) && operation.status === 'settled';
   if (!blocked && !cleared) return;
-  await adminStorage.set({ [OFFICIAL_REPAIR_BLOCK_KEY]: blocked ? { id: operation.id, action: 'repair', status: 'unknown' } : null });
-  officialOperationStorageReady = true;
-  officialOperationSaveFailed = false;
+  await writeOfficialRepairBlock(blocked ? { id: operation.id, action: 'repair', status: 'unknown' } : null);
 }
 
-async function loadOfficialRepairBlock() {
+async function loadOfficialRepairBlock({ fromStorageChange = false, hasNewValue = false, newValue = undefined } = {}) {
+  const hadPriorBlock = lastKnownRepairBlockPresent;
   try {
-    const saved = (await adminStorage.get([OFFICIAL_REPAIR_BLOCK_KEY]))[OFFICIAL_REPAIR_BLOCK_KEY];
+    const saved = hasNewValue ? newValue : (await adminStorage.get([OFFICIAL_REPAIR_BLOCK_KEY]))[OFFICIAL_REPAIR_BLOCK_KEY];
     if (saved !== null && saved !== undefined && !validOfficialRepairBlock(saved)) throw new Error('invalid_official_repair_block');
     officialOperation = validOfficialRepairBlock(saved) ? Object.freeze({ id: saved.id, action: 'repair', status: 'unknown' }) : null;
+    lastKnownRepairBlockPresent = Boolean(officialOperation);
     officialOperationStorageReady = true;
     officialOperationSaveFailed = false;
     if (officialOperation) officialControlFeedback = '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。';
+    else if (fromStorageChange && hadPriorBlock) officialControlFeedback = '官方运行时操作状态已更新；请查看当前状态。';
   } catch {
     officialOperation = null;
     officialOperationStorageReady = false;
+    lastKnownRepairBlockPresent = false;
   }
   render();
 }
@@ -1688,10 +2121,22 @@ async function checkRuntimeStatus({ auditPayload = false } = {}) {
   runtimeDiagnosticFeedback = '正在只读检查 MCP 与隧道。';
   render();
   try {
-    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
-    const result = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, host, { auditPayload });
+    const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const primaryHost = observedRuntimeHost || preferredHost;
+    let usedHost = primaryHost;
+    let result = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, primaryHost, { auditPayload });
     if (revision !== runtimeDiagnosticSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
+      const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
+      const fallback = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, alternateHost, { auditPayload });
+      if (revision !== runtimeDiagnosticSequence || !runtimeDiagnosticEligible()) return;
+      if (fallback.kind === 'observed') {
+        result = fallback;
+        usedHost = alternateHost;
+      }
+    }
     if (result.kind === 'observed') {
+      observedRuntimeHost = usedHost;
       const retainedPayload = runtimeDiagnostic?.payload;
       runtimeDiagnostic = !auditPayload && !result.payload && retainedPayload ? { ...result, payload: retainedPayload } : result;
       runtimeDiagnosticStale = false;
@@ -1716,36 +2161,64 @@ async function checkRuntimeStatus({ auditPayload = false } = {}) {
 
 async function checkOfficialTunnelStatus() {
   const state = controller.getState();
-  if (!runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy) return;
+  if (!runtimeDiagnosticEligible(state)) return;
+  if (officialTunnelDiagnosticBusy && officialTunnelDiagnosticPromise) return officialTunnelDiagnosticPromise;
   officialLastPollAt = Date.now();
   const revision = ++officialTunnelDiagnosticSequence;
   officialTunnelDiagnosticBusy = true;
+  officialFallbackUsed = false;
   officialTunnelDiagnosticFeedback = '正在只读检查现有 MCP 与官方隧道。';
   render();
-  try {
-    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
-    const result = await readOfficialTunnelStatus(globalThis.chrome?.runtime, undefined, 5000, host);
-    if (revision !== officialTunnelDiagnosticSequence || !runtimeDiagnosticEligible()) return;
-    if (result.kind === 'observed') {
-      officialTunnelDiagnostic = result;
-      officialTunnelDiagnosticStale = false;
-      officialTunnelDiagnosticFeedback = '现有 MCP 与官方隧道只读检查已完成；不代表对话授权或远端调用成功。';
-    } else {
-      officialTunnelDiagnosticStale = true;
-      officialTunnelDiagnosticFeedback = result.reason === 'host-absent' ?
-        '未获得本机桥接权限；未发起诊断。' : result.reason === 'invalid-response' && officialTunnelDiagnostic ?
-          '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。' :
-          officialTunnelDiagnostic ? '无法刷新现有 MCP 与官方隧道；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
+  let settled = false;
+  let run;
+  run = (async () => {
+    try {
+      const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
+      const primaryHost = observedOfficialHost || preferredHost;
+      let usedHost = primaryHost;
+      let result = await readOfficialTunnelStatus(globalThis.chrome?.runtime, undefined, 5000, primaryHost);
+      if (revision !== officialTunnelDiagnosticSequence || !runtimeDiagnosticEligible()) return;
+      if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
+        const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
+        const fallback = await readOfficialTunnelStatus(globalThis.chrome?.runtime, undefined, 5000, alternateHost);
+        if (revision !== officialTunnelDiagnosticSequence || !runtimeDiagnosticEligible()) return;
+        if (fallback.kind === 'observed') {
+          result = fallback;
+          usedHost = alternateHost;
+        }
+      }
+      if (result.kind === 'observed') {
+        observedOfficialHost = usedHost;
+        officialFallbackUsed = usedHost !== preferredHost;
+        officialTunnelDiagnostic = result;
+        officialTunnelDiagnosticStale = false;
+        officialTunnelDiagnosticFeedback = officialFallbackUsed
+          ? '现有 MCP 与官方隧道只读检查已完成（已自动切换到可用本机桥接）；不代表对话授权或远端调用成功。'
+          : '现有 MCP 与官方隧道只读检查已完成；不代表对话授权或远端调用成功。';
+      } else {
+        officialTunnelDiagnosticStale = true;
+        officialTunnelDiagnosticFeedback = result.reason === 'host-absent' ?
+          '未获得本机桥接权限；未发起诊断。' : result.reason === 'invalid-response' && officialTunnelDiagnostic ?
+            '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。' :
+            officialTunnelDiagnostic ? '无法刷新现有 MCP 与官方隧道；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
+      }
+    } catch {
+      if (revision === officialTunnelDiagnosticSequence) {
+        officialTunnelDiagnosticStale = true;
+        officialTunnelDiagnosticFeedback = officialTunnelDiagnostic ?
+          '无法刷新现有 MCP 与官方隧道；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
+      }
+    } finally {
+      settled = true;
+      if (!run || officialTunnelDiagnosticPromise === run) {
+        officialTunnelDiagnosticBusy = false;
+        officialTunnelDiagnosticPromise = null;
+      }
+      if (revision === officialTunnelDiagnosticSequence) render();
     }
-  } catch {
-    if (revision === officialTunnelDiagnosticSequence) {
-      officialTunnelDiagnosticStale = true;
-      officialTunnelDiagnosticFeedback = officialTunnelDiagnostic ?
-        '无法刷新现有 MCP 与官方隧道；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
-    }
-  } finally {
-    if (revision === officialTunnelDiagnosticSequence) { officialTunnelDiagnosticBusy = false; render(); }
-  }
+  })();
+  if (!settled) officialTunnelDiagnosticPromise = run;
+  return run;
 }
 
 async function runOfficialDoctor() {
@@ -1757,11 +2230,26 @@ async function runOfficialDoctor() {
   officialDoctorFeedback = '正在运行官方 doctor；不会安装、修复或重连。';
   render();
   try {
-    const host = browserManaged ? BROWSER_WAKE_HOST : HOST;
-    const result = await readOfficialTunnelDoctor(globalThis.chrome?.runtime, undefined, 10000, host);
+    const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const primaryHost = observedOfficialHost || preferredHost;
+    let usedHost = primaryHost;
+    let result = await readOfficialTunnelDoctor(globalThis.chrome?.runtime, undefined, 10000, primaryHost);
     if (revision !== officialDoctorSequence || !runtimeDiagnosticEligible()) return;
-    if (result.kind === 'observed') officialDoctorDiagnostic = result;
-    else officialDoctorFeedback = '官方 doctor 未返回有效的有界结果；未执行修复。';
+    if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
+      const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
+      const fallback = await readOfficialTunnelDoctor(globalThis.chrome?.runtime, undefined, 10000, alternateHost);
+      if (revision !== officialDoctorSequence || !runtimeDiagnosticEligible()) return;
+      if (fallback.kind === 'observed') {
+        result = fallback;
+        usedHost = alternateHost;
+      }
+    }
+    if (result.kind === 'observed') {
+      observedOfficialHost = usedHost;
+      officialDoctorDiagnostic = result;
+    } else {
+      officialDoctorFeedback = '官方 doctor 未返回有效的有界结果；未执行修复。';
+    }
   } catch {
     if (revision === officialDoctorSequence) officialDoctorFeedback = '官方 doctor 未返回有效的有界结果；未执行修复。';
   } finally {
@@ -1773,10 +2261,10 @@ async function refreshRuntimeDiagnostics({ auditPayload = false, official = true
   if (runtimeDiagnosticEligible()) {
     await Promise.all([
       checkRuntimeStatus({ auditPayload }),
-      ...(official ? [checkOfficialTunnelStatus()] : []),
+      ...(official && !officialControlBusy ? [checkOfficialTunnelStatus()] : []),
     ]);
     await maybeAutoRepair();
-    await maybeAutoRepairOfficialRuntime();
+    if (!officialControlBusy) await maybeAutoRepairOfficialRuntime();
   }
 }
 
@@ -1809,6 +2297,10 @@ async function loadRuntimeRepairPreference() {
 
 function invalidateRuntimeDiagnostics(feedback = '尚未检查 MCP 与隧道。') {
   officialLastPollAt = 0;
+  observedRuntimeHost = null;
+  observedOfficialHost = null;
+  officialFallbackUsed = false;
+  officialTunnelDiagnosticPromise = null;
   runtimeDiagnosticSequence++;
   runtimeDiagnostic = null;
   runtimeDiagnosticBusy = false;
@@ -1871,7 +2363,7 @@ function render() {
   text('operation-id', pending?.id || op?.id || t('无'));
   text('observed', s.observedAt ? new Intl.DateTimeFormat(getLanguage() === 'zh_CN' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'medium' }).format(s.observedAt) : t('尚无观测'));
   const deviceFeedback = browserBridgeAbsent && s.feedback === 'host-absent'
-    ? 'Chrome 找不到当前账户的本机桥接。重新安装前，请打开安装指南核对现有设置。'
+    ? 'Chrome/Edge 找不到当前账户的本机桥接。重新安装前，请打开安装指南核对现有设置。'
     : feedbackKeys[s.feedback];
   text('feedback', t(languageError ? '语言设置保存失败。' : deviceFeedback));
   const lockKey = !s.journalHealthy ? '本机操作记录不可用。控制保持锁定，请在本机核实。' :
@@ -2221,9 +2713,26 @@ $('grantPermission').addEventListener('click', () => { void controller.requestPe
 $('checkRuntimeStatus').addEventListener('click', () => { void checkRuntimeStatus({ auditPayload: true }); });
 $('checkOfficialTunnelStatus').addEventListener('click', () => { void checkOfficialTunnelStatus(); });
 $('runOfficialDoctor').addEventListener('click', () => { void runOfficialDoctor(); });
-$('checkOfficialStartup').addEventListener('click', () => { void checkOfficialStartupStatus(); });
-for (const action of ['adopt', 'repair', 'revoke']) $('officialRuntime' + action[0].toUpperCase() + action.slice(1)).addEventListener('click', () => {
-  if (!officialActionPermitted(action) || $('operationDialog').open) return;
+$('checkOfficialStartup').addEventListener('click', () => {
+  void checkOfficialStartupStatus({ preferredFallbackHost: observedOfficialHost });
+});
+for (const [action, buttonId] of Object.entries(OFFICIAL_ACTION_BUTTON_IDS)) $(buttonId).addEventListener('click', async () => {
+  if (!officialActionPermitted(action) || officialControlBusy || $('operationDialog').open) return;
+  if (action === 'enable-recovery') {
+    if (officialStartupControlBusy) return;
+    if (!officialStartupDiagnostic || officialStartupDiagnosticStale) {
+      await checkOfficialStartupStatus({ preferredFallbackHost: observedOfficialHost });
+    }
+    if (!officialStartupDiagnostic || officialStartupDiagnosticStale || officialStartupOutcomeUnresolved() ||
+        !officialActionPermitted('enable-recovery') || $('operationDialog').open ||
+        Boolean(pendingAction) || Boolean(pendingOfficialStartupAction)) {
+      officialControlFeedback = officialStartupOutcomeUnresolved()
+        ? '登录恢复操作结果未知；请先在登录恢复区核对后再试。'
+        : '当前不满足开启自动恢复条件；请先检查桥接、profile 与登录恢复状态。';
+      render();
+      return;
+    }
+  }
   pendingOfficialAction = action;
   render();
   $('operationDialog').showModal();
@@ -2305,7 +2814,19 @@ globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
     void loadOfficialRepairPreference();
   }
   if (area === 'local' && Object.hasOwn(changes, OFFICIAL_REPAIR_BLOCK_KEY)) {
-    void loadOfficialRepairBlock();
+    const { oldValue, newValue } = changes[OFFICIAL_REPAIR_BLOCK_KEY];
+    if (newValue && typeof newValue.id === 'string' && selfWrittenRepairIds.delete(newValue.id)) {
+      lastKnownRepairBlockPresent = validOfficialRepairBlock(newValue);
+      return;
+    }
+    if (newValue == null && (
+      (oldValue && typeof oldValue.id === 'string' && selfClearedRepairIds.delete(oldValue.id)) ||
+      (oldValue != null && !validOfficialRepairBlock(oldValue) && selfClearingMalformedCount > 0 && (selfClearingMalformedCount--, true))
+    )) {
+      lastKnownRepairBlockPresent = false;
+      return;
+    }
+    void loadOfficialRepairBlock({ fromStorageChange: true, hasNewValue: true, newValue });
   }
   if (area === 'local' && Object.hasOwn(changes, OFFICIAL_STARTUP_OPERATION_KEY) && validSelection && !target) {
     void refreshOfficialStartupJournal().then(() => render());
@@ -2389,7 +2910,7 @@ function officialPollDue() {
 function pollVisibleRuntimeDiagnostics() {
   if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible()) return;
   void checkRuntimeStatus();
-  if (officialPollDue()) void checkOfficialTunnelStatus();
+  if (!officialControlBusy && officialPollDue()) void checkOfficialTunnelStatus();
 }
 async function maintainVisibleRuntimeDiagnostics() {
   if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible() ||
@@ -2420,7 +2941,7 @@ function updateRuntimePolling() {
 }
 function refreshVisibleRuntimeDiagnostics() {
   if (document.visibilityState === 'visible') {
-    void refreshRuntimeDiagnostics({ official: officialTunnelDiagnostic === null || officialPollDue() });
+    void refreshRuntimeDiagnostics({ official: !officialControlBusy && (officialTunnelDiagnostic === null || officialPollDue()) });
     updateRuntimePolling();
   } else {
     officialLastPollAt = 0;
@@ -2454,3 +2975,5 @@ if (adminPauseRoute()) await loadAdministratorPauseRecord();
 if (adminPauseRoute()) await loadAdministratorControlJournal();
 void refreshRuntimeDiagnostics({ auditPayload: true });
 updateRuntimePolling();
+}
+if (!(await ensureFullTabView())) await startDevicesPage();

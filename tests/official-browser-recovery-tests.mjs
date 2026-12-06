@@ -249,6 +249,16 @@ test('runRecovery caps retries at MAX_BOOT_RETRIES and stops retry alarms if sto
   assert.deepEqual(sessionFailOutcome, { recovered: false, reason: 'session-write-failed' });
   assert.equal(failingSession.alarmCalls.length, 0);
 
+  const missingSessionSet = createHarness({
+    onSend(host) {
+      if (host === HOST || host === BROWSER_WAKE_HOST) throw new Error('Specified native messaging host not found.');
+    },
+  });
+  missingSessionSet.storageSession = { async get() { return {}; } };
+  const missingSetOutcome = await createOfficialBrowserRecovery(missingSessionSet).runRecovery({ trigger: 'startup' });
+  assert.deepEqual(missingSetOutcome, { recovered: false, reason: 'session-write-failed' });
+  assert.equal(missingSessionSet.alarmCalls.length, 0);
+
   const bounded = createHarness({
     onSend(_host, request) {
       if (request.action === 'official-tunnel-status') {
@@ -269,6 +279,26 @@ test('runRecovery caps retries at MAX_BOOT_RETRIES and stops retry alarms if sto
   assert.equal(bounded.alarmCalls.length, 2);
   assert.deepEqual(bounded.alarmCalls[0], [OFFICIAL_RECOVERY_ALARM, { delayInMinutes: 0.5 }]);
   assert.equal(bounded.localData[OFFICIAL_REPAIR_BLOCK_KEY], null);
+
+  const alreadyRecoveredOnNotExecuted = createHarness({
+    onSend(_host, request) {
+      if (request.action === 'official-tunnel-status') {
+        return { version: 1, id: request.id, action: request.action, ok: true, state: baseState() };
+      }
+      return {
+        version: 1, id: request.id, action: request.action, ok: true,
+        operation: { id: request.id, action: 'repair', status: 'not-executed' },
+        state: baseState({ client: 'running', tunnel: 'ready', mcpHealth: 'ready' }),
+      };
+    },
+  });
+  assert.deepEqual(
+    await createOfficialBrowserRecovery(alreadyRecoveredOnNotExecuted).runRecovery({ trigger: 'startup' }),
+    { recovered: false, reason: 'no-longer-needed' },
+  );
+  assert.equal(alreadyRecoveredOnNotExecuted.alarmCalls.length, 0);
+  assert.equal(alreadyRecoveredOnNotExecuted.sessionData[OFFICIAL_RECOVERY_SESSION_KEY].ready, true);
+  assert.equal(alreadyRecoveredOnNotExecuted.localData[OFFICIAL_REPAIR_BLOCK_KEY], null);
 });
 
 test('startup queues under Web Lock while initialize uses ifAvailable and yields to startup', async () => {

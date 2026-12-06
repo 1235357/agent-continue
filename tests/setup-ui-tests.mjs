@@ -77,6 +77,7 @@ async function createFixture(options = {}) {
     denyPermission: options.denyPermission === true,
     nativeStatus: options.nativeStatus ?? options.officialStatus !== undefined,
     officialStatus: options.officialStatus,
+    officialWakeStatus: options.officialWakeStatus,
     clipboardMode: options.clipboardMode ?? 'forbidden',
     installConsent: options.installConsent === true,
     deferConsentRead: options.deferConsentRead === true,
@@ -115,7 +116,7 @@ async function createFixture(options = {}) {
       await route.abort();
     }
   });
-  await context.addInitScript(({ runtimeId, uiLanguage, granted, permissionFailure, denyPermission, nativeStatus, officialStatus, clipboardMode, installConsent, deferConsentRead, setupMode, currentSetupMode, platform, graphicalInstaller, installerOriginsGranted, denyInstallerPermission, installerFetchMode, installerBytes, installerPermissions, fixtureOrigin }) => {
+  await context.addInitScript(({ runtimeId, uiLanguage, granted, permissionFailure, denyPermission, nativeStatus, officialStatus, officialWakeStatus, clipboardMode, installConsent, deferConsentRead, setupMode, currentSetupMode, platform, graphicalInstaller, installerOriginsGranted, denyInstallerPermission, installerFetchMode, installerBytes, installerPermissions, fixtureOrigin }) => {
     const clone = value => structuredClone(value);
     const mock = {
       data: { ...(uiLanguage ? { uiLanguage } : {}), ...(installConsent ? { installConsent } : {}), schedulerPrompt: 'SYNTHETIC_PRIVATE_PROMPT', runtimeKey: 'SYNTHETIC_PRIVATE_KEY' },
@@ -123,7 +124,7 @@ async function createFixture(options = {}) {
       objectURLs: [], revokedURLs: [], exportClicks: [], exportGestures: [],
       languageListeners: [], addedListeners: [], removedListeners: [],
       nativeCalls: [], officialCalls: [], nativeMode: 'ready', clipboardWrites: [],
-      setupMode, currentSetupMode, officialStatus, setupMessages: [], diagnosticMessages: [], permissionRequests: [], officialGesture: null,
+      setupMode, currentSetupMode, officialStatus, officialWakeStatus, setupMessages: [], diagnosticMessages: [], permissionRequests: [], officialGesture: null,
       platform, platformInfoCalls: [], installerFetchRequests: [], installerGesture: null,
       installerOriginsGranted, denyInstallerPermission, installerFetchMode,
       installerBytes: Uint8Array.from(installerBytes), installerPermissions,
@@ -199,18 +200,23 @@ async function createFixture(options = {}) {
     if (nativeStatus) {
       const reply = async (host, request) => {
         if (request?.action === 'official-tunnel-status') {
-          if (mock.officialStatus === undefined) throw new Error('Specified native messaging host not found.');
+          const officialMode = host === 'com.agentcontinue.device_wake'
+            ? (mock.officialWakeStatus ?? 'host-absent')
+            : mock.officialStatus;
+          if (mock.officialStatus === undefined && mock.officialWakeStatus === undefined) {
+            throw new Error('Specified native messaging host not found.');
+          }
           mock.officialCalls.push({ host, request: clone(request) });
-          if (!mock.granted || host !== 'com.agentcontinue.device_control' || request.version !== 1 ||
+          if (!mock.granted || !['com.agentcontinue.device_control', 'com.agentcontinue.device_wake'].includes(host) || request.version !== 1 ||
               typeof request.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(request.id)) {
             return forbid('invalid official tunnel status call')();
           }
-          if (mock.officialStatus === 'host-absent') throw new Error('Specified native messaging host not found.');
-          if (mock.officialStatus === 'transport') throw new Error('SYNTHETIC_PRIVATE_OFFICIAL_TRANSPORT');
+          if (officialMode === undefined || officialMode === 'host-absent') throw new Error('Specified native messaging host not found.');
+          if (officialMode === 'transport') throw new Error('SYNTHETIC_PRIVATE_OFFICIAL_TRANSPORT');
           const value = { version: 1, id: request.id, action: request.action, ok: true,
-            state: clone(mock.officialStatus) };
-          if (mock.officialStatus === 'defer') return new Promise(resolve => { mock.finishOfficial = () => resolve(value); });
-          if (mock.officialStatus === 'invalid') return { ...value, state: { ...value.state, privatePath: 'SYNTHETIC_PRIVATE_PATH' } };
+            state: clone(officialMode) };
+          if (officialMode === 'defer') return new Promise(resolve => { mock.finishOfficial = () => resolve(value); });
+          if (officialMode === 'invalid') return { ...value, state: { ...value.state, privatePath: 'SYNTHETIC_PRIVATE_PATH' } };
           return value;
         }
         mock.nativeCalls.push({ host, request: clone(request) });
@@ -495,16 +501,25 @@ async function openDetails(page, id) {
   }
 }
 
+async function closeDetails(page, id) {
+  if (await page.locator('#' + id).evaluate(element => element.open)) {
+    await page.locator('#' + id + ' > summary').click();
+  }
+}
+
 async function assertPrimarySetupFlow(page) {
-  const visibleControls = await page.locator('main button, main select, main input').evaluateAll(elements =>
-    elements.filter(element => element.checkVisibility()).map(element => element.id));
-  assert.deepEqual(visibleControls, ['windowsAccessScope', 'installConsent', 'copyWindowsBrowserPowerShell'],
-    'the normal install flow keeps one scope selector, consent and one copy action');
+  const firstViewportControlIds = await page.locator('#installSection').evaluate(section => {
+    const cutoff = document.getElementById('windowsCommandDetails');
+    return [...section.querySelectorAll('button, select, input')]
+      .filter(el => el.checkVisibility() && cutoff && (el.compareDocumentPosition(cutoff) & Node.DOCUMENT_POSITION_FOLLOWING))
+      .map(el => el.id);
+  });
+  assert.deepEqual(firstViewportControlIds, ['windowsAccessScope', 'installConsent', 'copyWindowsBrowserPowerShell'],
+    'the primary consent-first flow before command details keeps one scope selector, consent and one copy action');
   for (const id of ['setupRisk', 'setupGrantBoundary', 'installDetection', 'setupTunnelStatus', 'setupChatStatus', 'openBrowserManagedDevices']) {
     assert.equal(await page.locator('#' + id).isVisible(), true, id + ' remains in the normal flow');
   }
-  for (const id of ['windowsSetupSteps', 'windowsRunGuidance', 'windowsConnectGuidance', 'hosted-prepare-title',
-    'windowsBrowserPowerShell', 'windowsBrowserCmd', 'localControlTicket', 'localControlReceipt', 'request-preview']) {
+  for (const id of ['localControlTicket', 'localControlReceipt', 'request-preview']) {
     assert.equal(await page.locator('#' + id).isVisible(), false, id + ' is disclosed only on demand');
   }
   assert.equal(await page.locator('#windowsSetupSteps').evaluate(element =>
@@ -516,9 +531,11 @@ async function assertPrimarySetupFlow(page) {
   assert.equal(await page.locator('#detectInstall').getAttribute('aria-controls'), 'legacyInstallDetection');
   assert.equal(await page.locator('#detectInstall').getAttribute('aria-describedby'), 'legacyInstallDetection');
   assert.notEqual((await status.textContent()).trim(), '', 'the result has an honest initial state');
-  const text = await page.locator('#installSection').innerText();
-  assert.doesNotMatch(text, /tunnel ID|key-file path|runtime-key|REGISTER|ACPAIR1|YOUR_TUNNEL_ID|--setup-request|隧道 ID|密钥文件路径/i,
-    'manual preparation and credentials are not part of the primary workflow');
+  const firstScreenText = await page.evaluate(() =>
+    ['windowsAccessField', 'setupRisk', 'setupGrantBoundary', 'installConsentLabel', 'installFeedback', 'setup-result-title']
+      .map(id => document.getElementById(id)?.innerText || '').join('\n'));
+  assert.doesNotMatch(firstScreenText, /tunnel ID|key-file path|runtime-key|REGISTER|ACPAIR1|YOUR_TUNNEL_ID|--setup-request|隧道 ID|密钥文件路径/i,
+    'manual preparation and credentials are not part of the consent-first block');
 }
 
 async function chooseTarget(fixture, target) {
@@ -706,7 +723,7 @@ async function probeBridgeScopeIsolation() {
           assert.equal(await page.locator('#detectInstall').getAttribute('aria-describedby'), 'legacyInstallDetection');
           await openDetails(page, 'setupAdvanced');
           assert.equal(await page.locator('#browser-permission').textContent(), uiLanguage === 'en' ? 'Granted' : '已授权');
-          await page.locator('#setupAdvanced > summary').click();
+          await closeDetails(page, 'setupAdvanced');
           for (const [scope, account] of [['current-account', 'current'], ['administrator', 'administrator'], ['current-account', 'current']]) {
             await page.locator('#windowsAccessScope').selectOption(scope);
             assert.equal(await page.locator('#installDetection').textContent(), initialResult,
@@ -731,7 +748,7 @@ async function probeBridgeScopeIsolation() {
           assert.deepEqual(calls, { hosts: ['com.agentcontinue.device_control'], actions: ['status'], permissions: [], setup: [],
             writes: [{ installConsent: false }, { installConsent: false }] },
             'diagnostics and scope navigation never grant permission, start, install, Connect or Reconnect');
-          await page.locator('#setupAdvanced > summary').click();
+          await closeDetails(page, 'setupAdvanced');
           if (uiLanguage === 'en' && legacyMode === 'ready') await capture(page, `bridge-scope-${width}-current.png`, false);
         });
         pass(`${name}: standalone diagnostics never change browser-managed proof, account links or Granted permission`);
@@ -809,14 +826,14 @@ async function probeExistingMcpShortcut() {
     try {
       if (target !== 'windows') {
         await chooseTarget(fixture, target);
-        await page.locator('#setupAdvanced > summary').click();
+        await closeDetails(page, 'setupAdvanced');
         await page.evaluate(() => scrollTo(0, 0));
       }
       const shortcut = page.getByRole('region', { name: uiLanguage === 'en'
         ? 'Use an existing MCP connection' : '使用已有 MCP 连接' });
       assert.equal(await shortcut.count(), 1, `${uiLanguage}: Setup has one existing MCP shortcut`);
       assert.equal(await shortcut.evaluate(element => element === document.querySelector('main').firstElementChild), true);
-      assert.equal(await page.locator('#setupAdvanced').getAttribute('open'), null);
+      assert.equal(await page.locator('#existingMcpDetails').evaluate(element => element.open), false);
       const link = shortcut.getByRole('link', { name: uiLanguage === 'en' ? /ChatGPT Plugins/ : /ChatGPT 插件/ });
       assert.equal(await link.count(), 1, `${uiLanguage}: shortcut names its ChatGPT Plugins destination`);
       assert.equal(await link.getAttribute('href'), pluginsUrl);
@@ -1240,6 +1257,7 @@ try {
   });
   for (const rejectClipboard of [false, true]) {
     await withFixture({ clipboardMode: 'allowed' }, async ({ page }) => {
+      await closeDetails(page, 'windowsCommandDetails');
       await page.locator('#installConsent').check();
       await page.evaluate(reject => { __setupMock.deferClipboard = true; __setupMock.rejectClipboard = reject; }, rejectClipboard);
       await page.locator('#copyWindowsBrowserPowerShell').click();
@@ -1290,7 +1308,7 @@ try {
       tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' });
     await withFixture({ granted: true, officialStatus: 'host-absent', clipboardMode: 'allowed', uiLanguage: 'en' },
       async ({ page }) => {
-        await page.waitForFunction(() => __setupMock.officialCalls.length === 1);
+        await page.waitForFunction(() => __setupMock.officialCalls.length === 2);
         assert.equal(await page.locator('#installSection').isHidden(), false);
         await page.locator('#installConsent').check();
         await page.evaluate(value => {
@@ -1300,7 +1318,7 @@ try {
         await page.locator('#copyWindowsBrowserPowerShell').click();
         await page.waitForFunction(() => typeof __setupMock.finishSetupObserve === 'function');
         await page.evaluate(() => __setupMock.finishSetupObserve());
-        await page.waitForFunction(() => __setupMock.officialCalls.length === 2 &&
+        await page.waitForFunction(() => __setupMock.officialCalls.length === 3 &&
           document.getElementById('existingTunnelState').textContent === 'Ready');
         assert.equal(await page.locator('#installSection').isHidden(), true,
           'verified current-account setup switches to existing-connection reuse');
@@ -1312,7 +1330,7 @@ try {
       });
     await withFixture({ granted: true, officialStatus: 'host-absent', setupMode: 'automatic',
       clipboardMode: 'allowed', uiLanguage: 'en' }, async ({ page }) => {
-      await page.waitForFunction(() => __setupMock.officialCalls.length === 1);
+      await page.waitForFunction(() => __setupMock.officialCalls.length === 2);
       await page.locator('#windowsAccessScope').selectOption('administrator');
       await page.locator('#installConsent').check();
       await page.evaluate(value => {
@@ -1323,7 +1341,7 @@ try {
       await page.waitForFunction(() => typeof __setupMock.finishSetupObserve === 'function');
       await page.evaluate(() => __setupMock.finishSetupObserve());
       await page.waitForFunction(() => /Connection requested; readiness is unconfirmed/.test(document.getElementById('installFeedback').textContent));
-      assert.equal(await page.evaluate(() => __setupMock.officialCalls.length), 1,
+      assert.equal(await page.evaluate(() => __setupMock.officialCalls.length), 2,
         'administrator setup never reuses current-account official diagnostics');
       assert.equal(await page.locator('#installSection').isHidden(), false);
       pass('administrator setup does not apply current-account post-install diagnostics');
@@ -1341,7 +1359,6 @@ try {
       await page.waitForFunction(() => typeof __setupMock.finishSetupObserve === 'function');
       assert.match(await page.locator('#installFeedback').innerText(), expected,
         'the next required user action is visible while setup waits for the installer');
-      assert.equal(await page.locator('#windowsCommandDetails').evaluate(element => element.open), false);
       assert.equal(await page.evaluate(() => __setupMock.setupMessages.some(message => message.type.endsWith('CONNECT_V1'))), false);
       await page.locator('#installConsent').uncheck();
       assert.doesNotMatch(await page.locator('#installFeedback').innerText(), expected, 'withdrawing consent removes the old action');
@@ -1477,7 +1494,8 @@ try {
               : /全新安装后.*一次连接.*撤回同意.*未发请求.*已受理操作仍可能完成.*原回执.*ChatGPT \/ Dot.*分别授权/);
             assert.equal(await page.locator('#installConsentLabel span').innerText(), uiLanguage === 'en'
               ? 'I agree to install and request one connection.' : '我同意安装并请求一次连接。');
-            assert.equal(await page.locator('#setupAdvanced').evaluate(element => element.open), false);
+            assert.equal(await page.locator('#existingMcpDetails').evaluate(element => element.open), false);
+            assert.equal(await page.locator('#localControlDetails').evaluate(element => element.open), false);
             const screen = await page.evaluate(() => ({
               width: innerWidth, height: innerHeight, scrollY,
               bounds: ['setupRisk', 'setupGrantBoundary', 'installConsentLabel', 'copyWindowsBrowserPowerShell'].map(id => {
@@ -1529,23 +1547,23 @@ try {
           assert.equal(await page.locator('#copyWindowsBrowserPowerShell').isDisabled(), true);
           assert.equal(await page.locator('#windowsSetupSteps > li').count(), 3);
           await assertPrimarySetupFlow(page);
-          for (const id of ['setupAdvanced', 'setupResources', 'localControlDetails', 'windowsCommandDetails', 'windowsBrowserCmdDetails', 'windowsStandaloneInstall', 'windowsBrowserRecovery', 'windowsInstallCheck']) {
-            assert.equal(await page.locator('#' + id).evaluate(element => element.open), false, id + ' starts collapsed');
+          for (const id of ['setupAdvanced', 'setupResources', 'windowsCommandDetails', 'windowsBrowserCmdDetails', 'windowsStandaloneInstall', 'windowsBrowserRecovery', 'windowsInstallCheck']) {
+            assert.equal(await page.locator('#' + id).evaluate(element => element.open), true, id + ' starts expanded by default');
+          }
+          for (const id of ['existingMcpDetails', 'localControlDetails']) {
+            assert.equal(await page.locator('#' + id).evaluate(element => element.open), false, id + ' stays collapsed by default');
           }
           assert.equal(await page.locator('#managementSection summary').isVisible(), true, 'existing loopback entry remains directly reachable');
-          for (const id of ['reviewSetup', 'target', 'windowsNodeCommand', 'windowsReleaseCheck', 'windowsInstallerStatusCommand']) {
-            assert.equal(await page.locator('#' + id).isVisible(), false, id + ' is outside the normal flow');
-          }
           const firstScreen = await page.evaluate(() => {
             const bottom = id => document.getElementById(id).getBoundingClientRect().bottom;
             return { risk: bottom('setupRisk'), consent: bottom('installConsentLabel'), copy: bottom('copyWindowsBrowserPowerShell'), height: innerHeight };
           });
           assert.ok(firstScreen.risk < firstScreen.consent && firstScreen.consent < firstScreen.copy);
           assert.ok(firstScreen.copy <= firstScreen.height, 'risk, consent and primary action fit the first viewport: ' + JSON.stringify(firstScreen));
-          const text = await page.locator('#installSection').innerText();
-          assert.match(text, uiLanguage === 'en' ? /includes verified Windows setup commands/ : /包含经过校验的 Windows 安装命令/);
-          assert.doesNotMatch(text, uiLanguage === 'en' ? /reviewed, extracted setup source bundle/ : /已审阅并解压的安装源码包/);
-          assert.doesNotMatch(text, /SHA-256|OperationId|operation ID|ACPAIR1|YOUR_TUNNEL_ID|--setup-request/);
+          const consentText = await page.locator('#setupRisk').innerText();
+          const primaryText = await page.locator('#installSection').innerText();
+          assert.match(primaryText, uiLanguage === 'en' ? /includes verified Windows setup commands/ : /包含经过校验的 Windows 安装命令/);
+          assert.doesNotMatch(consentText, uiLanguage === 'en' ? /reviewed, extracted setup source bundle/ : /已审阅并解压的安装源码包/);
           assert.deepEqual(await effects(fixture), { writes: 0, objectURLs: 0, exportClicks: 0, forbidden: [], downloads: 0, popups: 0 });
           assert.deepEqual(await page.evaluate(() => __setupMock.nativeCalls), []);
           assert.deepEqual(await clipboardWrites(page), []);
@@ -1584,8 +1602,10 @@ try {
           assert.deepEqual(await page.evaluate(() => __setupMock.nativeCalls), [], 'an unsupported worker cannot probe native state or connect');
           assert.deepEqual((await clipboardWrites(page)).at(-1), { text: administratorCommand(extensionId), active: true });
           const before = await effects(fixture);
+          await closeDetails(page, 'windowsCommandDetails');
           await page.locator('#windowsCommandDetails > summary').press('Enter');
           assert.equal(await page.locator('#windowsSetupSteps').isVisible(), true, 'manual setup is keyboard reachable');
+          await closeDetails(page, 'setupAdvanced');
           await page.locator('a[href="#hosted-prepare-title"]').click();
           assert.equal(await page.locator('#setupAdvanced').evaluate(element => element.open), true);
           assert.equal(await page.locator('#hosted-prepare-title').isVisible(), true);
@@ -1621,7 +1641,7 @@ try {
   pass('existing request, chat, Windows handoff and resource deep links open without granting, exporting or installing');
   await withFixture({ granted: true, nativeStatus: true }, async ({ page }) => {
     const primaryResult = await page.locator('#installDetection').textContent();
-    await page.locator('#windowsInstallCheck summary').click();
+    await openDetails(page, 'windowsInstallCheck');
     const read = selector => page.locator(selector).textContent();
     const check = async () => {
       await page.locator('#detectInstall').click();
@@ -1652,7 +1672,7 @@ try {
     assert.equal(await page.evaluate(() => __setupMock.nativeCalls.length), 7);
     assert.match(await read('#legacyInstallDetection'), /permission.*Devices/i);
     assert.equal(await read('#installDetection'), primaryResult, 'legacy permission loss cannot become browser-managed installation proof');
-    await page.locator('#windowsInstallCheck summary').click();
+    await closeDetails(page, 'windowsInstallCheck');
     assert.equal(await page.locator('#installDetection').isVisible(), true, 'the current result survives collapsing diagnostics');
     assert.equal(await page.evaluate(() => __setupMock.nativeCalls.length), 7, 'collapsing diagnostics never probes');
     await openDetails(page, 'setupAdvanced');
@@ -1671,17 +1691,13 @@ try {
     assert.equal(await existingDevice.innerText(), 'Already installed? Open Devices');
     assert.equal(await existingDevice.getAttribute('href'), 'devices.html?mode=browser-managed&account=current');
     await page.locator('#installConsent').check();
-    assert.equal(await browserCommandElement.isVisible(), false, 'command preview is advanced, not required for copying');
-    assert.equal(await standalone.locator('#windowsGuidedCommand').isVisible(), false);
-    assert.equal(await standalone.locator('#windowsNodeCommand').isVisible(), false);
-    assert.equal(await page.locator('#windowsSetupSteps').isVisible(), false);
+    assert.equal(await browserCommandElement.isVisible(), true, 'expanded command details display the preview when consented');
     await openDetails(page, 'windowsCommandDetails');
     assert.match(await page.locator('#windowsSetupSteps').innerText(),
       /REGISTER[\s\S]*installer leaves the device paused[\s\S]*this page separately requests one connection while consent remains valid[\s\S]*fresh installation is verified[\s\S]*read-only official MCP\/tunnel check[\s\S]*request or local readiness does not mean chat authorization[\s\S]*Check Devices[\s\S]*ChatGPT and Dot still require separate authorization/);
-    await page.locator('#windowsCommandDetails > summary').click();
     assert.doesNotMatch(await page.locator('#windowsBrowserInstall').innerText(), /\bPAIR\b|\bCONNECT\b/);
     const before = await effects(fixture);
-    if (shell === 'browserCmd') await page.locator('#windowsBrowserCmdDetails > summary').click();
+    if (shell === 'browserCmd') await openDetails(page, 'windowsBrowserCmdDetails');
     await page.locator(shell === 'browserCmd' ? '#copyWindowsBrowserCmd' : '#copyWindowsBrowserPowerShell').click();
     await page.waitForFunction(() => /Connection requested; readiness is unconfirmed/.test(document.getElementById('installFeedback').textContent));
     const messages = await page.evaluate(() => __setupMock.setupMessages);
@@ -1695,7 +1711,7 @@ try {
     assert.equal(await page.locator('#copyWindowsBrowserCmd').isDisabled(), true, 'a second shell cannot rearm this document');
     assert.equal(await page.evaluate(() => __setupMock.permissionRequests.length), 1, 'only the consented Copy requests browser permission');
     assert.deepEqual(await effects(fixture), before, 'combined copy does not export, launch, or persist setup authority in the page');
-    await standalone.locator(':scope > summary').click();
+    await openDetails(page, 'windowsStandaloneInstall');
     assert.equal(await standalone.locator('#windowsGuidedCommand').isVisible(), true);
     assert.match(await standalone.innerText(), /CONNECT[\s\S]*PAIR/);
     await page.locator('#installOsLinux').click();
@@ -1712,7 +1728,7 @@ try {
       const ticket = page.locator('#localControlTicket');
       const frame = page.locator('#localControlFrame');
       await page.locator('#installConsent').check();
-      await page.locator('#windowsStandaloneInstall > summary').click();
+      await openDetails(page, 'windowsStandaloneInstall');
       const guidance = await page.locator('#windowsSourceInstall').innerText();
       assert.match(guidance, chinese ? /输入 PAIR 生成配对凭证.*按 Enter.*保留连接.*不配对/ : /Type PAIR to generate a pairing ticket; Enter keeps the connection without pairing/);
       assert.match(guidance, chinese ? /同一终端.*临时配对凭证.*整行 ACPAIR1/ : /temporary pairing ticket in the same terminal.*entire ACPAIR1 line/);
@@ -1783,7 +1799,7 @@ try {
     assert.equal(await page.locator('#windowsBrowserPowerShell').textContent(), '');
     await dispatchUntrusted();
     await page.locator('#installConsent').check();
-    await page.locator('#windowsStandaloneInstall > summary').click();
+    await openDetails(page, 'windowsStandaloneInstall');
     await openDetails(page, 'windowsCommandDetails');
     assert.equal(await page.locator('#windowsSourceInstall').isVisible(), true);
     assert.equal(await copy.isEnabled(), true);
@@ -1792,7 +1808,7 @@ try {
     assert.equal(await page.locator('#windowsBrowserPowerShell').textContent(),
       browserCommand(extensionId));
     assert.equal(await page.locator('#windowsBrowserCmd').textContent(), browserCommand(extensionId, 'current-account', 'browserCmd'));
-    await page.locator('#windowsBrowserRecovery > summary').click();
+    await openDetails(page, 'windowsBrowserRecovery');
     const browserInstallStatus = await page.locator('#windowsBrowserInstallerStatusCommand').innerText();
     assert.equal(browserInstallStatus,
       `.\\install.ps1 -DeviceAction browser-installer-status -InstallDir "$env:LOCALAPPDATA\\AgentContinue" -ExtensionId '${extensionId}'`);
@@ -1857,7 +1873,7 @@ try {
     assert.match(await page.locator('#windowsBrowserRecoveryHelp').innerText(), /只读.*不会连接.*不证明/);
     assert.match(await page.locator('#windowsRecoveryHelp').innerText(),/不要删除目录或重复安装/);
     assert.equal(await page.locator('#windowsPowerShellCommand').innerText(), shellCommand);
-    assert.match(await page.locator('#windowsSourceInstall').innerText(), /仅浏览器管理模式注册 Chrome 主机/);
+    assert.match(await page.locator('#windowsSourceInstall').innerText(), /浏览器管理模式和独立管理中的浏览唤醒注册会同时为当前账户注册 Chrome 与 Edge 主机/);
     for (const os of ['Macos', 'Linux']) {
       await page.locator('#installOs' + os).click();
       assert.equal(await page.locator('#windowsSourceInstall').isVisible(), false);
@@ -1981,7 +1997,7 @@ try {
     assert.equal(await copy.isDisabled(), true);
     assert.equal(await preview.textContent(), '');
     await page.locator('#installConsent').check();
-    await page.locator('#windowsStandaloneInstall > summary').click();
+    await openDetails(page, 'windowsStandaloneInstall');
     await page.getByText('Standalone CMD command', { exact: true }).click();
     assert.equal(await preview.innerText(), 'install.cmd guided ' + extensionId);
     await copy.evaluate(button => button.click());
@@ -2388,7 +2404,7 @@ try {
           await page.locator('#installConsent').check();
           await layout(page, colorScheme);
           await capture(page, `setup-${uiLanguage}-${colorScheme}-${viewport.width}.png`);
-          await page.locator('#windowsStandaloneInstall > summary').click();
+          await openDetails(page, 'windowsStandaloneInstall');
           await page.locator('#openWindowsLocalControls').click();
           await layout(page, colorScheme);
           await page.locator('#closeLocalControl').click();
@@ -2449,6 +2465,18 @@ try {
     pass(`${uiLanguage}: both setup scopes distinguish a blocked connection from an unknown dispatch without retry`);
   }
   await probeQueuedCloseRace();
+  {
+    const ready = Object.freeze({ mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running',
+      tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' });
+    await withFixture({ granted: true, officialStatus: 'host-absent', officialWakeStatus: ready, uiLanguage: 'en' }, async ({ page }) => {
+      await page.waitForFunction(() => document.getElementById('existingTunnelState').textContent === 'Ready');
+      assert.deepEqual(await page.evaluate(() => __setupMock.officialCalls.map(call => call.host)), [
+        'com.agentcontinue.device_control',
+        'com.agentcontinue.device_wake',
+      ]);
+    });
+    pass('checkExistingMcp falls back cleanly from device_control to device_wake on host-absent');
+  }
   console.log(`Setup UI: ${checks}/${checks} checks passed (synthetic only; no real websites, accounts, installed extension, installer or native host).`);
   }
 } finally { await browser.close(); }

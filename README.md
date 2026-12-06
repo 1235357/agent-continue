@@ -4,7 +4,7 @@ English | [简体中文](https://github.com/1235357/agent-continue/blob/main/REA
 
 Schedule your own prompts in one existing ChatGPT or Your dot conversation. The Windows-enabled version also offers separately installed, explicitly authorized file, shell and process tools.
 
-**3.7.1 release: live Dot long-thread performance & Radix popover fixes (`adapter.js`, `dialog-classifier.js`), hardened Windows guided-installer CI/release pipeline (`install.ps1`, `stdio.test.mjs`, `.gitattributes`), one-click Windows MCP tunnel initialization (`stdio_send_initialized_notification`), Entra ID boot recovery (`S-1-12-1-...`), current-user OpenSSH/HOME bridging, and EasyConnect split-routing preflight. Manifest V3. Free and MIT-licensed.**
+**3.8.0 release: browser-launch & reboot auto-recovery (`official-browser-recovery.js`, `#officialEnableAutoRecovery`), full-tab expanded Setup & Devices views (no small popups), cross-bridge read fallback (`device_control` <-> `device_wake`), companion Microsoft Edge `HKCU` native host registration (`syncEdgeNativeHost`, while administrator setup registers Chrome keys that Edge reads via Chromium Chrome-host fallback), and live Dot auto-allow / Windows MCP tunnel automation. Manifest V3. Free and MIT-licensed.**
 
 [Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga) · [GitHub Releases](https://github.com/1235357/agent-continue/releases) · [Source](https://github.com/1235357/agent-continue) · [Changelog](https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md) · [Privacy](https://github.com/1235357/agent-continue/blob/main/PRIVACY.md)
 

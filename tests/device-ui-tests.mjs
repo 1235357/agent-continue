@@ -207,7 +207,9 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
           if (request.action === 'official-tunnel-doctor') {
             mock.doctorCalls.push({ host, request });
             try {
-              if (mock.mode === 'absent') throw Error('Specified native messaging host not found.');
+              const hostMode = mock.doctorHostMode?.[host];
+              if (hostMode === 'host-absent' || mock.mode === 'absent') throw Error('Specified native messaging host not found.');
+              if (hostMode === 'transport') throw Error('C:\\private\\secret');
               return { ...request, ok: true, state: mock.officialDoctorState ?? { result: 'ok', failedChecks: [], checks: [
                 { id: 'profile_load', status: 'PASS' }, { id: 'transport', status: 'SKIP' },
               ] } };
@@ -217,6 +219,9 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
             mock.officialCalls.push({ host, request });
             try {
               if (mock.holdOfficial) await new Promise(resolve => { mock.releaseOfficial = resolve; });
+              const hostMode = mock.officialHostMode?.[host];
+              if (hostMode === 'host-absent') throw Error('Specified native messaging host not found.');
+              if (hostMode === 'transport') throw Error('C:\\private\\secret');
               if (mock.fixedOfficialUnavailable && host === 'com.agentcontinue.device_control') throw Error('Native host has exited.');
               if (mock.officialStatusMode === 'transport') throw Error('C:\\private\\secret');
               if (mock.officialStatusMode === 'invalid') return { ...request, ok: true, state: {} };
@@ -235,7 +240,13 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
               const action = request.action.slice('official-runtime-'.length);
               const state = structuredClone(mock.officialState ?? { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
                 client: 'running', tunnel: 'ready', paused: null, chatAuthorization: 'not-observed' });
-              if (action === 'adopt') state.paused = false;
+              if (action === 'adopt') {
+                state.paused = false;
+                if (mock.adoptBindsStartupState && mock.startupState) {
+                  Object.assign(mock.startupState, { enabled: 'disabled', task: 'disabled', entry: 'not-observed',
+                    mechanism: 'none', helper: 'valid', profile: 'bound', user: 'current' });
+                }
+              }
               if (action === 'repair' && mock.officialControlMode !== 'not-executed') {
                 state.client = 'running';
                 state.tunnel = 'ready';
@@ -255,7 +266,9 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
             mock.diagnosticCalls.push({ host, request });
             try {
               if (mock.holdDiagnostic) await new Promise(resolve => { mock.releaseDiagnostic = resolve; });
-              if (mock.runtimeStatusMode === 'transport') throw Error('C:\\private\\secret');
+              const hostMode = mock.runtimeHostMode?.[host];
+              if (hostMode === 'host-absent') throw Error('Specified native messaging host not found.');
+              if (hostMode === 'transport' || mock.runtimeStatusMode === 'transport') throw Error('C:\\private\\secret');
               if (mock.runtimeStatusMode === 'invalid') return { ...request, ok: true, state: {} };
               // The real host echoes only version, id and action; the audited manifest is a request field.
               const { payloadManifest: _echoed, ...echo } = request;
@@ -305,13 +318,21 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
   if (query === '?mode=browser-managed' && account === 'administrator') {
     await page.locator('#account-administrator').check();
   }
-  assert.equal(await page.locator('#device-advanced').getAttribute('open'), null, 'Advanced starts collapsed');
+  assert.notEqual(await page.locator('#device-advanced').getAttribute('open'), null, 'Advanced starts open by default');
   return { page, context, errors, network };
 }
+async function openDetails(page, selector) {
+  const details = page.locator(selector);
+  if (await details.getAttribute('open') === null) await details.locator(':scope > summary').click();
+  assert.notEqual(await details.getAttribute('open'), null, `${selector} opens`);
+}
+async function closeDetails(page, selector) {
+  const details = page.locator(selector);
+  if (await details.getAttribute('open') !== null) await details.locator(':scope > summary').click();
+  assert.equal(await details.getAttribute('open'), null, `${selector} closes`);
+}
 async function openAdvanced(page) {
-  const advanced = page.locator('#device-advanced');
-  if (await advanced.getAttribute('open') === null) await advanced.locator(':scope > summary').click();
-  assert.notEqual(await advanced.getAttribute('open'), null, 'native summary opens Advanced');
+  await openDetails(page, '#device-advanced');
 }
 async function waitForPauseCompletion(page, requests, receipts) {
   // Unlocked controls do not imply that the detached initial receipt read has completed.
@@ -382,7 +403,7 @@ try {
       assert.equal(context.pages().length, 2);
       assert.deepEqual(await operations(), before);
       assert.deepEqual([network.length, errors.length], [0, 0]);
-      assert.equal(await page.locator('#device-advanced').getAttribute('open'), null);
+      assert.notEqual(await page.locator('#device-advanced').getAttribute('open'), null);
       pass(`${uiLanguage}: Devices opens the ChatGPT Plugins fixture via Enter without local permission or scheduler effects`);
     } finally { await context.close(); }
   }
@@ -473,7 +494,7 @@ try {
       await page.waitForFunction(() => document.querySelector('#officialMcpHealth').textContent === 'Failed');
       assert.equal(await page.locator('#officialTunnel').textContent(), 'Ready');
       assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), false);
-      await page.locator('.official-runtime-controls summary').click();
+      await openDetails(page, '.official-runtime-controls');
       await page.locator('#officialRuntimeRepair').click();
       assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), true);
       await page.locator('#confirmOperation').click();
@@ -511,24 +532,27 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
-      await page.locator('.official-runtime-controls summary').click();
+      await openDetails(page, '.official-runtime-controls');
       assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), false);
       await page.evaluate(() => { __deviceMock.officialStatusMode = 'transport'; });
       await page.locator('#checkOfficialTunnelStatus').click();
-      await page.waitForFunction(() => __deviceMock.officialCalls.length === 2 &&
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 3 &&
         /last successful state/i.test(document.querySelector('#officialFeedback').textContent));
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialCalls.slice(1).map(c => c.host)),
+        ['com.agentcontinue.device_control', 'com.agentcontinue.device_wake']);
       assert.equal(await page.locator('#officialTunnel').textContent(), 'Unreachable');
       assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
       await page.evaluate(() => { __deviceMock.officialStatusMode = 'invalid'; });
       await page.locator('#checkOfficialTunnelStatus').click();
-      await page.waitForFunction(() => __deviceMock.officialCalls.length === 3 &&
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 4 &&
         /bridge.*(?:outdated|invalid)/i.test(document.querySelector('#officialFeedback').textContent));
+      assert.equal(await page.evaluate(() => __deviceMock.officialCalls.at(-1).host), 'com.agentcontinue.device_control');
       assert.equal(await page.locator('#officialTunnel').textContent(), 'Unreachable');
       assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
       assert.doesNotMatch(await page.locator('body').innerText(), /C:\\private/);
       await page.evaluate(() => { __deviceMock.officialStatusMode = 'ready'; });
       await page.locator('#checkOfficialTunnelStatus').click();
-      await page.waitForFunction(() => __deviceMock.officialCalls.length === 4 &&
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 5 &&
         document.querySelector('#officialRuntimeRepair').disabled === false);
       assert.deepEqual(fixture.errors, []);
       pass('official diagnostics retain last good state on refresh failure and block stale repairs');
@@ -545,13 +569,16 @@ try {
         document.querySelector('#runtimeTunnel').textContent === 'Unreachable');
       await page.evaluate(() => { __deviceMock.runtimeStatusMode = 'transport'; });
       await page.locator('#checkRuntimeStatus').click();
-      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 3 &&
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 4 &&
         /last successful state/i.test(document.querySelector('#runtimeFeedback').textContent));
+      assert.deepEqual(await page.evaluate(() => __deviceMock.diagnosticCalls.slice(2).map(c => c.host)),
+        ['com.agentcontinue.device_control', 'com.agentcontinue.device_wake']);
       assert.equal(await page.locator('#runtimeTunnel').textContent(), 'Unreachable');
       await page.evaluate(() => { __deviceMock.runtimeStatusMode = 'invalid'; });
       await page.locator('#checkRuntimeStatus').click();
-      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 4 &&
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.length === 5 &&
         /bridge.*(?:outdated|invalid)/i.test(document.querySelector('#runtimeFeedback').textContent));
+      assert.equal(await page.evaluate(() => __deviceMock.diagnosticCalls.at(-1).host), 'com.agentcontinue.device_control');
       assert.equal(await page.locator('#runtimeTunnel').textContent(), 'Unreachable');
       assert.doesNotMatch(await page.locator('body').innerText(), /C:\\private/);
       assert.deepEqual(fixture.errors, []);
@@ -564,7 +591,7 @@ try {
     } });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 &&
         document.querySelector('#startupEnabled').textContent === 'Disabled');
@@ -592,7 +619,7 @@ try {
       assert.equal(await page.locator('#runOfficialDoctor').isDisabled(), !granted);
       assert.equal(await page.evaluate(() => __deviceMock.doctorCalls.length), 0);
       if (granted) {
-        await page.locator('.official-doctor summary').click();
+        await openDetails(page, '.official-doctor');
         await page.locator('#runOfficialDoctor').click();
         await page.waitForFunction(() => __deviceMock.doctorCompletions.length === 1);
         assert.deepEqual(await page.locator('#officialDoctorChecks li').allTextContents(),
@@ -622,7 +649,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
-      await page.locator('.official-doctor summary').click();
+      await openDetails(page, '.official-doctor');
       await page.locator('#runOfficialDoctor').click();
       await page.waitForFunction(() => __deviceMock.doctorCompletions.length === 1);
       assert.equal(await page.evaluate(() => __deviceMock.doctorCalls[0].host), 'com.agentcontinue.device_wake');
@@ -889,7 +916,7 @@ try {
       assert.match(prompt, /do not re-register|never re-register|without re-registering/i);
       assert.match(prompt, /ssh-preflight --local-only --check-split-routing/);
       assert.match(prompt, /~\/\.ssh\/config/);
-      await page.locator('.maintenance-handoff > summary').click();
+      await openDetails(page, '.maintenance-handoff');
       await page.locator('#copyOfficialMaintenancePrompt').click();
       await page.waitForFunction(() => __deviceMock.clipboard.length === 1);
       assert.equal(await page.evaluate(() => __deviceMock.clipboard[0]), prompt);
@@ -906,7 +933,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       assert.equal(await page.locator('#officialRuntimeAutoRepair').isChecked(), false);
       assert.equal(await page.evaluate(() => __deviceMock.data.officialRuntimeAutoRepairV1), false);
       assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
@@ -925,7 +952,7 @@ try {
       assert.equal(calls.length, 1);
       assert.equal(calls[0].request.action, 'official-runtime-repair');
       assert.equal(calls[0].host, 'com.agentcontinue.device_control');
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), false);
       const statusReads = await page.evaluate(() => __deviceMock.officialCalls.length);
       await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
@@ -942,7 +969,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1);
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       assert.equal(await page.locator('#officialRuntimeFeedback').textContent(), 'Not executed; no readiness or chat access is established.');
       const statusReads = await page.evaluate(() => __deviceMock.officialCalls.length);
       await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
@@ -960,7 +987,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
       assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
       assert.deepEqual(fixture.errors, []);
@@ -974,7 +1001,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       assert.equal(await page.locator('#officialClient').textContent(), 'Multiple instances');
       assert.equal(await page.locator('#officialRuntimeAdopt').isDisabled(), true);
       assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
@@ -989,7 +1016,7 @@ try {
       startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 && document.querySelector('#startupEnabled').textContent === 'Disabled');
       await page.locator('#officialStartupEnable').click();
@@ -1017,7 +1044,7 @@ try {
       startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
       assert.deepEqual(await page.evaluate(() => __deviceMock.startupCalls.map(item => item.host)), observedHosts);
@@ -1042,7 +1069,7 @@ try {
     const { page } = fixture;
     try {
       const check = page.locator('#checkOfficialStartup'), disable = page.locator('#officialStartupDisable');
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await check.click();
       await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
       await page.locator('#officialStartupEnable').click();
@@ -1073,7 +1100,7 @@ try {
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
       await page.evaluate(() => { __deviceMock.fixedOfficialUnavailable = true; });
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       const check = page.locator('#checkOfficialStartup'), enable = page.locator('#officialStartupEnable');
       await check.click();
       await page.waitForFunction(() => __deviceMock.officialCalls.some(item => item.host === 'com.agentcontinue.device_control') &&
@@ -1095,7 +1122,7 @@ try {
       startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
       await page.locator('#officialStartupEnable').click();
@@ -1107,7 +1134,7 @@ try {
       assert.equal(original.status, 'unknown');
       assert.equal(original.replyObserved, false);
       await page.reload();
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.evaluate(() => { __deviceMock.startupStatusMode = 'ready'; });
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 &&
@@ -1133,7 +1160,7 @@ try {
       startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
       await page.locator('#officialStartupEnable').click();
@@ -1142,7 +1169,7 @@ try {
       const original = await page.evaluate(async () =>
         (await chrome.storage.local.get(['officialStartupOperationV1'])).officialStartupOperationV1);
       await page.reload();
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.evaluate(({ id, action, savedStartup, nativeStatus, entry }) => {
         __deviceMock.startupStatusMode = 'ready';
         Object.assign(__deviceMock.startupState, savedStartup === 'not-configured'
@@ -1189,7 +1216,7 @@ try {
     try {
       await peer.goto(page.url());
       for (const tab of [page, peer]) {
-        await tab.locator('.startup-recovery > summary').click();
+        await openDetails(tab, '.startup-recovery');
         await tab.locator('#checkOfficialStartup').click();
         await tab.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
         await tab.evaluate(() => { __deviceMock.holdStartupControl = true; });
@@ -1211,7 +1238,7 @@ try {
       startupState: { enabled: 'disabled', task: 'ready', helper: 'valid', profile: 'bound', user: 'current' } });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1);
       assert.equal(await page.locator('#officialStartupEnable').isDisabled(), false);
@@ -1230,7 +1257,7 @@ try {
       startupState: { enabled: 'disabled', task: 'ready', helper: 'valid', profile: 'unknown', user: 'current' } });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 &&
         document.querySelector('#startupProfile').textContent === 'Unknown');
@@ -1262,7 +1289,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(label => document.querySelector('#officialTunnel').textContent === label, readyLabel);
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(label => document.querySelector('#startupHelper').textContent === label, helperLabel);
       const feedback = page.locator('#startupFeedback');
@@ -1293,7 +1320,7 @@ try {
         helper: 'valid', profile: 'bound', user: 'current' } });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 &&
         document.querySelector('#startupMechanism').textContent === 'Startup folder');
@@ -1321,7 +1348,7 @@ try {
     const fixture = await createPage({ granted: true, uiLanguage: 'en', startupState });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1);
       assert.equal(await page.locator('#officialStartupEnable').isDisabled(), true);
@@ -1336,7 +1363,7 @@ try {
     const { page } = fixture;
     try {
       const check = page.locator('#checkOfficialStartup'), disable = page.locator('#officialStartupDisable');
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await check.click();
       await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
       await page.locator('#officialStartupEnable').click();
@@ -1359,7 +1386,7 @@ try {
     const { page } = fixture;
     try {
       const check = page.locator('#checkOfficialStartup'), enable = page.locator('#officialStartupEnable');
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await check.click();
       await page.waitForFunction(() => !document.querySelector('#officialStartupEnable').disabled);
       await page.evaluate(() => { __deviceMock.holdStartupControl = true; });
@@ -1385,7 +1412,7 @@ try {
       startupState: { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' } });
     const { page } = fixture;
     try {
-      await page.locator('.startup-recovery > summary').click();
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1);
       await page.locator('#officialStartupEnable').click();
@@ -1413,7 +1440,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       await page.locator('#officialRuntimeAdopt').click();
       assert.equal(await page.locator('#operationDialog').evaluate(element => element.open), true);
       assert.match(await page.locator('#dialog-risk').textContent(), /existing official profile.*does not create.*tunnel/i);
@@ -1442,7 +1469,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       await page.locator('#officialRuntimeRepair').click();
       assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
       await page.locator('#confirmOperation').click();
@@ -1485,7 +1512,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1);
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       assert.match(await page.locator('#officialRuntimeFeedback').textContent(), /outcome is unknown.*no automatic retry/i);
       assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
       assert.equal(await page.locator('#officialRuntimeAdopt').isDisabled(), false);
@@ -1505,10 +1532,10 @@ try {
     try {
       await page.waitForFunction(() => __deviceMock.officialControlCalls.length === 1);
       await page.waitForFunction(() => __deviceMock.data.officialRuntimeRepairBlockedV1?.status === 'unknown', null, { timeout: 5000 });
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       await page.reload();
       await page.waitForFunction(() => __deviceMock.officialCalls.length === 1 && document.querySelector('#officialTunnel').textContent === 'Unreachable');
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
       assert.equal(await page.locator('#officialRuntimeAdopt').isDisabled(), false);
       assert.equal(await page.locator('#officialRuntimeRevoke').isDisabled(), false);
@@ -1525,7 +1552,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => __deviceMock.officialCalls.length === 1);
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       assert.equal(await page.locator('#officialRuntimeRepair').isDisabled(), true);
       assert.match(await page.locator('#officialRuntimeFeedback').textContent(), /safety record could not be read.*repair remains disabled/i);
       assert.equal(await page.evaluate(() => __deviceMock.officialControlCalls.length), 0);
@@ -1539,7 +1566,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       await page.evaluate(() => { __deviceMock.holdOfficialControl = true; });
       await page.locator('#officialRuntimeRepair').click();
       await page.locator('#confirmOperation').click();
@@ -1562,7 +1589,7 @@ try {
     const { page } = fixture;
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
-      await page.locator('.official-runtime-controls > summary').click();
+      await openDetails(page, '.official-runtime-controls');
       await page.locator('#officialRuntimeRepair').click();
       await page.locator('#confirmOperation').click();
       await page.waitForFunction(() => __deviceMock.officialControlCompletions.length === 1);
@@ -1775,7 +1802,7 @@ try {
           };
           await page.waitForFunction(expected => document.querySelector('#administrator-control-feedback').textContent === expected,
             advancedNotes[outcome][uiLanguage === 'en' ? 0 : 1]);
-          await page.locator('#device-advanced > summary').click();
+          await closeDetails(page, '#device-advanced');
           const expected = {
             requested: [/request sent.*not verified/i, /请求已发送.*未核实/],
             cancelled: [/approval was cancelled.*unknown.*no automatic retry/i, /授权已取消.*未确认.*不会自动重试/],
@@ -1844,7 +1871,7 @@ try {
           assert.deepEqual(await page.evaluate(() => ({ calls: __deviceMock.calls, scheduler: __deviceMock.schedulerCalls,
             writes: __deviceMock.writes, permissions: __deviceMock.permissionRequests })),
           { calls: [], scheduler: [], writes: [], permissions: [] });
-          await page.locator('#device-advanced > summary').click();
+          await closeDetails(page, '#device-advanced');
           assert.doesNotMatch(await page.locator('main').innerText(), /receipt|operation ID|saved operation progress|回执|操作编号|已存操作进度/i);
           await layout(page);
           assert.deepEqual(errors, []);
@@ -1875,6 +1902,7 @@ try {
             outcome: 'requested', state: 'stopped', progress: null, createdAt: Date.now() - 1000 },
         ] } });
       });
+      await closeDetails(page, '#device-advanced');
       await page.locator('#administrator-revoke').click();
       await page.waitForFunction(() => document.querySelector('#administrator-control-dialog').open);
       await page.locator('#administrator-control-confirm').click();
@@ -1921,9 +1949,13 @@ try {
           await page.reload();
           await page.waitForFunction(() => !document.querySelector('#language')?.disabled);
           await page.locator('#account-administrator').check();
-          assert.equal(await page.locator('#device-advanced').evaluate(element => element.open), false);
+          assert.equal(await page.locator('#device-advanced').evaluate(element => element.open), true);
           assert.match(await page.locator('#administrator-control-summary').innerText(), uiLanguage === 'en' ? en : zh,
             `${control}/${state} has a truthful terminal summary after reopening`);
+          const primaryText = await page.locator('#administrator-controls').innerText();
+          assert.doesNotMatch(primaryText, /receipt|operation ID|saved operation progress|回执|操作编号|已存操作进度/i);
+          assert.equal(primaryText.includes(record.operationId) || primaryText.includes(record.bundleSha256), false);
+          await closeDetails(page, '#device-advanced');
           const visible = await page.locator('main').innerText();
           assert.doesNotMatch(visible, /receipt|operation ID|saved operation progress|回执|操作编号|已存操作进度/i);
           assert.equal(visible.includes(record.operationId) || visible.includes(record.bundleSha256), false);
@@ -1964,7 +1996,10 @@ try {
             progress: state === 'reserved' ? { phase: 'verifying-full', verifiedFiles: 2, totalFiles: 4 } : null,
             createdAt: Date.now() - 1000 };
           await page.evaluate(record => __deviceMock.save({ windowsAdministratorControlJournalV1: { version: 1, operations: [record] } }), record);
-          assert.equal(await page.locator('#device-advanced').evaluate(element => element.open), false);
+          const primaryText = await page.locator('#administrator-controls').innerText();
+          assert.doesNotMatch(primaryText, /receipt|operation ID|saved operation progress|回执|操作编号|已存操作进度/i);
+          assert.equal(primaryText.includes(record.operationId) || primaryText.includes(record.bundleSha256), false);
+          await closeDetails(page, '#device-advanced');
           for (const id of ['administrator-control-feedback', 'administrator-control-progress', 'administrator-control-id']) {
             assert.equal(await page.locator('#' + id).isVisible(), false, id + ' stays in closed Advanced');
           }
@@ -1985,7 +2020,7 @@ try {
           assert.notEqual(await page.locator('#administrator-control-state').innerText(), '');
           if (state === 'reserved') assert.match(await page.locator('#administrator-control-progress').innerText(), /2 \/ 4/);
           if (outcome !== 'unconfirmed') assert.match(await page.locator('#administrator-control-outcome').innerText(), /receipt|回执/i);
-          await page.locator('#device-advanced > summary').click();
+          await closeDetails(page, '#device-advanced');
         }
         await page.evaluate(() => __deviceMock.save({ windowsAdministratorControlJournalV1: { version: 1, operations: [
           { bundleSha256: 'e'.repeat(64), operationId: '6'.repeat(32), control: 'revoke', target: null,
@@ -2022,24 +2057,25 @@ try {
           'permissionRisk', 'riskConsent']) {
           assert.equal(await page.locator('#' + id).isVisible(), true, `${id} remains primary`);
         }
-        assert.equal(await page.locator('#permission-check').isVisible(), false);
-        assert.equal(await page.locator('#administrator-pause-id').isVisible(), false);
+        assert.notEqual(await advanced.getAttribute('open'), null, 'Advanced starts expanded by default');
+        assert.equal(await page.locator('#permission-check').isVisible(), true);
+        assert.equal(await page.locator('#administrator-pause-id').isVisible(), true);
         await layout(page);
         await summary.focus();
         await summary.press('Enter');
-        assert.notEqual(await advanced.getAttribute('open'), null, 'Enter opens native details');
-        assert.equal(await page.locator('#permission-check').isVisible(), true);
-        assert.equal(await page.locator('#administrator-pause-id').isVisible(), true);
+        assert.equal(await advanced.getAttribute('open'), null, 'Enter closes native details');
+        assert.equal(await page.locator('#permission-check').isVisible(), false);
+        assert.equal(await page.locator('#administrator-pause-id').isVisible(), false);
         assert.equal(await summary.evaluate(element => element === document.activeElement), true);
         await layout(page);
         await summary.press('Space');
-        assert.equal(await advanced.getAttribute('open'), null, 'Space closes native details');
-        assert.equal(await page.locator('#permission-check').isVisible(), false);
+        assert.notEqual(await advanced.getAttribute('open'), null, 'Space opens native details');
+        assert.equal(await page.locator('#permission-check').isVisible(), true);
         await layout(page);
         await summary.press('Space');
-        assert.notEqual(await advanced.getAttribute('open'), null, 'Space also opens native details');
+        assert.equal(await advanced.getAttribute('open'), null, 'Space also closes native details');
         await summary.press('Enter');
-        assert.equal(await advanced.getAttribute('open'), null, 'Enter also closes native details');
+        assert.notEqual(await advanced.getAttribute('open'), null, 'Enter also opens native details');
         assert.equal(await summary.evaluate(element => element === document.activeElement), true);
         await layout(page);
         assert.deepEqual(await page.evaluate(() => {
@@ -2210,7 +2246,7 @@ try {
       await page.locator('#account-administrator').check();
       assert.equal(await id.inputValue(), pauseId);
       assert.deepEqual(await page.evaluate(() => __deviceMock.pauseReceiptCalls), []);
-      assert.equal(await page.locator('#device-advanced').getAttribute('open'), null, 'reload restores the simple view');
+      assert.notEqual(await page.locator('#device-advanced').getAttribute('open'), null, 'reload preserves expanded Advanced disclosure');
       await openAdvanced(page);
       await receipt.click();
       assert.deepEqual(await page.evaluate(() => __deviceMock.pauseCalls), []);
@@ -2873,7 +2909,7 @@ try {
       assert.equal(await g.page.locator('#connection').textContent(), 'Unknown');
       assert.equal(await g.page.locator('[data-action="reconnect"]').isDisabled(), true);
       if (mode === 'absent') {
-        assert.match(await g.page.locator('#feedback').textContent(), /Installation guide.*before reinstalling/);
+        assert.match(await g.page.locator('#feedback').textContent(), /Chrome or Edge.*Installation guide.*before reinstalling/);
         assert.equal(await g.page.locator('#setup-entry').getAttribute('href'), 'setup.html');
       }
       assert.deepEqual(await g.page.evaluate(() => __deviceMock.standardBrowserCalls.map(call => call.request.action)), ['status']);
@@ -2992,5 +3028,70 @@ try {
   await capture(dark, 'devices-en-pending-dark-mobile.png');
   await stopped.context.close();
   pass('disconnect-and-pause sends the exact fixed action, dark mobile pending layout remains bounded');
+  {
+    const fallbackFix = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = fallbackFix;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
+      await page.evaluate(() => {
+        __deviceMock.officialHostMode = { 'com.agentcontinue.device_wake': 'host-absent' };
+        __deviceMock.runtimeHostMode = { 'com.agentcontinue.device_wake': 'transport' };
+        __deviceMock.doctorHostMode = { 'com.agentcontinue.device_wake': 'host-absent' };
+      });
+      await page.locator('#checkOfficialTunnelStatus').click();
+      await page.waitForFunction(() => /fell back to the working local bridge/i.test(document.querySelector('#officialFeedback').textContent));
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialCalls.slice(1).map(c => c.host)),
+        ['com.agentcontinue.device_wake', 'com.agentcontinue.device_control']);
+      await page.locator('#checkRuntimeStatus').click();
+      await page.waitForFunction(() => __deviceMock.diagnosticCalls.some(c => c.host === 'com.agentcontinue.device_control'));
+      await page.locator('#runOfficialDoctor').click();
+      await page.waitForFunction(() => __deviceMock.doctorCalls.some(c => c.host === 'com.agentcontinue.device_control'));
+      assert.deepEqual(fallbackFix.errors, []);
+      pass('Devices official, runtime, and doctor diagnostics fall back between device_wake and device_control on host-absent/transport');
+    } finally { await fallbackFix.context.close(); }
+  }
+  {
+    const recFix = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'failed', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: null, chatAuthorization: 'not-observed' },
+      startupState: { enabled: 'not-configured', task: 'not-observed', entry: 'not-observed', mechanism: 'none', helper: 'not-observed', profile: 'not-observed', user: 'not-observed' } });
+    const { page } = recFix;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.evaluate(() => { __deviceMock.adoptBindsStartupState = true; });
+      const btn = page.locator('#officialEnableAutoRecovery');
+      assert.equal(await btn.isDisabled(), false, 'unbound paused=null runtime allows consented auto-recovery onboarding');
+      await btn.click();
+      assert.equal(await page.locator('#operationDialog').evaluate(el => el.open), true);
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
+      assert.equal(await page.evaluate(() => __deviceMock.data.officialRuntimeAutoRepairV1), true);
+      assert.equal(await page.locator('#officialRuntimeAutoRepair').isChecked(), true);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls.map(c => c.request.action)),
+        ['official-runtime-adopt', 'official-runtime-repair']);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.startupControlCalls.map(c => c.request.action)),
+        ['official-startup-enable']);
+      assert.equal(await page.evaluate(() => __deviceMock.data.officialRuntimeRepairBlockedV1), null);
+      assert.deepEqual(recFix.errors, []);
+      pass('#officialEnableAutoRecovery adopts, configures sign-in recovery, enables auto-repair, and repairs unhealthy tunnel');
+    } finally { await recFix.context.close(); }
+  }
+  for (const [label, officialState, startupState] of [
+    ['paused=true', { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: true, chatAuthorization: 'not-observed' },
+      { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'bound', user: 'current' }],
+    ['revoked profile', { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' },
+      { enabled: 'disabled', task: 'disabled', helper: 'valid', profile: 'revoked', user: 'current' }],
+  ]) {
+    const fencedFix = await createPage({ granted: true, uiLanguage: 'en', officialState, startupState });
+    const { page } = fencedFix;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 && !document.querySelector('#checkOfficialStartup').disabled);
+      assert.equal(await page.locator('#officialEnableAutoRecovery').isDisabled(), true, `${label} forbids #officialEnableAutoRecovery`);
+      assert.deepEqual(fencedFix.errors, []);
+    } finally { await fencedFix.context.close(); }
+  }
+  pass('#officialEnableAutoRecovery strictly stays disabled for paused=true and revoked profiles');
   console.log(`Device UI: ${checks}/${checks} checks passed (synthetic only; no installed extension or native host).`);
 } finally { await browser.close(); }

@@ -61,7 +61,7 @@
             </dl>
           </div>
           <p id="windowsExistingDevice" hidden><a id="openBrowserManagedDevices" href="devices.html?mode=browser-managed" data-i18n="已安装？打开设备页">Already installed? Open Devices</a></p>
-          <details id="windowsCommandDetails">
+          <details id="windowsCommandDetails" open>
             <summary data-i18n="查看命令与源码要求">Command and source requirements</summary>
             <ol id="windowsSetupSteps">
               <li><strong data-i18n="准备源码与隧道。">Prepare the source and tunnel.</strong> <span data-i18n="仅限全新安装：命令自动下载并核验本版本的安装源码。准备官方隧道 ID 和本机密钥文件路径；无需预先下载或解压安装包。">Fresh installations only: the command downloads and verifies this exact version of the setup source. Prepare the official tunnel ID and local key-file path; no manual bundle download or extraction is needed.</span> <a href="#hosted-prepare-title" data-i18n="准备隧道 ID 和运行密钥文件">Prepare the tunnel ID and runtime-key file</a></li>
@@ -70,20 +70,20 @@
             </ol>
             <pre class="handoff-command install-command" tabindex="0"><code id="windowsBrowserPowerShell"></code></pre>
             <p><a href="https://github.com/1235357/agent-continue/releases" target="_blank" rel="noopener noreferrer" data-i18n="Agent Continue 发布页">Agent Continue releases</a></p>
-            <p data-i18n="不使用 Agent Continue EXE/MSI 安装程序；仅浏览器管理模式注册 Chrome 主机。">No Agent Continue EXE/MSI installer is used; only browser-managed mode registers a Chrome native host.</p>
+            <p data-i18n="不使用 Agent Continue EXE/MSI 安装程序；浏览器管理模式和独立管理中的浏览唤醒注册会同时为当前账户注册 Chrome 与 Edge 主机（管理员模式注册 Chrome 主机，Edge 可兼容读取）。">No Agent Continue EXE/MSI installer is used; current-account browser-managed setup and standalone browser-wake registration register Chrome and Edge hosts for the current user (administrator mode registers Chrome keys that Edge reads).</p>
             <p id="windowsGuidedInputs" data-i18n="引导命令已包含当前扩展 ID，无需导出 JSON。请核对终端显示的扩展 ID，再输入官方隧道 ID 和运行密钥文件的绝对路径。不要粘贴密钥内容。">The guided command includes this extension's ID; no JSON export is needed. Check the extension ID shown in the terminal, then enter the official tunnel ID and absolute path to the runtime-key file. Do not paste the key itself.</p>
             <p id="windowsCommandScope" data-i18n="复制会申请浏览器本机通信权限并准备本页安装意图，不会运行安装。安装只使用当前账户，不请求管理员提权。">Copy requests browser native-messaging permission and prepares setup intent for this page; it does not install anything. Installation uses the current account without requesting administrator elevation.</p>
             <p data-i18n="计划按 Node 22.13.0 或更高版本生成；安装器运行前会重新核对。">The plan assumes Node 22.13.0 or newer; the installer re-checks before running.</p>
             <p id="windowsNodeProvisioning" data-i18n="已有兼容的 Node.js 时直接使用；否则确认后会自动下载并校验官方便携 Node ZIP，只为当前用户安装。不运行 EXE/MSI 安装器，不需要管理员权限，不改系统 PATH。">Setup reuses compatible Node.js. Otherwise, after you confirm, it automatically downloads and verifies the official portable Node ZIP and installs it for the current user only. No EXE/MSI installer, administrator access, or system PATH changes.</p>
             <p id="windowsPolicyHelp" data-i18n="如果 PowerShell 策略阻止脚本，请先核对来源与 SHA-256。受管理电脑请联系管理员；不要绕过策略。">If PowerShell policy blocks the script, verify its source and SHA-256 first. On a managed PC, contact your administrator; do not bypass the policy.</p>
           </details>
-          <details id="windowsBrowserCmdDetails">
+          <details id="windowsBrowserCmdDetails" open>
             <summary data-i18n="改用 CMD 运行">Use CMD instead</summary>
             <pre class="handoff-command install-command" tabindex="0"><code id="windowsBrowserCmd"></code></pre>
             <div class="actions"><button id="copyWindowsBrowserCmd" type="button" disabled data-i18n="复制 CMD 命令">Copy CMD command</button></div>
             <p id="windowsBrowserCmdFeedback" class="feedback" role="status" aria-live="polite"></p>
           </details>
-          <details id="windowsBrowserRecovery">
+          <details id="windowsBrowserRecovery" open>
             <summary data-i18n="浏览器管理安装的只读检查">Read-only browser-managed install check</summary>
             <p data-i18n="请在原版本的已核验、已解压安装包目录中运行下方检查命令。">Run the check below from the verified, extracted setup bundle for the original version.</p>
             <p><span data-i18n="如需下载原版本安装包，请先对照该版本发布的 SHA-256 校验值，再解压。">To obtain the original bundle, find its release and check the ZIP against the published SHA-256 before extracting.</span> <a href="https://github.com/1235357/agent-continue/releases" target="_blank" rel="noopener noreferrer" data-i18n="Agent Continue 发布页">Agent Continue releases</a></p>
@@ -91,7 +91,7 @@
             <pre class="handoff-command install-command" tabindex="0"><code id="windowsBrowserInstallerStatusCommand"></code></pre>
           </details>
         </div>
-        <details id="windowsStandaloneInstall">
+        <details id="windowsStandaloneInstall" open>
         <summary data-i18n="备用：独立管理器和高级命令">Fallback: standalone manager and advanced commands</summary>
         <p data-i18n="如果选择独立管理器，不要同时运行上方浏览器管理命令，也不要用它覆盖现有安装。">Use standalone setup instead of browser-managed setup, not alongside it or over an existing installation.</p>
         <p id="windowsReleaseCheck" data-i18n="仅使用明确提供安装 ZIP 和 SHA-256 校验值的版本。解压前，核对 ZIP 的 SHA-256 是否与该版本公布的校验值完全一致。">Use only a release that provides the setup ZIP and its SHA-256 checksum. Before extracting, compare the ZIP hash with the checksum for that exact release.</p>
@@ -108,7 +108,7 @@
         </details>
         <p data-i18n="安装成功后，如果终端提示可选配对：输入 PAIR 生成配对凭证，或按 Enter 保留连接而不配对。">If the terminal offers pairing after a successful install: Type PAIR to generate a pairing ticket; Enter keeps the connection without pairing.</p>
         <p data-i18n="输入 PAIR 后，同一终端会显示一条临时配对凭证，不会自动打开浏览器。只将整行 ACPAIR1 凭证粘贴到扩展控制面板，不要分享。">PAIR displays a temporary pairing ticket in the same terminal. No browser opens automatically. Paste the entire ACPAIR1 line into the extension controls only. Do not share it.</p>
-        <p data-i18n="如需浏览器的开机与重开自恢复能力，请在解压后的 WindowsSetup 目录改用带 -BrowserManaged 的 PowerShell 引导命令，并在设备页连接后复制内置 Dot 自检与 SSH 维护提示词。">For Chrome wake recovery and current-user OpenSSH setup, run the -BrowserManaged PowerShell guided command inside your extracted WindowsSetup folder, connect from Devices, and copy the built-in Dot self-check, SSH, and maintenance prompt.</p>
+        <p data-i18n="如需 Chrome 或 Edge 的开机与重开自恢复能力，请在解压后的 WindowsSetup 目录改用带 -BrowserManaged 的 PowerShell 引导命令，并在设备页连接后复制内置 Dot 自检与 SSH 维护提示词。">For Chrome or Edge wake recovery and current-user OpenSSH setup, run the -BrowserManaged PowerShell guided command inside your extracted WindowsSetup folder, connect from Devices, and copy the built-in Dot self-check, SSH, and maintenance prompt.</p>
         <div class="actions"><button id="openWindowsLocalControls" type="button" aria-controls="localControlDetails" data-i18n="打开扩展控制面板">Open extension controls</button></div>
         <h4 data-i18n="高级：手动传入参数">Advanced: pass arguments manually</h4>
         <p><a href="#handoff-title" data-i18n="审阅并导出 Windows 配置请求">Review and export a Windows setup request</a></p>
@@ -146,7 +146,7 @@ node .\bin.mjs manager-control --install-dir "$env:LOCALAPPDATA\AgentContinue" -
           <p id="windowsInstallerFeedback" class="feedback" role="status" aria-live="polite"></p>
         </section>
       </div>
-      <details id="windowsInstallCheck">
+      <details id="windowsInstallCheck" open>
         <summary data-i18n="独立管理器桥接诊断">Standalone bridge diagnostics</summary>
         <p data-i18n="此检查仅查询 com.agentcontinue.device_control，不验证浏览器管理的当前账户或管理员桥接，也不会连接设备。">This checks only com.agentcontinue.device_control, not the browser-managed current-account or administrator bridge. It does not connect a device.</p>
         <p id="legacyInstallDetection" class="feedback" role="status" aria-live="polite"></p>
@@ -172,7 +172,7 @@ node .\bin.mjs manager-control --install-dir "$env:LOCALAPPDATA\AgentContinue" -
         <p id="windowsPayloadAuditRemedyFeedback" class="feedback" role="status" aria-live="polite"></p>
       </details>
     </section>
-    <details id="setupAdvanced" class="advanced">
+    <details id="setupAdvanced" class="advanced" open>
       <summary data-i18n="高级：其他平台、JSON 与诊断">Advanced: other platforms, JSON and diagnostics</summary>
       <section aria-labelledby="target-title">
         <h2 id="target-title" data-i18n="安装目标">Installation target</h2>
@@ -230,7 +230,7 @@ node .\bin.mjs manager-control --install-dir "$env:LOCALAPPDATA\AgentContinue" -
         </li>
         <li>
           <strong data-i18n="确认设备已连接。">Confirm the device is connected.</strong>
-          <span data-i18n="在目标设备上启动官方隧道并检查状态。使用 Windows 浏览器管理时，在设备页连接；独立管理模式不需要 Chrome 桥接。设备就绪不代表对话已授权。">Connect the official tunnel on the target device and check its status. For browser-managed Windows, connect from Devices; standalone mode does not need the Chrome bridge. A ready device does not mean any chat is authorized.</span>
+          <span data-i18n="在目标设备上启动官方隧道并检查状态。使用 Windows 浏览器管理时，在设备页连接；独立管理模式不需要 Chrome 或 Edge 桥接。设备就绪不代表对话已授权。">Connect the official tunnel on the target device and check its status. For browser-managed Windows, connect from Devices; standalone mode does not need the Chrome or Edge bridge. A ready device does not mean any chat is authorized.</span>
         </li>
         <li>
           <strong data-i18n="在正确的工作区创建私有插件。">Create a private plugin in the matching workspace.</strong>
@@ -255,7 +255,7 @@ node .\bin.mjs manager-control --install-dir "$env:LOCALAPPDATA\AgentContinue" -
     </section>
     <section id="windowsHandoff" aria-labelledby="windows-handoff-title" hidden>
       <h2 id="windows-handoff-title" tabindex="-1" data-i18n="Windows 请求交接说明">Windows request handoff instructions</h2>
-      <p data-i18n="高级命令需传入已导出 JSON 的绝对路径；引导命令不需要该文件。不要执行 JSON 文件。独立管理模式不需要 Chrome 桥接权限。">Pass the exported JSON's absolute path to an advanced command. Guided setup does not need that file. Do not execute the JSON file. Standalone mode does not need Chrome bridge permission.</p>
+      <p data-i18n="高级命令需传入已导出 JSON 的绝对路径；引导命令不需要该文件。不要执行 JSON 文件。独立管理模式不需要 Chrome 或 Edge 桥接权限。">Pass the exported JSON's absolute path to an advanced command. Guided setup does not need that file. Do not execute the JSON file. Standalone mode does not need Chrome or Edge bridge permission.</p>
       <div id="firstInstallGuidance" hidden>
         <p data-i18n="以下为只读状态：只读取本机检查结果，不写入注册表，也不注册或启动本机主机。">Read-only status: only local check results are read; nothing is written to the registry and no native host is registered or started.</p>
         <pre class="handoff-command" tabindex="0"><code id="firstInstallPreview"></code></pre>
@@ -334,7 +334,7 @@ node .\bin.mjs manager-control --install-dir "$env:LOCALAPPDATA\AgentContinue" -
         <iframe id="localControlFrame" title="Agent Continue local transport" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" hidden></iframe>
       </details>
     </section>
-    <details id="setupResources" class="advanced">
+    <details id="setupResources" class="advanced" open>
       <summary data-i18n="官方入口">Official resources</summary>
     <section aria-labelledby="references-title">
       <h2 id="references-title" data-i18n="官方入口">Official resources</h2>

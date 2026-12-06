@@ -161,7 +161,9 @@ async function main() {
     // The simplified Windows-first entry is visible; legacy OS controls are inside closed advanced details.
     await page.locator('#windowsAccessScope').selectOption('current-account');
     await page.locator('#installConsent').check();
-    await page.locator('#windowsStandaloneInstall > summary').click();
+    if (await page.locator('#windowsStandaloneInstall').getAttribute('open') === null) {
+      await page.locator('#windowsStandaloneInstall > summary').click();
+    }
     await page.locator('#openWindowsLocalControls').click();
     const ticket = page.locator('#localControlTicket');
     const status = page.locator('#localControlStatus');

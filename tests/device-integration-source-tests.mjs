@@ -51,7 +51,8 @@ test('setup handoff stays separate from permissions, scheduling and native contr
   assert.match(setup, /import \{ controlDevice, readOfficialTunnelStatus \} from '\.\/device-control\.js'/);
   assert.deepEqual([...setup.matchAll(/\bcontrolDevice\(([^)\n]*)\)/g)].map(match => match[1]),
     ["runtime, 'status', undefined, 1500", "runtime, 'status', undefined, 5000"]);
-  assert.doesNotMatch(setup, /\b(?:sendNativeMessage|connectNative)\s*\(|chrome\.tabs|\bfetch\s*\(|chrome\.downloads|window\.open/);
+  assert.doesNotMatch(setup, /\b(?:sendNativeMessage|connectNative)\s*\(|\bfetch\s*\(|chrome\.downloads|window\.open/);
+  assert.deepEqual([...setup.matchAll(/\bchrome\.tabs\??\.(\w+)/g)].map(match => match[1]), ['getCurrent', 'create']);
   assert.deepEqual([...setup.matchAll(/\bpermissions\??\.request\(([^)]*)\)/g)].map(match => match[1]),
     ['permissions', "{ permissions: ['nativeMessaging'] }"]);
   assert.match(setup, /const permissions = \{ origins: \[\.\.\.WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS\] \};/);

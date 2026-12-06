@@ -230,8 +230,8 @@ try {
   await devices.waitForFunction(() => !document.querySelector('[data-action="status"]')?.disabled);
   assert.equal(devices.url(), `chrome-extension://${id}/devices.html?mode=browser-managed`);
   assert.equal(await devices.title(), 'Agent Continue | Devices');
-  assert.equal(await devices.locator('#device-advanced').getAttribute('open'), null);
-  await devices.locator('#device-advanced > summary').click();
+  assert.notEqual(await devices.locator('#device-advanced').getAttribute('open'), null);
+  assert.equal(await devices.locator('#extension-id').isVisible(), true);
   assert.equal(await devices.locator('#extension-id').innerText(), id);
   assert.equal(await devices.evaluate(() => chrome.permissions.contains({ permissions: ['nativeMessaging'] })), false);
   assert.equal(await devices.locator('#permission').innerText(), 'Not granted');
@@ -246,8 +246,8 @@ try {
   await devices.getByRole('link', { name: 'Windows command setup and local controls', exact: true }).click();
   await devices.waitForFunction(() => !document.querySelector('#language')?.disabled);
   assert.equal(devices.url(), `chrome-extension://${id}/setup.html`);
-  assert.equal(await devices.locator('#setupAdvanced').getAttribute('open'), null);
-  await devices.locator('#setupAdvanced > summary').click();
+  assert.notEqual(await devices.locator('#setupAdvanced').getAttribute('open'), null);
+  assert.equal(await devices.locator('#extension-id').isVisible(), true);
   assert.equal(await devices.locator('#extension-id').innerText(), id);
   await devices.waitForFunction(() => document.querySelector('#browser-permission').textContent === 'Not granted');
   assert.equal(await devices.locator('#target').inputValue(), 'windows');

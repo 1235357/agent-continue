@@ -112,7 +112,7 @@ const catalog = {
   '准备专用隧道。': 'Prepare a dedicated tunnel.',
   '在 OpenAI Platform 中创建隧道，并关联将使用该插件的 ChatGPT 工作区。把受限运行密钥保存在目标设备上；终端只接收本机密钥文件的路径。不要把运行密钥粘贴到扩展、对话或配置请求。': 'Create a tunnel in OpenAI Platform and associate it with the ChatGPT workspace that will use the plugin. Keep the restricted runtime key on the target device and enter only the key-file path in the terminal. Do not paste the runtime key into the extension, a chat, or a setup request.',
   '确认设备已连接。': 'Confirm the device is connected.',
-  '在目标设备上启动官方隧道并检查状态。使用 Windows 浏览器管理时，在设备页连接；独立管理模式不需要 Chrome 桥接。设备就绪不代表对话已授权。': 'Connect the official tunnel on the target device and check its status. For browser-managed Windows, connect from Devices; standalone mode does not need the Chrome bridge. A ready device does not mean any chat is authorized.',
+  '在目标设备上启动官方隧道并检查状态。使用 Windows 浏览器管理时，在设备页连接；独立管理模式不需要 Chrome 或 Edge 桥接。设备就绪不代表对话已授权。': 'Connect the official tunnel on the target device and check its status. For browser-managed Windows, connect from Devices; standalone mode does not need the Chrome or Edge bridge. A ready device does not mean any chat is authorized.',
   '已安装？打开设备页': 'Already installed? Open Devices',
   '推荐：由浏览器管理 Windows 连接': 'Recommended: browser-managed Windows',
   '仅用于全新安装。运行一个命令后输入 REGISTER，确认注册当前扩展的本机控制桥；留空取消。此步骤不会启动隧道。': 'For a fresh installation only. Run one command and type REGISTER to register the native bridge for this extension, or leave it blank to cancel. This does not connect the tunnel.',
@@ -137,7 +137,7 @@ const catalog = {
   '安装中断后的检查': 'If installation stops',
   '安装结果不明时，不要删除目录或重复安装。使用原安装路径查询首次连接结果，即使没有显示操作 ID 也可以检查。': 'If the result is unclear, do not delete the directory or reinstall. Check the first connection attempt using the original install path, even if no operation ID was displayed.',
   '需要报告问题时，请提供扩展版本和错误代码；不要上传密钥文件、完整路径或原始终端输出。卸载选项目前只生成计划，不会清理文件；待检查不等于已完成。': 'For an issue report, share the extension version and error code, not key files, full paths or raw terminal output. The uninstall option currently generates a plan only; it does not remove files. Pending review does not mean completed.',
-  '不使用 Agent Continue EXE/MSI 安装程序；仅浏览器管理模式注册 Chrome 主机。': 'No Agent Continue EXE/MSI installer is used; only browser-managed mode registers a Chrome native host.',
+  '不使用 Agent Continue EXE/MSI 安装程序；浏览器管理模式和独立管理中的浏览唤醒注册会同时为当前账户注册 Chrome 与 Edge 主机（管理员模式注册 Chrome 主机，Edge 可兼容读取）。': 'No Agent Continue EXE/MSI installer is used; current-account browser-managed setup and standalone browser-wake registration register Chrome and Edge hosts for the current user (administrator mode registers Chrome keys that Edge reads).',
   '请在原版本的已核验、已解压安装包目录中运行下方检查命令。': 'Run the check below from the verified, extracted setup bundle for the original version.',
   '请在已核验、已解压的安装包目录中运行下方的备用命令。': 'Run the fallback commands below from the verified, extracted setup bundle.',
   '如需下载原版本安装包，请先对照该版本发布的 SHA-256 校验值，再解压。': 'To obtain the original bundle, find its release and check the ZIP against the published SHA-256 before extracting.',
@@ -155,7 +155,7 @@ const catalog = {
   'PowerShell（支持补装便携 Node）': 'PowerShell (can provision portable Node)',
   '暂停与恢复': 'Pause and reconnect',
   '使用便携 Node 时的管理命令': 'Manage with portable Node',
-  '如需浏览器的开机与重开自恢复能力，请在解压后的 WindowsSetup 目录改用带 -BrowserManaged 的 PowerShell 引导命令，并在设备页连接后复制内置 Dot 自检与 SSH 维护提示词。': 'For Chrome wake recovery and current-user OpenSSH setup, run the -BrowserManaged PowerShell guided command inside your extracted WindowsSetup folder, connect from Devices, and copy the built-in Dot self-check, SSH, and maintenance prompt.',
+  '如需 Chrome 或 Edge 的开机与重开自恢复能力，请在解压后的 WindowsSetup 目录改用带 -BrowserManaged 的 PowerShell 引导命令，并在设备页连接后复制内置 Dot 自检与 SSH 维护提示词。': 'For Chrome or Edge wake recovery and current-user OpenSSH setup, run the -BrowserManaged PowerShell guided command inside your extracted WindowsSetup folder, connect from Devices, and copy the built-in Dot self-check, SSH, and maintenance prompt.',
   '安装成功后，如果终端提示可选配对：输入 PAIR 生成配对凭证，或按 Enter 保留连接而不配对。': 'If the terminal offers pairing after a successful install: Type PAIR to generate a pairing ticket; Enter keeps the connection without pairing.',
   '输入 PAIR 后，同一终端会显示一条临时配对凭证，不会自动打开浏览器。只将整行 ACPAIR1 凭证粘贴到扩展控制面板，不要分享。': 'PAIR displays a temporary pairing ticket in the same terminal. No browser opens automatically. Paste the entire ACPAIR1 line into the extension controls only. Do not share it.',
   '打开扩展控制面板': 'Open extension controls',
@@ -176,8 +176,8 @@ const catalog = {
   '本机会话记录不可用。只能查看状态。': 'The local session journal is unavailable. Only status checks are allowed.',
   '本机控制正忙。请先检查状态，再决定是否操作。': 'Local controls are busy. Check status before starting another action.',
   '无法在面板恢复时，可在原设备上用操作编号查询原回执。查询不会重新执行操作。紧急断开可使用终端的暂停命令。': 'If the panel cannot recover the receipt, query the operation ID on the original device. This does not replay the action. The terminal pause command remains available for urgent disconnection.',
-  '仅限既有 Chrome 桥接': 'Existing Chrome bridge only',
-  '高级命令需传入已导出 JSON 的绝对路径；引导命令不需要该文件。不要执行 JSON 文件。独立管理模式不需要 Chrome 桥接权限。': 'Pass the exported JSON\'s absolute path to an advanced command. Guided setup does not need that file. Do not execute the JSON file. Standalone mode does not need Chrome bridge permission.',
+  '仅限既有 Chrome 或 Edge 桥接': 'Existing Chrome or Edge bridge only',
+  '高级命令需传入已导出 JSON 的绝对路径；引导命令不需要该文件。不要执行 JSON 文件。独立管理模式不需要 Chrome 或 Edge 桥接权限。': 'Pass the exported JSON\'s absolute path to an advanced command. Guided setup does not need that file. Do not execute the JSON file. Standalone mode does not need Chrome or Edge bridge permission.',
   'macOS 官方客户端应通过 brew install openai/tools/tunnel-client 安装；不要绕过 Gatekeeper。安装官方客户端并不等于安装本扩展的原生桥接。stdio 模式下每个隧道仅允许一个活动运行时；替换前先停止旧实例。': "On macOS, install the official client with brew install openai/tools/tunnel-client; do not bypass Gatekeeper. Installing the official client does not install this extension's native bridge. In stdio mode, keep only one active runtime per tunnel; stop the old instance before replacing it.",
   'Agent Continue | 设备设置': 'Agent Continue | Device Setup',
   '跳至设备设置': 'Skip to device setup', '设备设置': 'Device Setup',
@@ -830,6 +830,25 @@ async function downloadWindowsInstaller(event) {
   }
 }
 
+const BROWSER_WAKE_HOST = 'com.agentcontinue.device_wake';
+async function ensureFullTabView() {
+  if (typeof globalThis.chrome?.tabs?.getCurrent !== 'function' ||
+      typeof globalThis.chrome?.tabs?.create !== 'function' ||
+      globalThis.top !== globalThis.window) return false;
+  let currentTab = null;
+  try { currentTab = await globalThis.chrome.tabs.getCurrent(); } catch { return false; }
+  if (currentTab) return false;
+  try {
+    const created = await globalThis.chrome.tabs.create({ url: globalThis.location.href });
+    if (Number.isInteger(created?.id)) {
+      globalThis.close?.();
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+async function startSetupPage() {
 $('downloadWindowsInstaller').addEventListener('click', event => void downloadWindowsInstaller(event));
 $('cancelWindowsInstaller').addEventListener('click', () => installerController?.abort());
 
@@ -880,7 +899,14 @@ async function checkExistingMcp({ requestPermission = false, trusted = false } =
       existingMcpDiagnosticFeedback = '本机诊断不可用；未启动或修复任何组件。';
       return;
     }
-    const result = await readOfficialTunnelStatus(runtime, undefined, 5000);
+    let result = await readOfficialTunnelStatus(runtime, undefined, 5000);
+    if (sequence === existingMcpDiagnosticSequence &&
+        result.kind === 'unavailable' &&
+        ['host-absent', 'transport'].includes(result.reason)) {
+      const fallback = await readOfficialTunnelStatus(runtime, undefined, 5000, BROWSER_WAKE_HOST);
+      if (sequence !== existingMcpDiagnosticSequence) return;
+      if (fallback.kind === 'observed') result = fallback;
+    }
     if (sequence !== existingMcpDiagnosticSequence) return;
     if (result.kind === 'observed') {
       existingMcpDiagnostic = result;
@@ -1269,3 +1295,5 @@ async function detectInstallation() {
     }
   }
 }
+}
+if (!(await ensureFullTabView())) await startSetupPage();
