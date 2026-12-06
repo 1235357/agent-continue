@@ -121,7 +121,9 @@ export function renderDeviceStatusLine(view, language = 'en') {
 
 }
 
-const HOST = 'com.agentcontinue.device_control';const exactKeys = (value, required) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+const HOST = 'com.agentcontinue.device_control';
+const BROWSER_WAKE_HOST = 'com.agentcontinue.device_wake';
+const exactKeys = (value, required) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key));
 const validOfficialState = value => exactKeys(value, ['mcp', 'mcpHealth', 'configuration', 'client', 'tunnel', 'paused', 'chatAuthorization']) &&
   ['configured', 'missing', 'invalid'].includes(value.mcp) &&
@@ -140,7 +142,25 @@ const validOfficialStartupState = value => exactKeys(value, ['enabled', 'task', 
   ['bound', 'not-adopted', 'revoked', 'drift', 'not-observed', 'unknown'].includes(value.profile) &&
   ['current', 'mismatch', 'unknown', 'not-observed'].includes(value.user);
 
-// Read-only by construction for both readers: each sends exactly one diagnostic action that the
+async function queryBridgeHost(runtime, host, action, timeoutMs) {
+  const id = globalThis.crypto?.randomUUID?.() ?? String(Date.now());
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, { version: 1, id, action })),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error('timeout'), { isTimeout: true })), timeoutMs);
+      }),
+    ]);
+    return { responded: true, timedOut: false, id, response };
+  } catch (error) {
+    return { responded: false, timedOut: error?.isTimeout === true, id, response: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Read-only by construction for both readers: each sends at most one query per bridge that the
 // native host answers without starting, stopping, repairing, revoking, or installing anything.
 async function readDiagnosticState(runtime, action, validateState, timeoutMs) {
   if (!runtime || typeof runtime.permissions?.contains !== 'function') return { status: 'notPermitted' };
@@ -148,19 +168,15 @@ async function readDiagnosticState(runtime, action, validateState, timeoutMs) {
   try { granted = await runtime.permissions.contains({ permissions: ['nativeMessaging'] }); } catch { granted = false; }
   if (granted !== true) return { status: 'notPermitted' };
   if (typeof runtime.sendNativeMessage !== 'function') return { status: 'unavailable' };
-  const id = globalThis.crypto?.randomUUID?.() ?? String(Date.now());
-  let response;
-  let timer;
-  try {
-    response = await Promise.race([
-      Promise.resolve().then(() => runtime.sendNativeMessage(HOST, { version: 1, id, action })),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
-    ]);
-  } catch {
-    return { status: 'unavailable', reason: 'bridge' };
-  } finally {
-    clearTimeout(timer);
+  const deadline = Date.now() + timeoutMs;
+  let attempt = await queryBridgeHost(runtime, HOST, action, timeoutMs);
+  if (!attempt.responded && !attempt.timedOut) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return { status: 'unavailable', reason: 'bridge' };
+    attempt = await queryBridgeHost(runtime, BROWSER_WAKE_HOST, action, remaining);
   }
+  if (!attempt.responded) return { status: 'unavailable', reason: 'bridge' };
+  const { response, id } = attempt;
   const state = response?.state;
   if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) || response.version !== 1 ||
       response.id !== id || response.action !== action || response.ok !== true ||

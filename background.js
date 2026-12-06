@@ -16,6 +16,7 @@ import { bindAdministratorControls, ADMIN_CONTROL_MESSAGES } from './admin-contr
 import { bindInstallationPause } from './admin-installation-pause.js';
 import { bindSetupInstallation, SETUP_MESSAGES } from './setup-controller.js';
 import { bindCurrentAccountSetup } from './current-account-setup.js';
+import { createOfficialBrowserRecovery, OFFICIAL_RECOVERY_ALARM } from './official-browser-recovery.js';
 
 let setupInstallation, currentAccountSetup;
 const browserWake = bindBrowserWake(chrome, {
@@ -2552,6 +2553,30 @@ async function ensureInitialized() {
   }
   await initialized;
 }
+let bootRecoveryInitiated = false;
+const officialRecovery = createOfficialBrowserRecovery({
+  runtime: chrome.runtime,
+  permissions: chrome.permissions,
+  storageLocal: chrome.storage?.local,
+  storageSession: chrome.storage?.session,
+  alarms: chrome.alarms,
+  locks: globalThis.navigator?.locks,
+  async recordDiagnostic(diagnostic, trigger) {
+    const clean = sanitizeNativeBridgeDiagnostic(diagnostic);
+    if (!clean) return;
+    const mappedTrigger = trigger === 'alarm' ? 'alarm' : trigger === 'startup' ? 'startup' : 'initialize';
+    const event = nativeBridgeEvent(clean);
+    await recordActivityEvent(event, event === 'ready' ? t('本机控制桥调用完成。') : t('本机控制桥调用失败。'),
+      { ...clean, trigger: mappedTrigger });
+  },
+});
+void initialized.then(async () => {
+  await Promise.resolve();
+  if (!bootRecoveryInitiated) {
+    bootRecoveryInitiated = true;
+    await officialRecovery.runRecovery({ trigger: 'initialize' });
+  }
+}).catch(() => undefined);
 async function readDiagnosticsState() {
   let timer, local, session;
   const readLocal = Promise.resolve().then(() => chrome.storage.local.get(['logs', 'deliveryDiagnostics', 'diagnosticsHealth']))
@@ -2996,6 +3021,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === OFFICIAL_RECOVERY_ALARM) {
+    ensureInitialized().then(() => officialRecovery.runRecovery({ trigger: 'alarm' })).catch(() => undefined);
+    return;
+  }
   if (alarm.name !== ALARM_NAME) return;
   const version = intentVersion;
   ensureInitialized().then(() => runRound(false, null, version)).catch(() => undefined);
@@ -3057,8 +3086,10 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }).catch(() => undefined);
 });
 chrome.runtime.onStartup?.addListener?.(() => {
+  bootRecoveryInitiated = true;
   const version = intentVersion;
   ensureInitialized().then(async () => {
+    await officialRecovery.runRecovery({ trigger: 'startup' }).catch(() => undefined);
     const observed = await getJob();
     if (!observed?.enabled || version !== intentVersion) return;
     const running = await transact(async () => {

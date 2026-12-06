@@ -922,8 +922,7 @@ for (const [id, resource] of [['setupWindows', 'setup.html'], ['manageDevices', 
   $(id).addEventListener('click', async () => {
     try {
       await persistDraftNow();
-      if (fullView || id === 'manageDevices') await openExtensionPage(chrome.runtime.getURL(resource));
-      else location.assign(chrome.runtime.getURL(resource));
+      await openExtensionPage(chrome.runtime.getURL(resource));
     } catch { tell(t('无法打开设备设置或控制页面。'), true); }
   });
 }

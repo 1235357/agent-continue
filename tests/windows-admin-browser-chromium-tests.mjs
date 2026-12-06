@@ -14,7 +14,7 @@ const generation = 'f'.repeat(32);
 const pauseOperation = 'a'.repeat(32);
 const target = generation + ':' + pauseOperation;
 const idleTarget = generation + ':idle';
-const workerDependencies = ['background.js', 'i18n.js', 'i18n-runtime.js', 'config.js', 'adapter.js',
+const workerDependencies = ['background.js', 'official-browser-recovery.js', 'device-control.js', 'i18n.js', 'i18n-runtime.js', 'config.js', 'adapter.js',
   'editor-commit.js', 'delivery-diagnostics.js', 'native-bridge-diagnostics.js', 'current-account-setup.js', 'setup-handoff.js',
   'admin-control.js', 'admin-installation-pause.js', 'setup-controller.js'];
 function remapSetupHandoff(source, device, admin) {
@@ -105,7 +105,7 @@ test(fullBackground ? 'disposable Windows Chromium full background refuses uncon
       await fs.writeFile(path.join(extension, 'browser-wake-source.js'), remapWake(
         await fs.readFile(new URL('browser-wake.js', project), 'utf8'), setupHost));
       await fs.writeFile(path.join(extension, 'browser-wake.js'),
-        "export { validPreparedReference } from './browser-wake-source.js'; " +
+        "export { validPreparedReference, BROWSER_WAKE_HOST } from './browser-wake-source.js'; " +
         "export const BROWSER_DEVICE_MESSAGE = 'BROWSER_DEVICE_CONTROL_V1'; export const bindBrowserWake = () => null;");
       // Legacy routing is a distinct contract. The companion full-background
       // case keeps this real binder and verifies that unknown support cannot downgrade.

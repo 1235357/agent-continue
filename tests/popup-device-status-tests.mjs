@@ -244,3 +244,53 @@ test('popup reads the startup recovery state on open and from the button without
     'the click handler keeps exactly one permission request: the nativeMessaging prompt');
   assert.match(popup, /function renderDeviceStartupState\(\)/, 'the startup line gets its own render function');
 });
+
+test('readDeviceTunnelState and readDeviceStartupState fall back to device_wake on pre-timeout rejection only', async () => {
+  for (const [reader, action, sampleState] of [
+    [readDeviceTunnelState, 'official-tunnel-status', officialState()],
+    [readDeviceStartupState, 'official-startup-status', officialStartupState()],
+  ]) {
+    const wakeFallback = fakeRuntime({
+      async sendNativeMessage(host, request) {
+        if (host === 'com.agentcontinue.device_control') throw new Error('Specified native messaging host not found.');
+        assert.equal(host, 'com.agentcontinue.device_wake');
+        return { version: 1, id: request.id, action, ok: true, state: sampleState };
+      },
+    });
+    const res = await reader({
+      ...wakeFallback,
+      async sendNativeMessage(host, request) {
+        wakeFallback.nativeCalls.push([host, structuredClone(request)]);
+        if (host === 'com.agentcontinue.device_control') throw new Error('Specified native messaging host not found.');
+        return { version: 1, id: request.id, action, ok: true, state: sampleState };
+      },
+    });
+    assert.equal(res.status, 'observed');
+    assert.deepEqual(wakeFallback.nativeCalls.map(([h]) => h), [
+      'com.agentcontinue.device_control',
+      'com.agentcontinue.device_wake',
+    ]);
+  }
+
+  const timedOutCalls = [];
+  const timedOutRuntime = {
+    permissions: { async contains() { return true; } },
+    sendNativeMessage(host, request) {
+      timedOutCalls.push([host, request.action]);
+      return new Promise(() => {});
+    },
+  };
+  assert.deepEqual(await readDeviceTunnelState(timedOutRuntime, 25), { status: 'unavailable', reason: 'bridge' });
+  assert.deepEqual(timedOutCalls, [['com.agentcontinue.device_control', 'official-tunnel-status']]);
+
+  const invalidCalls = [];
+  const invalidRuntime = {
+    permissions: { async contains() { return true; } },
+    async sendNativeMessage(host, request) {
+      invalidCalls.push([host, request.action]);
+      return { version: 1, id: 'wrong', action: request.action, ok: true, state: officialState() };
+    },
+  };
+  assert.deepEqual(await readDeviceStartupState(invalidRuntime), { status: 'unavailable', reason: 'bridge' });
+  assert.deepEqual(invalidCalls, [['com.agentcontinue.device_control', 'official-startup-status']]);
+});

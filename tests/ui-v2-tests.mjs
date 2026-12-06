@@ -864,8 +864,7 @@ try {
   for (const full of [false, true]) for (const enabled of [false, true])
   for (const [id, destination] of [['setupWindows', 'setup.html'], ['manageDevices', 'devices.html?mode=browser-managed']])
   for (const fallback of ['none', 'reject', 'ignore']) {
-    const attemptsTab = full || id === 'manageDevices';
-    if (!attemptsTab && fallback !== 'none') continue;
+    const attemptsTab = true;
     const { page, context, errors } = await createPage({ full, enabled });
     assert.equal(await page.locator('#manageDevices').isVisible(), true, 'device controls are reachable before visiting Settings');
     assert.equal(await page.locator('#manageDevices').count(), 1, 'there is one device controls shortcut');
