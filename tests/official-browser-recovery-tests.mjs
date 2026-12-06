@@ -322,3 +322,28 @@ test('startup queues under Web Lock while initialize uses ifAvailable and yields
   assert.deepEqual(await recovery.runRecovery({ trigger: 'initialize' }), { recovered: false, reason: 'already-checked' });
   assert.deepEqual(h.lockCalls.map(c => c.options), [null, { ifAvailable: true }, { ifAvailable: true }]);
 });
+
+test('runRecovery fails closed with block-clear-failed when clearing repair block fails post-repair', async () => {
+  const h = createHarness({
+    onSend(_host, request, harness) {
+      if (request.action === 'official-tunnel-status') {
+        return { version: 1, id: request.id, action: request.action, ok: true, state: baseState() };
+      }
+      if (request.action === 'official-runtime-repair') {
+        harness.failNextLocalSet = 1;
+        return {
+          version: 1, id: request.id, action: request.action, ok: true,
+          operation: { id: request.id, action: 'repair', status: 'settled' },
+          state: baseState({ client: 'running', tunnel: 'ready', mcpHealth: 'ready' }),
+        };
+      }
+      throw new Error('unexpected action');
+    },
+  });
+  const res = await createOfficialBrowserRecovery(h).runRecovery({ trigger: 'startup' });
+  assert.equal(res && res.recovered === false && res.reason === 'block-clear-failed', true);
+  assert.ok(h.localData[OFFICIAL_REPAIR_BLOCK_KEY] && typeof h.localData[OFFICIAL_REPAIR_BLOCK_KEY].id === 'string');
+  assert.deepEqual(h.clearedAlarms, [OFFICIAL_RECOVERY_ALARM, OFFICIAL_RECOVERY_ALARM]);
+  assert.equal(h.diagnostics.at(-1).diagnostic.operationStatus, 'unknown');
+  assert.equal(h.diagnostics.at(-1).diagnostic.outcome, 'unavailable');
+});

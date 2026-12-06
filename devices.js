@@ -1446,7 +1446,8 @@ function officialActionPermitted(action, state = controller.getState(), { ignore
           : ['task-scheduler', 'none'].includes(st.mechanism) && ['disabled', 'ready', 'not-observed'].includes(st.task));
       if (!helperOk) return false;
     } else if (st.helper !== 'valid' || st.user !== 'current' ||
-        st.mechanism === 'conflict' || st.task === 'conflict' || st.entry === 'conflict') {
+        !['task-scheduler', 'startup-folder'].includes(st.mechanism) ||
+        st.task === 'conflict' || st.entry === 'conflict') {
       return false;
     }
     return needsAdopt || !officialAutoRepairEnabled || st.enabled !== 'enabled' || needsOfficialRepair(value);
@@ -1987,7 +1988,7 @@ async function executeOfficialControl(action, automatic = false) {
           verifiedSt.enabled === 'enabled' &&
           verifiedSt.helper === 'valid' &&
           verifiedSt.user === 'current' &&
-          verifiedSt.mechanism !== 'conflict' &&
+          ['task-scheduler', 'startup-folder'].includes(verifiedSt.mechanism) &&
           verifiedSt.task !== 'conflict' &&
           verifiedSt.entry !== 'conflict'
         );

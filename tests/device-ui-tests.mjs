@@ -2088,7 +2088,7 @@ try {
         }), { calls: [], schedulerCalls: [], adminCalls: [], pauseCalls: [], reconcileCalls: [], permissionRequests: [], writes: [] });
         assert.deepEqual(errors, []);
         assert.deepEqual(network, []);
-        pass(`Advanced starts collapsed and supports Enter/Space without overflow or device effects at ${width}px (${uiLanguage})`);
+        pass(`Advanced starts expanded and supports Enter/Space without overflow or device effects at ${width}px (${uiLanguage})`);
       } finally { await context.close(); }
     }
   }
@@ -3136,6 +3136,55 @@ try {
       assert.deepEqual(autoRepairProbeFail.errors, []);
       pass('background official auto-repair probe failure never emits onboarding copy');
     } finally { await autoRepairProbeFail.context.close(); }
+  }
+  for (const mechanism of ['none', 'unknown']) {
+    const brokenMech = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' },
+      startupState: { enabled: 'enabled', task: 'not-observed', entry: 'not-observed', mechanism, helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = brokenMech;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 && !document.querySelector('#checkOfficialStartup').disabled);
+      assert.equal(await page.locator('#officialEnableAutoRecovery').isDisabled(), true, `enabled startup with mechanism=${mechanism} forbids #officialEnableAutoRecovery`);
+      assert.deepEqual(brokenMech.errors, []);
+    } finally { await brokenMech.context.close(); }
+  }
+  pass('#officialEnableAutoRecovery rejects pre-enabled startup records without active task-scheduler or startup-folder mechanism');
+  {
+    const unverifiedPostEnable = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' },
+      startupState: { enabled: 'disabled', task: 'disabled', entry: 'not-observed', mechanism: 'none', helper: 'valid', profile: 'bound', user: 'current' } });
+    const { page } = unverifiedPostEnable;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => !document.querySelector('#officialEnableAutoRecovery').disabled);
+      await page.locator('#officialEnableAutoRecovery').click();
+      await page.waitForFunction(() => document.querySelector('#operationDialog').open);
+      await page.evaluate(() => {
+        const orig = chrome.runtime.sendNativeMessage;
+        let enableSeen = false;
+        chrome.runtime.sendNativeMessage = async (host, req) => {
+          const res = await orig(host, req);
+          if (req.action === 'official-startup-enable') {
+            enableSeen = true;
+            __deviceMock.startupState = { enabled: 'enabled', task: 'not-observed', entry: 'not-observed', mechanism: 'none', helper: 'valid', profile: 'bound', user: 'current' };
+            return { ...res, state: structuredClone(__deviceMock.startupState) };
+          }
+          if (enableSeen && req.action === 'official-startup-status') {
+            return { ...res, state: { enabled: 'enabled', task: 'not-observed', entry: 'not-observed', mechanism: 'none', helper: 'valid', profile: 'bound', user: 'current' } };
+          }
+          return res;
+        };
+      });
+      await page.locator('#confirmOperation').click();
+      await page.waitForFunction(() => /Sign-in recovery setup did not complete/i.test(document.querySelector('#officialRuntimeFeedback').textContent));
+      assert.notEqual(await page.evaluate(() => __deviceMock.data.officialRuntimeAutoRepairV1), true);
+      assert.equal(await page.locator('#officialRuntimeAutoRepair').isChecked(), false);
+      assert.deepEqual(unverifiedPostEnable.errors, []);
+      pass('#officialEnableAutoRecovery startupVerified rejects post-enable enabled state with mechanism=none');
+    } finally { await unverifiedPostEnable.context.close(); }
   }
   console.log(`Device UI: ${checks}/${checks} checks passed (synthetic only; no installed extension or native host).`);
 } finally { await browser.close(); }
