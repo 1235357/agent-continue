@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+- Added opt-in unlimited progression mode (`config.js`, `background.js`, `adapter.js`, `popup.html`, `popup.js`, i18n): `#enableUnlimitedMode` 1-click preset, `unlimitedTakeover` (removes the 3-reply takeover cap while keeping token deduplication), and `autoContinueGeneration` (clicks `"Continue generating"` or error-context `"Retry"` / `"Regenerate"` up to 5 times per turn without touching healthy regenerate buttons).
+- Added read-only 409 init notification and discovered MCP tool inspection (`official-mcp-tools` in `native/desktop-commander/device-native-host.mjs` and `runtime-diagnostics.mjs`, `readOfficialMcpTools` in `device-control.js`, and explicit `#checkOfficialMcpTools` control in `devices.html` / `devices.js`).
+- Added Windows Firefox native-wake support alongside Chrome and Edge (`syncFirefoxNativeHost` and `firefoxWakeLayout` in `native/bootstrap/browser-wake-registration.mjs`, `isFirefoxWakeArgs` in `native/desktop-commander/device-native-host.mjs`) and Firefox CI build/verification in `.github/workflows/test.yml` and `.github/workflows/release.yml`.
+
+### Fixed
+- Fixed nested Radix/React portal `[role="dialog"]` wrappers false-blocking Dot `"Always allow this tool?"` modals (`leafDialogMatches` and `overlappingBackdropModal` containment checks in `adapter.js`), and accelerated two-step inline card → modal follow-up scans (`content.js` `bypassMinGap` and `background.js` `FAST_RETRY_MS` / `350ms` `SCAN_DIALOG_CONTEXT`).
+- Fixed `controlOfficialRuntime` (`native/desktop-commander/runtime-diagnostics.mjs`) to self-heal broken `official-runtime.json` `clientPath` values, forward `MCP_STDIO_SEND_INITIALIZED_NOTIFICATION=true`, and atomically restore custom adopted profile bytes when `tunnel-client runtimes connect` rewrites `<profile>.yaml` without custom MCP flags.
+
 ## [3.8.1] - 2026-12-06
 
 ### Fixed
