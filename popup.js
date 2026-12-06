@@ -25,7 +25,7 @@ const request = message => chrome.runtime.sendMessage(message);
 const fallbackConfig = {
   ...DEFAULT_CONFIG, intervalMinutes: DEFAULT_CONFIG.intervalMinutes ?? 20,
   mode: 'repeat', queue: [], scheduleMode: 'interval', keepAwake: false,
-  autoAllow: false, autoAuthorizeTakeover: false, takeoverReply: '',
+  autoAllow: false, autoAuthorizeTakeover: false, unlimitedTakeover: false, autoContinueGeneration: false, takeoverReply: '',
   startImmediately: false, waitForIdle: false, sendMethod: 'auto',
   quietHours: { enabled: false, start: '23:00', end: '07:00' },
 };
@@ -81,7 +81,7 @@ let targetSignature = '';
 let queueSignature = '';
 let currentSourceIdentity = null;
 const configFields = ['interval', 'maxSends', 'stopMarkers', 'preventDiscard', 'mode',
-  'scheduleMode', 'startImmediately', 'waitForIdle', 'autoAllow', 'autoAuthorizeTakeover', 'takeoverReply', 'sendMethod', 'quietEnabled', 'quietStart', 'quietEnd'];
+  'scheduleMode', 'startImmediately', 'waitForIdle', 'autoAllow', 'autoAuthorizeTakeover', 'unlimitedTakeover', 'autoContinueGeneration', 'takeoverReply', 'sendMethod', 'quietEnabled', 'quietStart', 'quietEnd'];
 const editableButtons = ['importPrompt', 'importQueue', 'addToQueue', 'loadTemplate', 'deleteTemplate', 'exportPromptTxt',
   'saveTemplate', 'importConfig', 'saveQueueItem'];
 const eventLabels = () => ({
@@ -166,6 +166,8 @@ function gatherConfig() {
     waitForIdle: $('waitForIdle').checked,
     autoAllow: $('autoAllow').checked,
     autoAuthorizeTakeover: $('autoAuthorizeTakeover').checked,
+    unlimitedTakeover: $('unlimitedTakeover').checked,
+    autoContinueGeneration: $('autoContinueGeneration').checked,
     takeoverReply: $('takeoverReply').value,
     sendMethod: $('sendMethod').value,
     keepAwake: $('keepAwake').checked,
@@ -430,13 +432,13 @@ function paint(job) {
     stopMarkers: (config.stopMarkers || []).join('\n'), mode: config.mode, scheduleMode: config.scheduleMode, takeoverReply: config.takeoverReply ?? '', sendMethod: config.sendMethod,
     quietStart: config.quietHours.start, quietEnd: config.quietHours.end })) setField(id, value);
   for (const [id, value] of Object.entries({ preventDiscard: config.preventDiscard, keepAwake: config.keepAwake,
-    startImmediately: config.startImmediately, waitForIdle: config.waitForIdle, autoAllow: config.autoAllow, taskAutoAllow: config.autoAllow, autoAuthorizeTakeover: config.autoAuthorizeTakeover, taskAutoAuthorizeTakeover: config.autoAuthorizeTakeover, quietEnabled: config.quietHours.enabled })) $(id).checked = !!value;
+    startImmediately: config.startImmediately, waitForIdle: config.waitForIdle, autoAllow: config.autoAllow, taskAutoAllow: config.autoAllow, autoAuthorizeTakeover: config.autoAuthorizeTakeover, taskAutoAuthorizeTakeover: config.autoAuthorizeTakeover, unlimitedTakeover: config.unlimitedTakeover, autoContinueGeneration: config.autoContinueGeneration, quietEnabled: config.quietHours.enabled })) $(id).checked = !!value;
   $('start').hidden = enabled || activating; $('start').disabled = !loaded || busy;
   $('pause').hidden = !enabled && !activating; $('pause').disabled = false;
   $('resume').hidden = enabled || activating || !job; $('resume').disabled = !loaded || busy;
   $('check').disabled = !loaded || busy; $('sendNow').disabled = busy || !enabled;
   $('targetSelect').disabled = !loaded || busy || enabled;
-  for (const id of [...configFields, 'taskAutoAllow', 'taskAutoAuthorizeTakeover', 'keepAwake', 'encoding', 'queueName', 'queueText', 'templateName', 'templateSelect', 'manualSubmissionSequence']) $(id).disabled = !canEdit();
+  for (const id of [...configFields, 'taskAutoAllow', 'taskAutoAuthorizeTakeover', 'enableUnlimitedMode', 'keepAwake', 'encoding', 'queueName', 'queueText', 'templateName', 'templateSelect', 'manualSubmissionSequence']) $(id).disabled = !canEdit();
   $('prompt').readOnly = enabled || busy; $('prompt').disabled = !loaded;
   $('togglePrompt').disabled = !loaded || importing;
   for (const id of editableButtons) $(id).disabled = !canEdit();
@@ -448,7 +450,7 @@ function paint(job) {
   $('quietEnd').disabled = !canEdit() || !config.quietHours.enabled;
   const deliveryHint = config.waitForIdle ? t('当前方式：等待 Agent 空闲再发送。') : t('当前方式：到点打断并发送。');
   const submitHint = t('提交方式：') + ({ auto: t('自动选择单次提交'), 'ctrl-enter': t('仅 Ctrl+Enter'), button: t('仅发送按钮') }[config.sendMethod] || t('自动选择单次提交')) + t('。');
-  const cadenceHint = (config.scheduleMode === 'after-reply' ? t('已选择回复结束后才开始下一间隔。') : '') + (config.autoAllow ? t('已开启常规权限自动允许。') : '') + (config.autoAuthorizeTakeover ? t('已开启 Dot 接管与登录授权自动回复。') : '');
+  const cadenceHint = (config.scheduleMode === 'after-reply' ? t('已选择回复结束后才开始下一间隔。') : '') + (config.autoAllow ? t('已开启常规权限自动允许。') : '') + (config.autoAuthorizeTakeover ? t('已开启 Dot 接管与登录授权自动回复。') : '') + (config.autoAuthorizeTakeover && config.unlimitedTakeover ? t('已解除接管上限。') : '') + (config.autoContinueGeneration ? t('已开启继续生成与错误重试。') : '');
   $('configHint').textContent = deliveryHint + submitHint + cadenceHint + (enabled
     ? t('这里显示正在运行任务的实际配置。暂停后可编辑；“继续原任务”会沿用原配置。')
     : job ? t('修改设置后点击“绑定目标并开始”建立新任务。“继续原任务”沿用原提示词、间隔和计数。')
@@ -696,7 +698,7 @@ function downloadJson(filename, value) {
 function exportableConfig(config, includePrompt) {
   const safe = {};
   for (const key of ['intervalMinutes', 'maxSends', 'stopMarkers', 'preventDiscard', 'mode', 'scheduleMode',
-    'keepAwake', 'startImmediately', 'waitForIdle', 'autoAllow', 'autoAuthorizeTakeover', 'sendMethod', 'quietHours']) safe[key] = clone(config[key]);
+    'keepAwake', 'startImmediately', 'waitForIdle', 'autoAllow', 'autoAuthorizeTakeover', 'unlimitedTakeover', 'autoContinueGeneration', 'sendMethod', 'quietHours']) safe[key] = clone(config[key]);
   if (includePrompt) { safe.prompt = config.prompt; safe.queue = clone(config.queue); if (typeof config.takeoverReply === 'string' && config.takeoverReply) safe.takeoverReply = config.takeoverReply; }
   return safe;
 }
@@ -705,7 +707,7 @@ function checkedImport(value) {
   if (!source || typeof source !== 'object' || Array.isArray(source)) throw new Error(t('配置文件格式不正确。'));
   const next = clone(draftConfig);
   for (const key of ['intervalMinutes', 'maxSends', 'stopMarkers', 'preventDiscard', 'mode', 'scheduleMode',
-    'keepAwake', 'startImmediately', 'waitForIdle', 'autoAllow', 'autoAuthorizeTakeover', 'takeoverReply', 'extensionPriority', 'sendMethod', 'quietHours', 'prompt', 'queue']) {
+    'keepAwake', 'startImmediately', 'waitForIdle', 'autoAllow', 'autoAuthorizeTakeover', 'unlimitedTakeover', 'autoContinueGeneration', 'takeoverReply', 'extensionPriority', 'sendMethod', 'quietHours', 'prompt', 'queue']) {
     if (Object.hasOwn(source, key)) next[key] = source[key];
   }
   if ('prompt' in source && typeof source.prompt !== 'string') throw new Error(t('提示词必须是文本。'));
@@ -803,6 +805,20 @@ for (const [taskId, settingsId] of [['taskAutoAllow', 'autoAllow'], ['taskAutoAu
     onConfigurationInput();
   });
 }
+$('enableUnlimitedMode').addEventListener('click', () => {
+  if (!canEdit()) return;
+  $('maxSends').value = '0';
+  $('stopMarkers').value = '';
+  $('preventDiscard').checked = true;
+  $('autoAllow').checked = true;
+  $('taskAutoAllow').checked = true;
+  $('autoAuthorizeTakeover').checked = true;
+  $('taskAutoAuthorizeTakeover').checked = true;
+  $('unlimitedTakeover').checked = true;
+  $('autoContinueGeneration').checked = true;
+  onConfigurationInput();
+  tell(t('已开启无限推进模式：不限发送与接管次数，自动允许工具并恢复生成中断。'));
+});
 for (const button of document.querySelectorAll('[data-interval]')) button.addEventListener('click', () => { if (canEdit()) { $('interval').value = button.dataset.interval; onConfigurationInput(); } });
 $('togglePrompt').addEventListener('click', () => {
   if (!loaded || importing) return;

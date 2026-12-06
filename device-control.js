@@ -46,6 +46,15 @@ const validOfficialState = value => exactKeys(value, ['mcp', 'mcpHealth', 'confi
   ['running', 'stopped', 'ambiguous', 'unknown'].includes(value.client) &&
   ['ready', 'stale', 'unreachable', 'not-observed', 'not-configured', 'unknown'].includes(value.tunnel) &&
   (value.paused === null || typeof value.paused === 'boolean') && value.chatAuthorization === 'not-observed';
+const validOfficialMcpTools = value => exactKeys(value, ['available', 'profileInitNotification', 'mcpState', 'initializeOk', 'serverDiscoverOk', 'toolCount', 'toolNames']) &&
+  typeof value.available === 'boolean' &&
+  (value.profileInitNotification === null || typeof value.profileInitNotification === 'boolean') &&
+  ['not_observed', 'initialized', 'server_discovered', 'discovered', 'failed', 'unknown'].includes(value.mcpState) &&
+  typeof value.initializeOk === 'boolean' &&
+  typeof value.serverDiscoverOk === 'boolean' &&
+  Number.isInteger(value.toolCount) && value.toolCount >= 0 && value.toolCount <= 256 &&
+  Array.isArray(value.toolNames) && value.toolNames.length <= 32 &&
+  value.toolNames.every(name => typeof name === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(name));
 const validOfficialDoctorState = value => exactKeys(value, ['result', 'failedChecks', 'checks']) &&
   Array.isArray(value.failedChecks) && value.failedChecks.length <= 64 &&
   Array.isArray(value.checks) && value.checks.length <= 64 &&
@@ -238,6 +247,29 @@ export async function readOfficialTunnelDoctor(runtime, id = crypto.randomUUID()
     });
     return { kind: 'observed', state: Object.freeze({ result: s.result, failedChecks: Object.freeze([...s.failedChecks]),
       checks: Object.freeze(s.checks.map(check => Object.freeze({ id: check.id, status: check.status }))) }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
+  } finally { clearTimeout(timer); }
+}
+
+export async function readOfficialMcpTools(runtime, id = crypto.randomUUID(), timeoutMs = 4000, host = HOST) {
+  if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+  const request = Object.freeze({ version: 1, id, action: 'official-mcp-tools' });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    const s = response?.state;
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
+        response.version !== 1 || response.id !== id || response.action !== request.action || response.ok !== true ||
+        !validOfficialMcpTools(s)) {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
+    }
+    return { kind: 'observed', state: Object.freeze({ ...s, toolNames: Object.freeze([...s.toolNames]) }) };
   } catch (error) {
     return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }

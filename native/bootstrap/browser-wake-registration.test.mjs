@@ -1146,3 +1146,18 @@ test('bin.mjs register --execute on Windows also invokes companion Edge host reg
   assert.equal(regMod.writes[0].keyPath, 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.agentcontinue.device_control');
   assert.ok(installDir.length > 0 && writes.length === 0);
 });
+
+test('syncFirefoxNativeHost registers companion HKCU Mozilla NativeMessagingHosts safely', () => {
+  const values = new Map();
+  const registry = {
+    inspect(plan) { return values.has(plan.view + ':' + plan.keyPath) ? { present: true, value: values.get(plan.view + ':' + plan.keyPath) } : { present: false }; },
+    createOnly(plan) { values.set(plan.view + ':' + plan.keyPath, plan.regSzValue); return true; },
+  };
+  const hostName = 'com.agentcontinue.device_wake';
+  const manifestPath = 'C:\\Users\\demo\\AppData\\Local\\AgentContinue\\app\\browser-wake-firefox\\host-firefox.json';
+  assert.deepEqual(browserWake.syncFirefoxNativeHost({ host: hostName, manifestPath, registry }),
+    { ok: true, status: 'written', host: hostName, path: manifestPath });
+  assert.equal(values.get('32:HKCU\\Software\\Mozilla\\NativeMessagingHosts\\com.agentcontinue.device_wake'), manifestPath);
+  assert.deepEqual(browserWake.syncFirefoxNativeHost({ host: hostName, manifestPath, registry }),
+    { ok: true, status: 'already-present', host: hostName, path: manifestPath });
+});

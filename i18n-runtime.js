@@ -220,6 +220,8 @@ export default {
   '检测到 Dot 请求接管或登录授权确认，准备自动发送授权回复。': 'Dot requested browser handover or login authorization; preparing automatic delegation reply.',
   '后台状态暂未保存，稍后重试。': 'Background state could not be saved yet; retrying shortly.',
   '已自动确认常规工具权限，等待 Agent 继续执行。': 'Automatically confirmed routine tool permission; waiting for the Agent to continue.',
+  '已自动点击“继续生成”，等待输出完成。': 'Automatically clicked Continue generating; waiting for output to finish.',
+  '检测到瞬时生成错误，已自动点击重试继续推进。': 'Transient generation error detected; automatically clicked Retry to continue.',
   '检测到需要手动登录或 OAuth 授权的弹窗；已暂停，请手动完成后再继续。': 'Manual sign-in or OAuth consent dialog detected; paused until you complete it.',
   '检测到需要人工完成人机验证或密码/验证码；已暂停，请手动完成后再继续。': 'CAPTCHA, password, or verification code detected; paused until you complete it.',
   '已连续自动发送 3 次接管授权回复，请手动检查页面后再继续。': 'Sent 3 consecutive automatic takeover authorization replies; paused for manual inspection.',

@@ -351,9 +351,14 @@ class WindowsReleaseWorkflowTests(unittest.TestCase):
         create = step(job(self.source, "release"), "Create the GitHub Release draft without replacing assets")
         command = create.split('gh release create "$RELEASE_TAG"', 1)[1]
         self.assertEqual(set(re.findall(r"dist/native-setup/([^\s\\]+)", command)), ASSETS)
-        for text in ('"$archive"', '"$store"', "dist/SHA256SUMS", "dist/npm-cli/*.tgz",
+        for text in ('"$archive"', '"$store"', '"$firefox"', "dist/SHA256SUMS", "dist/npm-cli/*.tgz",
                      "dist/npm-cli/NPM-SHA256SUMS.txt", "--draft", "--verify-tag"):
             self.assertIn(text, command)
+        checksums = step(job(self.source, "release"), "Generate and verify SHA-256 checksums")
+        self.assertIn("agent-continue-${RELEASE_VERSION}-firefox.zip", checksums)
+        firefox_step = step(job(self.source, "release"), "Package and verify the Firefox extension")
+        self.assertIn("python3 scripts/package.py --firefox", firefox_step)
+        self.assertIn("tests/cross-browser-tests.mjs", firefox_step)
         self.assertIn("Existing release or draft must be reconciled", create)
         self.assertIn("if ! existing=", create)
         self.assertIn("verify_distribution_pair", self.source)

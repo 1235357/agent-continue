@@ -8,7 +8,7 @@ const clientURL = new URL('../device-control.js', import.meta.url);
 test('device client exists in canonical repository', () => assert.ok(fs.existsSync(clientURL)));
 const client = fs.existsSync(clientURL) ? await import(clientURL) : {};
 const { readOfficialStartupOperation } = client;
-const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, decodeResponse, createDeviceController } = client;
+const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, decodeResponse, createDeviceController } = client;
 const reply = (request, state = { paused: false, connection: 'ready' }) => ({ ...request, ok: true, state });
 const operation = (id, action = 'reconnect', status = 'in-progress') => ({ id, action, status });
 const envelope = state => reply({ version: 1, id: 'fixture', action: 'status' }, state);
@@ -1982,4 +1982,34 @@ test('a browser terminal-clear quarantine cannot resurrect an old Pause after an
     assert.equal(other.getState().canPause, true);
     assert.equal(f.messages.filter(value => value.request.action === 'disconnect-and-pause').length, 1);
   }
+});
+
+test('official MCP tool inspection validates closed bounded schema and sanitizes failures', async () => {
+  assert.equal(typeof readOfficialMcpTools, 'function');
+  const valid = {
+    available: true,
+    profileInitNotification: true,
+    mcpState: 'discovered',
+    initializeOk: false,
+    serverDiscoverOk: true,
+    toolCount: 4,
+    toolNames: ['echo', 'research_ssh', 'windows_powershell', 'windows_status'],
+  };
+  const requests = [];
+  const res = await readOfficialMcpTools({
+    async sendNativeMessage(host, req) {
+      requests.push([host, req]);
+      return { ...req, ok: true, state: valid };
+    },
+  }, 'mcp-tools-fixture', 1000, 'com.agentcontinue.device_wake');
+  assert.deepEqual(requests, [['com.agentcontinue.device_wake', { version: 1, id: 'mcp-tools-fixture', action: 'official-mcp-tools' }]]);
+  assert.deepEqual(res, { kind: 'observed', state: valid });
+  const bad = await readOfficialMcpTools({
+    async sendNativeMessage(_h, req) {
+      return { ...req, ok: true, state: { ...valid, toolNames: ['bad name with spaces'] } };
+    },
+  }, 'mcp-tools-bad', 1000);
+  assert.equal(bad.kind, 'unavailable');
+  assert.equal(bad.reason, 'invalid-response');
+  await assert.rejects(readOfficialMcpTools({ sendNativeMessage() {} }, 'fixture', 1000, 'bad.host'), /invalid_request/);
 });

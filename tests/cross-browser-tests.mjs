@@ -10,7 +10,8 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(process.env.EXTENSION_ROOT || path.dirname(here));
+const repoRoot = path.dirname(here);
+const root = path.resolve(process.env.EXTENSION_ROOT || repoRoot);
 const { DEFAULT_CONFIG } = await import(pathToFileURL(path.join(root, 'config.js')).href);
 const playwright = process.env.PLAYWRIGHT_MODULE_PATH
   ? await import(pathToFileURL(path.resolve(process.env.PLAYWRIGHT_MODULE_PATH)).href)
@@ -184,7 +185,7 @@ test('packaged --firefox MV3 build installs cleanly into Firefox when available'
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ac-ff-pkg-'));
   try {
     const py = process.platform === 'win32' ? 'python' : 'python3';
-    const { stdout } = await execFileAsync(py, [path.join(root, 'scripts/package.py'), '--firefox', '--output-dir', workDir], { cwd: root });
+    const { stdout } = await execFileAsync(py, [path.join(repoRoot, 'scripts/package.py'), '--firefox', '--output-dir', workDir], { cwd: repoRoot });
     const zipPath = stdout.trim();
     assert.match(path.basename(zipPath), /^agent-continue-\d+\.\d+\.\d+-firefox\.zip$/);
 

@@ -21,7 +21,7 @@ const pass = name => { checks++; console.log('PASS ' + name); };
 
 async function createPage({ granted = false, uiLanguage, mode = 'ready', width = 1100, paused = false, connection = 'ready',
   query = '', adminObservation = null, standardBrowser = false, lastPause, account = 'administrator',
-  officialState = null, officialDoctorState = null, officialControlMode = 'settled', officialAutoRepair = false, officialBlockedOperation = null,
+  officialState = null, officialDoctorState = null, officialMcpToolsState = null, officialControlMode = 'settled', officialAutoRepair = false, officialBlockedOperation = null,
   startupState = null, startupControlMode = 'settled', clock = false,
   officialStatusMode = 'ready', runtimeStatusMode = 'ready', startupStatusMode = 'ready',
   payloadManifest = null, payloadState = null } = {}) {
@@ -37,10 +37,10 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
     return route.fulfill({ status: 200, contentType: name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css' : 'application/javascript',
       body: await fs.readFile(path.join(root, name)) });
   });
-  await context.addInitScript(({ granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode, payloadManifest, payloadState }) => {
+  await context.addInitScript(({ granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialMcpToolsState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode, payloadManifest, payloadState }) => {
     const data = JSON.parse(localStorage.getItem('fixture-data') ||
       JSON.stringify({ uiLanguage, [pauseKey]: lastPause, officialRuntimeAutoRepairV1: officialAutoRepair, officialRuntimeRepairBlockedV1: officialBlockedOperation }));
-    const mock = { data, granted, mode, paused, connection, adminObservation, listeners: [], calls: [], diagnosticCalls: [], diagnosticCompletions: [], officialCalls: [], officialCompletions: [], doctorCalls: [], doctorCompletions: [], officialControlCalls: [], officialControlCompletions: [], startupCalls: [], startupCompletions: [], startupControlCalls: [], startupControlCompletions: [], schedulerCalls: [], adminCalls: [],
+    const mock = { data, granted, mode, paused, connection, adminObservation, listeners: [], calls: [], diagnosticCalls: [], diagnosticCompletions: [], officialCalls: [], officialCompletions: [], doctorCalls: [], doctorCompletions: [], mcpToolsCalls: [], officialControlCalls: [], officialControlCompletions: [], startupCalls: [], startupCompletions: [], startupControlCalls: [], startupControlCompletions: [], schedulerCalls: [], adminCalls: [],
       diagnosticMessages: [],
       pauseReceiptCalls: [], pauseReceiptCompletions: [], pauseReceipt: null, pauseCalls: [], pauseCompletions: [],
       reconcileCalls: [], standardBrowserCalls: [], clipboard: [],
@@ -66,6 +66,7 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
     globalThis.__deviceMock = mock;
     mock.officialState = officialState;
     mock.officialDoctorState = officialDoctorState;
+    mock.officialMcpToolsState = officialMcpToolsState;
     mock.officialControlMode = officialControlMode;
     mock.startupState = startupState ? { entry: 'not-observed',
       mechanism: startupState.task === 'ready' ? 'task-scheduler' : startupState.task === 'conflict' ? 'conflict' : 'none',
@@ -204,6 +205,14 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
             return { ...request, ok: true, state, operation: { id: request.id, action,
               status: mock.startupControlMode === 'unknown' ? 'unknown' : mock.startupControlMode === 'not-executed' ? 'not-executed' : 'settled' } };
           }
+          if (request.action === 'official-mcp-tools') {
+            mock.mcpToolsCalls.push({ host, request });
+            if (mock.mcpToolsMode === 'transport') throw Error('C:\\private\\secret');
+            return { ...request, ok: true, state: mock.officialMcpToolsState ?? {
+              available: true, profileInitNotification: true, mcpState: 'discovered',
+              initializeOk: false, serverDiscoverOk: true, toolCount: 3, toolNames: ['echo', 'research_ssh', 'windows_status'],
+            } };
+          }
           if (request.action === 'official-tunnel-doctor') {
             mock.doctorCalls.push({ host, request });
             try {
@@ -308,7 +317,7 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
         },
       },
     };
-  }, { granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode, payloadManifest, payloadState });
+  }, { granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialMcpToolsState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode, payloadManifest, payloadState });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   if (clock) await page.clock.install();
@@ -3185,6 +3194,24 @@ try {
       assert.deepEqual(unverifiedPostEnable.errors, []);
       pass('#officialEnableAutoRecovery startupVerified rejects post-enable enabled state with mechanism=none');
     } finally { await unverifiedPostEnable.context.close(); }
+  }
+  {
+    const mcpToolsPage = await createPage({
+      granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' },
+      officialMcpToolsState: { available: true, profileInitNotification: true, mcpState: 'discovered', initializeOk: false, serverDiscoverOk: true, toolCount: 4, toolNames: ['echo', 'research_ssh', 'windows_powershell', 'windows_status'] },
+    });
+    const { page } = mcpToolsPage;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
+      assert.equal(await page.evaluate(() => __deviceMock.mcpToolsCalls.length), 0, 'MCP tools check must be opt-in on explicit click');
+      await page.locator('#checkOfficialMcpTools').click();
+      await page.waitForFunction(() => __deviceMock.mcpToolsCalls.length === 1 && /4 tools:/.test(document.querySelector('#officialMcpTools').textContent));
+      assert.equal(await page.locator('#officialInitGate').textContent(), 'Enabled (409-safe)');
+      assert.equal(await page.locator('#officialMcpTools').textContent(), '4 tools: echo, research_ssh, windows_powershell, windows_status');
+      assert.deepEqual(mcpToolsPage.errors, []);
+      pass('#checkOfficialMcpTools runs read-only inspection on click and renders 409 gate and discovered tool names');
+    } finally { await mcpToolsPage.context.close(); }
   }
   console.log(`Device UI: ${checks}/${checks} checks passed (synthetic only; no installed extension or native host).`);
 } finally { await browser.close(); }

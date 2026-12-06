@@ -1492,3 +1492,40 @@ test('output closure disposes the browser owner even if stdin remains open', asy
   assert.equal(s.input.destroyed, false);
   s.input.destroy();
 });
+
+test('serveBrowserWake accepts verified Firefox native-wake manifest args and rejects spoofing', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ac-ff-wake-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const manifestPath = path.join(dir, 'host-firefox.json');
+  await fs.writeFile(manifestPath, JSON.stringify({
+    name: BROWSER_WAKE_HOST,
+    description: 'AgentContinue Windows Firefox wake',
+    path: path.join(dir, 'wake.cmd'),
+    type: 'stdio',
+    allowed_extensions: ['agent-continue@zhentongye.dev'],
+  }) + '\n');
+  const s = streams();
+  let closes = 0;
+  const running = serveBrowserWake({
+    ...s, origin, args: ['firefox:agent-continue@zhentongye.dev', manifestPath],
+    async startOwner() { return { async close() { closes++; } }; },
+  });
+  const ack = readFrame(s.output);
+  await writeFrame(s.input, request);
+  assert.deepEqual(await ack, { ...request, ok: true });
+  s.input.end();
+  await running;
+  assert.equal(closes, 1);
+
+  const spoofed = streams();
+  await assert.rejects(
+    serveBrowserWake({ ...spoofed, origin, args: ['firefox:other@example.com', manifestPath], startOwner: async () => assert.fail() }),
+    /invalid_browser_wake/,
+  );
+  const wrongName = path.join(dir, 'other.json');
+  await fs.writeFile(wrongName, await fs.readFile(manifestPath));
+  await assert.rejects(
+    serveBrowserWake({ ...streams(), origin, args: ['firefox:agent-continue@zhentongye.dev', wrongName], startOwner: async () => assert.fail() }),
+    /invalid_browser_wake/,
+  );
+});

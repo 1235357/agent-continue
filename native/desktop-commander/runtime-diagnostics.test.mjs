@@ -1489,3 +1489,112 @@ test('freshly packaged native payload includes byte-identical diagnostics, start
     assert.equal(row.sha256, createHash('sha256').update(source).digest('hex'));
   }
 });
+
+test('official runtime heals broken/mojibake clientPath on adopt, repair, and revoke and forwards MCP init env', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f, 'private-research', {
+    mcp: { stdio_send_initialized_notification: true, commands: [{ channel: 'main', command: 'node C:/private/server.cjs' }] },
+  });
+  fs.mkdirSync(f.stateRoot, { recursive: true });
+  const bytes = fs.readFileSync(path.join(f.profiles, 'private-research.yaml'));
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  // Simulate mojibake / broken path written earlier on Windows
+  fs.writeFileSync(f.repairState, JSON.stringify({
+    format: 'agent-continue-official-runtime',
+    version: 1,
+    paused: false,
+    alias: 'private-research',
+    profileSha256: sha,
+    clientPath: path.join(f.base, 'broken-mojibake-路径不存在', 'tunnel-client.exe'),
+  }) + '\n');
+  let seenEnv = null;
+  const calls = [];
+  const repaired = await api.controlOfficialRuntime('repair', {
+    id: 'heal-mojibake',
+    platform: 'win32', env: {}, profiles: f.profiles, health: f.health,
+    repairState: f.repairState, clientPath: null,
+    discoverClient: async () => f.clientPath,
+    inspectClient: () => calls.length ? 'running' : 'stopped',
+    fetch: async url => String(url).endsWith('/health/mcp') ? mcpHealthResponse('discovered') : { status: 200, body: { cancel: () => {} } },
+    now: () => Date.now(), uptimeSeconds: () => 120,
+    spawn: (_cmd, args, opts) => {
+      calls.push(args);
+      seenEnv = opts.env;
+      fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+      return fakeOfficialChild();
+    },
+    commandTimeoutMs: 5000, readyTimeoutMs: 2000, pollIntervalMs: 10,
+  });
+  assert.equal(repaired.operation.status, 'settled');
+  assert.equal(calls.length, 1);
+  assert.equal(seenEnv.MCP_STDIO_SEND_INITIALIZED_NOTIFICATION, 'true');
+  const healed = JSON.parse(fs.readFileSync(f.repairState, 'utf8'));
+  assert.equal(healed.clientPath, path.resolve(f.clientPath));
+});
+
+test('readOfficialMcpTools extracts sanitized MCP state, 409 init flag, and bounded tool names', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  const healthFile = writeOfficialProfile(f, 'private-research', {
+    mcp: { stdio_send_initialized_notification: true, commands: [{ channel: 'main', command: 'node C:/private/server.cjs' }] },
+  });
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  const observed = await api.readOfficialMcpTools({
+    platform: 'win32', env: {}, profiles: f.profiles, health: f.health,
+    repairState: f.repairState, now: () => Date.now(), uptimeSeconds: () => 120,
+    fetch: async url => String(url).endsWith('/health/mcp')
+      ? new Response(JSON.stringify({
+        schema_version: 1, component: 'mcp', status: 'ok', state: 'discovered',
+        details: {
+          initialize: { ok: false },
+          server_discover: { ok: true },
+          tools_list: { retained_count: 4, tool_names: ['echo', 'research_ssh', 'bad tool name spaces!', 'windows_status'] },
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+      : { status: 200, body: { cancel: () => {} } },
+  });
+  assert.equal(observed.available, true);
+  assert.equal(observed.profileInitNotification, true);
+  assert.equal(observed.mcpState, 'discovered');
+  assert.equal(observed.serverDiscoverOk, true);
+  assert.equal(observed.toolCount, 4);
+  assert.deepEqual(observed.toolNames, ['echo', 'research_ssh', 'windows_status']);
+});
+
+test('official runtime repair preserves custom stdio_send_initialized_notification bytes when runtimes connect rewrites profile', { skip: !api }, async t => {
+  const f = officialRepairFixture(t), healthFile = writeOfficialProfile(f, 'private-research', {
+    mcp: { stdio_send_initialized_notification: true, commands: [{ channel: 'main', command: 'node C:/private/server.cjs' }] },
+  });
+  const yamlFile = path.join(f.profiles, 'private-research.yaml');
+  const expectedBytes = fs.readFileSync(yamlFile);
+  const sha = createHash('sha256').update(expectedBytes).digest('hex');
+  fs.mkdirSync(f.stateRoot, { recursive: true });
+  fs.writeFileSync(f.repairState, JSON.stringify({
+    format: 'agent-continue-official-runtime', version: 1, paused: false,
+    alias: 'private-research', profileSha256: sha, clientPath: f.clientPath,
+  }) + '\n');
+  const calls = [];
+  const repaired = await api.controlOfficialRuntime('repair', {
+    id: 'preserve-409-flag',
+    platform: 'win32', env: {}, profiles: f.profiles, health: f.health,
+    repairState: f.repairState, clientPath: f.clientPath,
+    inspectClient: () => calls.length ? 'running' : 'stopped',
+    fetch: async url => String(url).endsWith('/health/mcp') ? mcpHealthResponse('discovered') : { status: 200, body: { cancel: () => {} } },
+    now: () => Date.now(), uptimeSeconds: () => 120,
+    spawn: (_cmd, args) => {
+      calls.push(args);
+      // Simulate real `tunnel-client runtimes connect` stripping custom `mcp.stdio_send_initialized_notification`.
+      fs.writeFileSync(yamlFile, JSON.stringify({
+        config_version: 1,
+        control_plane: { base_url: 'https://api.openai.com', tunnel_id: 'tunnel_1234567890abcdef1234567890abcdef', api_key: 'env:TUNNEL_KEY' },
+        health: { listen_addr: '127.0.0.1:0', url_file: healthFile },
+        mcp: { commands: [{ channel: 'main', command: 'node C:/private/server.cjs' }] },
+      }, null, 2) + '\n');
+      fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+      return fakeOfficialChild();
+    },
+    commandTimeoutMs: 5000, readyTimeoutMs: 2000, pollIntervalMs: 10,
+  });
+  assert.equal(repaired.operation.status, 'settled');
+  assert.equal(repaired.state.configuration, 'configured');
+  assert.equal(repaired.state.tunnel, 'ready');
+  assert.deepEqual(fs.readFileSync(yamlFile), expectedBytes);
+});

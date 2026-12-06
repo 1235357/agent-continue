@@ -295,24 +295,54 @@ async function officialTunnelState(profile, io, timeoutMs = 750) {
   } catch { return 'unreachable'; }
 }
 
-async function officialMcpState(profile, io, timeoutMs = 750) {
+function parseOfficialMcpDetails(responseText) {
+  let value;
+  try { value = JSON.parse(responseText); }
+  catch { return null; }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.schema_version !== 1 ||
+      value.component !== 'mcp' || typeof value.state !== 'string') return null;
+  const mcpState = ['not_observed', 'initialized', 'server_discovered', 'discovered', 'failed'].includes(value.state)
+    ? value.state : 'unknown';
+  const health = mcpState === 'initialized' || mcpState === 'server_discovered' || mcpState === 'discovered'
+    ? 'ready' : mcpState === 'not_observed' ? 'idle' : mcpState === 'failed' ? 'failed' : 'unknown';
+  const details = value.details && typeof value.details === 'object' && !Array.isArray(value.details) ? value.details : {};
+  const initializeOk = details.initialize?.ok === true;
+  const serverDiscoverOk = details.server_discover?.ok === true;
+  const rawTools = Array.isArray(details.tools_list?.tool_names) ? details.tools_list.tool_names : [];
+  const toolNames = [];
+  for (const name of rawTools) {
+    if (typeof name === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(name) && !toolNames.includes(name)) {
+      toolNames.push(name);
+      if (toolNames.length >= 32) break;
+    }
+  }
+  const retained = details.tools_list?.retained_count;
+  const toolCount = Number.isInteger(retained) && retained >= 0 && retained <= 256 ? retained : toolNames.length;
+  return { health, mcpState, initializeOk, serverDiscoverOk, toolNames, toolCount };
+}
+
+async function readOfficialMcpEndpoint(profile, io, timeoutMs = 750) {
   try { fs.lstatSync(profile.file); }
-  catch (error) { return error.code === 'ENOENT' ? 'not-observed' : 'unknown'; }
+  catch (error) { return { health: error.code === 'ENOENT' ? 'not-observed' : 'unknown', details: null }; }
   const record = regularBytes(profile.file, 2048);
-  if (!record) return 'unknown';
+  if (!record) return { health: 'unknown', details: null };
   let address;
   try { address = new URL(new TextDecoder('utf-8', { fatal: true }).decode(record.bytes).trim()); }
-  catch { return 'unknown'; }
+  catch { return { health: 'unknown', details: null }; }
   if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port ||
-      address.username || address.password || address.pathname !== '/' || address.search || address.hash) return 'unknown';
+      address.username || address.password || address.pathname !== '/' || address.search || address.hash) {
+    return { health: 'unknown', details: null };
+  }
   const now = io.now(), uptime = io.uptimeSeconds();
   if (!Number.isFinite(now) || !Number.isFinite(uptime) || uptime < 0 ||
-      record.mtimeMs < now - uptime * 1000 - 2000 || record.mtimeMs > now + 2000) return 'unknown';
+      record.mtimeMs < now - uptime * 1000 - 2000 || record.mtimeMs > now + 2000) {
+    return { health: 'unknown', details: null };
+  }
   let response;
   try {
     response = await io.fetch(new URL('/health/mcp', address), { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
-  } catch { return 'unknown'; }
-  if (response?.status !== 200 || typeof response.body?.getReader !== 'function') return 'unknown';
+  } catch { return { health: 'unknown', details: null }; }
+  if (response?.status !== 200 || typeof response.body?.getReader !== 'function') return { health: 'unknown', details: null };
   const reader = response.body.getReader(), chunks = [];
   let length = 0;
   try {
@@ -320,21 +350,19 @@ async function officialMcpState(profile, io, timeoutMs = 750) {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.length;
-      if (length > 65536) return 'unknown';
+      if (length > 65536) return { health: 'unknown', details: null };
       chunks.push(Buffer.from(value));
     }
-  } catch { return 'unknown'; }
+  } catch { return { health: 'unknown', details: null }; }
   finally { try { await reader.cancel(); } catch { } }
-  if (length > 65536) return 'unknown';
-  let value;
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); }
-  catch { return 'unknown'; }
-  if (!value || typeof value !== 'object' || Array.isArray(value) || value.schema_version !== 1 ||
-      value.component !== 'mcp' || typeof value.state !== 'string') return 'unknown';
-  if (value.state === 'initialized' || value.state === 'server_discovered' || value.state === 'discovered') return 'ready';
-  if (value.state === 'not_observed') return 'idle';
-  if (value.state === 'failed') return 'failed';
-  return 'unknown';
+  if (length > 65536) return { health: 'unknown', details: null };
+  const parsed = parseOfficialMcpDetails(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  if (!parsed) return { health: 'unknown', details: null };
+  return { health: parsed.health, details: parsed };
+}
+
+async function officialMcpState(profile, io, timeoutMs = 750) {
+  return (await readOfficialMcpEndpoint(profile, io, timeoutMs)).health;
 }
 
 const officialControlFormat = 'agent-continue-official-runtime';
@@ -522,15 +550,26 @@ function discoverOfficialClient(io) {
   return null;
 }
 
-function officialChildEnvironment(env) {
+function officialChildEnvironment(env, candidate = null) {
   const value = { ...env };
   delete value.OPENAI_ADMIN_KEY;
   delete value.CONTROL_PLANE_API_KEY;
   delete value.CONTROL_PLANE_TUNNEL_ID;
+  if (candidate?.value?.mcp?.stdio_send_initialized_notification === true &&
+      !Object.hasOwn(value, 'MCP_STDIO_SEND_INITIALIZED_NOTIFICATION')) {
+    value.MCP_STDIO_SEND_INITIALIZED_NOTIFICATION = 'true';
+  }
   return value;
 }
 
-function runOfficialCommand(io, command, args, timeoutMs) {
+async function resolveOfficialClientCandidate(io, control = null) {
+  const saved = control ? validOfficialClient(control.clientPath) : null;
+  if (saved) return saved;
+  if (io.clientPath !== null) return validOfficialClient(io.clientPath);
+  return io.discoverClient ? await io.discoverClient(io) : discoverOfficialClient(io);
+}
+
+function runOfficialCommand(io, command, args, timeoutMs, candidate = null) {
   return new Promise(resolve => {
     let child, settled = false;
     const finish = result => {
@@ -545,7 +584,7 @@ function runOfficialCommand(io, command, args, timeoutMs) {
     }, timeoutMs);
     try {
       child = io.spawn(command, args, { shell: false, windowsHide: true,
-        env: officialChildEnvironment(io.env), stdio: ['ignore', 'pipe', 'pipe'] });
+        env: officialChildEnvironment(io.env, candidate), stdio: ['ignore', 'pipe', 'pipe'] });
     } catch { finish({ started: false, exited: false }); return; }
     child.stdout?.on('data', () => {});
     child.stderr?.on('data', () => {});
@@ -678,19 +717,20 @@ export async function controlOfficialRuntime(action, options = {}) {
       let candidates, client;
       try {
         candidates = officialCandidates(io);
-        client = control ? validOfficialClient(control.clientPath) : null;
-        if (!control) client = io.clientPath !== null ? validOfficialClient(io.clientPath)
-          : io.discoverClient ? await io.discoverClient(io) : discoverOfficialClient(io);
+        client = await resolveOfficialClientCandidate(io, control);
       } catch { candidates = []; client = null; }
-      if (candidates.length !== 1 || !client) {
+      const candidate = candidates.length === 1 ? candidates[0]
+        : (control ? candidates.find(item => item.alias === control.alias &&
+          crypto.createHash('sha256').update(item.bytes).digest('hex') === control.profileSha256) ?? null : null);
+      if (!candidate || !client) {
         try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
         return await result('not-executed');
       }
-      const candidate = candidates[0];
+      const savedValidClient = control ? validOfficialClient(control.clientPath) : null;
       if (candidate.value.mcp.commands.length !== 1 ||
           control && (candidate.alias !== control.alias ||
             crypto.createHash('sha256').update(candidate.bytes).digest('hex') !== control.profileSha256 ||
-            path.resolve(client) !== path.resolve(control.clientPath))) {
+            savedValidClient && path.resolve(client) !== path.resolve(savedValidClient))) {
         try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
         return await result('not-executed');
       }
@@ -711,7 +751,7 @@ export async function controlOfficialRuntime(action, options = {}) {
           alias: control.alias, profileSha256: control.profileSha256, clientPath: control.clientPath });
         writeOfficialOperation(operationFile, io.id, action, 'in-progress');
       } catch { return await result('not-executed'); }
-      const client = validOfficialClient(control.clientPath);
+      const client = await resolveOfficialClientCandidate(io, control);
       if (!client) {
         try { writeOfficialOperation(operationFile, io.id, action, 'unknown'); } catch { }
         return await result('unknown');
@@ -734,16 +774,27 @@ export async function controlOfficialRuntime(action, options = {}) {
       candidate = officialCandidates(io).find(item => item.alias === control.alias &&
         crypto.createHash('sha256').update(item.bytes).digest('hex') === control.profileSha256);
     } catch { candidate = null; }
-    const client = validOfficialClient(control.clientPath);
+    const client = await resolveOfficialClientCandidate(io, control);
     if (!candidate || !client || candidate.value.mcp.commands.length !== 1) {
       try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
       return await result('not-executed');
+    }
+    const savedValidClient = validOfficialClient(control.clientPath);
+    const activeClientPath = savedValidClient ? control.clientPath : client;
+    if (!savedValidClient && activeClientPath !== control.clientPath) {
+      try {
+        writeOfficialRecord(io.repairState, { format: officialControlFormat, version: 1, paused: false,
+          alias: control.alias, profileSha256: control.profileSha256, clientPath: activeClientPath });
+      } catch {
+        try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
+        return await result('not-executed');
+      }
     }
     const stillAdopted = () => {
       try {
         const current = readOfficialControl(io.repairState);
         return current?.paused === false && current.alias === control.alias &&
-          current.profileSha256 === control.profileSha256 && current.clientPath === control.clientPath;
+          current.profileSha256 === control.profileSha256 && current.clientPath === activeClientPath;
       } catch { return false; }
     };
     let observedClient;
@@ -794,12 +845,31 @@ export async function controlOfficialRuntime(action, options = {}) {
     }
     try { writeOfficialOperation(operationFile, io.id, action, 'in-progress'); }
     catch { return await result('not-executed'); }
+    const profileFile = path.join(io.profiles, candidate.alias + '.yaml');
     const command = candidate.value.mcp.commands[0].command;
     const args = ['runtimes', 'connect', '--alias', candidate.alias, '--profile', candidate.alias,
       '--profile-dir', io.profiles, '--tunnel-id', candidate.value.control_plane.tunnel_id,
       '--runtime-api-key', candidate.value.control_plane.api_key, '--mcp-command', command,
       '--control-plane-base-url', 'https://api.openai.com', '--json'];
-    const launched = await runOfficialCommand(io, client, args, io.commandTimeoutMs);
+    const launched = await runOfficialCommand(io, client, args, io.commandTimeoutMs, candidate);
+    // `tunnel-client runtimes connect` regenerates `<profile>.yaml` without custom flags such as
+    // `mcp.stdio_send_initialized_notification`. Restore the adopted bytes atomically if stripped
+    // so `profileSha256` verification and 409 gate detection remain consistent after repair.
+    if (launched.started) {
+      const tempProfile = path.join(io.profiles, '.' + candidate.alias + '.yaml.' + crypto.randomUUID() + '.tmp');
+      let tempCreated = false;
+      try {
+        const afterBytes = regularBytes(profileFile, 65536)?.bytes ?? null;
+        if (!afterBytes || Buffer.compare(afterBytes, candidate.bytes) !== 0) {
+          fs.writeFileSync(tempProfile, candidate.bytes, { flag: 'wx', mode: 0o600 });
+          tempCreated = true;
+          fs.renameSync(tempProfile, profileFile);
+          tempCreated = false;
+        }
+      } catch {
+        if (tempCreated) { try { fs.unlinkSync(tempProfile); } catch { } }
+      }
+    }
     if (!launched.started) {
       const status = stoppedExisting ? 'unknown' : 'not-executed';
       try { writeOfficialOperation(operationFile, io.id, action, status); } catch { }
@@ -901,4 +971,58 @@ export async function readOfficialTunnelStatus(options = {}) {
   }
   return Object.freeze({ mcp: 'configured', mcpHealth, configuration: 'configured', client,
     tunnel, paused: state.paused, chatAuthorization: 'not-observed' });
+}
+
+export async function readOfficialMcpTools(options = {}) {
+  const defaults = { platform: process.platform, env: process.env,
+    profiles: process.env.APPDATA ? path.join(process.env.APPDATA, 'tunnel-client') : null,
+    health: process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'state', 'tunnel-client', 'health') : null,
+    repairState: null, fetch: globalThis.fetch, now: () => Date.now(), uptimeSeconds: () => os.uptime(),
+    diagnosticTimeoutMs: 4000 };
+  const unavailable = Object.freeze({ available: false, profileInitNotification: null, mcpState: 'unknown',
+    initializeOk: false, serverDiscoverOk: false, toolCount: 0, toolNames: Object.freeze([]) });
+  if (!options || typeof options !== 'object' || Array.isArray(options) ||
+      Object.keys(options).some(key => !Object.hasOwn(defaults, key))) throw new Error('invalid_diagnostic_options');
+  const io = { ...defaults, ...options };
+  if (io.platform !== 'win32' || typeof io.profiles !== 'string' || !path.isAbsolute(io.profiles)) return unavailable;
+  let control = null;
+  if (typeof io.repairState === 'string') {
+    try {
+      if (fs.lstatSync(io.repairState, { throwIfNoEntry: false })) {
+        control = readOfficialControl(io.repairState);
+        if (!control) return unavailable;
+      }
+    } catch { return unavailable; }
+  }
+  let candidates;
+  try {
+    const all = officialCandidates(io);
+    candidates = control
+      ? all.filter(item => item.alias === control.alias &&
+          crypto.createHash('sha256').update(item.bytes).digest('hex') === control.profileSha256)
+      : all;
+  } catch { return unavailable; }
+  if (!candidates.length) return unavailable;
+  const diagnosticStarted = Date.now();
+  let selected = null;
+  for (const profile of candidates) {
+    const remaining = io.diagnosticTimeoutMs - (Date.now() - diagnosticStarted);
+    if (remaining <= 0) break;
+    const tunnel = await officialTunnelState(profile, io, Math.min(750, remaining));
+    if (tunnel === 'ready') { selected = profile; break; }
+    if (!selected) selected = profile;
+  }
+  if (!selected) return unavailable;
+  const remaining = io.diagnosticTimeoutMs - (Date.now() - diagnosticStarted);
+  const endpoint = remaining > 0 ? await readOfficialMcpEndpoint(selected, io, Math.min(750, remaining)) : { details: null };
+  const details = endpoint.details;
+  return Object.freeze({
+    available: true,
+    profileInitNotification: selected.value.mcp.stdio_send_initialized_notification === true,
+    mcpState: details?.mcpState ?? 'unknown',
+    initializeOk: details?.initializeOk === true,
+    serverDiscoverOk: details?.serverDiscoverOk === true,
+    toolCount: details?.toolCount ?? 0,
+    toolNames: Object.freeze([...(details?.toolNames ?? [])]),
+  });
 }

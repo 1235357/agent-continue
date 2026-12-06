@@ -1798,7 +1798,13 @@ try {
     ]);
     const jsonWithSecret = JSON.parse(await fs.readFile(await dlWithSecret.path(), 'utf8'));
     assert.equal(jsonWithSecret.config.takeoverReply, 'Delegated takeover authorization');
-    pass('Settings UI binds #autoAllow, #autoAuthorizeTakeover, and secret-gated #takeoverReply.');
+    await page.locator('#enableUnlimitedMode').click();
+    await page.waitForFunction(() => __uiMock.configWrites.some(c =>
+      c.maxSends === 0 && c.autoAllow === true && c.autoAuthorizeTakeover === true &&
+      c.unlimitedTakeover === true && c.autoContinueGeneration === true));
+    assert.equal(await page.locator('#unlimitedTakeover').isChecked(), true);
+    assert.equal(await page.locator('#autoContinueGeneration').isChecked(), true);
+    pass('Settings UI binds #autoAllow, #autoAuthorizeTakeover, #enableUnlimitedMode, and secret-gated #takeoverReply.');
     await uiAuto.context.close();
   }
   {

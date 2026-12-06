@@ -1,11 +1,25 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const matchesOrigin = (args, origin) => args[0] === origin &&
-  (args.length === 1 || process.platform === 'win32' && args.length === 2 && /^--parent-window=\d{1,20}$/.test(args[1]));
+const FIREFOX_EXTENSION_ID = 'agent-continue@zhentongye.dev';
+const isFirefoxWakeArgs = args => {
+  if (!Array.isArray(args) || args.length !== 2 || args[0] !== `firefox:${FIREFOX_EXTENSION_ID}`) return false;
+  try {
+    const manifestPath = path.resolve(args[1]);
+    if (!['host-firefox.json', 'native-host-firefox.json'].includes(path.basename(manifestPath))) return false;
+    const info = fs.lstatSync(manifestPath);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 16384 || info.nlink !== 1) return false;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    return manifest?.type === 'stdio' && Array.isArray(manifest.allowed_extensions) &&
+      manifest.allowed_extensions.includes(FIREFOX_EXTENSION_ID);
+  } catch { return false; }
+};
+const matchesOrigin = (args, origin) => isFirefoxWakeArgs(args) || (args[0] === origin &&
+  (args.length === 1 || process.platform === 'win32' && args.length === 2 && /^--parent-window=\d{1,20}$/.test(args[1])));
 
 const preparedActions = new Set(['prepared-review', 'prepared-revoke']);
-const diagnosticActions = new Set(['runtime-status', 'official-tunnel-status', 'official-tunnel-doctor', 'official-startup-status', 'official-startup-operation-status']);
+const diagnosticActions = new Set(['runtime-status', 'official-tunnel-status', 'official-tunnel-doctor', 'official-mcp-tools', 'official-startup-status', 'official-startup-operation-status']);
 const officialRuntimeActions = new Map([
   ['official-runtime-adopt', 'adopt'],
   ['official-runtime-repair', 'repair'],
@@ -47,6 +61,9 @@ async function dispatchRuntimeRequest(request, binding, observeManager, bridge =
   if (request.action === 'official-tunnel-doctor') {
     return { state: await diagnostics.readOfficialDoctor({ repairState: officialRepairStatePath(),
       clientPath: typeof process.env.AGENT_CONTINUE_TUNNEL_CLIENT === 'string' ? process.env.AGENT_CONTINUE_TUNNEL_CLIENT : null }) };
+  }
+  if (request.action === 'official-mcp-tools') {
+    return { state: await diagnostics.readOfficialMcpTools({ repairState: officialRepairStatePath() }) };
   }
   if (request.action === 'official-startup-status') {
     const startup = await import('./official-startup-runtime.mjs');

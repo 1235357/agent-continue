@@ -6,6 +6,7 @@ import { resolveLocalPath, verifyProviderStage } from './bootstrap.mjs';
 import { createWinRegistry } from './registry-win.mjs';
 
 const HOST = 'com.agentcontinue.device_wake';
+const FIREFOX_EXTENSION_ID = 'agent-continue@zhentongye.dev';
 const KEY = '\\Software\\Google\\Chrome\\NativeMessagingHosts\\' + HOST;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fail = code => { throw new Error(code); };
@@ -393,27 +394,23 @@ export async function inspectExistingBrowserWake({ installDir, extensionId }, { 
   }
 }
 
-/**
- * Synchronize the companion HKCU Edge NativeMessagingHosts entry without touching foreign values.
- * @param {object} options
- * @returns {object}
- */
-export function syncEdgeNativeHost({ host, manifestPath, registry = createWinRegistry(), allowCreate = true } = {}) {
-  if (typeof host !== 'string' || !/^[A-Za-z0-9._]+$/.test(host) ||
+function syncCompanionNativeHost({ registryRoot, host, manifestPath, registry = createWinRegistry(), allowCreate = true } = {}) {
+  if (typeof registryRoot !== 'string' || !registryRoot.startsWith('HKCU\\Software\\') ||
+      typeof host !== 'string' || !/^[A-Za-z0-9._]+$/.test(host) ||
       typeof manifestPath !== 'string' || !safeLocalPath(manifestPath)) {
     fail('invalid_arguments');
   }
-  const edgePlan = view => ({
+  const companionPlan = view => ({
     hive: 'HKCU',
     view,
-    keyPath: 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\' + host,
+    keyPath: registryRoot + host,
     regSzValue: manifestPath,
   });
   let matched = false;
   let conflicted = false;
   for (const view of ['32', '64']) {
     let record;
-    try { record = registry.inspect(edgePlan(view)); }
+    try { record = registry.inspect(companionPlan(view)); }
     catch { return { ok: false, status: 'error', host, path: manifestPath, error: 'registry_unconfirmed' }; }
     if (!record || typeof record.present !== 'boolean') {
       return { ok: false, status: 'error', host, path: manifestPath, error: 'registry_unconfirmed' };
@@ -429,11 +426,53 @@ export function syncEdgeNativeHost({ host, manifestPath, registry = createWinReg
   if (matched) return { ok: true, status: 'already-present', host, path: manifestPath };
   if (!allowCreate) return { ok: true, status: 'absent', host, path: manifestPath };
   let written = false;
-  try { written = registry.createOnly(edgePlan('32')); }
+  try { written = registry.createOnly(companionPlan('32')); }
   catch { return { ok: false, status: 'error', host, path: manifestPath, error: 'registry_create_failed' }; }
   return written
     ? { ok: true, status: 'written', host, path: manifestPath }
     : { ok: false, status: 'conflict', host, path: manifestPath };
+}
+
+/**
+ * Synchronize the companion HKCU Edge NativeMessagingHosts entry without touching foreign values.
+ * @param {object} options
+ * @returns {object}
+ */
+export function syncEdgeNativeHost({ host, manifestPath, registry = createWinRegistry(), allowCreate = true } = {}) {
+  return syncCompanionNativeHost({
+    registryRoot: 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\',
+    host, manifestPath, registry, allowCreate,
+  });
+}
+
+/**
+ * Synchronize the companion HKCU Firefox NativeMessagingHosts entry without touching foreign values.
+ * @param {object} options
+ * @returns {object}
+ */
+export function syncFirefoxNativeHost({ host, manifestPath, registry = createWinRegistry(), allowCreate = true } = {}) {
+  return syncCompanionNativeHost({
+    registryRoot: 'HKCU\\Software\\Mozilla\\NativeMessagingHosts\\',
+    host, manifestPath, registry, allowCreate,
+  });
+}
+
+function firefoxWakeLayout({ app, node }) {
+  if (process.platform !== 'win32') fail('unsupported_platform');
+  if (!safeLocalPath(app) || !safeLocalPath(node) || path.basename(node).toLowerCase() !== 'node.exe') fail('browser_wake_invalid_install');
+  const directory = path.join(app, 'browser-wake-firefox');
+  const launcher = path.join(directory, 'wake.cmd');
+  const manifest = path.join(directory, 'host-firefox.json');
+  const nodeToken = nodeCmdToken(directory, node);
+  const environment = ['NODE_OPTIONS', 'NODE_PATH', 'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE',
+    'NODE_V8_COVERAGE', 'NODE_EXTRA_CA_CERTS', 'OPENSSL_CONF', 'SSLKEYLOGFILE',
+    'CONTROL_PLANE_API_KEY', 'CONTROL_PLANE_TUNNEL_ID', 'AGENT_CONTINUE_TUNNEL_CLIENT'];
+  // Firefox passes [manifestPath, extensionId] on Windows. Prefix extensionId explicitly.
+  const cmd = Buffer.from(['@echo off', 'setlocal DisableDelayedExpansion', ...environment.map(name => 'set "' + name + '="'),
+    '"' + nodeToken + '" "%~dp0..\\device-native-host.mjs" --browser-wake "firefox:%~2" "%~1"', ''].join('\r\n'), 'ascii');
+  const json = Buffer.from(JSON.stringify({ name: HOST, description: 'AgentContinue Windows Firefox wake',
+    path: launcher, type: 'stdio', allowed_extensions: [FIREFOX_EXTENSION_ID] }) + '\n');
+  return { directory, launcher, manifest, cmd, json };
 }
 
 export async function registerBrowserWake({ installDir, extensionId, consent }, { packageRoot, signal } = {}) {
@@ -462,10 +501,15 @@ export async function registerBrowserWake({ installDir, extensionId, consent }, 
   const resolvedNode = resolveLocalPath(process.execPath);
   const registry = createWinRegistry();
   const result = publishBrowserWake({ app, binding, node: resolvedNode, registry });
-  // Companion Edge key keeps the Chrome 4-view layout and 7-key installer receipt unchanged.
+  // Companion Edge and Firefox keys keep the Chrome 4-view layout and 7-key installer receipt unchanged.
   try {
     const { manifest } = browserWakeLayout({ app, binding, node: resolvedNode });
     syncEdgeNativeHost({ host: HOST, manifestPath: manifest, registry, allowCreate: true });
+    const ff = firefoxWakeLayout({ app, node: resolvedNode });
+    try { fs.mkdirSync(ff.directory, { recursive: true, mode: 0o700 }); } catch {}
+    if (!fs.existsSync(ff.launcher)) put(ff.launcher, ff.cmd);
+    if (!fs.existsSync(ff.manifest)) put(ff.manifest, ff.json);
+    syncFirefoxNativeHost({ host: HOST, manifestPath: ff.manifest, registry, allowCreate: true });
   } catch {}
   return result;
 }

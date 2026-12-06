@@ -27,6 +27,8 @@
       <dl class="status-grid">
         <dt data-i18n="MCP 配置">MCP configuration</dt><dd id="officialMcp" data-i18n="未验证">Not verified</dd>
         <dt data-i18n="MCP 初始化健康">MCP initialization health</dt><dd id="officialMcpHealth" data-i18n="未验证">Not verified</dd>
+        <dt data-i18n="409 初始化开关">409 init notification</dt><dd id="officialInitGate" data-i18n="未验证">Not verified</dd>
+        <dt data-i18n="MCP 已发现工具">MCP tools ready</dt><dd id="officialMcpTools" data-i18n="未验证">Not verified</dd>
         <dt data-i18n="官方隧道配置">Official tunnel configuration</dt><dd id="officialConfiguration" data-i18n="未验证">Not verified</dd>
         <dt data-i18n="隧道客户端">Tunnel client</dt><dd id="officialClient" data-i18n="未验证">Not verified</dd>
         <dt data-i18n="官方隧道健康">Official tunnel health</dt><dd id="officialTunnel" data-i18n="未验证">Not verified</dd>
@@ -34,7 +36,10 @@
         <dt data-i18n="对话授权">Chat authorization</dt><dd id="officialChat" data-i18n="未观测">Not observed</dd>
       </dl>
       <p id="officialFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未检查现有 MCP 与官方隧道。">Existing MCP and official tunnel have not been checked.</p>
-      <div class="actions"><button type="button" id="checkOfficialTunnelStatus" data-i18n="检查现有 MCP 与官方隧道" disabled>Check existing MCP and official tunnel</button></div>
+      <div class="actions">
+        <button type="button" id="checkOfficialTunnelStatus" data-i18n="检查现有 MCP 与官方隧道" disabled>Check existing MCP and official tunnel</button>
+        <button type="button" id="checkOfficialMcpTools" data-i18n="检查 409 开关与 MCP 工具" disabled>Check 409 gate &amp; MCP tools</button>
+      </div>
       <details class="official-doctor" open>
         <summary data-i18n="官方 CLI 诊断">Official CLI diagnostics</summary>
         <p class="muted" data-i18n="仅手动运行官方 tunnel-client doctor --json；只显示检查 ID 与 PASS/FAIL/SKIP，不显示原始描述、路径或隧道标识。">Runs the official tunnel-client doctor --json only on demand. It shows only check IDs and PASS/FAIL/SKIP, never raw descriptions, paths or tunnel identifiers.</p>

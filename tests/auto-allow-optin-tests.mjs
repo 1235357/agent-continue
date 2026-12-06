@@ -1862,8 +1862,139 @@ document.querySelector('button[aria-label="Send"]').addEventListener('click', ()
       'newest standalone Dot card must win over older active cards and 40 historical disabled cards');
     assert.ok(heavyMs < 3000, `Heavy Dot check should stay fast (<3000ms), got ${Math.round(heavyMs)}ms`);
 
+    // 7. Nested portal wrapper [role="dialog"] around "Always allow this tool?" must not false-block as overlappingBackdropModal
+    await page.evaluate(() => {
+      document.querySelectorAll('.standalone-active-card').forEach(el => el.remove());
+      const wrapper = document.createElement('div');
+      wrapper.id = 'radix-portal-wrapper';
+      wrapper.setAttribute('role', 'dialog');
+      wrapper.setAttribute('aria-modal', 'true');
+      wrapper.style.cssText = 'position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;';
+      const inner = document.createElement('div');
+      inner.id = 'nested-always-allow-modal';
+      inner.setAttribute('role', 'dialog');
+      inner.setAttribute('aria-modal', 'true');
+      inner.style.cssText = 'width:400px;height:200px;background:#111;color:#fff;';
+      inner.innerHTML = '<h2>Always allow this tool?</h2><p>Allow future calls to this tool without asking.</p>'
+        + '<button type="button">Cancel</button>'
+        + '<button id="nested-always-btn" type="button">Always allow</button>';
+      inner.querySelector('#nested-always-btn').addEventListener('click', () => {
+        window.__clicks.push('nested-always');
+        wrapper.remove();
+      });
+      wrapper.appendChild(inner);
+      document.body.appendChild(wrapper);
+    });
+    const nestedRes = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'nested-modal-1' });
+    assert.equal(nestedRes.diagnosticCode, 'auto-allowed-prompt', 'nested portal wrapper must not block Always allow modal');
+    assert.equal(await page.evaluate(() => window.__clicks.at(-1)), 'nested-always');
+
+    // 8. autoContinueGeneration clicks "Continue generating", and clicks "Retry" only when error banner is visible (even without composer)
+    await page.evaluate(() => {
+      const feed = document.getElementById('conversation');
+      const healthyRegen = document.createElement('button');
+      healthyRegen.id = 'healthy-regen';
+      healthyRegen.type = 'button';
+      healthyRegen.textContent = 'Regenerate';
+      healthyRegen.addEventListener('click', () => window.__clicks.push('healthy-regen'));
+      feed.appendChild(healthyRegen);
+    });
+    const noErrorCheck = await page.evaluate(pageAction, { ...base, mode: 'check', autoContinueGeneration: true, runId: 'gen-no-err' });
+    assert.equal(noErrorCheck.status, 'ready', 'healthy Regenerate without error context must never be auto-clicked');
+
+    await page.evaluate(() => {
+      document.getElementById('healthy-regen')?.remove();
+      const feed = document.getElementById('conversation');
+      const contBtn = document.createElement('button');
+      contBtn.id = 'continue-gen-btn';
+      contBtn.type = 'button';
+      contBtn.textContent = 'Continue generating';
+      contBtn.addEventListener('click', () => {
+        window.__clicks.push('continue-gen');
+        contBtn.remove();
+      });
+      feed.appendChild(contBtn);
+    });
+    const contRes = await page.evaluate(pageAction, { ...base, mode: 'check', autoContinueGeneration: true, runId: 'gen-cont' });
+    assert.equal(contRes.diagnosticCode, 'auto-continued-generation');
+    assert.equal(await page.evaluate(() => window.__clicks.at(-1)), 'continue-gen');
+
+    await page.evaluate(() => {
+      document.querySelector('[data-composer-input]')?.setAttribute('hidden', '');
+      const errBox = document.createElement('div');
+      errBox.id = 'error-retry-box';
+      errBox.setAttribute('role', 'alert');
+      errBox.innerHTML = '<span>There was an error generating a response.</span><button id="err-retry-btn" type="button">Retry</button>';
+      errBox.querySelector('#err-retry-btn').addEventListener('click', () => {
+        window.__clicks.push('error-retry');
+        errBox.remove();
+        document.querySelector('[data-composer-input]')?.removeAttribute('hidden');
+      });
+      document.getElementById('conversation').appendChild(errBox);
+    });
+    const errRes = await page.evaluate(pageAction, { ...base, mode: 'check', autoContinueGeneration: true, runId: 'gen-err-retry' });
+    assert.equal(errRes.diagnosticCode, 'auto-retried-error');
+    assert.equal(await page.evaluate(() => window.__clicks.at(-1)), 'error-retry');
+
     await ctx.close();
   } finally {
     await browser.close();
   }
+});
+
+test('background unlimitedTakeover allows >3 distinct takeover replies without pausing while still deduplicating unchanged tokens', async () => {
+  const { readConfig } = await import(pathToFileURL(path.join(root, 'config.js')).href);
+  const cfg = readConfig({ prompt: 'Run unlimited', autoAllow: true, autoAuthorizeTakeover: true, unlimitedTakeover: true, autoContinueGeneration: true });
+  assert.equal(cfg.unlimitedTakeover, true);
+  assert.equal(cfg.autoContinueGeneration, true);
+
+  const url = 'https://chatgpt.com/dots/home';
+  const listeners = { message: [], alarm: [] };
+  const state = { local: {}, session: {}, alarms: new Map() };
+  let tab = { id: 9, url, pendingUrl: '', title: 'Your dot', discarded: false, frozen: false, autoDiscardable: true };
+  let probeHandler = async () => ({ status: 'ready', identity: 'acct~dot', assistantToken: 'acct~dot~Msg~a1', assistantCount: 1 });
+  let sendHandler = async args => ({ status: 'sent', assistantToken: args.lastTakeoverToken || 'acct~dot~Msg~tk', assistantCount: 2, identity: 'acct~dot' });
+  const takeoverPrompts = [];
+
+  globalThis.chrome = {
+    runtime: { id: 'ext-unlim-1', lastError: null, getURL: (p = '') => 'chrome-extension://ext-unlim-1/' + p, onInstalled: { addListener() {} }, onStartup: { addListener() {} }, onConnect: { addListener() {} }, onMessage: { addListener(fn) { listeners.message.push(fn); } }, getManifest: () => ({}), async sendMessage() {} },
+    storage: {
+      local: { async get(k) { return k === undefined ? structuredClone(state.local) : Object.fromEntries((Array.isArray(k) ? k : [k]).map(x => [x, structuredClone(state.local[x])])); }, async set(o) { Object.assign(state.local, structuredClone(o)); }, async remove(k) { for (const x of Array.isArray(k) ? k : [k]) delete state.local[x]; } },
+      session: { async get(k) { return k === undefined ? structuredClone(state.session) : Object.fromEntries((Array.isArray(k) ? k : [k]).map(x => [x, structuredClone(state.session[x])])); }, async set(o) { Object.assign(state.session, structuredClone(o)); }, async remove(k) { for (const x of Array.isArray(k) ? k : [k]) delete state.session[x]; }, async setAccessLevel() {} },
+    },
+    tabs: { async query() { return [tab]; }, async get(id) { if (id !== tab.id) throw Error('missing'); return tab; }, async sendMessage() { return {}; }, async update(_id, p) { tab = { ...tab, ...p }; return tab; }, onRemoved: { addListener() {} }, onUpdated: { addListener() {} } },
+    alarms: { async clearAll() { state.alarms.clear(); }, async clear(n) { return state.alarms.delete(n); }, async create(n, v) { state.alarms.set(n, { name: n, ...v }); }, async get(n) { return state.alarms.get(n); }, onAlarm: { addListener(fn) { listeners.alarm.push(fn); } } },
+    commands: { onCommand: { addListener() {} } }, action: { async setBadgeText() {}, async setBadgeBackgroundColor() {}, async setTitle() {} },
+    power: { requestKeepAwake() {}, releaseKeepAwake() {} },
+    permissions: { async contains() { return false; } },
+    scripting: {
+      async executeScript({ world, args }) {
+        if (world === 'MAIN') return [{ frameId: 0, result: { supported: false, dispatched: false } }];
+        const arg = args?.[0];
+        if (!arg) return [{ frameId: 0, result: { ok: true } }];
+        if (arg.mode === 'check') return [{ frameId: 0, result: await probeHandler(arg) }];
+        takeoverPrompts.push(arg);
+        return [{ frameId: 0, result: await sendHandler(arg) }];
+      },
+    },
+  };
+  await import(pathToFileURL(path.join(root, 'background.js')).href + '?unlim=' + Date.now());
+  const dispatch = (msg, sender = { id: 'ext-unlim-1', url: 'chrome-extension://ext-unlim-1/popup.html' }) => new Promise(resolve => listeners.message.at(-1)(msg, sender, resolve));
+  const pageSender = { id: 'ext-unlim-1', frameId: 0, tab: { id: 9, url }, url };
+
+  const startRes = await dispatch({ type: 'START', tabId: 9, targetUrl: url, config: cfg });
+  assert.equal(startRes.ok, true, 'START with unlimitedTakeover must succeed: ' + (startRes.error || ''));
+  for (let i = 1; i <= 5; i++) {
+    probeHandler = async () => ({ status: 'busy', diagnosticCode: 'takeover-needed', takeoverAssistantToken: `acct~dot~Msg~u${i}`, assistantCount: i });
+    const res = await dispatch({ type: 'TAKEOVER_PROMPT_OBSERVED' }, pageSender);
+    assert.equal(res.ok, true, `takeover #${i} must succeed under unlimitedTakeover`);
+    assert.equal(state.session.job.enabled, true);
+    assert.equal(state.session.job.consecutiveTakeoverReplies, i);
+  }
+  assert.equal(takeoverPrompts.length, 5);
+  assert.equal(takeoverPrompts[0].autoContinueGeneration, true);
+  // Same token still deduplicates cleanly
+  const dup = await dispatch({ type: 'TAKEOVER_PROMPT_OBSERVED' }, pageSender);
+  assert.equal(dup.ok, true);
+  assert.equal(takeoverPrompts.length, 5, 'unchanged token must still dedupe without double-replying');
 });

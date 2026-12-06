@@ -892,6 +892,95 @@ export async function pageAction(args) {
     return null;
   }
 
+  const generationErrorPattern = /\b(?:there\s+was\s+an\s+error|something\s+went\s+wrong|error\s+generating|network\s*error|failed\s+to\s+(?:generate|load|fetch|respond)|request\s+timed\s+out|unable\s+to\s+(?:produce|generate|complete)|stream\s+(?:interrupted|ended)|rate\s*limit)\b|出错|发生错误|生成失败|网络(?:错误|异常)|连接中断|请求超时|无法生成/i;
+  const checkAndHandleGenerationRecovery = (externalScope = null) => {
+    if (args.autoContinueGeneration !== true || args.isTakeoverReply === true) return null;
+    const styleCache = externalScope?.styleCache || new WeakMap();
+    const isInOverlay = externalScope?.isInOverlay || currentOverlayScope(styleCache);
+    const scope = { styleCache, isInOverlay };
+    if (detectCaptchaOr2FABlock(scope) || detectAuthOrLoginBlock(styleCache)) return null;
+    if (hasVisibleMainMatch(stopSelector, document, scope)) return null;
+    const nowMs = Date.now();
+    const retryMap = (globalThis.__agentContinueGenRecoveryClicks ??= new WeakMap());
+    const errorTurnCounts = (globalThis.__agentContinueErrorRetryCounts ??= new Map());
+    const turnKey = assistantState(scope).assistantToken || 'no-turn';
+    const root = document.querySelector('main') || document.body;
+    if (!root) return null;
+    const excludedSelector = '[data-message-author-role="user"], article.message-row.self, article.self, pre, code, nav, aside, footer, [role="navigation"], [data-testid*="sidebar"]';
+    const btns = root.querySelectorAll('button, [role="button"]');
+    let continueBtn = null;
+    let errorRetryBtn = null;
+    for (let i = btns.length - 1; i >= 0; i--) {
+      const btn = btns[i];
+      if (!btn?.isConnected || btn.disabled || btn.matches?.(':disabled') || btn.closest?.('[inert], [aria-disabled="true"]')
+          || btn.childElementCount > 4 || btn.closest?.(excludedSelector) || isInOverlay(btn) || !visible(btn, styleCache)) continue;
+      const txt = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+      const label = (btn.getAttribute?.('aria-label') || '').trim();
+      const combined = txt || label;
+      if (!combined || combined.length > 48) continue;
+      if (/^(?:continue\s+generating|继续生成)$/i.test(combined)) {
+        continueBtn = btn;
+        break;
+      }
+      if (!errorRetryBtn && /^(?:retry|try\s+again|regenerate|regenerate\s+response|重试|重新生成)$/i.test(combined)) {
+        let hasErrorContext = false;
+        let curr = btn.parentElement;
+        for (let depth = 0; depth < 6 && curr && curr !== document.body && curr !== document.documentElement; depth++, curr = curr.parentElement) {
+          if (curr.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) break;
+          const containerText = (curr.innerText ?? curr.textContent ?? '').trim();
+          if (containerText.length <= 1200 && generationErrorPattern.test(containerText)) {
+            hasErrorContext = true;
+            break;
+          }
+        }
+        if (!hasErrorContext) {
+          const lastAssistant = lastMessageNode('assistant', scope);
+          const lastText = lastAssistant ? textOf(lastAssistant).slice(-500) : '';
+          if (lastText && generationErrorPattern.test(lastText)) hasErrorContext = true;
+        }
+        if (!hasErrorContext) {
+          const alerts = root.querySelectorAll('[role="alert"], [data-testid*="error" i], .text-token-text-danger, .text-red-500');
+          for (let a = 0; a < alerts.length; a++) {
+            const alertEl = alerts[a];
+            if (!alertEl.closest?.(excludedSelector) && visible(alertEl, styleCache)
+                && generationErrorPattern.test((alertEl.textContent || '').slice(0, 600))) {
+              hasErrorContext = true;
+              break;
+            }
+          }
+        }
+        if (hasErrorContext) errorRetryBtn = btn;
+      }
+    }
+    if (continueBtn) {
+      const prevAt = Math.max(retryMap.get(continueBtn) || 0, Number(continueBtn.getAttribute?.('data-agent-continue-gen-retry') || 0));
+      if (prevAt > 0 && nowMs - prevAt < 10_000) {
+        metrics.observations.busy = true;
+        return result('busy', '已自动点击“继续生成”，等待输出完成。', 'auto-continued-generation', { surface: 'assistant-turn', evidenceFlags: ['continue-generating'] });
+      }
+      retryMap.set(continueBtn, nowMs);
+      try { continueBtn.setAttribute('data-agent-continue-gen-retry', String(nowMs)); } catch {}
+      clickTargetDom(continueBtn);
+      metrics.observations.busy = true;
+      return result('busy', '已自动点击“继续生成”，等待输出完成。', 'auto-continued-generation', { surface: 'assistant-turn', evidenceFlags: ['continue-generating'] });
+    }
+    if (errorRetryBtn) {
+      const turnState = errorTurnCounts.get(turnKey) || { count: 0, lastAt: 0 };
+      if (turnState.count < 5) {
+        if (turnState.lastAt > 0 && nowMs - turnState.lastAt < 15_000) {
+          metrics.observations.busy = true;
+          return result('busy', '检测到瞬时生成错误，已自动点击重试继续推进。', 'auto-retried-error', { surface: 'assistant-turn', evidenceFlags: ['generation-error-retry'] });
+        }
+        errorTurnCounts.set(turnKey, { count: turnState.count + 1, lastAt: nowMs });
+        retryMap.set(errorRetryBtn, nowMs);
+        clickTargetDom(errorRetryBtn);
+        metrics.observations.busy = true;
+        return result('busy', '检测到瞬时生成错误，已自动点击重试继续推进。', 'auto-retried-error', { surface: 'assistant-turn', evidenceFlags: ['generation-error-retry'] });
+      }
+    }
+    return null;
+  };
+
   const pausedResult = () => result('busy', 'Agent 处于暂停状态，等待继续或完成后发送。', 'agent-paused', { surface: 'page', evidenceFlags: ['dot-paused-badge'] });
   const approvalRequiresRun = args.requireApprovalRun === true || (args.resultToken && (args.autoAllow === true || args.autoAuthorizeTakeover === true));
   if (approvalRequiresRun && !await stillAllowed()) return result('cancelled', '本次执行已取消。');
@@ -921,6 +1010,8 @@ export async function pageAction(args) {
       metrics.observations.busy = true;
       return result('busy', 'Agent 仍在运行，稍后再次检查。', 'agent-busy', { surface: 'page', evidenceFlags: ['assistant-busy'] });
     }
+    const noComposerRecovery = checkAndHandleGenerationRecovery(bootScope);
+    if (noComposerRecovery) return noComposerRecovery;
     const visibleEditorsCount = [...new Set(visibleMatches(editorSelector, document, bootStyleCache))].length;
     if (visibleEditorsCount > 1) {
       return result('blocked', '检测到多个同时可见的输入框（如开启了引用或子对话浮层），暂不发送以免误发。', 'composer-unavailable', { surface: 'page', evidenceFlags: ['multiple-composers'] });
@@ -1336,15 +1427,19 @@ export async function pageAction(args) {
       return snippet.length > 0 && toolDialogPattern.test(snippet);
     };
     if (dialogs.length) {
-      const dialogMatches = [];
+      const rawDialogMatches = [];
       for (const dlg of dialogs) {
         const match = evaluateRoots([dlg], dlg);
         const tool = isToolDialog(dlg);
-        if (match || tool) dialogMatches.push({ dlg, match, tool });
+        if (match || tool) rawDialogMatches.push({ dlg, match, tool });
       }
+      const dialogMatches = rawDialogMatches.filter(entry =>
+        !rawDialogMatches.some(other => other !== entry && entry.dlg.contains(other.dlg) && (other.match || !entry.match))
+      );
       if (dialogMatches.length === 1) {
         const { dlg, match, tool } = dialogMatches[0];
         const overlappingBackdropModal = dialogs.some(other => other !== dlg
+          && !other.contains(dlg) && !dlg.contains(other)
           && (other.getAttribute?.('aria-modal') === 'true' || other.tagName === 'DIALOG' || other.getAttribute?.('role') === 'alertdialog'));
         if (overlappingBackdropModal) return { modalPending: true, dialog: null };
         if (match && (args.autoAllow !== true || tool)) return match;
@@ -1552,6 +1647,8 @@ export async function pageAction(args) {
   if (initialApprovalOutcome) return initialApprovalOutcome;
   const initialTakeoverOutcome = checkTakeoverConversationPrompt();
   if (initialTakeoverOutcome) return initialTakeoverOutcome;
+  const initialGenerationRecovery = checkAndHandleGenerationRecovery();
+  if (initialGenerationRecovery) return initialGenerationRecovery;
 
   if (busy()) return isDotPaused() ? pausedResult() : result('busy', 'Agent 仍在运行，稍后再次检查。', 'agent-busy');
   if (!editable() && !(forceInterrupt && visibleMatches(stopSelector, composer).length === 1)) {

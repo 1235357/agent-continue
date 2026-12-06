@@ -21,6 +21,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   waitForIdle: false,
   autoAllow: false,
   autoAuthorizeTakeover: false,
+  unlimitedTakeover: false,
+  autoContinueGeneration: false,
   takeoverReply: '',
   extensionPriority: true,
   sendMethod: 'auto',
@@ -82,7 +84,7 @@ export function readConfig(value = {}, { allowEmpty = false } = {}) {
   }
   if (!allowEmpty && ((mode === 'repeat' && !prompt.trim()) || (mode !== 'repeat' && !queue.length))) throw new Error(mode === 'repeat' ? t('请先输入或导入提示词。') : t('请先向队列添加提示词。'));
   const booleans = {};
-  for (const key of ['preventDiscard', 'keepAwake', 'waitForIdle', 'autoAllow', 'autoAuthorizeTakeover', 'startImmediately', 'extensionPriority']) {
+  for (const key of ['preventDiscard', 'keepAwake', 'waitForIdle', 'autoAllow', 'autoAuthorizeTakeover', 'unlimitedTakeover', 'autoContinueGeneration', 'startImmediately', 'extensionPriority']) {
     const item = value[key] ?? DEFAULT_CONFIG[key];
     if (typeof item !== 'boolean') throw new Error(t('开关设置必须为布尔值。'));
     // Keep validating the legacy key, but it can no longer disable delivery.

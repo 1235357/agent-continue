@@ -580,9 +580,9 @@
   let lastTakeoverMaskToken = null;
   let lastTakeoverMaskCount = 0;
 
-  function scheduleDialogCheck(delay = 500) {
+  function scheduleDialogCheck(delay = 500, bypassMinGap = false) {
     if (typeof chrome === 'undefined' || !chrome.runtime?.id) return;
-    const waitMs = Math.max(delay, lastScanAt + 2000 - Date.now());
+    const waitMs = bypassMinGap ? Math.max(0, delay) : Math.max(delay, lastScanAt + 2000 - Date.now());
     const targetAt = Date.now() + waitMs;
     if (scanTimer !== null) {
       if (targetAt + 25 >= scanTimerTargetAt) return;
@@ -679,6 +679,9 @@
                 notBlockedByAuth = !['session-expired', 'oauth-popup'].includes(context.kind);
                 styleCache = new WeakMap();
                 overlayCtx = getOverlayContext(styleCache);
+                if (appReply?.handled === true && hasUnansweredRoutineToolCard(overlayCtx.overlayRoots, styleCache).found) {
+                  scheduleDialogCheck(250, true);
+                }
               }
             } else if (routineCard.recheckAfterMs) {
               scheduleDialogCheck(routineCard.recheckAfterMs);
@@ -767,7 +770,7 @@
         trackedDotCardNodes.clear();
         globalThis.__agentContinueResetDialogTimers?.();
       }
-      scheduleDialogCheck(0);
+      scheduleDialogCheck(0, true);
       try { sendResponse?.({ ok: true }); } catch {}
     }
     return false;

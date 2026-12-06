@@ -1,5 +1,5 @@
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
-import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, controlOfficialRuntime, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, hasOwnedStartupDuplicate, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
+import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, controlOfficialRuntime, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, hasOwnedStartupDuplicate, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
@@ -28,6 +28,16 @@ const catalog = {
     "Read-only detection of the current user's official MCP configuration and tunnel health. It does not install, reconnect or modify an existing connection.",
   'MCP 配置': 'MCP configuration',
   'MCP 初始化健康': 'MCP initialization health',
+  '409 初始化开关': '409 init notification',
+  'MCP 已发现工具': 'MCP tools ready',
+  '检查 409 开关与 MCP 工具': 'Check 409 gate & MCP tools',
+  '正在只读检查 409 初始化开关与 MCP 工具列表。': 'Checking 409 init notification and discovered MCP tools read-only.',
+  '409 开关与 MCP 工具只读检查已完成；不代表对话授权或远端调用成功。': '409 gate and MCP tool list read-only check completed; this does not prove chat authorization or remote calls.',
+  '无法检查 409 开关与 MCP 工具；请确认本机桥接与官方隧道正在运行。': 'Could not inspect 409 gate and MCP tools; verify the local bridge and official tunnel are running.',
+  '已开启（409 已免疫）': 'Enabled (409-safe)',
+  '未开启（Legacy 409 风险）': 'Disabled (409 risk)',
+  '{0} 个工具：{1}': '{0} tools: {1}',
+  '{0} 个工具': '{0} tools',
   '未观测到发现流程': 'No discovery observed',
   '失败': 'Failed',
   '官方隧道配置': 'Official tunnel configuration',
@@ -508,6 +518,7 @@ let pendingAction = null, pendingOfficialAction = null, languageError = false;
 let runtimeDiagnostic = null, runtimeDiagnosticBusy = false, runtimeDiagnosticSequence = 0, runtimeDiagnosticStale = false;
 let runtimeDiagnosticFeedback = '尚未检查 MCP 与隧道。';
 let officialTunnelDiagnostic = null, officialTunnelDiagnosticBusy = false, officialTunnelDiagnosticSequence = 0, officialTunnelDiagnosticStale = false;
+let officialMcpToolsDiagnostic = null, officialMcpToolsBusy = false, officialMcpToolsSequence = 0;
 let officialTunnelDiagnosticFeedback = '尚未检查现有 MCP 与官方隧道。';
 let officialDoctorDiagnostic = null, officialDoctorBusy = false, officialDoctorSequence = 0;
 let officialDoctorFeedback = '尚未运行官方 doctor。';
@@ -1481,10 +1492,18 @@ function renderOfficialTunnelDiagnostics(state = controller.getState()) {
   }
   text('officialPause', t(value ? value.paused === null ? '未知' : value.paused ? '已暂停' : '未暂停' : '未验证'));
   text('officialChat', t(value ? '未观测' : '未验证'));
+  const tools = officialMcpToolsDiagnostic?.state;
+  text('officialInitGate', tools?.available
+    ? (tools.profileInitNotification === true ? t('已开启（409 已免疫）') : tools.profileInitNotification === false ? t('未开启（Legacy 409 风险）') : t('未验证'))
+    : t('未验证'));
+  text('officialMcpTools', tools?.available
+    ? (tools.toolNames?.length ? t`${tools.toolCount} 个工具：${tools.toolNames.join(', ')}` : t`${tools.toolCount} 个工具`)
+    : t('未验证'));
   text('officialFeedback', t(officialTunnelDiagnosticFeedback));
   $('officialMaintenancePrompt').value = officialMaintenancePrompt;
   text('officialMaintenanceFeedback', t(officialMaintenanceFeedbackKey));
   $('checkOfficialTunnelStatus').disabled = !runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy || officialControlBusy;
+  $('checkOfficialMcpTools').disabled = !runtimeDiagnosticEligible(state) || officialMcpToolsBusy || officialControlBusy;
   $('officialRuntimeAutoRepair').checked = officialAutoRepairEnabled;
   $('officialRuntimeAutoRepair').disabled = !state.initialized || officialControlBusy;
   text('officialRuntimeFeedback', t(officialOperationSaveFailed ? '无法保存官方运行时安全记录；修复保持禁用。' :
@@ -2225,6 +2244,42 @@ async function checkOfficialTunnelStatus() {
   return run;
 }
 
+async function inspectOfficialMcpTools() {
+  const state = controller.getState();
+  if (!runtimeDiagnosticEligible(state) || officialMcpToolsBusy || officialControlBusy) return;
+  const revision = ++officialMcpToolsSequence;
+  officialMcpToolsBusy = true;
+  officialTunnelDiagnosticFeedback = '正在只读检查 409 初始化开关与 MCP 工具列表。';
+  render();
+  try {
+    const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
+    const primaryHost = observedOfficialHost || preferredHost;
+    let result = await readOfficialMcpTools(globalThis.chrome?.runtime, undefined, 4000, primaryHost);
+    if (revision !== officialMcpToolsSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
+      const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
+      const fallback = await readOfficialMcpTools(globalThis.chrome?.runtime, undefined, 4000, alternateHost);
+      if (revision !== officialMcpToolsSequence || !runtimeDiagnosticEligible()) return;
+      if (fallback.kind === 'observed') {
+        result = fallback;
+        observedOfficialHost = alternateHost;
+      }
+    }
+    if (result.kind === 'observed') {
+      officialMcpToolsDiagnostic = result;
+      officialTunnelDiagnosticFeedback = '409 开关与 MCP 工具只读检查已完成；不代表对话授权或远端调用成功。';
+    } else {
+      officialTunnelDiagnosticFeedback = '无法检查 409 开关与 MCP 工具；请确认本机桥接与官方隧道正在运行。';
+    }
+  } catch {
+    if (revision === officialMcpToolsSequence) {
+      officialTunnelDiagnosticFeedback = '无法检查 409 开关与 MCP 工具；请确认本机桥接与官方隧道正在运行。';
+    }
+  } finally {
+    if (revision === officialMcpToolsSequence) { officialMcpToolsBusy = false; render(); }
+  }
+}
+
 async function runOfficialDoctor() {
   const state = controller.getState();
   if (!runtimeDiagnosticEligible(state) || officialDoctorBusy || officialTunnelDiagnosticBusy) return;
@@ -2313,6 +2368,9 @@ function invalidateRuntimeDiagnostics(feedback = '尚未检查 MCP 与隧道。'
   officialTunnelDiagnosticSequence++;
   officialControlSequence++;
   officialTunnelDiagnostic = null;
+  officialMcpToolsDiagnostic = null;
+  officialMcpToolsSequence++;
+  officialMcpToolsBusy = false;
   officialTunnelDiagnosticBusy = false;
   officialTunnelDiagnosticStale = false;
   officialTunnelDiagnosticFeedback = feedback === '未获得本机桥接权限；未发起诊断。' ? feedback : '尚未检查现有 MCP 与官方隧道。';
@@ -2716,6 +2774,7 @@ $('riskConsent').addEventListener('change', () => {
 $('grantPermission').addEventListener('click', () => { void controller.requestPermission($('riskConsent').checked); });
 $('checkRuntimeStatus').addEventListener('click', () => { void checkRuntimeStatus({ auditPayload: true }); });
 $('checkOfficialTunnelStatus').addEventListener('click', () => { void checkOfficialTunnelStatus(); });
+$('checkOfficialMcpTools').addEventListener('click', () => { void inspectOfficialMcpTools(); });
 $('runOfficialDoctor').addEventListener('click', () => { void runOfficialDoctor(); });
 $('checkOfficialStartup').addEventListener('click', () => {
   void checkOfficialStartupStatus({ preferredFallbackHost: observedOfficialHost });
