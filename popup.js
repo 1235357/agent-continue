@@ -760,7 +760,9 @@ $('start').addEventListener('click', async () => {
     if (selection.error) throw selection.error;
     let powerUnavailable = false;
     if (draftConfig.keepAwake) {
-      const granted = await chrome.permissions.contains({ permissions: ['power'] }).catch(() => false);
+      let granted = false;
+      try { granted = (await chrome.permissions?.contains?.({ permissions: ['power'] })) === true; }
+      catch { granted = false; }
       if (!currentStart()) return;
       if (!granted) { powerUnavailable = true; draftConfig.keepAwake = false; $('keepAwake').checked = false; }
     }

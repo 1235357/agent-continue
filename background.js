@@ -61,6 +61,66 @@ const RESULT_STATUSES = new Set(['ready', 'sent', 'manual-sent', 'busy', 'draft'
 const pendingPageResults = new Map();
 const revokedRuns = new Set();
 const runWaiters = new Map();
+const VERIFIED_TOP_DOCS_KEY = 'verifiedTopDocuments';
+const verifiedTopDocuments = new Map();
+function sameOriginUrl(a, b) {
+  try { return new URL(a).origin === new URL(b).origin; }
+  catch { return false; }
+}
+function persistVerifiedTopDocuments() {
+  try {
+    const entries = [...verifiedTopDocuments.entries()].slice(-20);
+    Promise.resolve(chrome.storage?.session?.set?.({
+      [VERIFIED_TOP_DOCS_KEY]: Object.fromEntries(entries),
+    })).catch(() => undefined);
+  } catch {}
+}
+function recordVerifiedTopDocument(tabId, url, framesOrFrame) {
+  if (!Number.isInteger(tabId) || typeof url !== 'string' || !url) return;
+  const top = Array.isArray(framesOrFrame)
+    ? (framesOrFrame.find(item => item?.frameId === 0) ?? framesOrFrame[0])
+    : framesOrFrame;
+  const documentId = typeof top?.documentId === 'string' && top.documentId ? top.documentId : null;
+  if (!documentId) return;
+  verifiedTopDocuments.delete(tabId);
+  verifiedTopDocuments.set(tabId, { url, documentId });
+  while (verifiedTopDocuments.size > 20) verifiedTopDocuments.delete(verifiedTopDocuments.keys().next().value);
+  persistVerifiedTopDocuments();
+}
+function clearVerifiedTopDocument(tabId) {
+  if (verifiedTopDocuments.delete(tabId)) persistVerifiedTopDocuments();
+}
+function hydrateVerifiedTopDocumentsFromObject(saved) {
+  try {
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+    for (const [rawId, entry] of Object.entries(saved)) {
+      const tabId = Number(rawId);
+      if (Number.isInteger(tabId) && typeof entry?.url === 'string' && entry.url
+          && typeof entry?.documentId === 'string' && entry.documentId
+          && !verifiedTopDocuments.has(tabId)) {
+        verifiedTopDocuments.set(tabId, { url: entry.url, documentId: entry.documentId });
+      }
+    }
+  } catch {}
+}
+function senderMatchesTarget(sender, expectedTabId, expectedUrl, expectedDocumentId = undefined) {
+  if (!sender || sender.id !== chrome.runtime.id || sender.frameId !== 0) return false;
+  if (sender.tab?.id !== expectedTabId) return false;
+  if (expectedDocumentId && sender.documentId !== expectedDocumentId) return false;
+  if (typeof sender.tab?.url === 'string' && sender.tab.url && normalizeUrl(sender.tab.url) !== expectedUrl) return false;
+  const senderUrl = typeof sender.url === 'string' && sender.url ? normalizeUrl(sender.url) : '';
+  if (!senderUrl) return typeof sender.tab?.url === 'string' && normalizeUrl(sender.tab.url) === expectedUrl;
+  if (senderUrl === expectedUrl) return true;
+  // After client-side SPA pushState/replaceState, Chromium/Edge/Firefox keep
+  // MessageSender.url at the initial document URL while tab.url and location
+  // advance. Accept that same-origin mismatch only for an exact documentId
+  // previously verified by top-frame scripting on this tab and target URL.
+  if (!sameOriginUrl(senderUrl, expectedUrl)) return false;
+  const docId = typeof sender.documentId === 'string' && sender.documentId ? sender.documentId : null;
+  if (!docId) return false;
+  const verified = verifiedTopDocuments.get(expectedTabId);
+  return Boolean(verified && verified.url === expectedUrl && verified.documentId === docId);
+}
 function wakeRunWaiters(runId) {
   const waiters = runWaiters.get(runId);
   if (!waiters) return;
@@ -432,7 +492,9 @@ function writeDraftVersion(generation, revision) {
 }
 async function initializeDraftVersion() {
   try {
-    const saved = (await chrome.storage.session.get(DRAFT_VERSION_KEY))[DRAFT_VERSION_KEY];
+    const sessionState = await chrome.storage.session.get([DRAFT_VERSION_KEY, VERIFIED_TOP_DOCS_KEY]);
+    hydrateVerifiedTopDocumentsFromObject(sessionState?.[VERIFIED_TOP_DOCS_KEY]);
+    const saved = sessionState?.[DRAFT_VERSION_KEY];
     if (draftClearPending) return;
     if (typeof saved?.generation === 'string' && saved.generation &&
         Number.isSafeInteger(saved.revision) && saved.revision >= 0) {
@@ -1011,7 +1073,12 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
         func: pageAction,
         args: [args]
       });
-      return res?.find(frame => frame.frameId === 0)?.result ?? res?.[0]?.result;
+      recordVerifiedTopDocument(tabId, args.expectedUrl, res);
+      const topFrame = res?.find(frame => frame.frameId === 0) ?? res?.[0];
+      if (pending && typeof topFrame?.documentId === 'string' && topFrame.documentId) {
+        pending.documentId ??= topFrame.documentId;
+      }
+      return topFrame?.result;
     };
 
     const acceptExecutionResult = value => {
@@ -1091,6 +1158,7 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
             return;
           }
           pending.documentId ??= frame.documentId;
+          recordVerifiedTopDocument(tabId, args.expectedUrl, frame);
           if (frame.result.diagnosticProgress) pageProgress(pending, frame.result.diagnosticProgress, 'adapter');
           if (frame.result.state === 'settled' && RESULT_STATUSES.has(frame.result.result?.status)) {
             if (resultChannel === 'none') resultChannel = 'page-readback';
@@ -1211,10 +1279,8 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
 }
 async function receivePageResult(message, sender) {
   const pending = pendingPageResults.get(message.resultToken);
-  if (!pending || message.runId !== pending.runId || sender.id !== chrome.runtime.id
-    || sender.tab?.id !== pending.tabId || sender.frameId !== 0
-    || (pending.documentId && sender.documentId !== pending.documentId)
-    || normalizeUrl(sender.url || sender.tab?.url) !== pending.url
+  if (!pending || message.runId !== pending.runId
+    || !senderMatchesTarget(sender, pending.tabId, pending.url, pending.documentId)
     || !message.result || !RESULT_STATUSES.has(message.result.status) || (pending.closed && !pending.receiptFailed && !pending.pauseWriting)) return { ok: false };
   const confirmed = ['sent', 'manual-sent'].includes(message.result.status);
   const receiptResult = () => pending.delivery?.ambiguousRecovery
@@ -1325,10 +1391,9 @@ async function receivePageResult(message, sender) {
 }
 async function receiveManualSubmission(message, sender) {
   const pending = pendingPageResults.get(message.resultToken);
-  if (!pending || pending.runId !== message.runId || sender.id !== chrome.runtime.id
-    || sender.tab?.id !== pending.tabId || sender.frameId !== 0
-    || (pending.documentId && sender.documentId !== pending.documentId)
-    || normalizeUrl(sender.url || sender.tab?.url) !== pending.url || (pending.closed && !pending.pauseWriting)) return { ok: false };
+  if (!pending || pending.runId !== message.runId
+    || !senderMatchesTarget(sender, pending.tabId, pending.url, pending.documentId)
+    || (pending.closed && !pending.pauseWriting)) return { ok: false };
   pending.manualSubmission = true;
   if (pending.retiredForReplacement && pending.delivery.successorDispatchPossible) pending.delivery.ambiguousRecovery = true;
   pending.stage = 'receipt';
@@ -1528,7 +1593,7 @@ async function start(configInput, version, tabId, expectedUrl) {
         ...(typeof result.optionKind === 'string' ? { optionKind: result.optionKind } : {}),
         ...(Array.isArray(result.evidenceFlags) ? { evidence: result.evidenceFlags } : {}),
       }));
-    if (Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true);
+    if (Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true, job.url);
     await updateBadge(job);
     return { ok: true, job };
   });
@@ -1590,7 +1655,7 @@ async function resume(version) {
     }
     await recordActivityEvent('resumed', t('已使用原提示词与原设置继续任务。'),
       jobLogContext(job, null, { code: 'task-resumed', trigger: 'user' }));
-    if (Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true);
+    if (Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true, job.url);
     await updateBadge(job);
     return { ok: true, job };
   });
@@ -1605,14 +1670,13 @@ async function checkRun(runId, sender, renew = true) {
     }
     const allowed = Boolean(!revokedRuns.has(runId) && pendingRunAllowed(pending)
       && job?.enabled && job.phase === 'sending' && job.runId === runId
-      && (now < job.runDeadline || (pending && !pending.approvalProbe)) && sender.tab?.id === job.tabId
-      && sender.frameId === 0 && normalizeUrl(sender.url || sender.tab?.url) === job.url);
-    const docMismatch = Boolean(pending?.documentId && sender.documentId !== pending.documentId);
-    if (!allowed || docMismatch) {
+      && (now < job.runDeadline || (pending && !pending.approvalProbe))
+      && senderMatchesTarget(sender, job.tabId, job.url, pending?.documentId));
+    if (!allowed) {
       if (pending) {
         const cancelReason = revokedRuns.has(runId) ? 'cancelled'
           : (!pendingRunAllowed(pending) || !job?.enabled || job.phase !== 'sending' || job.runId !== runId) ? 'invalid-phase'
-          : (docMismatch || sender.frameId !== 0 || normalizeUrl(sender.url || sender.tab?.url) !== job.url) ? 'page-mismatch'
+          : (sender.id === chrome.runtime.id && sender.tab?.id === job.tabId && !senderMatchesTarget(sender, job.tabId, job.url, pending?.documentId)) ? 'page-mismatch'
           : (sender.tab?.id !== job.tabId) ? 'target-mismatch'
           : 'cancelled';
         pending.lastCheckDenyReason ??= cancelReason;
@@ -1667,8 +1731,7 @@ async function commitRun(message, sender) {
     const pending = [...pendingPageResults.values()].find(item => item.runId === message.runId);
     if (!pendingRunAllowed(pending) || !job?.enabled || job.phase !== 'sending' || job.runKind === 'reply-check'
       || job.runId !== message.runId || Date.now() >= job.runDeadline
-      || sender.tab?.id !== job.tabId || sender.frameId !== 0
-      || normalizeUrl(sender.url || sender.tab?.url) !== job.url) return null;
+      || !senderMatchesTarget(sender, job.tabId, job.url, pending?.documentId)) return null;
     if (job.editorCommitRunId === job.runId) return { duplicate: true };
     const version = intentVersion;
     // Persist before crossing worlds. An uncertain invocation is never replayed.
@@ -1743,6 +1806,9 @@ async function commitRun(message, sender) {
       const accepted = matchesReply() || (readback.value?.result?.state === 'running'
         && (!pending.documentId || readback.value.documentId === pending.documentId)
         && readback.value.result.grantedDeadline === deadline && Date.now() < deadline);
+      if (readback.value?.documentId && (!pending.documentId || readback.value.documentId === pending.documentId)) {
+        recordVerifiedTopDocument(pending.tabId, pending.url, readback.value);
+      }
       if (!accepted && grantRequest.settled) grantRequest = null;
       deliveryProgress(pending, { reason: accepted ? 'grant-accepted' : 'grant-pending' });
       return accepted;
@@ -1787,7 +1853,9 @@ async function commitRun(message, sender) {
         try {
           const frames = await chrome.scripting.executeScript({ target,
             world: 'MAIN', func: editorCommit, args: [{ ...permit.args, phase, requireButton }] });
-          value = frames?.find(frame => frame.frameId === 0)?.result;
+          const topFrame = frames?.find(frame => frame.frameId === 0);
+          if (topFrame) recordVerifiedTopDocument(permit.tabId, permit.args.expectedUrl, topFrame);
+          value = topFrame?.result;
           if (pending?.delivery && phase === 'commit') pending.delivery.mainCommitNoDispatch = value?.dispatched === false;
           if (pending && phase === 'commit') pending.mainCommitPending = false;
           if (pending && phase === 'commit' && value?.dispatched === true) pending.dispatched = true;
@@ -1929,7 +1997,7 @@ function maybePingObserverAfterSettlement(res) {
       && (job.autoAuthorizeTakeover === true || job.autoAllow === true)
       && Number.isInteger(job.tabId)
       && [job.lastDiagnosticCode, job.lastResult].some(v => ['sent', 'manual-sent', 'takeover-replied', 'reply-complete', 'auto-allowed-prompt'].includes(v))) {
-    pingDialogObserver(job.tabId, false);
+    pingDialogObserver(job.tabId, false, job.url);
   }
 }
 async function finishRound(snapshot, result, delivery = null) {
@@ -2148,7 +2216,9 @@ async function executeActiveSendLifecycle(initialSnapshot, version, delivery, tr
         try {
           const frames = await chrome.scripting.executeScript({ target: { tabId: snapshot.tabId },
             world: 'ISOLATED', func: pageInvocationState, args: [{ runId: snapshot.runId }] });
-          sameDocument = frames?.find(frame => frame.frameId === 0)?.documentId === delivery.commitDocumentId;
+          const topFrame = frames?.find(frame => frame.frameId === 0);
+          sameDocument = topFrame?.documentId === delivery.commitDocumentId;
+          if (sameDocument) recordVerifiedTopDocument(snapshot.tabId, snapshot.url, topFrame);
         } catch { }
       }
       if (!sameDocument) {
@@ -2540,7 +2610,7 @@ async function initialize() {
       }
     }
     await updateBadge(job);
-    if (job?.enabled && Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true);
+    if (job?.enabled && Number.isInteger(job.tabId)) pingDialogObserver(job.tabId, true, job.url);
   });
 }
 let initialized = initialize();
@@ -2603,13 +2673,16 @@ async function readConfigState() {
     ]);
   } finally { clearTimeout(timer); }
 }
-function pingDialogObserver(tabId, reset = false) {
+function pingDialogObserver(tabId, reset = false, expectedUrl = null) {
   if (!Number.isInteger(tabId)) return;
   try {
     Promise.resolve(chrome.tabs.sendMessage(tabId, { type: 'SCAN_DIALOG_CONTEXT', reset })).catch(() => {
       if (chrome.runtime?.onInstalled) {
         chrome.scripting.executeScript({ target: { tabId }, files: ['dialog-classifier.js', 'content.js'] })
-          .then(() => chrome.tabs.sendMessage(tabId, { type: 'SCAN_DIALOG_CONTEXT', reset }))
+          .then(frames => {
+            if (typeof expectedUrl === 'string' && expectedUrl) recordVerifiedTopDocument(tabId, expectedUrl, frames);
+            return chrome.tabs.sendMessage(tabId, { type: 'SCAN_DIALOG_CONTEXT', reset });
+          })
           .catch(() => undefined);
       }
     });
@@ -2623,8 +2696,7 @@ async function handleDialogException(message, sender) {
   const version = intentVersion;
   const outcome = await transact(async () => {
     const job = await getJob();
-    if (!job?.enabled || job.tabId !== sender.tab.id || normalizeUrl(sender.url) !== job.url ||
-        normalizeUrl(sender.tab.url ?? '') !== job.url) return { ok: false };
+    if (!job?.enabled || !senderMatchesTarget(sender, job.tabId, job.url)) return { ok: false };
     const cleanEvidence = Array.isArray(evidence) ? evidence.filter(item => typeof item === 'string').slice(0, 8) : undefined;
     const baseDiag = jobLogContext(job, null, {
       code: kind === 'session-expired' ? 'session-expired' : kind === 'oauth-popup' ? 'oauth-popup' : 'unknown-modal',
@@ -2677,7 +2749,7 @@ async function handlePagePromptObserved(sender, mode) {
   const claimResult = await transact(async () => {
     const job = await getJob();
     if (!job?.enabled) return { claim: null, transient: false };
-    if (job.tabId !== sender.tab.id || normalizeUrl(sender.url) !== job.url || normalizeUrl(sender.tab.url ?? '') !== job.url) {
+    if (!senderMatchesTarget(sender, job.tabId, job.url)) {
       return { claim: null, transient: false };
     }
     if (mode === 'approval' && job.autoAllow !== true) return { claim: null, transient: false };
@@ -2821,7 +2893,7 @@ async function rebindOrphanedJobIfUnique(version, expectedTabId = null) {
     await syncAlarm(rebound);
     await recordActivityEvent('restored', rebound.statusText, jobLogContext(rebound, null, { code: 'rebound-tab', trigger: 'rebind' }));
     await updateBadge(rebound);
-    pingDialogObserver(tab.id, true);
+    pingDialogObserver(tab.id, true, rebound.url);
     return true;
   });
 }
@@ -2943,6 +3015,8 @@ async function dispatch(message, sender, version) {
           await chrome.storage.local.set({ submissionFenceUntil: Math.max(Number.isFinite(storedFence) ? storedFence : 0, stopped.submissionFenceUntil) });
         }
         await setJob(null);
+        verifiedTopDocuments.clear();
+        await chrome.storage?.session?.remove?.(VERIFIED_TOP_DOCS_KEY).catch(() => undefined);
         clearing = clearDeliveryDiagnostics();
         activityClearing = clearActivityLog();
         for (const key of ['uiTheme', ADMIN_BROWSER_RESTORE, PAUSE_MARKER]) await chrome.storage.local.remove(key);
@@ -3030,6 +3104,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
   ensureInitialized().then(() => runRound(false, null, version)).catch(() => undefined);
 });
 chrome.tabs.onRemoved.addListener(tabId => {
+  clearVerifiedTopDocument(tabId);
   ensureInitialized().then(() => transact(async () => {
     const job = await getJob();
     if (job?.tabId !== tabId) return;
@@ -3050,6 +3125,8 @@ chrome.tabs.onRemoved.addListener(tabId => {
   })).catch(() => undefined);
 });
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'loading') clearVerifiedTopDocument(tabId);
+  else if (changeInfo.url && verifiedTopDocuments.get(tabId)?.url !== normalizeUrl(changeInfo.url)) clearVerifiedTopDocument(tabId);
   if (!changeInfo.url && changeInfo.status !== 'complete') return;
   const candidateUrl = changeInfo.url || tab?.url || '';
   if (candidateUrl && !candidateUrl.startsWith('https://chatgpt.com/')) return;
@@ -3138,7 +3215,10 @@ chrome.runtime.onInstalled?.addListener?.(() => {
     for (const tab of tabs) {
       if (!Number.isInteger(tab?.id) || tab.discarded || tab.frozen) continue;
       chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['dialog-classifier.js', 'content.js'] })
-        .then(() => chrome.tabs.sendMessage(tab.id, { type: 'SCAN_DIALOG_CONTEXT' }))
+        .then(frames => {
+          if (validateTarget(tab.url)) recordVerifiedTopDocument(tab.id, normalizeUrl(tab.url), frames);
+          return chrome.tabs.sendMessage(tab.id, { type: 'SCAN_DIALOG_CONTEXT' });
+        })
         .catch(() => undefined);
     }
   }).catch(() => undefined);

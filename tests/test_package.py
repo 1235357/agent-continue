@@ -962,6 +962,39 @@ class PackageTests(unittest.TestCase):
                 package.package_release(self.root, windows_release=True, **options, **self.setup_inputs)
         self.assertFalse((self.root / "dist").exists())
 
+    def test_firefox_package_transforms_manifest_and_preserves_other_modes(self):
+        self.manifest_path.write_text(json.dumps(self.device_manifest), encoding="utf-8")
+        output = package.package_release(self.root, firefox=True)
+        version = self.device_manifest["version"]
+        self.assertEqual(output.name, f"agent-continue-{version}-firefox.zip")
+        first = output.read_bytes()
+        target = self.root / "popup.js"
+        target.write_bytes(target.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        self.assertEqual(package.package_release(self.root, firefox=True).read_bytes(), first)
+        with zipfile.ZipFile(output) as archive:
+            names = archive.namelist()
+            self.assertIn("manifest.json", names)
+            self.assertIn("background.js", names)
+            shipped = json.loads(archive.read("manifest.json"))
+            package.validate_manifest_files(shipped, set(names))
+            self.assertNotIn("key", shipped)
+            self.assertNotIn("minimum_chrome_version", shipped)
+            self.assertNotIn("service_worker", shipped["background"])
+            self.assertEqual(shipped["background"], {"scripts": ["background.js"], "type": "module"})
+            self.assertNotIn("power", shipped.get("optional_permissions", []))
+            self.assertEqual(shipped["browser_specific_settings"]["gecko"], {
+                "id": package.FIREFOX_GECKO_ID,
+                "strict_min_version": "140.0",
+                "data_collection_permissions": {"required": ["none"]},
+            })
+        for options in ({"store": True}, {"include_source": True}, {"windows_preview": True}):
+            with self.subTest(options=options), self.assertRaises(package.PackageError):
+                package.package_release(self.root, firefox=True, **options)
+        for bad_flags in (["--firefox", "--store"], ["--firefox", "--source"], ["--firefox", "--windows-preview"]):
+            with self.subTest(bad_flags=bad_flags), patch("sys.argv", ["package.py", *bad_flags]), \
+                    patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
+                package.main()
+
 
 if __name__ == "__main__":
     unittest.main()

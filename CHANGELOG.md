@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## [3.8.1] - 2026-12-06
+
+### Fixed
+- Fixed client-side SPA navigation (`history.pushState` / `replaceState`, e.g. opening `/dots/...` from `https://chatgpt.com/`) failing with `cancelled` / `page-mismatch` across Microsoft Edge, Google Chrome, and Mozilla Firefox (`background.js`): browsers retain the initial document commit URL on `MessageSender.url` while `sender.tab.url` and `location.href` update, so top-frame `chrome.scripting.executeScript` captures and session-hydrates the verified `documentId` (`verifiedTopDocuments`) for same-origin SPA route checks (`CHECK_RUN`, `COMMIT_RUN`, `PAGE_RESULT`, `MANUAL_SUBMISSION`, `DIALOG_EXCEPTION`, `ROUTINE_APPROVAL_OBSERVED`, `TAKEOVER_PROMPT_OBSERVED`) while continuing to reject unverified, stale, reloaded, wrong-tab, subframe, or cross-origin senders.
+- Fixed Firefox synchronous `TypeError` when checking the optional `"power"` permission during task start (`popup.js`) so Firefox falls back cleanly instead of blocking `START`.
+
+### Added
+- Added `--firefox` MV3 packaging mode in `scripts/package.py` (`agent-continue-<version>-firefox.zip` with `background.scripts`, `type: "module"`, `browser_specific_settings.gecko`, and Chromium-only `key` / `minimum_chrome_version` / `"power"` removed) plus Edge/Chrome/Firefox regression tests (`tests/cross-browser-tests.mjs`, `tests/mv3-integration-tests.mjs`, `tests/background-state-tests.mjs`, `tests/test_package.py`).
+
 ## [3.8.0] - 2026-12-05
 
 ### Added

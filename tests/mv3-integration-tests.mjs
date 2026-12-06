@@ -149,6 +149,7 @@ async function launch() {
   await launched.route('https://**/*', async route => {
     const url = new URL(route.request().url());
     if (url.hostname === 'chatgpt.com' && ['/dots/mv3-interrupt', '/dots/mv3-controlled'].includes(url.pathname)) return route.fulfill({ status: 200, contentType: 'text/html', body: controlledDotFixture(url.pathname.endsWith('interrupt')) });
+    if (url.hostname === 'chatgpt.com' && url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html', body: chatFixture(true) });
     if (url.hostname === 'chatgpt.com' && /^\/dots\//.test(url.pathname)) return route.fulfill({ status: 200, contentType: 'text/html', body: chatFixture(true) });
     if (url.hostname === 'chatgpt.com' && /^\/c\//.test(url.pathname)) return route.fulfill({ status: 200, contentType: 'text/html', body: chatFixture(false) });
     if (url.hostname === 'unrelated-work.invalid') return route.fulfill({ status: 200, contentType: 'text/html', body: workFixture });
@@ -548,6 +549,41 @@ try {
   assert.equal(ordinarySend.ok, true); assert.equal(ordinarySend.job.sentCount, 1, ordinarySend.job.statusText);
   assert.equal(await ordinary.evaluate(() => fixture.sentTexts[0]), 'MV3_STANDARD_SYNTHETIC');
   pass('Standard ChatGPT: exact target routing and actual isolated-world send also work with the ordinary composer fixture.');
+
+  const spaPage = await newTestPage(context);
+  await spaPage.goto('https://chatgpt.com/');
+  await spaPage.evaluate(() => history.pushState({}, '', '/dots/mv3-spa-push'));
+  const spaTab = await workerTab(worker, spaPage.url());
+  const spaPrep = await call(control, { type: 'PREPARE_START' });
+  assert.equal(spaPrep.ok, true);
+  const spaPrompt = 'MV3_SPA_PUSHSTATE_SYNTHETIC';
+  const spaStart = await call(control, {
+    type: 'START',
+    startToken: spaPrep.startToken,
+    tabId: spaTab.id,
+    config: { ...config, prompt: spaPrompt, startImmediately: true, autoAllow: true, autoAuthorizeTakeover: true },
+  });
+  assert.equal(spaStart.ok, true, spaStart.error);
+  assert.equal(spaStart.job.sentCount, 1, spaStart.job.statusText);
+  assert.equal(renderedText(await spaPage.evaluate(() => fixture.sentTexts[0])), spaPrompt);
+  const spaDiags = await worker.evaluate(async () => (await chrome.storage.local.get('deliveryDiagnostics')).deliveryDiagnostics || []);
+  assert.notEqual(spaDiags.at(-1)?.reason, 'page-mismatch');
+  await spaPage.evaluate(() => {
+    window.__spaAllowClicks = 0;
+    const msg = document.createElement('article');
+    msg.className = 'message-row';
+    msg.dataset.messageId = 'test-user~test-thread~allow1';
+    msg.innerHTML = '<div class="message-body"><p>Allow ChatGPT to use sample_tool?</p><div><button type="button" id="spa-allow">Allow</button><button type="button" id="spa-deny">Deny</button></div></div>';
+    msg.querySelector('#spa-allow').addEventListener('click', () => {
+      window.__spaAllowClicks++;
+      msg.querySelector('#spa-allow').disabled = true;
+    });
+    document.querySelector('#history').append(msg);
+  });
+  await spaPage.waitForFunction(() => window.__spaAllowClicks === 1, null, { timeout: 10000 });
+  assert.equal((await call(control, { type: 'PAUSE' })).ok, true);
+  await spaPage.close();
+  pass('SPA navigation: history.pushState from root to Dot preserves sender verification for immediate autoAllow sends and observer auto-allow.');
 
   if (testRealDueAlarm) {
     assert.equal((await call(control, { type: 'PAUSE' })).ok, true);

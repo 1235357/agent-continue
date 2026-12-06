@@ -1798,6 +1798,54 @@ await scenario('checkRun foreign/subframe denials do not pollute live sent trace
   assert.equal((h.state.local.logs || []).filter(l => l.event === 'cancelled').length, 1);
   await h.message({ type: 'PAUSE' });
 });
+
+await scenario('Verified top-frame documentId allows same-origin SPA pushState senders while rejecting unverified or reloaded documents', async () => {
+  const h = await harness();
+  const baseExecute = h.chrome.scripting.executeScript;
+  let nextDocId = 'verified-spa-doc-1';
+  h.chrome.scripting.executeScript = async request => {
+    const frames = await baseExecute(request);
+    return frames.map(frame => ({ ...frame, documentId: nextDocId }));
+  };
+  await h.start({ intervalMinutes: 10, autoAllow: true, autoAuthorizeTakeover: true });
+
+  h.pageResult = async args => {
+    const spaSender = { id: 'fixture-extension', tab: copy(h.state.tab), frameId: 0, documentId: 'verified-spa-doc-1', origin: 'https://chatgpt.com', url: 'https://chatgpt.com/' };
+    const staleSender = { ...spaSender, documentId: 'stale-other-doc' };
+    const doclessSender = { id: 'fixture-extension', tab: copy(h.state.tab), frameId: 0, url: 'https://chatgpt.com/' };
+    const crossOriginSender = { ...spaSender, origin: 'https://evil.example', url: 'https://evil.example/' };
+    assert.equal((await h.message({ type: 'CHECK_RUN', runId: args.runId }, spaSender)).allowed, true);
+    assert.equal((await h.message({ type: 'CHECK_RUN', runId: args.runId }, staleSender)).allowed, false);
+    assert.equal((await h.message({ type: 'CHECK_RUN', runId: args.runId }, doclessSender)).allowed, false);
+    assert.equal((await h.message({ type: 'CHECK_RUN', runId: args.runId }, crossOriginSender)).allowed, false);
+    const manualRes = await h.message({ type: 'MANUAL_SUBMISSION', runId: args.runId, resultToken: args.resultToken }, staleSender);
+    assert.equal(manualRes.ok, false);
+    const commitRes = await h.message({ type: 'COMMIT_RUN', runId: args.runId }, spaSender);
+    assert.equal(commitRes.code !== 'cancelled', true);
+    const pageRes = await h.message({
+      type: 'PAGE_RESULT',
+      runId: args.runId,
+      resultToken: args.resultToken,
+      result: { status: 'sent', assistantToken: 'ok-spa', assistantCount: 1 },
+    }, spaSender);
+    assert.equal(pageRes.ok, true);
+    return { status: 'sent', assistantToken: 'ok-spa', assistantCount: 1 };
+  };
+  const sent = await h.message({ type: 'SEND_NOW' });
+  assert.equal(sent.ok, true);
+  assert.equal(sent.job.sentCount, 1);
+
+  const obsSpaSender = { id: 'fixture-extension', tab: copy(h.state.tab), frameId: 0, documentId: 'verified-spa-doc-1', origin: 'https://chatgpt.com', url: 'https://chatgpt.com/' };
+  const obsBadSender = { ...obsSpaSender, documentId: 'unverified-doc' };
+  assert.equal((await h.message({ type: 'DIALOG_EXCEPTION', kind: 'unknown-modal', surface: 'modal' }, obsBadSender)).ok, false);
+  assert.equal((await h.message({ type: 'DIALOG_EXCEPTION', kind: 'unknown-modal', surface: 'modal' }, obsSpaSender)).ok, true);
+
+  // Full navigation/reload clears the cached SPA document verification
+  nextDocId = '';
+  h.chrome.tabs.onUpdated.emit(h.state.tab.id, { status: 'loading' }, copy(h.state.tab));
+  assert.equal((await h.message({ type: 'DIALOG_EXCEPTION', kind: 'oauth-popup' }, obsSpaSender)).ok, false);
+  await h.message({ type: 'PAUSE' });
+});
 const failed=results.filter(x=>x.status==='FAIL').length;
 console.log(`RESULT ${results.length-failed}/${results.length} passed`);
 process.exitCode=failed?1:0;

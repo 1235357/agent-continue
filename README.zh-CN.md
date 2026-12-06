@@ -4,7 +4,7 @@
 
 向一个已有的 ChatGPT 或 Your dot 会话定时发送自定义提示词。Windows 版本还提供需单独安装、明确授权的文件、Shell 与进程工具。
 
-**3.8.0 正式发布：浏览器打开与重启后官方隧道自动恢复（`official-browser-recovery.js` / `#officialEnableAutoRecovery`）、全标签页展开式安装与设备管理视图（禁止小窗，展开配置项）、跨原生桥接只读回退（`device_control` <-> `device_wake`）、当前账户下 Google Chrome 与 Microsoft Edge `HKCU` 伴随原生主机注册（`syncEdgeNativeHost`，管理员模式继续注册 Chrome 键并由 Edge 通过 Chromium Chrome 宿主回退读取）与 Dot 自动允许 / Windows MCP 隧道全链路增强 · Manifest V3 · 免费 · MIT 开源**
+**3.8.1 正式发布：全面支持 Google Chrome、Microsoft Edge 与 Mozilla Firefox 三端 Manifest V3 兼容性（新增 `scripts/package.py --firefox` 构建包、修复 ChatGPT/Dot SPA `history.pushState` 后 `MessageSender.url` 滞留导致的 `page-mismatch` 发送失败，以及 Firefox 下可选 `power` 权限同步异常兜底），并包含浏览器打开与重启后官方隧道自动恢复（`official-browser-recovery.js` / `#officialEnableAutoRecovery`）、全标签页展开式安装与设备管理视图、跨原生桥接只读回退（`device_control` <-> `device_wake`）、Edge `HKCU` 伴随原生主机注册（`syncEdgeNativeHost`）与 Dot 自动允许 / Windows MCP 隧道全链路增强 · Manifest V3 · 免费 · MIT 开源**
 
 [Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga) · [GitHub Releases](https://github.com/1235357/agent-continue/releases) · [源码](https://github.com/1235357/agent-continue) · [更新记录](CHANGELOG.md) · [隐私说明（英文）](PRIVACY.md)
 

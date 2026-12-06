@@ -38,6 +38,7 @@ WINDOWS_RELEASE_CSP = {
 }
 SOURCE_SCOPE = "SOURCE-SCOPE.md"
 SOURCE_REPOSITORY = "https://github.com/1235357/agent-continue"
+FIREFOX_GECKO_ID = "agent-continue@zhentongye.dev"
 
 RUNTIME_FILES = (
     "manifest.json", "background.js", "official-browser-recovery.js", "browser-wake.js", "admin-browser.js", "admin-control.js", "admin-installation-pause.js", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js", "config.js", "preset.js",
@@ -424,15 +425,17 @@ def project_setup_entry(directory, receipt, version, *, include_payload=False):
 
 
 def package_release(root, include_source=False, store=False, output_directory=None, *,
-                    windows_preview=False, windows_release=False, source_revision=None,
+                    windows_preview=False, windows_release=False, firefox=False, source_revision=None,
                     setup_release_dir=None, setup_release_receipt=None):
     """Return the requested ZIP; public Windows mode requires a verified setup closure.
 
     With --source, the additional GitHub source ZIP is extension-scoped; the
     runtime GitHub/Store pair remains free of development-only members.
     """
-    if windows_preview and windows_release:
-        raise PackageError("Cannot combine mutually exclusive Windows preview and public release modes.")
+    if sum(bool(flag) for flag in (windows_preview, windows_release, firefox)) > 1:
+        raise PackageError("Cannot combine mutually exclusive Windows preview, Windows release, and Firefox modes.")
+    if firefox and (store or include_source):
+        raise PackageError("Firefox packaging produces its own root-layout archive and cannot be combined with --store or --source.")
     if windows_release and store and include_source:
         raise PackageError("Public Windows source is a GitHub extension-scoped asset, not a Store package.")
     if source_revision is not None and not include_source:
@@ -476,6 +479,23 @@ def package_release(root, include_source=False, store=False, output_directory=No
     elif windows_release:
         # Drop the development identity, never promote a preview label or policy.
         manifest.pop("key", None)
+        cache["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    elif firefox:
+        manifest.pop("key", None)
+        manifest.pop("minimum_chrome_version", None)
+        service_worker = manifest.get("background", {}).get("service_worker", "background.js")
+        manifest["background"] = {"scripts": [service_worker], "type": "module"}
+        if "optional_permissions" in manifest:
+            manifest["optional_permissions"] = [
+                permission for permission in manifest["optional_permissions"] if permission != "power"
+            ]
+        manifest["browser_specific_settings"] = {
+            "gecko": {
+                "id": FIREFOX_GECKO_ID,
+                "strict_min_version": "140.0",
+                "data_collection_permissions": {"required": ["none"]},
+            }
+        }
         cache["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     elif device_candidate:
         raise PackageError("The device candidate needs an explicit mode; use --windows-preview. "
@@ -525,9 +545,9 @@ def package_release(root, include_source=False, store=False, output_directory=No
     output_directory.mkdir(exist_ok=True)
     if not stat.S_ISDIR(output_directory.lstat().st_mode):
         raise PackageError("The release output path must be a directory.")
-    suffix = "-windows-device-preview" if windows_preview else ("-store" if store else "") + ("-source" if include_source else "")
+    suffix = "-firefox" if firefox else "-windows-device-preview" if windows_preview else ("-store" if store else "") + ("-source" if include_source else "")
     output = output_directory / f"agent-continue-{version}{suffix}.zip"
-    builds = [(output, files, store)]
+    builds = [(output, files, store or firefox)]
     if windows_release:
         github = output_directory / f"agent-continue-{version}.zip"
         store_output = output_directory / f"agent-continue-{version}-store.zip"
@@ -622,6 +642,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--windows-preview", action="store_true", help="Build the unpacked Windows device preview (not a Store ZIP)")
     modes.add_argument("--windows-release", action="store_true", help="Build verified public Windows GitHub/Store ZIPs; requires both setup release inputs; does not publish")
+    modes.add_argument("--firefox", action="store_true", help="Build a Firefox-compatible MV3 ZIP with background.scripts and Gecko metadata")
     modes.add_argument("--chatgpt-app-id", help="Build a separate private ZIP using a verified registered ChatGPT app ID; requires an external --output-dir")
     parser.add_argument("--source-revision", help="Reviewed full repository commit (40 lowercase hex characters); required for Windows --source")
     parser.add_argument("--setup-release-dir", type=Path, help="Completed combined Windows setup asset directory")
@@ -629,7 +650,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, help="Write to this directory instead of the project dist directory")
     args = parser.parse_args()
     if args.chatgpt_app_id is not None:
-        if args.source or args.store or any(value is not None for value in (
+        if args.source or args.store or args.firefox or any(value is not None for value in (
                 args.source_revision, args.setup_release_dir, args.setup_release_receipt)):
             parser.error("The private ChatGPT ZIP cannot be combined with public packaging options.")
         try:
@@ -641,7 +662,8 @@ def main():
     try:
         output = package_release(ROOT, include_source=args.source, store=args.store, output_directory=args.output_dir,
                                  windows_preview=args.windows_preview, windows_release=args.windows_release,
-                                 source_revision=args.source_revision, setup_release_dir=args.setup_release_dir,
+                                 firefox=args.firefox, source_revision=args.source_revision,
+                                 setup_release_dir=args.setup_release_dir,
                                  setup_release_receipt=args.setup_release_receipt)
     except (PackageError, OSError, UnicodeError) as error:
         parser.exit(1, f"Public packaging failed: {error}\n")
