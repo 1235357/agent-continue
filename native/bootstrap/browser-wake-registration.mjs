@@ -410,6 +410,7 @@ export function syncEdgeNativeHost({ host, manifestPath, registry = createWinReg
     regSzValue: manifestPath,
   });
   let matched = false;
+  let conflicted = false;
   for (const view of ['32', '64']) {
     let record;
     try { record = registry.inspect(edgePlan(view)); }
@@ -419,10 +420,12 @@ export function syncEdgeNativeHost({ host, manifestPath, registry = createWinReg
     }
     if (!record.present) continue;
     if (typeof record.value !== 'string' || record.value !== manifestPath) {
-      return { ok: false, status: 'conflict', host, path: manifestPath };
+      conflicted = true;
+      continue;
     }
     matched = true;
   }
+  if (conflicted) return { ok: false, status: 'conflict', host, path: manifestPath };
   if (matched) return { ok: true, status: 'already-present', host, path: manifestPath };
   if (!allowCreate) return { ok: true, status: 'absent', host, path: manifestPath };
   let written = false;

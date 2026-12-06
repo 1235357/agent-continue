@@ -224,6 +224,7 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
               if (hostMode === 'transport') throw Error('C:\\private\\secret');
               if (mock.fixedOfficialUnavailable && host === 'com.agentcontinue.device_control') throw Error('Native host has exited.');
               if (mock.officialStatusMode === 'transport') throw Error('C:\\private\\secret');
+              if (mock.officialStatusFailFromCall && mock.officialCalls.length >= mock.officialStatusFailFromCall) throw Error('C:\\private\\secret');
               if (mock.officialStatusMode === 'invalid') return { ...request, ok: true, state: {} };
               return { ...request, ok: true, state: mock.officialState ?? { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
                 client: 'running', tunnel: 'ready', paused: null, chatAuthorization: 'not-observed' } };
@@ -916,6 +917,9 @@ try {
       assert.match(prompt, /do not re-register|never re-register|without re-registering/i);
       assert.match(prompt, /ssh-preflight --local-only --check-split-routing/);
       assert.match(prompt, /~\/\.ssh\/config/);
+      assert.match(prompt, /Multi-account ChatGPT \/ Multi-Dot \/ Multi-Browser sharing/i);
+      assert.match(prompt, /one active tunnel_id/i);
+      assert.match(await page.locator('#officialMultiAccountNote').textContent(), /OpenAI Organization/i);
       await openDetails(page, '.maintenance-handoff');
       await page.locator('#copyOfficialMaintenancePrompt').click();
       await page.waitForFunction(() => __deviceMock.clipboard.length === 1);
@@ -3093,5 +3097,45 @@ try {
     } finally { await fencedFix.context.close(); }
   }
   pass('#officialEnableAutoRecovery strictly stays disabled for paused=true and revoked profiles');
+  {
+    const unavailableStartup = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'failed', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: null, chatAuthorization: 'not-observed' } });
+    const { page } = unavailableStartup;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.evaluate(() => {
+        __deviceMock.startupStatusMode = 'transport';
+      });
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => /Sign-in recovery diagnostics are unavailable/i.test(document.querySelector('#startupFeedback').textContent));
+      const beforeClickProbes = await page.evaluate(() => __deviceMock.startupCalls.length);
+      const btn = page.locator('#officialEnableAutoRecovery');
+      assert.equal(await btn.isDisabled(), false);
+      await btn.click();
+      await page.waitForFunction(n => __deviceMock.startupCalls.length > n && !document.querySelector('#checkOfficialStartup').disabled, beforeClickProbes);
+      assert.equal(await page.locator('#operationDialog').evaluate(el => el.open), false,
+        'unavailable officialStartupDiagnostic re-probes on click and refuses to open modal or adopt');
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
+      assert.match(await page.locator('#officialRuntimeFeedback').textContent(), /Conditions for enabling auto-recovery are not met/i);
+      assert.deepEqual(unavailableStartup.errors, []);
+      pass('#officialEnableAutoRecovery re-probes unavailable startup state and refuses dialog/adopt until observed');
+    } finally { await unavailableStartup.context.close(); }
+  }
+  {
+    const autoRepairProbeFail = await createPage({ granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'stopped', tunnel: 'unreachable', paused: false, chatAuthorization: 'not-observed' } });
+    const { page } = autoRepairProbeFail;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await page.evaluate(() => { __deviceMock.officialStatusFailFromCall = 3; });
+      await page.locator('#officialRuntimeAutoRepair').check();
+      await page.waitForFunction(() => __deviceMock.officialCalls.length >= 4 && /Could not refresh existing MCP and official tunnel/i.test(document.querySelector('#officialRuntimeFeedback').textContent));
+      const feedback = await page.locator('#officialRuntimeFeedback').textContent();
+      assert.doesNotMatch(feedback, /Recovery settings saved/i);
+      assert.deepEqual(await page.evaluate(() => __deviceMock.officialControlCalls), []);
+      assert.deepEqual(autoRepairProbeFail.errors, []);
+      pass('background official auto-repair probe failure never emits onboarding copy');
+    } finally { await autoRepairProbeFail.context.close(); }
+  }
   console.log(`Device UI: ${checks}/${checks} checks passed (synthetic only; no installed extension or native host).`);
 } finally { await browser.close(); }

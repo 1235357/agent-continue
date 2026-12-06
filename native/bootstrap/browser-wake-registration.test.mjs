@@ -1096,6 +1096,15 @@ test('syncEdgeNativeHost registers companion Edge HKCU entry cleanly without ove
   const brokenCreate = { inspect() { return { present: false }; }, createOnly() { throw Error('denied'); } };
   assert.deepEqual(browserWake.syncEdgeNativeHost({ host: hostName, manifestPath, registry: brokenCreate }),
     { ok: false, status: 'error', host: hostName, path: manifestPath, error: 'registry_create_failed' });
+  const mixedError = {
+    inspect(plan) {
+      if (plan.view === '32') return { present: true, value: 'C:\\OtherApp\\host.json' };
+      throw Error('denied');
+    },
+    createOnly() { throw Error('should_not_create'); },
+  };
+  assert.deepEqual(browserWake.syncEdgeNativeHost({ host: hostName, manifestPath, registry: mixedError }),
+    { ok: false, status: 'error', host: hostName, path: manifestPath, error: 'registry_unconfirmed' });
 });
 
 test('bin.mjs register --execute on Windows also invokes companion Edge host registration safely',

@@ -58,6 +58,8 @@ python scripts/package.py --chatgpt-app-id <asdk_app_...> --output-dir <仓库�
 
 导入方式：打开 ChatGPT 的 **Plugins** → **Add** → **Upload plugin archive**，选择该 ZIP。这条路径与 Chrome 应用商店发布、公开插件目录提交相互独立。扩展自身设置页会在首次安装后打开，并在其中逐步说明安装、连接与上传归档的流程。
 
+**同一台 Windows 上多 ChatGPT 账号／多 Dot／多浏览器（Chrome 与 Edge）共用规则：** 本机只需运行一套官方隧道：当前账户模式会同时注册 Chrome 与 Edge 的 `HKCU` 原生宿主（管理员模式注册 Chrome 主机键并由 Edge 兼容读取）。多个 Chrome 或 Edge 配置文件以及不同的 ChatGPT／Dot 账号只要接入同一个 OpenAI Organization 的隧道，并在各浏览器配置文件安装同一扩展 ID、在各自 ChatGPT 插件页单独完成连接绑定与账号授权，即可共用同一条本机 Windows 隧道，无需重复安装多套本地运行时。当前边界：本机单用户安装一次托管一个激活的 `tunnel_id` 与运行密钥，暂不支持同机同用户同时并行托管多个互不相同的独立组织 `tunnel_id`。
+
 ## 更新已绑定到账户的插件
 
 插件绑定注册在 ChatGPT 账户上，而不是本机文件里，因此工具更新不需要重新添加连接器。当 MCP 服务的工具名称、描述或参数结构变化时，先重启本机 MCP 宿主，再在 ChatGPT 打开 **Plugins**，选中现有连接并选择**刷新**；确认对外公布的工具清单已经变化，然后新建一个对话重跑受影响的操作。不要为一次工具元数据更新另加重复的自定义 MCP 服务器，也不要重新走注册流程；模型自述不算刷新生效的证据。以上遵循[官方连接指南](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)；在本账户真实点击一次刷新并留下回执仍是未完成的验收。

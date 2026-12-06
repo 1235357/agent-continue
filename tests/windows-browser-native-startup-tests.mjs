@@ -439,6 +439,7 @@ assert.deepEqual(process.argv.slice(2), ['--browser-wake', binding.origin]);
 let launches = 0, child;
 // Only the tunnel child and its health are synthetic; Chromium, CMD, the
 // controller, ownership lease and named-pipe request path are real.
+try {
 await serveBrowserWake({input:process.stdin, output:process.stdout, origin:binding.origin, binding, args:process.argv.slice(3),
 async startOwner(signal, browserOwnerId) {
 const controller = openController(binding.root, {
@@ -478,6 +479,7 @@ try {
   throw error;
 }
 }});
+} finally { process.stdin.destroy(); }
 `, { flag: 'wx' });
       await fs.writeFile(path.join(extension, 'manifest.json'), encode({
         manifest_version: 3, name: 'AgentContinue startup fixture', version: '1.0.0',
@@ -657,6 +659,7 @@ void chrome.storage.local.get('armed').then(({armed}) => {
           'Chrome did not receive the framed reply');
         assert.equal(readback, 'acknowledged');
       }
+      let expectedExitPid = opened.pid;
       if (paused) {
         let page = await context.newPage();
         await page.goto(origin + 'devices.html?mode=browser-managed', { timeout: 10000 });
@@ -673,11 +676,13 @@ void chrome.storage.local.get('armed').then(({armed}) => {
           if (error.code === 'ENOENT') return true;
           throw error;
         }), 'browser did not release its connected owner');
+        await waitFor(() => fixtureExited(opened.pid), 'Chrome shutdown left the fixture host process running');
         await fs.unlink(report);
         context = await open();
         const reopened = await waitFor(readStartup, 'browser alone did not restore the device connected through Devices');
         assert.equal(reopened.launches, 1);
         assert.notEqual(reopened.pid, opened.pid);
+        expectedExitPid = reopened.pid;
         assert.equal(reopened.response.state.connection, 'ready');
         const restartedWorker = await waitFor(() => context.serviceWorkers().find(worker => worker.url() === origin + 'worker.js'),
           'browser restart worker not observed');
@@ -703,7 +708,7 @@ void chrome.storage.local.get('armed').then(({armed}) => {
         if (error.code === 'ENOENT') return true;
         throw error;
       }), 'Chrome shutdown did not release the fixture owner');
-      await waitFor(() => fixtureExited(opened.pid), 'Chrome shutdown left the fixture host process running');
+      await waitFor(() => fixtureExited(expectedExitPid), 'Chrome shutdown left the fixture host process running');
       if (productWorker) {
         assert.equal(await released(), true, 'previous browser owner must release all fences');
         await fs.unlink(report);

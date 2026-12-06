@@ -18,7 +18,8 @@ Do not expose keys, credentials, local paths, or private audit contents.
 8. For reboot recovery, inspect existing current-user Task Scheduler and startup entries read-only before proposing changes. Do not enable disabled tasks, alter EasyConnect authentication or routes, or create administrator tasks without explicit approval. Keep device revocation separate from prompt scheduling. EasyConnect's vendor-supported unattended path is the client's Remember me and Auto login setting, not a public CLI/API. Those settings can already be active while the portal returns User not login. Reason: By User Action; treat that as an interactive/vendor session blocker, and do not claim unattended recovery without a natural-reboot receipt.
 9. After any approved change, verify tunnel health after a natural reboot and require matching local receipts for real calls.
 10. When the MCP server's tool names, descriptions, schemas, annotations or UI resources change, restart the local MCP host, then ask the user to open ChatGPT Plugins, select the existing connection, and select Refresh; confirm the advertised tool list changed and rerun the affected tests in a new conversation. Do not re-register the connector or add a duplicate custom MCP server for a metadata update, and do not treat a model reply as proof that the refreshed tool list is live.
-11. When assisting on initial setup, PowerShell/OpenSSH access, or recurring tasks after tools respond: confirm current-user environment paths ($HOME, $env:USERPROFILE, ~/.ssh/config, and Windows ssh.exe), run read-only preflight checks (such as node .\\bin.mjs ssh-preflight --local-only --check-split-routing and optional target checks) to inspect EasyConnect VNIC status and split-routing without altering OS routes, confirm mcp.stdio_send_initialized_notification: true in the tunnel profile when diagnosing 409 initialization gates, and configure recurring scheduled tasks only after explicit user approval while keeping device revocation separate from prompt schedules.`;
+11. When assisting on initial setup, PowerShell/OpenSSH access, or recurring tasks after tools respond: confirm current-user environment paths ($HOME, $env:USERPROFILE, ~/.ssh/config, and Windows ssh.exe), run read-only preflight checks (such as node .\\bin.mjs ssh-preflight --local-only --check-split-routing and optional target checks) to inspect EasyConnect VNIC status and split-routing without altering OS routes, confirm mcp.stdio_send_initialized_notification: true in the tunnel profile when diagnosing 409 initialization gates, and configure recurring scheduled tasks only after explicit user approval while keeping device revocation separate from prompt schedules.
+12. Multi-account ChatGPT / Multi-Dot / Multi-Browser sharing on this Windows device: one current-user tunnel-client installation and profile (with current-account native wake hosts registered for both Chrome and Edge, or administrator HKLM fallback) can serve multiple Chrome or Edge profiles and multiple ChatGPT/Dot accounts in the same OpenAI Organization when each account connects and authorizes its plugin against that Organization tunnel on chatgpt.com/plugins. Keep the same Extension ID installed across browser profiles, do NOT install duplicate Windows runtimes or add duplicate connectors for the same organization tunnel, and remember that one user install currently hosts one active tunnel_id at a time (unrelated OpenAI Organizations with different tunnel_ids are not hosted simultaneously on one user install).`;
 const catalog = {
   '使用已有 MCP 连接': 'Use an existing MCP connection',
   '打开 ChatGPT 插件': 'Open ChatGPT Plugins',
@@ -93,6 +94,8 @@ const catalog = {
     'Reboot and browser auto-recovery are enabled; the official tunnel is ready.',
   '已开启开机与浏览器自动恢复；当前官方隧道尚未就绪，请检查状态。':
     'Reboot and browser auto-recovery are enabled, but the official tunnel is not ready yet; check tunnel status.',
+  '多账号与多浏览器共用说明：同一台 Windows 只需运行一套当前用户官方隧道（安装时已同时注册 Chrome 与 Edge 的 HKCU 唤醒宿主；管理员模式下 Edge 亦可兼容读取 Chrome 主机键）。多个 Chrome 或 Edge 配置文件及不同 ChatGPT／Dot 账号只要接入同一个 OpenAI Organization 隧道并在各自 ChatGPT 插件授权页完成绑定与授权，即可共用本机访问能力，无需为同组织重复安装多套本地运行时；当前单机单用户安装一次托管一个激活的 tunnel_id，暂不支持同机同用户同时并行运行多个互不相同的独立组织 tunnel_id。':
+    "Multi-account & multi-browser sharing: One current-user official tunnel on this Windows device serves both Chrome and Edge (setup registers HKCU wake hosts for both browsers; in administrator mode Edge falls back to Chrome's registration). Multiple Chrome or Edge profiles and different ChatGPT or Dot accounts belonging to the same OpenAI Organization can bind to and authorize that shared Organization tunnel in their own ChatGPT Plugins settings without duplicate Windows installs. Each Windows user installation currently manages one active tunnel_id at a time and does not run multiple distinct organization tunnel_ids in parallel.",
   '现有 MCP 与官方隧道只读检查已完成（已自动切换到可用本机桥接）；不代表对话授权或远端调用成功。':
     'Read-only check of existing MCP and official tunnel completed (automatically fell back to the working local bridge); this does not prove chat authorization or remote tool calls.',
   '官方运行时操作状态已更新；请查看当前状态。':
@@ -1738,7 +1741,7 @@ async function writeOfficialRepairBlock(nextValue) {
   }
 }
 
-async function executeOfficialRepairUnderLock({ revision, activeHost, automatic = false }) {
+async function executeOfficialRepairUnderLock({ revision, activeHost, automatic = false, fromOnboarding = false }) {
   const stillCurrent = () => revision === officialControlSequence && runtimeDiagnosticEligible();
   const runtime = globalThis.chrome?.runtime;
   let existing;
@@ -1786,7 +1789,7 @@ async function executeOfficialRepairUnderLock({ revision, activeHost, automatic 
   if (probe.kind !== 'observed') {
     officialTunnelDiagnosticStale = true;
     if (stillCurrent()) {
-      officialControlFeedback = automatic
+      officialControlFeedback = fromOnboarding
         ? '已完成配置，但刷新隧道状态失败；请手动检查官方隧道状态。'
         : '无法刷新现有 MCP 与官方隧道；显示上次成功状态。';
     }
@@ -1797,7 +1800,7 @@ async function executeOfficialRepairUnderLock({ revision, activeHost, automatic 
   if (!officialActionPermitted('repair', controller.getState(), { ignoreControlBusy: true })) {
     if (stillCurrent()) {
       const s = probe.state;
-      officialControlFeedback = automatic
+      officialControlFeedback = fromOnboarding
         ? (s.paused === false && s.mcp === 'configured' && s.configuration === 'configured' &&
             s.tunnel === 'ready' && s.mcpHealth !== 'failed'
           ? '已开启开机与浏览器自动恢复；当前官方隧道已就绪。'
@@ -2018,7 +2021,7 @@ async function executeOfficialControl(action, automatic = false) {
         }
         const s = officialTunnelDiagnostic.state;
         if (needsOfficialRepair(s)) {
-          await executeOfficialRepairUnderLock({ revision, activeHost: observedOfficialHost || activeHost, automatic: true });
+          await executeOfficialRepairUnderLock({ revision, activeHost: observedOfficialHost || activeHost, automatic: true, fromOnboarding: true });
         } else if (s.paused === false && s.mcp === 'configured' && s.configuration === 'configured' && s.tunnel === 'ready' && s.mcpHealth !== 'failed') {
           officialControlFeedback = '已开启开机与浏览器自动恢复；当前官方隧道已就绪。';
         } else {
@@ -2720,12 +2723,12 @@ for (const [action, buttonId] of Object.entries(OFFICIAL_ACTION_BUTTON_IDS)) $(b
   if (!officialActionPermitted(action) || officialControlBusy || $('operationDialog').open) return;
   if (action === 'enable-recovery') {
     if (officialStartupControlBusy) return;
-    if (!officialStartupDiagnostic || officialStartupDiagnosticStale) {
+    if (!officialStartupDiagnostic || officialStartupDiagnosticStale || officialStartupDiagnostic.kind !== 'observed') {
       await checkOfficialStartupStatus({ preferredFallbackHost: observedOfficialHost });
     }
-    if (!officialStartupDiagnostic || officialStartupDiagnosticStale || officialStartupOutcomeUnresolved() ||
+    if (officialStartupDiagnostic?.kind !== 'observed' || officialStartupDiagnosticStale || officialStartupOutcomeUnresolved() ||
         !officialActionPermitted('enable-recovery') || $('operationDialog').open ||
-        Boolean(pendingAction) || Boolean(pendingOfficialStartupAction)) {
+        Boolean(pendingAction) || Boolean(pendingOfficialAction) || Boolean(pendingOfficialStartupAction)) {
       officialControlFeedback = officialStartupOutcomeUnresolved()
         ? '登录恢复操作结果未知；请先在登录恢复区核对后再试。'
         : '当前不满足开启自动恢复条件；请先检查桥接、profile 与登录恢复状态。';
