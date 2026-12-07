@@ -1,0 +1,397 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import EventEmitter from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { createStreamableHttpBridge } from './streamable-http-server.mjs';
+import { parseQuickTunnelUrl, parseTailscaleDnsName, startTunnelSupervisor } from './tunnel-supervisor.mjs';
+
+function makeTempDir(prefix = 'ac-bridge-test-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function sha256Base64Url(input) {
+  return crypto.createHash('sha256').update(input, 'utf8').digest('base64url');
+}
+
+test('OAuth 2.1 + PKCE S256 full flow, token refresh, reboot persistence, and revocation', async () => {
+  const dir = makeTempDir();
+  const bridge = createStreamableHttpBridge({
+    dataDir: dir,
+    port: 0,
+    publicBaseUrl: 'https://mypc.example.ts.net',
+    tunnelMode: 'tailscale',
+  });
+  const { port } = await bridge.start();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    // 1. Unauthenticated /mcp returns 401 with RFC 9728 WWW-Authenticate header
+    const unauth = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    assert.equal(unauth.status, 401);
+    const wwwAuth = unauth.headers.get('www-authenticate') || '';
+    assert.ok(wwwAuth.includes('resource_metadata="https://mypc.example.ts.net/.well-known/oauth-protected-resource"'), wwwAuth);
+
+    // 2. RFC 9728 & RFC 8414 metadata discovery
+    const prmd = await (await fetch(`${base}/.well-known/oauth-protected-resource`)).json();
+    assert.equal(prmd.resource, 'https://mypc.example.ts.net/mcp');
+    assert.deepEqual(prmd.authorization_servers, ['https://mypc.example.ts.net']);
+
+    const asMeta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
+    assert.equal(asMeta.issuer, 'https://mypc.example.ts.net');
+    assert.ok(asMeta.code_challenge_methods_supported.includes('S256'));
+
+    // 3. RFC 7591 Dynamic Client Registration rejects untrusted redirect URI
+    const badDcr = await fetch(`${base}/oauth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Evil', redirect_uris: ['https://evil.example/cb'] }),
+    });
+    assert.equal(badDcr.status, 400);
+
+    // Valid ChatGPT redirect URI succeeds
+    const dcrRes = await fetch(`${base}/oauth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'ChatGPT Custom Connector',
+        redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+      }),
+    });
+    assert.equal(dcrRes.status, 201);
+    const client = await dcrRes.json();
+    assert.ok(client.client_id.startsWith('ac_client_'));
+
+    // 4. GET /oauth/authorize renders PIN consent form
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = sha256Base64Url(verifier);
+    const authUrl = new URL(`${base}/oauth/authorize`);
+    authUrl.searchParams.set('client_id', client.client_id);
+    authUrl.searchParams.set('redirect_uri', 'https://chatgpt.com/connector_platform_oauth_redirect');
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('code_challenge', challenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('state', 'xyz-state-123');
+    authUrl.searchParams.set('scope', 'mcp:tools');
+
+    const formHtml = await (await fetch(authUrl)).text();
+    const nonceMatch = /name="nonce" value="([^"]+)"/.exec(formHtml);
+    assert.ok(nonceMatch, 'Expected CSRF nonce in authorize HTML');
+
+    // Wrong PIN does not issue code
+    const badPinRes = await fetch(`${base}/oauth/authorize`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ nonce: nonceMatch[1], decision: 'approve', pin: 'WRONG-PIN-0000' }),
+    });
+    assert.equal(badPinRes.status, 200);
+    const retryHtml = await badPinRes.text();
+    assert.ok(retryHtml.includes('Invalid Operator PIN'));
+    const retryNonce = /name="nonce" value="([^"]+)"/.exec(retryHtml)[1];
+
+    // Correct PIN issues 302 redirect with code + state
+    const pin = bridge.oauth.getOperatorPin();
+    const okPinRes = await fetch(`${base}/oauth/authorize`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ nonce: retryNonce, decision: 'approve', pin }),
+    });
+    assert.equal(okPinRes.status, 302);
+    const redirectLocation = new URL(okPinRes.headers.get('location'));
+    assert.equal(redirectLocation.searchParams.get('state'), 'xyz-state-123');
+    const code = redirectLocation.searchParams.get('code');
+    assert.ok(code && code.startsWith('ac_code_'));
+
+    // 5. Token exchange with valid PKCE verifier succeeds
+    const tokenRes = await fetch(`${base}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id: client.client_id,
+        redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect',
+        code_verifier: verifier,
+      }),
+    });
+    assert.equal(tokenRes.status, 200);
+    const tokens = await tokenRes.json();
+    assert.ok(tokens.access_token.startsWith('ac_at_'));
+    assert.ok(tokens.refresh_token.startsWith('ac_rt_'));
+
+    // 6. Refresh token rotates and invalidates old refresh token
+    const refreshRes = await fetch(`${base}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: tokens.refresh_token,
+        client_id: client.client_id,
+      }),
+    });
+    assert.equal(refreshRes.status, 200);
+    const rotated = await refreshRes.json();
+    assert.notEqual(rotated.refresh_token, tokens.refresh_token);
+
+    const replayRefresh = await fetch(`${base}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: tokens.refresh_token,
+        client_id: client.client_id,
+      }),
+    });
+    assert.equal(replayRefresh.status, 400);
+
+    // 7. Reboot persistence: restart bridge on the same dataDir and verify rotated access token still works
+    await bridge.stop();
+    const restarted = createStreamableHttpBridge({ dataDir: dir, port: 0, publicBaseUrl: 'https://mypc.example.ts.net' });
+    const { port: port2 } = await restarted.start();
+    try {
+      const listRes = await fetch(`http://127.0.0.1:${port2}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${rotated.access_token}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+      });
+      assert.equal(listRes.status, 200);
+      const listJson = await listRes.json();
+      assert.equal(listJson.result.tools.length, 18);
+      const readFileTool = listJson.result.tools.find(t => t.name === 'read_file');
+      const psTool = listJson.result.tools.find(t => t.name === 'windows_powershell');
+      assert.equal(readFileTool.annotations.readOnlyHint, true);
+      assert.equal(psTool.annotations.destructiveHint, true);
+      assert.equal(psTool.annotations.openWorldHint, true);
+
+      // Revoke all via local API invalidates persisted token
+      const revokeRes = await fetch(`http://127.0.0.1:${port2}/api/revoke-all`, {
+        method: 'POST',
+        headers: { 'X-Bridge-Local-Token': restarted.localControlToken },
+      });
+      assert.equal(revokeRes.status, 200);
+      const afterRevoke = await fetch(`http://127.0.0.1:${port2}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${rotated.access_token}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+      });
+      assert.equal(afterRevoke.status, 401);
+    } finally {
+      await restarted.stop();
+    }
+  } finally {
+    try { await bridge.stop(); } catch { /* already stopped */ }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Streamable HTTP MCP execution, SSE mode, Kill Switch, workspace guard, sensitive path guard, and remote /ui isolation', async () => {
+  const dir = makeTempDir();
+  const wsDir = makeTempDir('ac-bridge-ws-');
+  const outsideFile = path.join(os.tmpdir(), `ac-bridge-outside-${Date.now()}.txt`);
+  const bridge = createStreamableHttpBridge({
+    dataDir: dir,
+    port: 0,
+    fullAccess: false,
+    workspaceRoots: [wsDir],
+    protectSensitivePaths: true,
+  });
+  const { port, localControlToken } = await bridge.start();
+  const base = `http://127.0.0.1:${port}`;
+  const bearer = bridge.oauth.getStaticBearerToken();
+
+  try {
+    // 1. Initialize issues Mcp-Session-Id & notifications/initialized returns 202
+    const initRes = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${bearer}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
+      }),
+    });
+    assert.equal(initRes.status, 200);
+    const sessionId = initRes.headers.get('mcp-session-id');
+    assert.ok(sessionId);
+
+    const notifRes = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${bearer}`, 'Mcp-Session-Id': sessionId },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    assert.equal(notifRes.status, 202);
+
+    // 2. Write & read inside allowed workspace succeeds (and supports SSE response mode!)
+    const allowedFile = path.join(wsDir, 'notes.txt');
+    const writeRes = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+        'Authorization': `Bearer ${bearer}`,
+        'Mcp-Session-Id': sessionId,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'write_file', arguments: { path: allowedFile, content: 'Bridge v4.0 中文测试 OK' } },
+      }),
+    });
+    assert.equal(writeRes.status, 200);
+    assert.ok((writeRes.headers.get('content-type') || '').includes('text/event-stream'));
+    const sseBody = await writeRes.text();
+    assert.ok(sseBody.includes('event: message') && sseBody.includes('bytesWritten'));
+    assert.equal(fs.readFileSync(allowedFile, 'utf8'), 'Bridge v4.0 中文测试 OK');
+
+    // 3. Workspace allowlist blocks writing outside wsDir
+    const outsideRes = await (await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${bearer}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'write_file', arguments: { path: outsideFile, content: 'blocked' } },
+      }),
+    })).json();
+    assert.equal(outsideRes.result.isError, true);
+    assert.ok(outsideRes.result.content[0].text.includes('outside allowed workspace roots'));
+    assert.equal(fs.existsSync(outsideFile), false);
+
+    // 4. Sensitive path guard blocks reading .ssh private key & operator-pin.txt
+    const sshBlock = await (await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${bearer}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'read_file', arguments: { path: path.join(os.homedir(), '.ssh', 'id_ed25519') } },
+      }),
+    })).json();
+    assert.equal(sshBlock.result.isError, true);
+    assert.ok(sshBlock.result.content[0].text.includes('sensitive credential/key path'));
+
+    // 5. Physical Kill Switch pauses & resumes remote tool calls
+    const pauseRes = await fetch(`${base}/api/pause`, {
+      method: 'POST',
+      headers: { 'X-Bridge-Local-Token': localControlToken },
+    });
+    assert.equal(pauseRes.status, 200);
+
+    const pausedCall = await (await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${bearer}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'echo', arguments: { message: 'hello' } },
+      }),
+    })).json();
+    assert.equal(pausedCall.result.isError, true);
+    assert.ok(pausedCall.result.content[0].text.includes('Kill Switch active'));
+
+    await fetch(`${base}/api/resume`, {
+      method: 'POST',
+      headers: { 'X-Bridge-Local-Token': localControlToken },
+    });
+    const resumedCall = await (await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${bearer}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: { name: 'echo', arguments: { message: 'resumed-ok' } },
+      }),
+    })).json();
+    assert.notEqual(resumedCall.result.isError, true);
+    assert.ok(resumedCall.result.content[0].text.includes('resumed-ok'));
+
+    // 6. Remote proxied requests (X-Forwarded-For) are strictly forbidden from /ui and /api/*
+    const remoteUi = await fetch(`${base}/ui`, { headers: { 'X-Forwarded-For': '203.0.113.10' } });
+    assert.equal(remoteUi.status, 403);
+    const remoteApi = await fetch(`${base}/api/status`, {
+      headers: { 'X-Forwarded-For': '203.0.113.10', 'X-Bridge-Local-Token': localControlToken },
+    });
+    assert.equal(remoteApi.status, 403);
+    // Missing local CSRF token is also rejected
+    const noTokenApi = await fetch(`${base}/api/status`);
+    assert.equal(noTokenApi.status, 403);
+
+    // 7. Audit log recorded calls without secrets
+    const auditRes = await (await fetch(`${base}/api/audit`, {
+      headers: { 'X-Bridge-Local-Token': localControlToken },
+    })).json();
+    assert.ok(auditRes.entries.length >= 5);
+    const rawAudit = fs.readFileSync(path.join(dir, 'audit.jsonl'), 'utf8');
+    assert.ok(!rawAudit.includes(bearer));
+    assert.ok(!rawAudit.includes(bridge.oauth.getOperatorPin()));
+
+    // 8. DELETE /mcp terminates session
+    const delRes = await fetch(`${base}/mcp`, {
+      method: 'DELETE',
+      headers: { 'Authorization': `Bearer ${bearer}`, 'Mcp-Session-Id': sessionId },
+    });
+    assert.equal(delRes.status, 204);
+  } finally {
+    await bridge.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(wsDir, { recursive: true, force: true });
+    try { fs.unlinkSync(outsideFile); } catch { /* ignore */ }
+  }
+});
+
+test('Tunnel supervisor parses Tailscale DNSName and Cloudflare Quick Tunnel URLs cleanly', async () => {
+  assert.equal(parseTailscaleDnsName(JSON.stringify({ Self: { DNSName: 'my-win-pc.tail9a21.ts.net.' } })), 'my-win-pc.tail9a21.ts.net');
+  assert.equal(parseQuickTunnelUrl('2026 INF |  https://alpha-beta-123.trycloudflare.com  |'), 'https://alpha-beta-123.trycloudflare.com');
+
+  const updates = [];
+  const tsSup = await startTunnelSupervisor({
+    mode: 'tailscale',
+    port: 39140,
+    detected: { tailscale: { available: true, path: 'C:\\Program Files\\Tailscale\\tailscale.exe' } },
+    spawnSync(_exe, args) {
+      if (args[0] === 'status') return { status: 0, stdout: JSON.stringify({ Self: { DNSName: 'lab-win.tail00.ts.net.' } }), stderr: '' };
+      if (args[0] === 'funnel') return { status: 0, stdout: 'Available on the internet', stderr: '' };
+      return { status: 1, stdout: '', stderr: 'unexpected' };
+    },
+    onUpdate: info => updates.push(info),
+  });
+  assert.equal(tsSup.info.baseUrl, 'https://lab-win.tail00.ts.net');
+  assert.equal(updates[0].mode, 'tailscale');
+  await tsSup.stop();
+
+  const cfSup = await startTunnelSupervisor({
+    mode: 'cloudflare',
+    port: 39140,
+    detected: { cloudflared: { available: true, path: 'C:\\Cloudflare\\cloudflared.exe' } },
+    spawn() {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = () => {};
+      setTimeout(() => child.stderr.emit('data', Buffer.from('Your quick Tunnel has been created: https://demo-win-mcp.trycloudflare.com\n')), 15);
+      return child;
+    },
+  });
+  assert.equal(cfSup.info.mode, 'cloudflare-quick');
+  assert.equal(cfSup.info.baseUrl, 'https://demo-win-mcp.trycloudflare.com');
+  await cfSup.stop();
+});

@@ -1,6 +1,8 @@
 import { createTranslator, initializeLanguage, setLanguage, getLanguage, subscribeLanguage } from './i18n.js';
+/* @cws-device-start */
 import { renderDeviceStatusLine, readDeviceTunnelState } from './popup-device-status.js';
 import { renderStartupStatusLine, readDeviceStartupState } from './popup-device-status.js';
+/* @cws-device-end */
 import catalog from './i18n-popup.js';
 
 const translate = createTranslator(catalog);
@@ -878,6 +880,7 @@ async function openExtensionPage(url) {
   catch { /* Same-tab navigation is available when a new tab is not. */ }
   location.assign(url);
 }
+/* @cws-device-start */
 let deviceTunnelView = null;
 function renderDeviceMcpState() {
   $('deviceMcpState').textContent = renderDeviceStatusLine(deviceTunnelView, getLanguage());
@@ -944,6 +947,7 @@ for (const [id, resource] of [['setupWindows', 'setup.html'], ['manageDevices', 
     } catch { tell(t('无法打开设备设置或控制页面。'), true); }
   });
 }
+/* @cws-device-end */
 $('expand').addEventListener('click', async () => {
   let target;
   try {
@@ -1161,7 +1165,7 @@ subscribeLanguage(() => {
   if ($('language')) $('language').value = getLanguage();
   hidePrompt();
   queueSignature = ''; targetSignature = '';
-  paint(latestJob); renderTemplates(); renderLogs(); renderDeviceMcpState();
+  paint(latestJob); renderTemplates(); renderLogs(); /* @cws-device-start */ renderDeviceMcpState(); /* @cws-device-end */
   for (const [id, render] of messageRecipes) $(id).textContent = render();
   lastTranslation = null;
 });
@@ -1170,7 +1174,9 @@ if ($('language')) $('language').value = getLanguage();
 const countdownTimer = setInterval(renderCountdown, 1000);
 paint(null);
 void refresh();
+/* @cws-device-start */
 void refreshDeviceMcpState();
+/* @cws-device-end */
 (async () => {
   const currentTemplateRevision = templateRevision;
   try {

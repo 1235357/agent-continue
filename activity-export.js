@@ -1,5 +1,7 @@
 import { sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
+/* @cws-device-start */
 import { sanitizeNativeBridgeDiagnostic } from './native-bridge-diagnostics.js';
+/* @cws-device-end */
 
 const EVENTS = new Set([
   'started', 'start', 'resumed', 'resume', 'paused', 'pause', 'sent', 'manual-sent', 'busy',
@@ -54,7 +56,9 @@ function sanitizeLogCollection(source) {
     const code = own(detail, 'code');
     if (record(detail) && DIAGNOSTICS.has(code)) {
       entry.diagnostic = { code };
+      /* @cws-device-start */
       if (code === 'native-bridge') Object.assign(entry.diagnostic, sanitizeNativeBridgeDiagnostic(detail) ?? {});
+      /* @cws-device-end */
       const durationMs = own(detail, 'durationMs');
       if (validMs(durationMs)) entry.diagnostic.durationMs = Math.round(Math.max(0, durationMs));
       const stage = own(detail, 'stage');

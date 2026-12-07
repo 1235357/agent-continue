@@ -1,0 +1,518 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const PIN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ACCESS_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
+const PENDING_FORM_TTL_MS = 10 * 60 * 1000;
+
+const ALLOWED_REDIRECT_HOSTS = new Set([
+  'chatgpt.com',
+  'chat.openai.com',
+  'claude.ai',
+  'localhost',
+  '127.0.0.1',
+  '[::1]',
+]);
+
+function generatePin() {
+  const bytes = crypto.randomBytes(12);
+  let out = '';
+  for (let i = 0; i < 12; i++) {
+    if (i > 0 && i % 4 === 0) out += '-';
+    out += PIN_ALPHABET[bytes[i] % PIN_ALPHABET.length];
+  }
+  return out;
+}
+
+function generateToken(bytes = 32) {
+  return crypto.randomBytes(bytes).toString('base64url');
+}
+
+function sha256Base64Url(input) {
+  return crypto.createHash('sha256').update(String(input), 'utf8').digest('base64url');
+}
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function normalizePin(value) {
+  return String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function writeAtomic(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, filePath);
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function isValidRedirectUri(uri, extraAllowedHosts = []) {
+  if (typeof uri !== 'string' || uri.length < 8 || uri.length > 2048) return false;
+  let parsed;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (parsed.hash) return false;
+  const host = parsed.hostname.toLowerCase();
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
+  if (parsed.protocol === 'http:') return isLoopback;
+  if (parsed.protocol !== 'https:') return false;
+  if (ALLOWED_REDIRECT_HOSTS.has(host)) return true;
+  if (host.endsWith('.openai.com') || host.endsWith('.chatgpt.com') || host.endsWith('.anthropic.com')) return true;
+  for (const extra of extraAllowedHosts) {
+    if (typeof extra === 'string' && extra.toLowerCase() === host) return true;
+  }
+  return false;
+}
+
+export function createOAuth21Server(options = {}) {
+  const dataDir = options.dataDir;
+  if (typeof dataDir !== 'string' || !dataDir) {
+    throw new Error('oauth_data_dir_required');
+  }
+  const now = options.now ?? (() => Date.now());
+  const extraAllowedHosts = Array.isArray(options.allowedRedirectHosts) ? options.allowedRedirectHosts : [];
+  const stateFile = path.join(dataDir, 'oauth-state.json');
+  const pinFile = path.join(dataDir, 'operator-pin.txt');
+  const bearerFile = path.join(dataDir, 'bearer-token.txt');
+
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  let operatorPin;
+  if (fs.existsSync(pinFile)) {
+    operatorPin = fs.readFileSync(pinFile, 'utf8').trim();
+  }
+  if (!operatorPin || normalizePin(operatorPin).length < 8) {
+    operatorPin = generatePin();
+    writeAtomic(pinFile, operatorPin + '\n');
+  }
+
+  let staticBearerToken;
+  if (fs.existsSync(bearerFile)) {
+    staticBearerToken = fs.readFileSync(bearerFile, 'utf8').trim();
+  }
+  if (!staticBearerToken || staticBearerToken.length < 32) {
+    staticBearerToken = 'acb_' + generateToken(36);
+    writeAtomic(bearerFile, staticBearerToken + '\n');
+  }
+
+  let state = { version: 1, clients: {}, accessTokens: {}, refreshTokens: {} };
+  if (fs.existsSync(stateFile)) {
+    try {
+      const loaded = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      if (loaded && typeof loaded === 'object') {
+        state = {
+          version: 1,
+          clients: loaded.clients && typeof loaded.clients === 'object' ? loaded.clients : {},
+          accessTokens: loaded.accessTokens && typeof loaded.accessTokens === 'object' ? loaded.accessTokens : {},
+          refreshTokens: loaded.refreshTokens && typeof loaded.refreshTokens === 'object' ? loaded.refreshTokens : {},
+        };
+      }
+    } catch { /* Start clean if corrupted */ }
+  }
+
+  const authCodes = new Map();
+  const pendingForms = new Map();
+
+  function pruneExpired() {
+    const ts = now();
+    let changed = false;
+    for (const [token, rec] of Object.entries(state.accessTokens)) {
+      if (!rec || rec.expiresAt <= ts) {
+        delete state.accessTokens[token];
+        changed = true;
+      }
+    }
+    for (const [token, rec] of Object.entries(state.refreshTokens)) {
+      if (!rec || rec.expiresAt <= ts) {
+        delete state.refreshTokens[token];
+        changed = true;
+      }
+    }
+    for (const [code, rec] of authCodes.entries()) {
+      if (!rec || rec.expiresAt <= ts) authCodes.delete(code);
+    }
+    for (const [nonce, rec] of pendingForms.entries()) {
+      if (!rec || rec.expiresAt <= ts) pendingForms.delete(nonce);
+    }
+    if (changed) persistState();
+  }
+
+  function persistState() {
+    writeAtomic(stateFile, JSON.stringify(state, null, 2) + '\n');
+  }
+
+  function getProtectedResourceMetadata(publicOrigin) {
+    const origin = String(publicOrigin || '').replace(/\/+$/, '');
+    return {
+      resource: `${origin}/mcp`,
+      authorization_servers: [origin],
+      bearer_methods_supported: ['header'],
+      scopes_supported: ['mcp:tools'],
+    };
+  }
+
+  function getAuthorizationServerMetadata(publicOrigin) {
+    const origin = String(publicOrigin || '').replace(/\/+$/, '');
+    return {
+      issuer: origin,
+      authorization_endpoint: `${origin}/oauth/authorize`,
+      token_endpoint: `${origin}/oauth/token`,
+      registration_endpoint: `${origin}/oauth/register`,
+      revocation_endpoint: `${origin}/oauth/revoke`,
+      response_types_supported: ['code'],
+      response_modes_supported: ['query'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
+      token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+      code_challenge_methods_supported: ['S256'],
+      scopes_supported: ['mcp:tools'],
+      service_documentation: 'https://github.com/1235357/agent-continue',
+    };
+  }
+
+  function handleRegister(body) {
+    pruneExpired();
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return { status: 400, body: { error: 'invalid_client_metadata', error_description: 'JSON object required.' } };
+    }
+    const rawRedirects = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
+    if (!rawRedirects.length || rawRedirects.length > 10 || !rawRedirects.every(u => isValidRedirectUri(u, extraAllowedHosts))) {
+      return {
+        status: 400,
+        body: { error: 'invalid_redirect_uri', error_description: 'At least one valid ChatGPT/Claude/loopback redirect_uri is required.' },
+      };
+    }
+    const clientName = typeof body.client_name === 'string' && body.client_name.trim()
+      ? body.client_name.trim().slice(0, 120)
+      : 'MCP Client';
+    const tokenEndpointAuthMethod = body.token_endpoint_auth_method === 'client_secret_post' ? 'client_secret_post' : 'none';
+    const clientId = 'ac_client_' + generateToken(16);
+    const clientSecret = tokenEndpointAuthMethod === 'client_secret_post' ? 'ac_sec_' + generateToken(24) : undefined;
+    const issuedAt = Math.floor(now() / 1000);
+    const record = {
+      client_id: clientId,
+      ...(clientSecret ? { client_secret: clientSecret } : {}),
+      client_name: clientName,
+      redirect_uris: rawRedirects,
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: tokenEndpointAuthMethod,
+      scope: typeof body.scope === 'string' && body.scope.trim() ? body.scope.trim() : 'mcp:tools',
+      client_id_issued_at: issuedAt,
+    };
+    state.clients[clientId] = record;
+    persistState();
+    return { status: 201, body: record };
+  }
+
+  function validateAuthorizeParams(params) {
+    pruneExpired();
+    const clientId = params.get('client_id') || '';
+    const redirectUri = params.get('redirect_uri') || '';
+    const responseType = params.get('response_type') || '';
+    const codeChallenge = params.get('code_challenge') || '';
+    const codeChallengeMethod = params.get('code_challenge_method') || '';
+    const stateParam = params.get('state') || '';
+    const scope = params.get('scope') || 'mcp:tools';
+    const resource = params.get('resource') || '';
+
+    const client = state.clients[clientId];
+    if (!client) {
+      return { ok: false, status: 400, message: 'Unknown client_id. Complete Dynamic Client Registration first.' };
+    }
+    if (!client.redirect_uris.includes(redirectUri)) {
+      return { ok: false, status: 400, message: 'redirect_uri does not match the registered client.' };
+    }
+    if (responseType !== 'code') {
+      return { ok: false, status: 400, message: 'Unsupported response_type; only "code" is supported.' };
+    }
+    if (!codeChallenge || codeChallengeMethod !== 'S256') {
+      return { ok: false, status: 400, message: 'OAuth 2.1 requires PKCE with code_challenge_method=S256.' };
+    }
+    return { ok: true, client, clientId, redirectUri, codeChallenge, stateParam, scope, resource };
+  }
+
+  function renderAuthorizeGet(params, errorMessage = '') {
+    const checked = validateAuthorizeParams(params);
+    if (!checked.ok) {
+      return {
+        status: checked.status,
+        contentType: 'text/html; charset=utf-8',
+        body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorization Error</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;margin:0}main{max-width:460px;background:#1e293b;border:1px solid #334155;border-radius:14px;padding:24px}h1{margin:0 0 12px;font-size:20px;color:#f87171}</style></head><body><main><h1>Authorization Error</h1><p>${escapeHtml(checked.message)}</p></main></body></html>`,
+      };
+    }
+    const nonce = generateToken(24);
+    pendingForms.set(nonce, {
+      clientId: checked.clientId,
+      redirectUri: checked.redirectUri,
+      codeChallenge: checked.codeChallenge,
+      stateParam: checked.stateParam,
+      scope: checked.scope,
+      resource: checked.resource,
+      expiresAt: now() + PENDING_FORM_TTL_MS,
+    });
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Authorize Windows Bridge — Agent Continue</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+    main { width: 100%; max-width: 480px; background: #111827; border: 1px solid #334155; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
+    .badge { display: inline-block; font-size: 12px; font-weight: 600; color: #34d399; background: rgba(16,185,129,0.14); border: 1px solid rgba(52,211,153,0.35); border-radius: 999px; padding: 4px 10px; margin-bottom: 12px; }
+    h1 { margin: 0 0 8px; font-size: 20px; line-height: 1.3; }
+    p { margin: 0 0 14px; font-size: 14px; line-height: 1.5; color: #94a3b8; }
+    .meta { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; font-size: 13px; }
+    .meta div { margin-bottom: 6px; word-break: break-all; }
+    .meta div:last-child { margin-bottom: 0; }
+    .meta strong { color: #cbd5e1; }
+    .warn { background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.35); color: #fcd34d; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 16px; }
+    .err { background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.4); color: #fca5a5; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #f8fafc; }
+    input[type="password"] { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 15px; font-family: ui-monospace, Consolas, monospace; letter-spacing: 1px; margin-bottom: 16px; }
+    .actions { display: flex; gap: 10px; }
+    button { flex: 1; padding: 11px 14px; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
+    .approve { background: #10b981; color: #052e16; }
+    .approve:hover { background: #34d399; }
+    .deny { background: #1e293b; color: #cbd5e1; border-color: #334155; }
+    .deny:hover { background: #334155; }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="badge">Agent Continue Windows Bridge · OAuth 2.1</span>
+    <h1>Authorize Remote Windows Control?</h1>
+    <p>An AI client is requesting permission to call your 18-tool local Windows &amp; OpenSSH Bridge on this PC.</p>
+    <div class="meta">
+      <div><strong>Client:</strong> ${escapeHtml(checked.client.client_name)}</div>
+      <div><strong>Redirect:</strong> ${escapeHtml(checked.redirectUri)}</div>
+      <div><strong>Scope:</strong> ${escapeHtml(checked.scope)}</div>
+    </div>
+    <div class="warn">Only approve if you initiated this connection from your own ChatGPT / Dot / Claude account. Enter the local Operator PIN from your Windows system tray or <code>operator-pin.txt</code>.</div>
+    ${errorMessage ? `<div class="err">${escapeHtml(errorMessage)}</div>` : ''}
+    <form method="POST" action="/oauth/authorize">
+      <input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
+      <label for="pin">Local Operator PIN</label>
+      <input id="pin" name="pin" type="password" autocomplete="off" placeholder="XXXX-XXXX-XXXX" required autofocus>
+      <div class="actions">
+        <button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
+        <button class="approve" type="submit" name="decision" value="approve">Approve &amp; Connect</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>`;
+    return { status: 200, contentType: 'text/html; charset=utf-8', body: html };
+  }
+
+  function handleAuthorizePost(formParams) {
+    pruneExpired();
+    const nonce = formParams.get('nonce') || '';
+    const decision = formParams.get('decision') || 'deny';
+    const submittedPin = formParams.get('pin') || '';
+    const pending = pendingForms.get(nonce);
+    if (!pending) {
+      return { status: 400, contentType: 'text/html; charset=utf-8', body: '<h1>Authorization session expired. Please retry from ChatGPT.</h1>' };
+    }
+    pendingForms.delete(nonce);
+
+    const redirect = new URL(pending.redirectUri);
+    if (decision !== 'approve') {
+      redirect.searchParams.set('error', 'access_denied');
+      if (pending.stateParam) redirect.searchParams.set('state', pending.stateParam);
+      return { status: 302, location: redirect.toString() };
+    }
+    if (!safeEqual(normalizePin(submittedPin), normalizePin(operatorPin))) {
+      const retryParams = new URLSearchParams({
+        client_id: pending.clientId,
+        redirect_uri: pending.redirectUri,
+        response_type: 'code',
+        code_challenge: pending.codeChallenge,
+        code_challenge_method: 'S256',
+        state: pending.stateParam,
+        scope: pending.scope,
+        resource: pending.resource,
+      });
+      return renderAuthorizeGet(retryParams, 'Invalid Operator PIN. Check your Windows tray or %LOCALAPPDATA%\\AgentContinueBridge\\operator-pin.txt.');
+    }
+    const code = 'ac_code_' + generateToken(24);
+    authCodes.set(code, {
+      clientId: pending.clientId,
+      redirectUri: pending.redirectUri,
+      codeChallenge: pending.codeChallenge,
+      scope: pending.scope,
+      resource: pending.resource,
+      expiresAt: now() + AUTH_CODE_TTL_MS,
+    });
+    redirect.searchParams.set('code', code);
+    if (pending.stateParam) redirect.searchParams.set('state', pending.stateParam);
+    return { status: 302, location: redirect.toString() };
+  }
+
+  function issueTokens(clientId, scope) {
+    const ts = now();
+    const accessToken = 'ac_at_' + generateToken(32);
+    const refreshToken = 'ac_rt_' + generateToken(36);
+    state.accessTokens[accessToken] = {
+      clientId,
+      scope,
+      issuedAt: ts,
+      expiresAt: ts + ACCESS_TOKEN_TTL_MS,
+    };
+    state.refreshTokens[refreshToken] = {
+      clientId,
+      scope,
+      issuedAt: ts,
+      expiresAt: ts + REFRESH_TOKEN_TTL_MS,
+    };
+    persistState();
+    return {
+      access_token: accessToken,
+      token_type: 'Bearer',
+      expires_in: Math.floor(ACCESS_TOKEN_TTL_MS / 1000),
+      refresh_token: refreshToken,
+      scope,
+    };
+  }
+
+  function handleToken(params) {
+    pruneExpired();
+    const grantType = params.get('grant_type') || '';
+    const clientId = params.get('client_id') || '';
+    const clientSecret = params.get('client_secret') || '';
+
+    if (grantType === 'authorization_code') {
+      const code = params.get('code') || '';
+      const redirectUri = params.get('redirect_uri') || '';
+      const codeVerifier = params.get('code_verifier') || '';
+      const rec = authCodes.get(code);
+      if (!rec) return { status: 400, body: { error: 'invalid_grant', error_description: 'Authorization code invalid or expired.' } };
+      authCodes.delete(code);
+      if (rec.clientId !== clientId || rec.redirectUri !== redirectUri) {
+        return { status: 400, body: { error: 'invalid_grant', error_description: 'client_id or redirect_uri mismatch.' } };
+      }
+      const client = state.clients[clientId];
+      if (!client) return { status: 400, body: { error: 'invalid_client' } };
+      if (client.token_endpoint_auth_method === 'client_secret_post' && !safeEqual(clientSecret, client.client_secret || '')) {
+        return { status: 401, body: { error: 'invalid_client' } };
+      }
+      if (!codeVerifier || !safeEqual(sha256Base64Url(codeVerifier), rec.codeChallenge)) {
+        return { status: 400, body: { error: 'invalid_grant', error_description: 'PKCE code_verifier verification failed.' } };
+      }
+      return { status: 200, body: issueTokens(clientId, rec.scope) };
+    }
+
+    if (grantType === 'refresh_token') {
+      const refreshToken = params.get('refresh_token') || '';
+      const rec = state.refreshTokens[refreshToken];
+      if (!rec || rec.expiresAt <= now()) {
+        return { status: 400, body: { error: 'invalid_grant', error_description: 'Refresh token invalid or expired.' } };
+      }
+      if (clientId && rec.clientId !== clientId) {
+        return { status: 400, body: { error: 'invalid_grant', error_description: 'client_id mismatch.' } };
+      }
+      const client = state.clients[rec.clientId];
+      if (client?.token_endpoint_auth_method === 'client_secret_post' && !safeEqual(clientSecret, client.client_secret || '')) {
+        return { status: 401, body: { error: 'invalid_client' } };
+      }
+      delete state.refreshTokens[refreshToken];
+      return { status: 200, body: issueTokens(rec.clientId, rec.scope) };
+    }
+
+    return { status: 400, body: { error: 'unsupported_grant_type' } };
+  }
+
+  function handleRevoke(params) {
+    const token = params.get('token') || '';
+    let changed = false;
+    if (state.accessTokens[token]) { delete state.accessTokens[token]; changed = true; }
+    if (state.refreshTokens[token]) { delete state.refreshTokens[token]; changed = true; }
+    if (changed) persistState();
+    return { status: 200, body: { revoked: true } };
+  }
+
+  function verifyBearerToken(authHeader) {
+    pruneExpired();
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      return { ok: false };
+    }
+    const token = authHeader.slice(7).trim();
+    if (!token) return { ok: false };
+    if (safeEqual(token, staticBearerToken)) {
+      return { ok: true, principal: 'static-bearer', scope: 'mcp:tools' };
+    }
+    for (const [storedToken, rec] of Object.entries(state.accessTokens)) {
+      if (safeEqual(token, storedToken) && rec.expiresAt > now()) {
+        const clientName = state.clients[rec.clientId]?.client_name || rec.clientId;
+        return { ok: true, principal: `oauth:${clientName}`, clientId: rec.clientId, scope: rec.scope };
+      }
+    }
+    return { ok: false };
+  }
+
+  function revokeAll() {
+    state.accessTokens = {};
+    state.refreshTokens = {};
+    authCodes.clear();
+    pendingForms.clear();
+    persistState();
+  }
+
+  function rotatePin() {
+    operatorPin = generatePin();
+    writeAtomic(pinFile, operatorPin + '\n');
+    return operatorPin;
+  }
+
+  function listClients() {
+    pruneExpired();
+    const activeTokenCounts = new Map();
+    for (const rec of Object.values(state.accessTokens)) {
+      activeTokenCounts.set(rec.clientId, (activeTokenCounts.get(rec.clientId) || 0) + 1);
+    }
+    return Object.values(state.clients).map(client => ({
+      clientId: client.client_id,
+      clientName: client.client_name,
+      issuedAt: client.client_id_issued_at,
+      activeTokens: activeTokenCounts.get(client.client_id) || 0,
+    }));
+  }
+
+  return {
+    getProtectedResourceMetadata,
+    getAuthorizationServerMetadata,
+    handleRegister,
+    renderAuthorizeGet,
+    handleAuthorizePost,
+    handleToken,
+    handleRevoke,
+    verifyBearerToken,
+    revokeAll,
+    rotatePin,
+    listClients,
+    getOperatorPin: () => operatorPin,
+    getStaticBearerToken: () => staticBearerToken,
+    files: { stateFile, pinFile, bearerFile },
+  };
+}

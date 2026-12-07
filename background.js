@@ -7,8 +7,9 @@ import { DEFAULT_CONFIG, DELIVERY_BEHAVIOR_VERSION, normalizeUrl, validateTarget
 import { pageAction, pageInvocationState, translatePageResult } from './adapter.js';
 import { editorCommit } from './editor-commit.js';
 import { createDeliveryTrace, updateDeliveryTrace, sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
-import { sanitizeNativeBridgeDiagnostic, nativeBridgeEvent, nativeBridgeDedupKey } from './native-bridge-diagnostics.js';
 import { BUNDLED_PROMPT } from './preset.js';
+/* @cws-device-start */
+import { sanitizeNativeBridgeDiagnostic, nativeBridgeEvent, nativeBridgeDedupKey } from './native-bridge-diagnostics.js';
 import { bindBrowserWake, BROWSER_DEVICE_MESSAGE } from './browser-wake.js';
 import { bindAdministratorBrowser, ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_RECONCILE,
   ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE } from './admin-browser.js';
@@ -47,6 +48,7 @@ setupInstallation = bindSetupInstallation(chrome, {
   checkStopSupport: digest => installationPause?.available(digest) ?? false,
   prepareObserver: admit => administratorBrowser?.prepareSetupObserver(admit) ?? false,
 });
+/* @cws-device-end */
 
 const ALARM_NAME = 'agent-continue-heartbeat';
 const DRAFT_CLEAR_MARKER = 'draftClearPending';
@@ -167,7 +169,9 @@ let activityClearBarrier = Promise.resolve();
 let activityStorageWrite = Promise.resolve();
 let activityDiscardPrevious = false;
 const activityEvents = [];
+/* @cws-device-start */
 const nativeBridgeDiagnosticTimes = new Map();
+/* @cws-device-end */
 const invalidation = () => {
   let invalidated = false;
   const listeners = new Set();
@@ -603,7 +607,9 @@ async function logEvent(event, message, diagnostic = null, epoch = activityEpoch
     ? { diagnostic: { code: diagnostic.code, ...(Number.isFinite(diagnostic.durationMs)
       ? { durationMs: Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, diagnostic.durationMs)) } : {}) } } : {};
   if (detail.diagnostic) {
+    /* @cws-device-start */
     if (diagnostic.code === 'native-bridge') Object.assign(detail.diagnostic, sanitizeNativeBridgeDiagnostic(diagnostic) ?? {});
+    /* @cws-device-end */
     if (['page', 'prepare', 'readiness', 'authorization', 'dispatch', 'receipt'].includes(diagnostic.stage)) detail.diagnostic.stage = diagnostic.stage;
     if (['none', 'execute-script', 'extension-message', 'page-readback'].includes(diagnostic.resultChannel)) detail.diagnostic.resultChannel = diagnostic.resultChannel;
     if (Number.isSafeInteger(diagnostic.leaseRenewals) && diagnostic.leaseRenewals >= 0) detail.diagnostic.leaseRenewals = Math.min(1000000, diagnostic.leaseRenewals);
@@ -748,7 +754,9 @@ function clearActivityLog() {
   const epoch = activityEpoch;
   activityDiscardPrevious = true;
   exceptionDedupMap?.clear();
+  /* @cws-device-start */
   nativeBridgeDiagnosticTimes.clear();
+  /* @cws-device-end */
   for (const entry of activityEvents.splice(0)) entry.resolve();
   const priorWrite = activityStorageWrite;
   activityClearBarrier = Promise.all([activityClearBarrier.catch(() => undefined), priorWrite.catch(() => undefined)])
@@ -2654,6 +2662,7 @@ async function ensureInitialized() {
   }
   await initialized;
 }
+/* @cws-device-start */
 let bootRecoveryInitiated = false;
 const officialRecovery = createOfficialBrowserRecovery({
   runtime: chrome.runtime,
@@ -2678,6 +2687,7 @@ void initialized.then(async () => {
     await officialRecovery.runRecovery({ trigger: 'initialize' });
   }
 }).catch(() => undefined);
+/* @cws-device-end */
 async function readDiagnosticsState() {
   let timer, local, session;
   const readLocal = Promise.resolve().then(() => chrome.storage.local.get(['logs', 'deliveryDiagnostics', 'diagnosticsHealth']))
@@ -2957,6 +2967,7 @@ async function rebindOrphanedJobIfUnique(version, expectedTabId = null) {
 }
 
 async function dispatch(message, sender, version) {
+  /* @cws-device-start */
   if (SETUP_MESSAGES.includes(message?.type)) return setupInstallation?.handleMessage(message, sender) ?? null;
   if (message?.type === BROWSER_DEVICE_MESSAGE) return browserWake?.handleMessage(message, sender) ?? null;
   if (ADMIN_CONTROL_MESSAGES.includes(message?.type)) return administratorControls?.handleMessage(message, sender) ?? null;
@@ -2964,6 +2975,7 @@ async function dispatch(message, sender, version) {
       message?.type === ADMIN_BROWSER_PAUSE_STATUS || message?.type === ADMIN_BROWSER_PAUSE_RECONCILE) {
     return administratorBrowser?.handleMessage(message, sender) ?? null;
   }
+  /* @cws-device-end */
   try { await ensureInitialized(); }
   catch (error) {
     if (message?.type === 'DIALOG_EXCEPTION') return { ok: false, initializationPending: true };
@@ -2972,6 +2984,7 @@ async function dispatch(message, sender, version) {
   if (!message || typeof message.type !== 'string') throw fail(t('无效请求。'));
   const ownExtensionPage = chrome.runtime.id && sender.id === chrome.runtime.id && typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
   if (['PREPARE_START', 'CANCEL_START', 'START', 'PAUSE', 'RESUME', 'CLEAR_DATA', 'SAVE_DRAFT', 'SAVE_TEMPLATES'].includes(message.type) && !ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
+  /* @cws-device-start */
   if (message.type === 'ACTIVITY_DIAGNOSTIC') {
     if (!ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
     const diagnostic = sanitizeNativeBridgeDiagnostic(message.diagnostic);
@@ -2989,6 +3002,7 @@ async function dispatch(message, sender, version) {
       observed ? t('本机控制桥调用完成。') : t('本机控制桥调用失败。'), diagnostic);
     return { ok: true };
   }
+  /* @cws-device-end */
   if (!['CHECK_RUN', 'WAIT_RUN', 'COMMIT_RUN', 'PAGE_RESULT', 'MANUAL_SUBMISSION', 'DIALOG_EXCEPTION', 'ROUTINE_APPROVAL_OBSERVED', 'TAKEOVER_PROMPT_OBSERVED'].includes(message.type) && sender.tab && !ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
   if (['PREPARE_START', 'START', 'RESUME'].includes(message.type) && (draftClearPending || draftClearFailed))
     throw fail(t('配置暂时无法读取；暂停仍可使用，重试前不会覆盖本地配置。'));
@@ -3077,7 +3091,7 @@ async function dispatch(message, sender, version) {
         await chrome.storage?.session?.remove?.(VERIFIED_TOP_DOCS_KEY).catch(() => undefined);
         clearing = clearDeliveryDiagnostics();
         activityClearing = clearActivityLog();
-        for (const key of ['uiTheme', ADMIN_BROWSER_RESTORE, PAUSE_MARKER]) await chrome.storage.local.remove(key);
+        for (const key of ['uiTheme', /* @cws-device-start */ ADMIN_BROWSER_RESTORE, /* @cws-device-end */ PAUSE_MARKER]) await chrome.storage.local.remove(key);
         if (BUNDLED_PROMPT) await chrome.storage.local.set({ privatePresetImported: true });
       });
       draftClearing = draftQueue.then(async () => {
@@ -3153,10 +3167,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 chrome.alarms.onAlarm.addListener(alarm => {
+  /* @cws-device-start */
   if (alarm.name === OFFICIAL_RECOVERY_ALARM) {
     ensureInitialized().then(() => officialRecovery.runRecovery({ trigger: 'alarm' })).catch(() => undefined);
     return;
   }
+  /* @cws-device-end */
   if (alarm.name !== ALARM_NAME) return;
   const version = intentVersion;
   ensureInitialized().then(() => runRound(false, null, version)).catch(() => undefined);
@@ -3293,10 +3309,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }).catch(() => undefined);
 });
 chrome.runtime.onStartup?.addListener?.(() => {
+  /* @cws-device-start */
   bootRecoveryInitiated = true;
+  /* @cws-device-end */
   const version = intentVersion;
   ensureInitialized().then(async () => {
+    /* @cws-device-start */
     await officialRecovery.runRecovery({ trigger: 'startup' }).catch(() => undefined);
+    /* @cws-device-end */
     const observed = await getJob();
     if (!observed?.enabled || version !== intentVersion) return;
     const running = await transact(async () => {

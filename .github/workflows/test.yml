@@ -34,3 +34,5 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_release_installer_pin.py
       - run: python3 scripts/package.py --windows-preview
       - run: python3 scripts/package.py --firefox
+      - run: python3 scripts/package.py --cws-pure
+      - run: xvfb-run -a env TEST_HEADED=1 node --test tests/cws-pure-tests.mjs

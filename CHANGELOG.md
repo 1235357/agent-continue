@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.0.0] - 2026-12-07
+
+### Added
+- **Product A — Chrome Web Store Single-Purpose Pure Build (`scripts/package.py --cws-pure`)**: Builds `agent-continue-<version>-cws-store.zip` strictly scoped to ChatGPT & Your dot background prompt scheduling, with zero `nativeMessaging` permission, zero GitHub `optional_host_permissions`, pure `'self'` CSP, and zero device/setup UI files (`devices.html`, `setup.html`, `native/`), validated by an automated compliance gate (`validate_cws_pure_archive`) and real headed Chromium MV3 tests (`tests/cws-pure-tests.mjs`).
+- **Product B — Standalone Windows Companion Bridge (`bridge/`)**: Browser-independent 18-tool Windows + OpenSSH MCP daemon exposing `native/desktop-commander/windows-full-mcp.mjs` over **MCP `2025-11-25` Streamable HTTP** (`bridge/streamable-http-server.mjs`) with full **OAuth 2.1 + PKCE (`S256`) + RFC 9728 / RFC 8414 / RFC 7591** dynamic client registration (`bridge/oauth-server.mjs`) so any independent personal ChatGPT Plus/Pro account (no OpenAI Platform Organization required) can connect directly via Developer Mode and share all 18 tools with Your Dot.
+- **Lethal Trifecta Security Guardrails & Operator Control (`bridge/mcp-security.mjs`)**: Adds MCP tool annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`), a physical 1-click Pause/Resume Kill Switch, default sensitive-path protection (`.ssh` private keys, browser `Login Data`/`Cookies`, `.aws/credentials`, bridge secrets), optional workspace allowlist mode, sanitized local JSONL audit logging, and strict loopback/proxy-header isolation for the local `/ui` dashboard and `/api/*` controls.
+- **Zero-Browser-Dependency Tunnel Supervisor, Windows Persistence & System Tray (`bridge/tunnel-supervisor.mjs`, `bridge/windows-bridge-cli.mjs`, `bridge/Install-WindowsBridge.ps1`, `bridge/AgentContinueBridgeTray.ps1`)**: Supports Tailscale Funnel (native Windows Service, zero domain needed), Cloudflare Tunnel (`cloudflared` Named & Quick modes), and OpenAI `tunnel-client` (auto-detecting existing `official-runtime.json` client paths), with reboot-safe Windows Task Scheduler auto-restart and a native Windows Forms taskbar tray controller.
+
 ## [3.9.0] - 2026-12-07
 
 ### Added

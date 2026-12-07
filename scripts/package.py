@@ -36,6 +36,28 @@ WINDOWS_RELEASE_CSP = {
     "connect-src": ["'self'", *WINDOWS_INSTALLER_DOWNLOAD_ORIGINS],
     "frame-src": ["'self'", "http://127.0.0.1:*"],
 }
+CWS_PURE_CSP = "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self'"
+CWS_PURE_RUNTIME_FILES = (
+    "manifest.json", "background.js", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js",
+    "config.js", "preset.js", "file-import.js", "popup.html", "popup.css", "popup.js",
+    "README.md", "README.zh-CN.md",
+    "i18n.js", "i18n-html.js", "i18n-popup.js", "i18n-runtime.js", "static-locale.js",
+    "support.html", "support.css", "support.js", "support-info.js", "activity-export.js", "delivery-diagnostics.js",
+    "_locales/en/messages.json", "_locales/zh_CN/messages.json",
+    "LICENSE", "CHANGELOG.md", "PRIVACY.md", "VALIDATION.md", "ALTERNATIVES.md", "CONTRIBUTING.md",
+    "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-128.png",
+)
+CWS_PURE_STRIP_FILES = ("popup.html", "popup.js", "background.js", "activity-export.js")
+CWS_PURE_BANNED_CODE_TOKENS = (
+    b"nativeMessaging",
+    b"connectNative",
+    b"sendNativeMessage",
+    b"install.ps1",
+    b"install-administrator.ps1",
+    b"devices.html",
+    b"setup.html",
+    b"http://127.0.0.1",
+)
 SOURCE_SCOPE = "SOURCE-SCOPE.md"
 SOURCE_REPOSITORY = "https://github.com/1235357/agent-continue"
 FIREFOX_GECKO_ID = "agent-continue@zhentongye.dev"
@@ -424,18 +446,64 @@ def project_setup_entry(directory, receipt, version, *, include_payload=False):
     return entry_source
 
 
+def strip_cws_device_blocks(filename, data):
+    """Strip @cws-device-start .. @cws-device-end blocks for the CWS Pure Single-Purpose package."""
+    text = data.decode("utf-8")
+    if filename.endswith(".html"):
+        pattern = re.compile(r"<!--\s*@cws-device-start\s*-->.*?<!--\s*@cws-device-end\s*-->", re.S)
+    else:
+        pattern = re.compile(r"/\*\s*@cws-device-start\s*\*/.*?/\*\s*@cws-device-end\s*\*/", re.S)
+    cleaned, count = pattern.subn("", text)
+    if count == 0:
+        raise PackageError(f"Expected @cws-device markers in {filename} for --cws-pure build.")
+    if "@cws-device-" in cleaned:
+        raise PackageError(f"Unbalanced @cws-device markers in {filename}.")
+    return cleaned.encode("utf-8")
+
+
+def validate_cws_pure_archive(archive_path, version):
+    """Enforce Chrome Web Store Single-Purpose & zero-native-bridge invariants on the generated ZIP."""
+    with zipfile.ZipFile(archive_path) as archive:
+        if archive.testzip() is not None:
+            raise PackageError("Invalid CWS Pure ZIP checksum.")
+        names = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
+        if "manifest.json" not in names:
+            raise PackageError("CWS Pure ZIP must place manifest.json at archive root.")
+        manifest = json.loads(archive.read("manifest.json"))
+        if manifest.get("version") != version:
+            raise PackageError("CWS Pure manifest version mismatch.")
+        if "key" in manifest or "optional_host_permissions" in manifest:
+            raise PackageError("CWS Pure manifest must not contain key or optional_host_permissions.")
+        if set(manifest.get("permissions", [])) != {"activeTab", "scripting", "storage", "alarms"}:
+            raise PackageError("CWS Pure permissions mismatch.")
+        if manifest.get("optional_permissions", []) != ["power"]:
+            raise PackageError("CWS Pure optional_permissions must contain only ['power'].")
+        if manifest.get("host_permissions", []) != ["https://chatgpt.com/*"]:
+            raise PackageError("CWS Pure host_permissions must remain strictly https://chatgpt.com/*.")
+        if manifest.get("content_security_policy", {}).get("extension_pages") != CWS_PURE_CSP:
+            raise PackageError("CWS Pure CSP must restrict all directives strictly to 'self'.")
+        for name in names:
+            if name.startswith("native/") or name in ("devices.html", "devices.js", "devices.css", "setup.html", "setup.js", "setup.css"):
+                raise PackageError(f"Disallowed device/native file in CWS Pure archive: {name}")
+            if Path(name).suffix.lower() in {".js", ".mjs", ".html", ".css", ".json"} and not name.startswith("vendor/"):
+                raw = archive.read(name)
+                for banned in CWS_PURE_BANNED_CODE_TOKENS:
+                    if banned in raw:
+                        raise PackageError(f"Banned CWS Pure token {banned.decode('ascii')} found in {name}.")
+
+
 def package_release(root, include_source=False, store=False, output_directory=None, *,
-                    windows_preview=False, windows_release=False, firefox=False, source_revision=None,
+                    windows_preview=False, windows_release=False, firefox=False, cws_pure=False, source_revision=None,
                     setup_release_dir=None, setup_release_receipt=None):
     """Return the requested ZIP; public Windows mode requires a verified setup closure.
 
     With --source, the additional GitHub source ZIP is extension-scoped; the
     runtime GitHub/Store pair remains free of development-only members.
     """
-    if sum(bool(flag) for flag in (windows_preview, windows_release, firefox)) > 1:
-        raise PackageError("Cannot combine mutually exclusive Windows preview, Windows release, and Firefox modes.")
-    if firefox and (store or include_source):
-        raise PackageError("Firefox packaging produces its own root-layout archive and cannot be combined with --store or --source.")
+    if sum(bool(flag) for flag in (windows_preview, windows_release, firefox, cws_pure)) > 1:
+        raise PackageError("Cannot combine mutually exclusive Windows preview, Windows release, Firefox, and CWS pure modes.")
+    if (firefox or cws_pure) and (store or include_source):
+        raise PackageError("Firefox and CWS pure packaging produce root-layout archives and cannot be combined with --store or --source.")
     if windows_release and store and include_source:
         raise PackageError("Public Windows source is a GitHub extension-scoped asset, not a Store package.")
     if source_revision is not None and not include_source:
@@ -497,10 +565,19 @@ def package_release(root, include_source=False, store=False, output_directory=No
             }
         }
         cache["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    elif cws_pure:
+        manifest.pop("key", None)
+        manifest.pop("optional_host_permissions", None)
+        manifest["optional_permissions"] = ["power"]
+        manifest["host_permissions"] = ["https://chatgpt.com/*"]
+        manifest["content_security_policy"] = {"extension_pages": CWS_PURE_CSP}
+        cache["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+        for strip_name in CWS_PURE_STRIP_FILES:
+            cache[strip_name] = strip_cws_device_blocks(strip_name, read_public(root, strip_name, cache))
     elif device_candidate:
         raise PackageError("The device candidate needs an explicit mode; use --windows-preview. "
                            "A reviewed public release requires --windows-release and a new version.")
-    files = set(RUNTIME_FILES) | verified_vendor_files(root, cache)
+    files = set(CWS_PURE_RUNTIME_FILES if cws_pure else RUNTIME_FILES) | verified_vendor_files(root, cache)
     if windows_preview:
         files.add("docs/FILE_FORMATS.md")
     else:
@@ -545,9 +622,9 @@ def package_release(root, include_source=False, store=False, output_directory=No
     output_directory.mkdir(exist_ok=True)
     if not stat.S_ISDIR(output_directory.lstat().st_mode):
         raise PackageError("The release output path must be a directory.")
-    suffix = "-firefox" if firefox else "-windows-device-preview" if windows_preview else ("-store" if store else "") + ("-source" if include_source else "")
+    suffix = "-cws-store" if cws_pure else "-firefox" if firefox else "-windows-device-preview" if windows_preview else ("-store" if store else "") + ("-source" if include_source else "")
     output = output_directory / f"agent-continue-{version}{suffix}.zip"
-    builds = [(output, files, store or firefox)]
+    builds = [(output, files, store or firefox or cws_pure)]
     if windows_release:
         github = output_directory / f"agent-continue-{version}.zip"
         store_output = output_directory / f"agent-continue-{version}-store.zip"
@@ -564,6 +641,8 @@ def package_release(root, include_source=False, store=False, output_directory=No
             staged[destination] = stage_archive(destination, members, cache, store=flat)
         if windows_release:
             verify_distribution_pair(staged[github], staged[store_output], version)
+        if cws_pure:
+            validate_cws_pure_archive(staged[output], version)
         for destination, temporary in staged.items():
             os.replace(temporary, destination)
     finally:
@@ -643,6 +722,7 @@ def main():
     modes.add_argument("--windows-preview", action="store_true", help="Build the unpacked Windows device preview (not a Store ZIP)")
     modes.add_argument("--windows-release", action="store_true", help="Build verified public Windows GitHub/Store ZIPs; requires both setup release inputs; does not publish")
     modes.add_argument("--firefox", action="store_true", help="Build a Firefox-compatible MV3 ZIP with background.scripts and Gecko metadata")
+    modes.add_argument("--cws-pure", action="store_true", help="Build a Chrome Web Store Single-Purpose pure scheduler ZIP with zero nativeMessaging, GitHub host permissions, or device setup pages")
     modes.add_argument("--chatgpt-app-id", help="Build a separate private ZIP using a verified registered ChatGPT app ID; requires an external --output-dir")
     parser.add_argument("--source-revision", help="Reviewed full repository commit (40 lowercase hex characters); required for Windows --source")
     parser.add_argument("--setup-release-dir", type=Path, help="Completed combined Windows setup asset directory")
@@ -650,7 +730,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, help="Write to this directory instead of the project dist directory")
     args = parser.parse_args()
     if args.chatgpt_app_id is not None:
-        if args.source or args.store or args.firefox or any(value is not None for value in (
+        if args.source or args.store or args.firefox or args.cws_pure or any(value is not None for value in (
                 args.source_revision, args.setup_release_dir, args.setup_release_receipt)):
             parser.error("The private ChatGPT ZIP cannot be combined with public packaging options.")
         try:
@@ -662,7 +742,7 @@ def main():
     try:
         output = package_release(ROOT, include_source=args.source, store=args.store, output_directory=args.output_dir,
                                  windows_preview=args.windows_preview, windows_release=args.windows_release,
-                                 firefox=args.firefox, source_revision=args.source_revision,
+                                 firefox=args.firefox, cws_pure=args.cws_pure, source_revision=args.source_revision,
                                  setup_release_dir=args.setup_release_dir,
                                  setup_release_receipt=args.setup_release_receipt)
     except (PackageError, OSError, UnicodeError) as error:

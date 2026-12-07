@@ -219,8 +219,10 @@ jobs:
               f"For Firefox (140.0+), load `agent-continue-{version}-firefox.zip` via `about:debugging` "
               "(This Firefox -> Load Temporary Add-on). "
               "No Node.js or build tools are required to install the extension.\n\n"
-              f"`agent-continue-{version}-store.zip` is the matching Chrome/Edge store-upload package. "
-              "`SHA256SUMS` contains all three extension archive checksums. "
+              f"`agent-continue-{version}-cws-store.zip` is the Chrome Web Store Single-Purpose pure scheduler package "
+              "(zero `nativeMessaging`, zero GitHub host permissions, and pure `'self'` CSP). "
+              f"`agent-continue-{version}-store.zip` is the full-featured Chrome/Edge archive paired with `agent-continue-{version}.zip`. "
+              "`SHA256SUMS` contains all extension archive checksums. "
               "The interface defaults to English; Simplified Chinese is available in Settings. "
               "Automated tests use synthetic pages and do not guarantee permanent website compatibility.\n"
               "\n### Optional Windows x64 device runtime\n\n"
@@ -433,12 +435,19 @@ jobs:
           '
           xvfb-run -a env TEST_HEADED=1 EXTENSION_ROOT="$unpacked" node --test tests/cross-browser-tests.mjs
 
+      - name: Package and verify the Chrome Web Store Pure extension and Windows Bridge
+        timeout-minutes: 5
+        run: |
+          python3 scripts/package.py --cws-pure
+          node --test bridge/bridge.test.mjs
+          xvfb-run -a env TEST_HEADED=1 node --test tests/cws-pure-tests.mjs
+
       - name: Generate and verify SHA-256 checksums
         working-directory: dist
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          sha256sum "agent-continue-${RELEASE_VERSION}.zip" "agent-continue-${RELEASE_VERSION}-store.zip" "agent-continue-${RELEASE_VERSION}-firefox.zip" > SHA256SUMS
+          sha256sum "agent-continue-${RELEASE_VERSION}.zip" "agent-continue-${RELEASE_VERSION}-store.zip" "agent-continue-${RELEASE_VERSION}-cws-store.zip" "agent-continue-${RELEASE_VERSION}-firefox.zip" > SHA256SUMS
           sha256sum --check SHA256SUMS
 
       - name: Create the GitHub Release draft without replacing assets
@@ -450,6 +459,7 @@ jobs:
         run: |
           archive="dist/agent-continue-${RELEASE_VERSION}.zip"
           store="dist/agent-continue-${RELEASE_VERSION}-store.zip"
+          cws_pure="dist/agent-continue-${RELEASE_VERSION}-cws-store.zip"
           firefox="dist/agent-continue-${RELEASE_VERSION}-firefox.zip"
           notes="${RUNNER_TEMP}/agent-continue-release-notes.md"
           # A tag-specific lookup only returns published releases. Use the
@@ -463,7 +473,7 @@ jobs:
             exit 1
           fi
           # Exact draft assets need live acceptance before a separate publish action.
-          gh release create "$RELEASE_TAG" "$archive" "$store" "$firefox" dist/SHA256SUMS \
+          gh release create "$RELEASE_TAG" "$archive" "$store" "$cws_pure" "$firefox" dist/SHA256SUMS \
             dist/native-setup/agent-continue-setup.zip dist/native-setup/install.ps1 \
             dist/native-setup/install-administrator.ps1 dist/native-setup/Stage-WindowsAdministratorBundle.ps1 \
             dist/native-setup/agent-continue-windows-administrator-x64.zip \
