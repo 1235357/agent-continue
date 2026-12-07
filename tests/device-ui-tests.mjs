@@ -284,7 +284,7 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
                 client: 'running', tunnel: 'ready', paused: null, chatAuthorization: 'not-observed' } };
             } finally { mock.officialCompletions.push(request); }
           }
-          if (['official-runtime-adopt', 'official-runtime-repair', 'official-runtime-revoke'].includes(request.action)) {
+          if (['official-runtime-adopt', 'official-runtime-repair', 'official-runtime-revoke', 'official-runtime-upgrade-mcp'].includes(request.action)) {
             mock.officialControlCalls.push({ host, request });
             try {
               if (mock.holdOfficialControl) await new Promise(resolve => { mock.releaseOfficialControl = resolve; });
@@ -301,6 +301,17 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
                   Object.assign(mock.startupState, { enabled: 'disabled', task: 'disabled', entry: 'not-observed',
                     mechanism: 'none', helper: 'valid', profile: 'bound', user: 'current' });
                 }
+              }
+              if (action === 'upgrade-mcp' && mock.officialControlMode !== 'not-executed') {
+                state.paused = false;
+                state.client = 'running';
+                state.tunnel = 'ready';
+                state.mcpHealth = 'ready';
+                mock.officialMcpToolsState = {
+                  available: true, profileInitNotification: true, mcpState: 'discovered',
+                  initializeOk: true, serverDiscoverOk: true, toolCount: 18,
+                  toolNames: ['echo', 'windows_status', 'windows_powershell', 'start_process', 'read_file', 'write_file', 'edit_file', 'ssh_exec'],
+                };
               }
               if (action === 'repair' && mock.officialControlMode !== 'not-executed') {
                 state.client = 'running';
@@ -3293,6 +3304,31 @@ try {
       assert.deepEqual(fleetPage.errors, []);
       pass('multi-account fleet UI scans, repairs, revokes, provisions with file:/env: validation, and persists fleet auto-repair');
     } finally { await fleetPage.context.close(); }
+  }
+  {
+    const turnkeyPage = await createPage({
+      granted: false, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'idle', configuration: 'configured', client: 'stopped', tunnel: 'not-observed', paused: null, chatAuthorization: 'not-observed' },
+      startupState: { enabled: 'not-configured', task: 'not-observed', entry: 'not-observed', mechanism: 'none', helper: 'not-observed', profile: 'not-observed', user: 'not-observed' },
+    });
+    const { page } = turnkeyPage;
+    try {
+      await page.evaluate(() => { __deviceMock.adoptBindsStartupState = true; });
+      assert.equal(await page.locator('#turnkeyFullSetup').isDisabled(), true);
+      await page.locator('#turnkeyConsent').check();
+      assert.equal(await page.locator('#turnkeyFullSetup').isDisabled(), false);
+      await page.locator('#turnkeyFullSetup').click();
+      await page.waitForFunction(() => /Express setup complete/i.test(document.querySelector('#turnkeyFeedback').textContent));
+      assert.equal(await page.locator('#permission').textContent(), 'Granted');
+      assert.equal(await page.locator('#officialTunnel').textContent(), 'Ready');
+      assert.equal(await page.locator('#officialRuntimeAutoRepair').isChecked(), true);
+      assert.equal(await page.locator('#officialFleetAutoRepair').isChecked(), true);
+      assert.match(await page.locator('#officialMcpTools').textContent(), /^18 tools:/);
+      assert.equal(await page.evaluate(() => __deviceMock.data.officialRuntimeRepairBlockedV1 ?? null), null);
+      assert.ok(await page.evaluate(() => __deviceMock.officialControlCalls.some(c => c.request.action === 'official-runtime-upgrade-mcp')));
+      assert.deepEqual(turnkeyPage.errors, []);
+      pass('#turnkeyFullSetup requests permission synchronously, adopts profile, upgrades to 18-tool Windows MCP, enables sign-in & browser recovery, and verifies tools');
+    } finally { await turnkeyPage.context.close(); }
   }
   console.log(`Device UI: ${checks}/${checks} checks passed (synthetic only; no installed extension or native host).`);
 } finally { await browser.close(); }

@@ -35,7 +35,8 @@ const officialStartupActions = new Map([
   ['official-startup-enable', 'enable'],
   ['official-startup-disable', 'disable'],
 ]);
-const directActions = new Set([...diagnosticActions, ...officialRuntimeActions.keys(), ...officialFleetAliasActions.keys(), ...officialFleetSpecialActions, ...officialStartupActions.keys()]);
+const officialUpgradeAction = 'official-runtime-upgrade-mcp';
+const directActions = new Set([...diagnosticActions, ...officialRuntimeActions.keys(), officialUpgradeAction, ...officialFleetAliasActions.keys(), ...officialFleetSpecialActions, ...officialStartupActions.keys()]);
 const validAliasArg = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
 const validTunnelArg = value => typeof value === 'string' && /^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$/.test(value);
 const validKeyRefArg = value => typeof value === 'string' && /^(?:file|env):[^\x00-\x1f\x7f]{1,1024}$/.test(value);
@@ -119,6 +120,14 @@ async function dispatchRuntimeRequest(request, binding, observeManager, bridge =
   if (officialStartupActions.has(request.action)) {
     const startup = await import('./official-startup-runtime.mjs');
     const result = await startup.controlOfficialStartup(officialStartupActions.get(request.action), { id: request.id, bridge });
+    return { state: result.state, operation: result.operation };
+  }
+  if (request.action === officialUpgradeAction) {
+    const result = await diagnostics.upgradeOfficialRuntimeMcp({
+      id: request.id,
+      repairState: officialRepairStatePath(),
+      clientPath: typeof process.env.AGENT_CONTINUE_TUNNEL_CLIENT === 'string' ? process.env.AGENT_CONTINUE_TUNNEL_CLIENT : null,
+    });
     return { state: result.state, operation: result.operation };
   }
   const result = await diagnostics.controlOfficialRuntime(officialRuntimeActions.get(request.action), {

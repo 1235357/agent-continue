@@ -1633,6 +1633,53 @@ try {
     assert.equal(outcome.diagnosticProgress.observations.sendEnabled, true);
     assert.deepEqual(await page.evaluate(() => [fixture.attachClicks, fixture.micClicks, fixture.sends]), [0, 0, 1]);
   });
+  await scenario('Dot 4-wrapper outer composer card detects trailing unlabeled orange SVG arrow Send button inside [data-composer-footer-responsive]', async ({ page, args }) => {
+    await page.evaluate(() => {
+      fixture.acknowledgement = 'new';
+      fixture.plusClicks = 0;
+      fixture.micClicks = 0;
+      const root = document.querySelector('[data-composer-root]');
+      if (root) root.removeAttribute('data-composer-root');
+      const body = document.querySelector('[data-composer-body]');
+      const oldSend = document.querySelector('button[aria-label="Send"]');
+      if (oldSend) oldSend.remove();
+      // Nest [data-composer-body] 3 levels deeper than the outer card holding [data-composer-footer-responsive]
+      const outerCard = body.parentElement;
+      const w1 = document.createElement('div');
+      const w2 = document.createElement('div');
+      outerCard.replaceChild(w1, body);
+      w1.append(w2);
+      w2.append(body);
+      const footer = document.createElement('div');
+      footer.setAttribute('data-composer-footer-responsive', '');
+      const plusBtn = document.createElement('button');
+      plusBtn.type = 'button';
+      plusBtn.innerHTML = '<svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12"/></svg>';
+      plusBtn.addEventListener('click', () => { fixture.plusClicks++; });
+      const micBtn = document.createElement('button');
+      micBtn.type = 'button';
+      micBtn.setAttribute('title', 'Voice input');
+      micBtn.innerHTML = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4"/></svg>';
+      micBtn.addEventListener('click', () => { fixture.micClicks++; });
+      const arrowBtn = document.createElement('button');
+      arrowBtn.type = 'button';
+      arrowBtn.innerHTML = '<svg viewBox="0 0 24 24"><title>arrow-up</title><path d="M12 4l-6 6h4v10h4V10h4z"/></svg>';
+      arrowBtn.addEventListener('click', () => {
+        fixture.sends++;
+        const input = document.querySelector('[data-composer-markdown]');
+        const msg = input.textContent || '';
+        input.innerHTML = '';
+        appendMessage(msg, `acct~dot~Msg~${Date.now()}`, true);
+      });
+      footer.append(plusBtn, micBtn, arrowBtn);
+      outerCard.append(footer);
+    });
+    const outcome = await page.evaluate(pageAction, { ...args, sendMethod: 'button' });
+    assert.equal(outcome.status, 'sent', JSON.stringify(outcome));
+    assert.equal(outcome.diagnosticProgress.observations.sendPresent, true);
+    assert.equal(outcome.diagnosticProgress.observations.sendEnabled, true);
+    assert.deepEqual(await page.evaluate(() => [fixture.plusClicks, fixture.micClicks, fixture.sends]), [0, 0, 1]);
+  });
 } finally { await browser.close(); }
 console.log(`RESULT ${passed}/${passed + failed} Dot adapter scenarios passed`);
 process.exitCode = failed ? 1 : 0;

@@ -1,7 +1,7 @@
 const ACTIONS = new Set([
   'status', 'disconnect-and-pause', 'reconnect', 'repair-saved-connection',
   'runtime-status', 'official-tunnel-status', 'official-tunnel-doctor',
-  'official-runtime-adopt', 'official-runtime-repair', 'official-runtime-revoke',
+  'official-runtime-adopt', 'official-runtime-repair', 'official-runtime-revoke', 'official-runtime-upgrade-mcp',
   'official-startup-status', 'official-startup-enable', 'official-startup-disable', 'official-startup-operation-status',
   'current-account-setup-status', 'current-account-setup-connect', 'attach-control',
 ]);
@@ -9,7 +9,7 @@ const HOSTS = new Set(['device-control', 'device-wake']);
 const OUTCOMES = new Set(['observed', 'unavailable', 'rejected']);
 const REASONS = new Set(['observed', 'host-absent', 'timeout', 'transport', 'invalid-response', 'rejected']);
 const OPERATION_ACTIONS = new Set([
-  'adopt', 'repair', 'revoke', 'enable', 'disable',
+  'adopt', 'repair', 'revoke', 'upgrade-mcp', 'enable', 'disable',
   'reconnect', 'disconnect-and-pause', 'repair-saved-connection',
 ]);
 const OPERATION_STATUSES = new Set(['in-progress', 'unknown-running', 'settled', 'not-executed', 'unknown']);

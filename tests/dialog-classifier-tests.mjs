@@ -842,6 +842,18 @@ test('TC-16: Non-modal Radix popover with composer never emits unknown-modal whi
     assert.equal(classifyDialogContext({ reset: true }).kind, 'none');
     fakePerfNow += 6500;
     assert.equal(classifyDialogContext().kind, 'unknown-modal');
+
+    // 6. Floating UI / Base UI anchored non-modal popovers (data-placement / [data-positioner]) are suppressed alongside composer
+    setupPage(true);
+    const positioner = new FakeElement('div', { 'data-positioner': '' });
+    const floatingPop = new FakeElement('div', { role: 'dialog', 'data-placement': 'top-start' }, 'Connector tools menu');
+    floatingPop.getBoundingClientRect = () => ({ width: 260, height: 180 });
+    floatingPop.appendChild(new FakeElement('button', {}, 'windows-full-mcp'));
+    positioner.appendChild(floatingPop);
+    doc.body.appendChild(positioner);
+    assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    fakePerfNow += 6500;
+    assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
   } finally {
     Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
   }

@@ -19,6 +19,14 @@ section:last-child { border-bottom: 0; }
 .existing-mcp { padding-block: 12px; }
 .existing-mcp p { margin-top: 4px; }
 .existing-mcp .status-grid { margin-top: 12px; }
+.turnkey-hero { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--bridge-border, #a3c3b4); border-radius: 8px; background: var(--bridge-panel, #eef6f2); min-width: 0; overflow-wrap: anywhere; }
+.turnkey-hero h3 { margin: 0; font-size: 16px; line-height: 1.4; color: var(--bridge-title, #155b44); }
+.turnkey-hero .consent { margin: 10px 0; }
+.turnkey-hero .actions { margin-top: 10px; }
+.turnkey-hero .feedback { min-height: 1.6em; margin-top: 8px; font-weight: 500; }
+#turnkeyFullSetup { background: #17654b; color: #fff; border-color: #17654b; font-weight: 600; }
+#turnkeyFullSetup:hover:not(:disabled) { background: #124f3b; }
+#turnkeyFullSetup:disabled { background: #eff1f3; color: #646d75; border-color: #c5ccd2; }
 .maintenance-handoff { margin-top: 16px; }
 .official-runtime-controls, .startup-recovery { margin-top: 16px; }
 .official-runtime-controls > summary, .startup-recovery > summary { cursor: pointer; font-weight: 600; }
@@ -142,6 +150,7 @@ dialog .actions { justify-content: flex-end; }
   button, select, dialog { background: #282f34; color: #ecf0f2; border-color: #8b969e; }
   button:hover:not(:disabled) { background: #35483d; }
   button:disabled { background: #272c30; color: #a0aab2; border-color: #59636a; }
+  #turnkeyFullSetup:disabled { background: #272c30; color: #a0aab2; border-color: #59636a; }
   #administrator-guided-connect:disabled { background: #272c30; color: #a0aab2; border-color: #59636a; }
   #administrator-revoke { color: #ffb7a9; border-color: #e98b7b; }
   #officialRuntimeRevoke { color: #ffb7a9; border-color: #e98b7b; }

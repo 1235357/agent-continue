@@ -4,7 +4,7 @@
 
 向一个已有的 ChatGPT 或 Your dot 会话定时发送自定义提示词。Windows 版本还提供需单独安装、明确授权的文件、Shell 与进程工具。
 
-**3.8.3 发布版本：自适应防坍缩高速提示词注入（`adapter.js`）、Dot 复合底栏发送按钮精准识别（`adapter.js`、`editor-commit.js`）、零写入预提交路由切换防误锁与冻结标签无损保活（`background.js`）、全面支持 Google Chrome、Microsoft Edge 与 Mozilla Firefox 三端 Manifest V3 兼容性（`scripts/package.py --firefox` 构建包、修复 SPA `history.pushState` `documentId` 引起的 `page-mismatch`、Firefox 可选 `power` 权限兜底），支持一键无限制持续推进（`#enableUnlimitedMode`、`unlimitedTakeover`、`autoContinueGeneration`）、多独立账号并行 OpenAI 隧道集群管理（`official-tunnels.json` 按 `--profile` 隔离、409 门禁自检、`official-browser-recovery.js` / `#officialEnableAutoRecovery` 开机与浏览器唤醒）、全标签页展开式安装与设备管理视图、跨原生桥接只读回退（`device_control` <-> `device_wake`）以及 Chrome / Edge / Firefox `HKCU` 伴随原生宿主注册 · Manifest V3 · 免费 · MIT 开源**
+**3.9.0 发布版本：内置零依赖 18 工具完整当前用户 Windows 控制 MCP（`windows-full-mcp.mjs`，含 UTF-8 多行安全 `windows_powershell`、长时交互进程会话、全盘文件读写编辑搜索与 OpenSSH 远程跳板 `ssh_exec`）、原子化官方隧道配置升级与摘要同步（`upgradeOfficialRuntimeMcp`）、全标签页快速打通配置面板（`#turnkeyHeroCard` / `#turnkeyFullSetup`）、Dot 橙色 `↑` 纯图标发送按钮精准识别与锚定浮层过滤（`adapter.js`、`editor-commit.js`、`dialog-classifier.js`）、自适应防坍缩高速提示词注入、全面支持 Google Chrome、Microsoft Edge 与 Mozilla Firefox 三端 Manifest V3 兼容性（`scripts/package.py --firefox` 构建包、修复 SPA `history.pushState` `documentId` 引起的 `page-mismatch`、Firefox 可选 `power` 权限兜底），支持一键无限制持续推进（`#enableUnlimitedMode`、`unlimitedTakeover`、`autoContinueGeneration`）、多独立账号并行 OpenAI 隧道集群管理（`official-tunnels.json` 按 `--profile` 隔离、409 门禁自检、`official-browser-recovery.js` / `#officialEnableAutoRecovery` 开机与浏览器唤醒）、全标签页展开式安装与设备管理视图、跨原生桥接只读回退（`device_control` <-> `device_wake`）以及 Chrome / Edge / Firefox `HKCU` 伴随原生宿主注册 · Manifest V3 · 免费 · MIT 开源**
 
 [Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga) · [GitHub Releases](https://github.com/1235357/agent-continue/releases) · [源码](https://github.com/1235357/agent-continue) · [更新记录](CHANGELOG.md) · [隐私说明（英文）](PRIVACY.md)
 
@@ -28,7 +28,7 @@
 
 ## Windows 设备设置
 
-**2026 年 12 月 6 日交付状态（3.8.3）：** 标签发行工作流（`.github/workflows/release.yml`）会在推送 tag 时构建 Chrome / Edge / Firefox 三端扩展包、Windows 安装包与管理员包、安装脚本、暂存器、`0.3.0` npm 包与 `SHA256SUMS` 校验清单（默认先创建草稿 Draft Release，人工核验后转为公开正式版）。GitHub 自动生成的 Source Archive 不是可运行安装器。安装前请务必核对 GitHub Releases 中的实际公开发行状态与 `SHA256SUMS` 校验；本机实测已跑通多浏览器唤醒、409 免疫及多独立账号并行隧道控制，洁净机 UAC 管理员安装包端到端验收仍为单独的正式转公开前核验门禁。
+**2026 年 12 月 7 日交付状态（3.9.0）：** 标签发行工作流（`.github/workflows/release.yml`）会在推送 tag 时构建 Chrome / Edge / Firefox 三端扩展包、Windows 安装包与管理员包、安装脚本、暂存器、`0.3.0` npm 包与 `SHA256SUMS` 校验清单（默认先创建草稿 Draft Release，人工核验后转为公开正式版）。GitHub 自动生成的 Source Archive 不是可运行安装器。安装前请务必核对 GitHub Releases 中的实际公开发行状态与 `SHA256SUMS` 校验；本机实测已跑通内置 18 工具完整 Windows MCP 升级、多浏览器唤醒、409 免疫及多独立账号并行隧道控制，洁净机 UAC 管理员安装包端到端验收仍为单独的正式转公开前核验门禁。
 
 全新安装浏览器管理模式时，先选择当前账户或管理员范围，再审阅并同意所选权限。扩展包含已核验的发布入口时，复制其中的 PowerShell 或 CMD 命令，在本机终端运行。命令会下载并核验匹配的安装文件，无需手动解压；复制不等于执行。仅独立管理器备用命令和基于安装包的检查需要从已核验、解压的安装包目录运行。当前账户模式可在同意后按需安装官方便携 Node.js。Agent Continue 采用命令式安装，不使用自制 EXE/MSI 安装程序；Node.js、OpenAI 官方隧道客户端及上游依赖仍在浏览器外执行。详见[安装命令与范围选择](https://github.com/1235357/agent-continue/blob/main/native/bootstrap/README.md#windows-command-installation)。源码中的命令不证明公开 npm 包已经可用。
 

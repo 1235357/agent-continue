@@ -147,7 +147,7 @@ export function editorCommit(args) {
         || editor.parentElement;
       if (composer && composer.getAttribute?.('data-composer-root') == null && composer.tagName?.toUpperCase?.() !== 'FORM') {
         let wrapper = composer.parentElement;
-        for (let step = 0; step < 2 && wrapper; step++, wrapper = wrapper.parentElement) {
+        for (let step = 0; step < 4 && wrapper; step++, wrapper = wrapper.parentElement) {
           const tag = wrapper.tagName?.toUpperCase?.() || '';
           if (!wrapper.isConnected || wrapper === document.body || wrapper === document.documentElement
               || ['MAIN', 'HEADER', 'NAV', 'ASIDE'].includes(tag)
@@ -209,12 +209,45 @@ export function editorCommit(args) {
       if (!button) return true;
       const aria = button.getAttribute?.('aria-label') || '';
       const tid = button.getAttribute?.('data-testid') || '';
-      return nonSendButtonPattern.test(aria) || nonSendButtonPattern.test(tid);
+      const title = button.getAttribute?.('title') || '';
+      return nonSendButtonPattern.test(aria) || nonSendButtonPattern.test(tid) || nonSendButtonPattern.test(title);
     };
-    const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="\u53d1\u9001\u63d0\u793a"], button[aria-label="\u53d1\u9001\u6d88\u606f"], button[aria-label="\u53d1\u9001"], button[aria-label="\u63d0\u4ea4"], button[type="submit"]';
+    const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[data-testid*="send" i], button[data-testid*="submit" i], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="\u53d1\u9001\u63d0\u793a"], button[aria-label="\u53d1\u9001\u6d88\u606f"], button[aria-label="\u53d1\u9001"], button[aria-label="\u63d0\u4ea4"], button[aria-label*="Send" i], button[aria-label*="Submit" i], button[aria-label*="\u53d1\u9001" i], button[aria-label*="\u63d0\u4ea4" i], button[title*="Send" i], button[title*="Submit" i], button[title*="\u53d1\u9001" i], button[title*="\u63d0\u4ea4" i], button[type="submit"]';
+    const dotFooterNonSendPattern = /(?:attach|upload|add|plus|voice|mic|dictat|speech|audio|stop|pause|resume|cancel|close|feedback|model|tool|search|reason|think|canvas|image|photo|camera|file|menu|more|option|setting|\u9644\u4ef6|\u4e0a\u4f20|\u6dfb\u52a0|\u8bed\u97f3|\u9ea6\u514b\u98ce|\u505c\u6b62|\u6682\u505c|\u7ee7\u7eed|\u53d6\u6d88|\u5173\u95ed|\u53cd\u9988|\u6a21\u578b|\u5de5\u5177|\u641c\u7d22|\u601d\u8003|\u83dc\u5355|\u66f4\u591a|\u8bbe\u7f6e)/i;
+    const extractNonSvgText = node => {
+      if (!node) return '';
+      if (node.nodeType === 3) return node.nodeValue ?? node.data ?? '';
+      if (node.nodeType !== 1) return '';
+      if (String(node.tagName || node.nodeName || '').toUpperCase() === 'SVG') return '';
+      let out = '';
+      const children = node.childNodes || [];
+      for (let i = 0; i < children.length; i++) out += extractNonSvgText(children[i]);
+      return out;
+    };
+    const hasElementAttr = (el, name) => typeof el?.hasAttribute === 'function' ? el.hasAttribute(name) : el?.getAttribute?.(name) != null;
+    const findDotFooterFallbackSendButtons = scope => {
+      if (!isDot || !scope) return [];
+      const footer = scope.matches?.('[data-composer-footer-responsive]')
+        ? scope
+        : scope.querySelector?.('[data-composer-footer-responsive]');
+      if (!footer) return [];
+      const visibleBtns = [...footer.querySelectorAll('button')].filter(btn => scope.contains(btn) && visible(btn));
+      if (!visibleBtns.length) return [];
+      const last = visibleBtns[visibleBtns.length - 1];
+      if (isExcludedNonSendButton(last)) return [];
+      const meta = `${last.getAttribute?.('aria-label') || ''} ${last.getAttribute?.('data-testid') || ''} ${last.getAttribute?.('title') || ''}`;
+      if (dotFooterNonSendPattern.test(meta)) return [];
+      if (hasElementAttr(last, 'aria-haspopup') || hasElementAttr(last, 'aria-pressed') || hasElementAttr(last, 'aria-expanded')) return [];
+      const role = (last.getAttribute?.('role') || '').toLowerCase();
+      if (['switch', 'combobox', 'menuitem', 'tab'].includes(role)) return [];
+      if (!last.querySelector?.('svg')) return [];
+      if (extractNonSvgText(last).trim() !== '') return [];
+      return [last];
+    };
     const sendControls = () => {
-      const controls = [...new Set([...composer.querySelectorAll(sendSelector)]
+      let controls = [...new Set([...composer.querySelectorAll(sendSelector)]
         .filter(button => composer.contains(button) && !isExcludedNonSendButton(button) && visible(button)))];
+      if (!controls.length) controls = findDotFooterFallbackSendButtons(composer);
       observations.sendPresent = controls.length > 0;
       if (controls.length && receiptState) receiptState.hasSend = true;
       return controls;
@@ -252,7 +285,11 @@ export function editorCommit(args) {
         if (!currentView || currentView.dom !== currentEditor || currentView.isDestroyed) return;
         if (!sameLocation() || (isDot && identity() !== boundIdentity)) return;
         const target = event.target instanceof Element ? event.target : event.target?.parentElement;
-        const button = target?.closest(sendSelector);
+        const explicitBtn = target?.closest(sendSelector);
+        const closestBtn = target?.closest('button');
+        const button = (explicitBtn && !isExcludedNonSendButton(explicitBtn))
+          ? explicitBtn
+          : (closestBtn && findDotFooterFallbackSendButtons(currentComposer).includes(closestBtn) ? closestBtn : null);
         const click = event.type === 'click' && button && currentComposer.contains(button) && enabledSend(button);
         const enter = event.type === 'keydown' && (target === currentEditor || currentEditor.contains(target)) && event.key === 'Enter'
           && !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented

@@ -377,4 +377,33 @@ test('runRecovery invokes recoverOfficialTunnelFleet only when officialFleetAuto
   });
   assert.deepEqual(await createOfficialBrowserRecovery(fleetOnly).runRecovery({ trigger: 'startup' }), { recovered: true, reason: 'fleet-settled' });
   assert.deepEqual(fleetOnly.nativeCalls.map(([, r]) => r.action), ['official-tunnel-status', 'official-tunnel-fleet-recover']);
+
+  const fleetAlreadyHealthy = createHarness({
+    localInitial: { [OFFICIAL_AUTO_REPAIR_KEY]: true, [OFFICIAL_FLEET_AUTO_REPAIR_KEY]: true, [OFFICIAL_REPAIR_BLOCK_KEY]: null },
+    onSend(_host, request) {
+      if (request.action === 'official-tunnel-status') {
+        return { version: 1, id: request.id, action: request.action, ok: true, state: baseState({ client: 'running', tunnel: 'ready', mcpHealth: 'ready' }) };
+      }
+      if (request.action === 'official-tunnel-fleet-recover') {
+        return {
+          version: 1,
+          id: request.id,
+          action: request.action,
+          ok: true,
+          operation: { id: request.id, action: 'recover-all', status: 'not-executed' },
+          fleet: {
+            fleetAvailable: true,
+            clientCount: 2,
+            aliases: [
+              { alias: 'p1', tunnelIdSuffix: '1111aaaa', configuration: 'configured', paused: false, profileInitNotification: true, client: 'running', tunnel: 'ready', mcpState: 'discovered', initializeOk: true, serverDiscoverOk: true, toolCount: 18 },
+              { alias: 'p2', tunnelIdSuffix: '2222bbbb', configuration: 'configured', paused: true, profileInitNotification: true, client: 'stopped', tunnel: 'not-observed', mcpState: 'not_observed', initializeOk: false, serverDiscoverOk: false, toolCount: 0 },
+            ],
+          },
+        };
+      }
+      throw new Error('unexpected action: ' + request.action);
+    },
+  });
+  assert.deepEqual(await createOfficialBrowserRecovery(fleetAlreadyHealthy).runRecovery({ trigger: 'startup' }), { recovered: false, reason: 'already-ready' });
+  assert.equal(fleetAlreadyHealthy.alarmCalls.length, 0, 'already-healthy fleet must not schedule redundant boot retry alarm');
 });

@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.9.0] - 2026-12-07
+
+### Added
+- Added a built-in zero-dependency 18-tool current-user Windows control MCP server (`native/desktop-commander/windows-full-mcp.mjs`, bundled into the 26-file native runtime payload): dual raw-Buffer `Content-Length` and NDJSON stdio framing, MCP `initialize` (`2024-11-05`..`2025-11-25`) and OpenAI `server/discover` (`2026-07-28`), case-insensitive tunnel-secret environment stripping while preserving real current-user Windows environment and drive access, UTF-8 multiline-safe `windows_powershell` (up to `3600s`, `4 MiB` output, `taskkill /T /F` process-tree cleanup), persistent interactive process sessions (`start_process`, `interact_with_process`, `read_process_output`, `list_processes`, `kill_process`), full filesystem tools (`read_file`, `write_file`, `edit_file`, `create_directory`, `list_directory`, `move_file`, `stat_file`, `search_files`), and hardened OpenSSH jump-host execution (`ssh_exec` and backward-compatible `research_ssh`).
+- Added atomic profile MCP upgrade (`upgradeOfficialRuntimeMcp` / `official-runtime-upgrade-mcp` across `native/desktop-commander/runtime-diagnostics.mjs`, `device-native-host.mjs`, `official-startup.mjs`, `native-bridge-diagnostics.js`, and `device-control.js`) and brand-new-machine default `windows-full-mcp.mjs` fallback in `controlOfficialTunnelAlias('provision')`: backs up `<alias>.yaml.bak`, switches to `windows-full-mcp.mjs` with `stdio_send_initialized_notification: true` (directory-only 8.3 short-path resolution preserving exact lowercase `.mjs`), atomically synchronizes `profileSha256` across `official-runtime.json`, `official-tunnels.json`, and matching `official-runtime-startup.json` (preserving `official-startup-maintenance.mjs` `helperSha256` with zero `drift`), and reconnects `tunnel-client` cleanly.
+- Added the full-tab Express Setup hero card (`#turnkeyHeroCard` / `#turnkeyFullSetup` and standalone `#officialUpgradeFullMcp` in `devices.html`, `devices.css`, and `devices.js`): walks users through bridge permission, built-in 18-tool Windows MCP upgrade, Windows sign-in reboot auto-recovery, and Chrome/Edge/Firefox browser-open auto-recovery from a single full-tab workflow with write-ahead unknown-operation fencing.
+
+### Fixed
+- Fixed live Dot (`https://chatgpt.com/dots/*`) orange `↑` icon-only Send button detection (`adapter.js`, `editor-commit.js`): widen `findComposer()` ancestor wrapper walk to `4` steps, check `title` attributes in `isExcludedNonSendButton`, and add a closure-free scoped trailing-button fallback inside `[data-composer-footer-responsive]` across `sendControls`, `findSendButton`, `hasVisibleSendControl`, `takeoverIdleSendSelector`, and manual user-click takeover observers.
+- Expanded benign non-modal anchored popover suppression in `dialog-classifier.js` (`data-placement`, `data-align`, `data-floating-ui-focusable`, `data-radix-popover-content`, `data-radix-menu-content`, `[data-popover]`, `[data-positioner]`) while keeping modal, CAPTCHA, OAuth, and composerless dialogs fail-closed, and avoided redundant browser-open retry alarms in `official-browser-recovery.js` when all unpaused fleet tunnels are already running and ready.
+
 ## [3.8.3] - 2026-12-06
 
 ### Fixed

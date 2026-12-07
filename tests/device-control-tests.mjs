@@ -8,7 +8,7 @@ const clientURL = new URL('../device-control.js', import.meta.url);
 test('device client exists in canonical repository', () => assert.ok(fs.existsSync(clientURL)));
 const client = fs.existsSync(clientURL) ? await import(clientURL) : {};
 const { readOfficialStartupOperation } = client;
-const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, readOfficialTunnelFleet, controlOfficialTunnelAlias, provisionOfficialTunnelAlias, recoverOfficialTunnelFleet, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, decodeResponse, createDeviceController } = client;
+const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, readOfficialTunnelFleet, controlOfficialTunnelAlias, provisionOfficialTunnelAlias, recoverOfficialTunnelFleet, controlOfficialRuntime, upgradeOfficialRuntimeMcp, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, decodeResponse, createDeviceController } = client;
 const reply = (request, state = { paused: false, connection: 'ready' }) => ({ ...request, ok: true, state });
 const operation = (id, action = 'reconnect', status = 'in-progress') => ({ id, action, status });
 const envelope = state => reply({ version: 1, id: 'fixture', action: 'status' }, state);
@@ -2080,4 +2080,16 @@ test('official tunnel fleet APIs validate closed bounded schema, key reference c
   }, 'rec-ok');
   assert.equal(recoverOk.kind, 'observed');
   assert.equal(recoverOk.operation.action, 'recover-all');
+
+  const validState = { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' };
+  const upgradeOk = await upgradeOfficialRuntimeMcp({
+    async sendNativeMessage(host, req) {
+      assert.equal(host, BROWSER_WAKE_HOST);
+      assert.deepEqual(req, { version: 1, id: 'up-mcp-1', action: 'official-runtime-upgrade-mcp' });
+      return { version: 1, id: req.id, action: req.action, ok: true, state: validState, operation: { id: req.id, action: 'upgrade-mcp', status: 'settled' } };
+    },
+  }, 'up-mcp-1', 5000, BROWSER_WAKE_HOST);
+  assert.equal(upgradeOk.kind, 'observed');
+  assert.deepEqual(upgradeOk.operation, { id: 'up-mcp-1', action: 'upgrade-mcp', status: 'settled' });
+  await assert.rejects(upgradeOfficialRuntimeMcp({ sendNativeMessage() {} }, 'bad id', 1000), /invalid_request/);
 });

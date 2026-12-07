@@ -1,5 +1,5 @@
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
-import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, readOfficialTunnelFleet, controlOfficialTunnelAlias, provisionOfficialTunnelAlias, recoverOfficialTunnelFleet, controlOfficialRuntime, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, hasOwnedStartupDuplicate, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
+import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, readOfficialTunnelFleet, controlOfficialTunnelAlias, provisionOfficialTunnelAlias, recoverOfficialTunnelFleet, controlOfficialRuntime, upgradeOfficialRuntimeMcp, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, hasOwnedStartupDuplicate, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
@@ -19,7 +19,8 @@ Do not expose keys, credentials, local paths, or private audit contents.
 9. After any approved change, verify tunnel health after a natural reboot and require matching local receipts for real calls.
 10. When the MCP server's tool names, descriptions, schemas, annotations or UI resources change, restart the local MCP host, then ask the user to open ChatGPT Plugins, select the existing connection, and select Refresh; confirm the advertised tool list changed and rerun the affected tests in a new conversation. Do not re-register the connector or add a duplicate custom MCP server for a metadata update, and do not treat a model reply as proof that the refreshed tool list is live.
 11. When assisting on initial setup, PowerShell/OpenSSH access, or recurring tasks after tools respond: confirm current-user environment paths ($HOME, $env:USERPROFILE, ~/.ssh/config, and Windows ssh.exe), run read-only preflight checks (such as node .\\bin.mjs ssh-preflight --local-only --check-split-routing and optional target checks) to inspect EasyConnect VNIC status and split-routing without altering OS routes, confirm mcp.stdio_send_initialized_notification: true in the tunnel profile when diagnosing 409 initialization gates, and configure recurring scheduled tasks only after explicit user approval while keeping device revocation separate from prompt schedules.
-12. Multi-account ChatGPT / Multi-Dot / Multi-Browser sharing on this Windows device: one current-user tunnel-client installation and profile (with current-account native wake hosts registered for Chrome, Edge, and Firefox, or administrator HKLM fallback) can serve multiple browser profiles and multiple ChatGPT/Dot accounts in the same OpenAI Organization when each account connects and authorizes its plugin against that Organization tunnel on chatgpt.com/plugins. Keep the same Extension ID installed across browser profiles, do NOT add duplicate connectors for the same organization tunnel, and remember that each --profile manages one active tunnel_id (for independent non-Organization accounts with separate tunnel_ids, use separate --profile <alias> entries in Parallel Multi-Account Tunnel Fleet).`;
+12. Multi-account ChatGPT / Multi-Dot / Multi-Browser sharing on this Windows device: one current-user tunnel-client installation and profile (with current-account native wake hosts registered for Chrome, Edge, and Firefox, or administrator HKLM fallback) can serve multiple browser profiles and multiple ChatGPT/Dot accounts in the same OpenAI Organization when each account connects and authorizes its plugin against that Organization tunnel on chatgpt.com/plugins. Keep the same Extension ID installed across browser profiles, do NOT add duplicate connectors for the same organization tunnel, and remember that each --profile manages one active tunnel_id (for independent non-Organization accounts with separate tunnel_ids, use separate --profile <alias> entries in Parallel Multi-Account Tunnel Fleet).
+13. When upgraded to Agent Continue's built-in 18-tool current-user Windows control MCP (windows-full-mcp.mjs), the tunnel exposes full current-user capabilities without directory sandboxing: echo, windows_status, UTF-8 multiline-safe windows_powershell (up to 3600s), persistent interactive process sessions (start_process, interact_with_process, read_process_output, list_processes, kill_process), full filesystem access across all user-accessible drives (read_file, write_file, edit_file, create_directory, list_directory, move_file, stat_file, search_files), and OpenSSH jump-host execution to Linux/remote servers (ssh_exec and research_ssh). After upgrading, open chatgpt.com/plugins, select the existing connector, and click Refresh so ChatGPT/Dot discovers all 18 tools.`;
 const catalog = {
   '使用已有 MCP 连接': 'Use an existing MCP connection',
   '打开 ChatGPT 插件': 'Open ChatGPT Plugins',
@@ -47,6 +48,49 @@ const catalog = {
   'OpenAI 隧道编号（tunnel_...）': 'OpenAI tunnel ID (tunnel_...)',
   '密钥引用（仅填 file: 路径或 env: 变量名）': 'Key reference (file: path or env: variable only)',
   'MCP 服务命令（留空复用现有主命令）': 'MCP server command (leave blank to reuse existing command)',
+  'MCP 服务命令（留空默认内置 18 工具完整 Windows 控制 MCP）': 'MCP server command (leave blank for built-in 18-tool Windows MCP)',
+  '快速打通：完整 Windows 控制与开机/浏览器自愈': 'Express setup: full Windows control & auto-recovery',
+  '步骤 1：勾选同意并运行下方配置（完成桥接授权、内置完整 MCP 升级与自愈） → 步骤 2：在上方 ChatGPT 插件页绑定隧道或点击刷新 → 步骤 3：复制下方维护提示词交给 Dot 自检与操控。':
+    'Step 1: Check consent and run express setup below (bridge access, built-in full MCP upgrade, and auto-recovery) → Step 2: Bind your tunnel or click Refresh in ChatGPT Plugins above → Step 3: Copy the maintenance prompt below for Dot.',
+  '同时将当前隧道升级为内置 18 工具完整当前用户 Windows 控制 MCP（含无限制 PowerShell、全盘文件读写编辑、长时交互进程与任意 OpenSSH 跳板，自动备份原配置）':
+    'Also upgrade the active tunnel to the built-in 18-tool current-user Windows control MCP (PowerShell, filesystem, background processes, and OpenSSH jump-host; backs up previous profile)',
+  '我理解当前账户完整本机控制及恢复已暂停/已撤销官方运行时访问的风险，并同意授权本机桥接、升级所选 MCP 及开启登录与浏览器自动恢复。':
+    'I understand the risks of current-account device control and restoring paused or revoked official runtime access, and consent to local bridge access, selected MCP upgrade, and sign-in plus browser auto-recovery.',
+  '全自动打通完整 Windows 控制与自愈': 'Set up full Windows control & auto-recovery',
+  '请先勾选上方风险同意后再运行快速配置。': 'Check consent above to run express setup.',
+  '点击上方按钮可运行快速配置（桥接授权、内置完整 MCP 升级与自愈）。':
+    'Ready to run express setup for bridge access, built-in full MCP upgrade, and auto-recovery.',
+  '正在请求浏览器原生消息权限…': 'Requesting browser native messaging permission...',
+  '正在检查本机桥接与官方隧道状态…': 'Checking local bridge and official tunnel status...',
+  '正在绑定并恢复当前用户官方隧道访问…': 'Adopting current-user official tunnel profile...',
+  '正在升级为内置 18 工具完整 Windows 控制 MCP 并重连隧道…':
+    'Upgrading to built-in 18-tool Windows control MCP and reconnecting tunnel...',
+  '正在配置 Windows 登录后自动恢复与浏览器启动自愈…':
+    'Configuring Windows sign-in recovery and browser-open auto-repair...',
+  '正在校验隧道就绪状态与 MCP 工具集…': 'Verifying tunnel readiness and discovered MCP tools...',
+  '本机桥接组件载荷过旧或缺少内置完整 MCP 文件；请先通过安装指南同步最新本机载荷后再升级。':
+    'Local bridge payload is outdated or missing built-in full MCP files; update the local component via Installation guide before upgrading.',
+  '未检测到已配置的官方 tunnel-client profile；请在下方面板填写 tunnel_id 与密钥引用创建，或打开安装指南完成首次绑定。':
+    'No configured official tunnel-client profile found; create one in the form below or follow the Installation guide.',
+  '无法联系本机桥接；请先通过安装指南注册当前用户的 Windows 本机桥接。':
+    'Could not contact the local bridge; register the current-user Windows bridge via the Installation guide first.',
+  '快速配置已完成：内置完整 Windows 控制 MCP、开机登录恢复与浏览器启动自愈均已开启，当前隧道已就绪。请在 ChatGPT 插件页点击刷新以加载最新 18 个工具。':
+    'Express setup complete: built-in full Windows MCP, sign-in recovery, and browser auto-repair are active, and the tunnel is ready. Click Refresh in ChatGPT Plugins to load all 18 tools.',
+  '快速配置已完成：开机登录恢复与浏览器启动自愈均已开启，当前隧道已就绪。':
+    'Express setup complete: sign-in recovery and browser auto-repair are active, and the tunnel is ready.',
+  '已完成自愈与配置，但当前隧道尚未报告就绪；请检查网络或运行官方 doctor。':
+    'Configuration and auto-recovery saved, but the tunnel is not reporting ready yet; check network connectivity or run official doctor.',
+  '内置完整 Windows 控制 MCP 升级未完成；请查看下方官方运行时状态后重试。':
+    'Built-in full Windows MCP upgrade did not complete; check official runtime status below before retrying.',
+  '升级为内置完整 Windows 控制 MCP': 'Upgrade to built-in full Windows MCP',
+  '正在升级为内置完整 Windows 控制 MCP。': 'Upgrading to built-in full Windows MCP.',
+  '已升级为内置 18 工具完整 Windows 控制 MCP 并开启 409 初始化开关；请在 ChatGPT 插件页对现有连接点击刷新。':
+    'Upgraded to the built-in 18-tool full Windows MCP with 409 init notification enabled; click Refresh on your existing connector in ChatGPT Plugins.',
+  '升级会将当前已启用官方 profile 备份为 .yaml.bak，切换为内置 18 工具完整当前用户 Windows 控制 MCP，开启 409 初始化开关并重连隧道；不会更改提示词调度或对话授权。升级后请在 ChatGPT 插件页对现有连接点击刷新。是否继续？':
+    'Upgrade backs up the active official profile to .yaml.bak, switches to the built-in 18-tool current-user Windows MCP, enables the 409 init notification flag, and reconnects the tunnel. It does not change prompt scheduling or chat grants. Click Refresh in ChatGPT Plugins afterward. Continue?',
+  '首次安装：打开 Windows 安装指南': 'First-time setup: Open Installation guide',
+  '复制交给 Dot 的自检与操控提示词': 'Copy prompt for Dot self-check & control',
+  '自检与操控提示词已复制；可直接粘贴给 Dot 或 ChatGPT。': 'Maintenance & control prompt copied; paste it into Dot or ChatGPT.',
   '创建并启动独立账号隧道': 'Provision & start account tunnel',
   '尚未扫描多账号隧道列表。': 'Multi-account tunnel fleet has not been scanned yet.',
   '正在扫描全部独立账号隧道配置。': 'Scanning all independent account tunnel profiles.',
@@ -547,7 +591,10 @@ const browserManagedRiskKeys = {
 };
 let pendingAction = null, pendingOfficialAction = null, languageError = false;
 let runtimeDiagnostic = null, runtimeDiagnosticBusy = false, runtimeDiagnosticSequence = 0, runtimeDiagnosticStale = false;
+let runtimeDiagnosticPromise = null, runtimeDiagnosticPromiseAudited = false;
 let runtimeDiagnosticFeedback = '尚未检查 MCP 与隧道。';
+let turnkeyBusy = false, turnkeyFeedback = '请先勾选上方风险同意后再运行快速配置。';
+let turnkeyShowSetupGuide = false, turnkeyShowCopyPrompt = false;
 let officialTunnelDiagnostic = null, officialTunnelDiagnosticBusy = false, officialTunnelDiagnosticSequence = 0, officialTunnelDiagnosticStale = false;
 let officialMcpToolsDiagnostic = null, officialMcpToolsBusy = false, officialMcpToolsSequence = 0;
 let officialTunnelDiagnosticFeedback = '尚未检查现有 MCP 与官方隧道。';
@@ -566,6 +613,7 @@ const OFFICIAL_ACTION_BUTTON_IDS = {
   repair: 'officialRuntimeRepair',
   revoke: 'officialRuntimeRevoke',
   'enable-recovery': 'officialEnableAutoRecovery',
+  'upgrade-mcp': 'officialUpgradeFullMcp',
 };
 const validOfficialRepairBlock = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === 3 && typeof value.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value.id) &&
@@ -583,14 +631,17 @@ const officialActionLabels = {
   repair: '修复官方运行时',
   revoke: '撤销官方运行时设备访问',
   'enable-recovery': '开启开机与浏览器自动恢复',
+  'upgrade-mcp': '升级为内置完整 Windows 控制 MCP',
 };
 const officialActionRisk = {
   adopt: '启用会绑定当前用户已有的官方 profile，并明确恢复设备访问；不会创建隧道或授予对话权限。是否继续？',
   repair: '修复只复用已绑定的 profile、隧道编号、MCP 命令和设备端密钥引用；不会解除撤销或授予对话权限。是否继续？',
   revoke: '撤销会禁止此官方运行时的后续设备访问，并停止当前活动隧道、中断 Dot 的设备调用；不会暂停提示词调度或更改对话授权。是否继续？',
   'enable-recovery': '将按需绑定当前用户的官方 profile，开启浏览器的重启/开机后自动修复开关，并在未启用时配置当前用户登录后恢复（优先 AtLogon 计划任务，若被拒则用精确 Startup 快捷方式），并在隧道未就绪时尝试修复；不会创建新隧道、请求管理员提权或修改提示词调度/对话授权。是否继续？',
+  'upgrade-mcp': '升级会将当前已启用官方 profile 备份为 .yaml.bak，切换为内置 18 工具完整当前用户 Windows 控制 MCP，开启 409 初始化开关并重连隧道；不会更改提示词调度或对话授权。升级后请在 ChatGPT 插件页对现有连接点击刷新。是否继续？',
 };
 let officialStartupDiagnostic = null, officialStartupDiagnosticBusy = false, officialStartupDiagnosticSequence = 0, officialStartupDiagnosticStale = false;
+let officialStartupDiagnosticPromise = null;
 let officialStartupControlBusy = false, officialStartupControlSequence = 0, officialStartupOperation = null;
 let officialStartupJournalReady = false, officialStartupJournalSequence = 0;
 let officialStartupControlFeedback = '尚未检查登录恢复。', pendingOfficialStartupAction = null;
@@ -1461,15 +1512,31 @@ function needsOfficialRepair(value) {
   );
 }
 
+function upgradeMcpPayloadOutdated(payload) {
+  if (!payload) return false;
+  if (payload.status === 'invalid') return true;
+  if (payload.status === 'upgrade-required') {
+    const critical = ['windows-full-mcp.mjs', 'runtime-diagnostics.mjs', 'device-native-host.mjs'];
+    return critical.some(name => payload.missing?.includes(name) || payload.drifted?.includes(name));
+  }
+  return false;
+}
+
 function officialActionPermitted(action, state = controller.getState(), { ignoreControlBusy = false } = {}) {
   const value = officialTunnelDiagnostic?.state;
   if (!runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy || officialTunnelDiagnosticStale ||
-      (!ignoreControlBusy && officialControlBusy) || !value ||
+      (!ignoreControlBusy && (officialControlBusy || turnkeyBusy)) || !value ||
       value.mcp !== 'configured' || value.configuration !== 'configured' ||
       officialOperation?.status === 'in-progress') return false;
   if (action === 'adopt') return ['running', 'stopped'].includes(value.client);
   if (action === 'repair') {
     return officialOperationStorageReady && needsOfficialRepair(value) && officialOperation?.status !== 'unknown';
+  }
+  if (action === 'upgrade-mcp') {
+    return officialOperationStorageReady && !lastKnownRepairBlockPresent &&
+      !['unknown', 'in-progress'].includes(officialOperation?.status) &&
+      value.paused !== true && ['running', 'stopped'].includes(value.client) &&
+      !upgradeMcpPayloadOutdated(runtimeDiagnostic?.payload);
   }
   if (action === 'enable-recovery') {
     if (!officialOperationStorageReady || officialOperation?.status === 'unknown' ||
@@ -1537,10 +1604,10 @@ function renderOfficialTunnelDiagnostics(state = controller.getState()) {
   text('officialFeedback', t(officialTunnelDiagnosticFeedback));
   $('officialMaintenancePrompt').value = officialMaintenancePrompt;
   text('officialMaintenanceFeedback', t(officialMaintenanceFeedbackKey));
-  $('checkOfficialTunnelStatus').disabled = !runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy || officialControlBusy;
-  $('checkOfficialMcpTools').disabled = !runtimeDiagnosticEligible(state) || officialMcpToolsBusy || officialControlBusy;
+  $('checkOfficialTunnelStatus').disabled = !runtimeDiagnosticEligible(state) || officialTunnelDiagnosticBusy || officialControlBusy || turnkeyBusy;
+  $('checkOfficialMcpTools').disabled = !runtimeDiagnosticEligible(state) || officialMcpToolsBusy || officialControlBusy || turnkeyBusy;
   $('officialRuntimeAutoRepair').checked = officialAutoRepairEnabled;
-  $('officialRuntimeAutoRepair').disabled = !state.initialized || officialControlBusy;
+  $('officialRuntimeAutoRepair').disabled = !state.initialized || officialControlBusy || turnkeyBusy;
   text('officialRuntimeFeedback', t(officialOperationSaveFailed ? '无法保存官方运行时安全记录；修复保持禁用。' :
     !officialOperationStorageReady ? '无法读取官方运行时安全记录；修复保持禁用。' :
     officialAutoRepairPreferenceFailed ? '自动修复设置保存失败；已恢复原设置。' : officialControlFeedback));
@@ -1570,7 +1637,7 @@ async function refreshOfficialStartupJournal() {
 function officialStartupActionPermitted(action, state = controller.getState(), { ignoreControlBusy = false } = {}) {
   const value = officialStartupDiagnostic?.state;
   if (!runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupDiagnosticStale || officialStartupControlBusy ||
-      (!ignoreControlBusy && officialControlBusy) || officialOperation?.status === 'in-progress' || !value ||
+      (!ignoreControlBusy && (officialControlBusy || turnkeyBusy)) || officialOperation?.status === 'in-progress' || !value ||
       !officialStartupJournal.supported || !officialStartupJournalReady ||
       !sameStartupReceipt(officialStartupDiagnostic.journalReceipt, officialStartupOperation) ||
       officialStartupOutcomeUnresolved() || pendingAction || pendingOfficialAction) return false;
@@ -1597,7 +1664,7 @@ function renderOfficialStartup(state = controller.getState()) {
     text(id, t(value ? officialStartupLabelKeys[value[key]] : '未验证'));
   }
   text('startupFeedback', t(officialStartupControlFeedback));
-  $('checkOfficialStartup').disabled = !runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupControlBusy || officialControlBusy;
+  $('checkOfficialStartup').disabled = !runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupControlBusy || officialControlBusy || turnkeyBusy;
   $('officialStartupEnable').disabled = !officialStartupActionPermitted('enable', state);
   $('officialStartupDisable').disabled = !officialStartupActionPermitted('disable', state);
   if (pendingOfficialStartupAction && !officialStartupActionPermitted(pendingOfficialStartupAction, state)) {
@@ -1608,97 +1675,109 @@ function renderOfficialStartup(state = controller.getState()) {
 
 async function checkOfficialStartupStatus({ preferredFallbackHost = null } = {}) {
   const state = controller.getState();
-  if (!runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupControlBusy) return;
+  if (!runtimeDiagnosticEligible(state) || officialStartupControlBusy) return;
+  if (officialStartupDiagnosticBusy && officialStartupDiagnosticPromise) return officialStartupDiagnosticPromise;
   const revision = ++officialStartupDiagnosticSequence;
   officialStartupDiagnosticBusy = true;
   officialStartupControlFeedback = '正在只读检查登录恢复。';
   render();
-  try {
-    const runtime = globalThis.chrome?.runtime;
-    const stillEligible = () => revision === officialStartupDiagnosticSequence && runtimeDiagnosticEligible();
-    const snapshot = await refreshOfficialStartupJournal();
-    if (!stillEligible()) return;
-    if (!snapshot?.ok) {
-      officialStartupDiagnosticStale = true;
-      officialStartupControlFeedback = '登录恢复操作记录不可用或已变化；未发送新的操作。';
-      return;
-    }
-    let journalReceipt = snapshot.record;
-    let pending = unresolvedOfficialStartup(journalReceipt) ? journalReceipt : null;
-    const pinnedHost = pending?.host;
-    let recoveredReceipt = false;
-    if (pending && !pending.replyObserved) {
-      const response = await readOfficialStartupOperation(runtime, pending);
+  let settled = false;
+  let run;
+  run = (async () => {
+    try {
+      const runtime = globalThis.chrome?.runtime;
+      const stillEligible = () => revision === officialStartupDiagnosticSequence && runtimeDiagnosticEligible();
+      const snapshot = await refreshOfficialStartupJournal();
       if (!stillEligible()) return;
-      if (response.kind === 'observed' && response.operation && response.operation.status !== 'in-progress') {
-        const saved = await officialStartupJournal.recordReply(pending, response.operation);
-        if (saved) {
-          recoveredReceipt = saved.status !== 'unknown';
-          journalReceipt = saved;
-          pending = unresolvedOfficialStartup(saved) ? saved : null;
-          await refreshOfficialStartupJournal();
+      if (!snapshot?.ok) {
+        officialStartupDiagnosticStale = true;
+        officialStartupControlFeedback = '登录恢复操作记录不可用或已变化；未发送新的操作。';
+        return;
+      }
+      let journalReceipt = snapshot.record;
+      let pending = unresolvedOfficialStartup(journalReceipt) ? journalReceipt : null;
+      const pinnedHost = pending?.host;
+      let recoveredReceipt = false;
+      if (pending && !pending.replyObserved) {
+        const response = await readOfficialStartupOperation(runtime, pending);
+        if (!stillEligible()) return;
+        if (response.kind === 'observed' && response.operation && response.operation.status !== 'in-progress') {
+          const saved = await officialStartupJournal.recordReply(pending, response.operation);
+          if (saved) {
+            recoveredReceipt = saved.status !== 'unknown';
+            journalReceipt = saved;
+            pending = unresolvedOfficialStartup(saved) ? saved : null;
+            await refreshOfficialStartupJournal();
+          }
+          if (!stillEligible()) return;
         }
-        if (!stillEligible()) return;
       }
-    }
-    let result = pinnedHost
-      ? { ...await readOfficialStartupStatus(runtime, undefined, 5000, pinnedHost), host: pinnedHost }
-      : await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged && stillEligible() });
-    if (!stillEligible()) return;
-    if (!pinnedHost && result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason) &&
-        preferredFallbackHost && preferredFallbackHost !== result.host) {
-      const fallback = await readOfficialStartupStatus(runtime, undefined, 5000, preferredFallbackHost);
+      let result = pinnedHost
+        ? { ...await readOfficialStartupStatus(runtime, undefined, 5000, pinnedHost), host: pinnedHost }
+        : await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged && stillEligible() });
       if (!stillEligible()) return;
-      if (fallback.kind === 'observed') {
-        result = { ...fallback, host: preferredFallbackHost };
-      }
-    }
-    if (result.kind === 'observed') {
-      let tunnelForFirstEnable = null;
-      if (result.state.enabled === 'not-configured' && !pending) {
-        const official = await readOfficialTunnelStatus(runtime, undefined, 5000, result.host);
+      if (!pinnedHost && result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason) &&
+          preferredFallbackHost && preferredFallbackHost !== result.host) {
+        const fallback = await readOfficialStartupStatus(runtime, undefined, 5000, preferredFallbackHost);
         if (!stillEligible()) return;
-        if (official.kind === 'observed') tunnelForFirstEnable = official.state;
+        if (fallback.kind === 'observed') {
+          result = { ...fallback, host: preferredFallbackHost };
+        }
       }
-      const readbackConfirmed = pending?.host === result.host && canResolveOfficialStartupUnknown(pending, result.state)
-        ? await officialStartupJournal.confirmReadback(pending, result.host, result.state) : null;
-      if (!stillEligible()) return;
-      if (readbackConfirmed) {
-        journalReceipt = readbackConfirmed;
-        await refreshOfficialStartupJournal();
+      if (result.kind === 'observed') {
+        let tunnelForFirstEnable = null;
+        if (result.state.enabled === 'not-configured' && !pending) {
+          const official = await readOfficialTunnelStatus(runtime, undefined, 5000, result.host);
+          if (!stillEligible()) return;
+          if (official.kind === 'observed') tunnelForFirstEnable = official.state;
+        }
+        const readbackConfirmed = pending?.host === result.host && canResolveOfficialStartupUnknown(pending, result.state)
+          ? await officialStartupJournal.confirmReadback(pending, result.host, result.state) : null;
         if (!stillEligible()) return;
-      }
-      officialStartupDiagnostic = { ...result, tunnelForFirstEnable, journalReceipt };
-      officialStartupDiagnosticStale = false;
-      const { enabled, helper } = result.state;
-      const helperUnavailable = ['enabled', 'disabled'].includes(enabled) && ['invalid', 'missing'].includes(helper);
-      if (readbackConfirmed) {
-        officialStartupControlFeedback = enabled === 'disabled' ?
-          '只读复查确认登录恢复未启用；上次操作结果仍未确认，也没有重试。' :
-          '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。';
-      } else if (recoveredReceipt) {
-        officialStartupControlFeedback = '已从原本机桥接读回上次操作的回执；未重新发送操作。';
+        if (readbackConfirmed) {
+          journalReceipt = readbackConfirmed;
+          await refreshOfficialStartupJournal();
+          if (!stillEligible()) return;
+        }
+        officialStartupDiagnostic = { ...result, tunnelForFirstEnable, journalReceipt };
+        officialStartupDiagnosticStale = false;
+        const { enabled, helper } = result.state;
+        const helperUnavailable = ['enabled', 'disabled'].includes(enabled) && ['invalid', 'missing'].includes(helper);
+        if (readbackConfirmed) {
+          officialStartupControlFeedback = enabled === 'disabled' ?
+            '只读复查确认登录恢复未启用；上次操作结果仍未确认，也没有重试。' :
+            '只读复查已验证当前登录恢复配置；上次操作结果仍未确认，也没有重试。';
+        } else if (recoveredReceipt) {
+          officialStartupControlFeedback = '已从原本机桥接读回上次操作的回执；未重新发送操作。';
+        } else {
+          officialStartupControlFeedback = officialStartupOutcomeUnresolved() ?
+            '登录恢复操作结果未知；不会自动重试。' : helperUnavailable ?
+              '登录助手不可用，无法在下次登录时用它恢复连接。这不表示当前隧道已断开。请从可信的 Agent Continue 发布包核对登录助手，再点“检查登录恢复”。' :
+              '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。';
+        }
       } else {
-        officialStartupControlFeedback = officialStartupOutcomeUnresolved() ?
-          '登录恢复操作结果未知；不会自动重试。' : helperUnavailable ?
-            '登录助手不可用，无法在下次登录时用它恢复连接。这不表示当前隧道已断开。请从可信的 Agent Continue 发布包核对登录助手，再点“检查登录恢复”。' :
-            '登录恢复只读检查已完成；不代表隧道已启动或对话调用成功。';
+        officialStartupDiagnosticStale = true;
+        officialStartupControlFeedback = result.reason === 'invalid-response' && officialStartupDiagnostic ?
+          '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。' :
+          officialStartupDiagnostic ? '无法刷新登录恢复；显示上次成功状态。' : '登录恢复诊断不可用；未创建、启用或停用计划任务。';
       }
-    } else {
-      officialStartupDiagnosticStale = true;
-      officialStartupControlFeedback = result.reason === 'invalid-response' && officialStartupDiagnostic ?
-        '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。' :
-        officialStartupDiagnostic ? '无法刷新登录恢复；显示上次成功状态。' : '登录恢复诊断不可用；未创建、启用或停用计划任务。';
+    } catch {
+      if (revision === officialStartupDiagnosticSequence) {
+        officialStartupDiagnosticStale = true;
+        officialStartupControlFeedback = officialStartupDiagnostic ?
+          '无法刷新登录恢复；显示上次成功状态。' : '登录恢复诊断不可用；未创建、启用或停用计划任务。';
+      }
+    } finally {
+      settled = true;
+      if (!run || officialStartupDiagnosticPromise === run) {
+        officialStartupDiagnosticBusy = false;
+        officialStartupDiagnosticPromise = null;
+      }
+      if (revision === officialStartupDiagnosticSequence) render();
     }
-  } catch {
-    if (revision === officialStartupDiagnosticSequence) {
-      officialStartupDiagnosticStale = true;
-      officialStartupControlFeedback = officialStartupDiagnostic ?
-        '无法刷新登录恢复；显示上次成功状态。' : '登录恢复诊断不可用；未创建、启用或停用计划任务。';
-    }
-  } finally {
-    if (revision === officialStartupDiagnosticSequence) { officialStartupDiagnosticBusy = false; render(); }
-  }
+  })();
+  if (!settled) officialStartupDiagnosticPromise = run;
+  return run;
 }
 
 async function executeOfficialStartupControl(action) {
@@ -1920,6 +1999,7 @@ async function executeOfficialControl(action, automatic = false) {
   officialControlFeedback = automatic ? '正在自动修复官方运行时。' :
     action === 'adopt' ? '正在启用官方运行时。' :
     action === 'repair' ? '正在修复官方运行时。' :
+    action === 'upgrade-mcp' ? '正在升级为内置完整 Windows 控制 MCP。' :
     action === 'enable-recovery' ? '正在启用开机与浏览器自动恢复。' :
     '正在撤销官方运行时设备访问。';
   render();
@@ -1932,6 +2012,82 @@ async function executeOfficialControl(action, automatic = false) {
 
       if (action === 'repair') {
         await executeOfficialRepairUnderLock({ revision, activeHost, automatic });
+        return;
+      }
+
+      if (action === 'upgrade-mcp') {
+        let existingBlock;
+        try {
+          existingBlock = (await adminStorage.get([OFFICIAL_REPAIR_BLOCK_KEY]))[OFFICIAL_REPAIR_BLOCK_KEY];
+        } catch {
+          if (stillCurrent()) {
+            officialOperation = null;
+            officialOperationStorageReady = false;
+            officialOperationSaveFailed = true;
+            officialControlFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+          }
+          return;
+        }
+        if (!stillCurrent()) return;
+        if (existingBlock != null) {
+          if (validOfficialRepairBlock(existingBlock)) {
+            officialOperation = Object.freeze({ id: existingBlock.id, action: 'repair', status: 'unknown' });
+            lastKnownRepairBlockPresent = true;
+            officialOperationStorageReady = true;
+            officialControlFeedback = '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。';
+          } else {
+            officialOperation = null;
+            lastKnownRepairBlockPresent = false;
+            officialOperationStorageReady = false;
+            officialControlFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+          }
+          return;
+        }
+        try {
+          await writeOfficialRepairBlock({ id, action: 'repair', status: 'unknown' });
+        } catch {
+          if (stillCurrent()) {
+            officialOperation = null;
+            officialOperationStorageReady = false;
+            officialOperationSaveFailed = true;
+            officialControlFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+          }
+          return;
+        }
+        const upgradeResult = await upgradeOfficialRuntimeMcp(runtime, id, 45000, activeHost);
+        if (upgradeResult.kind === 'observed' && ['settled', 'not-executed'].includes(upgradeResult.operation.status)) {
+          try {
+            await writeOfficialRepairBlock(null);
+          } catch {
+            if (stillCurrent()) {
+              officialOperation = { id, action: 'repair', status: 'unknown' };
+              officialOperationStorageReady = false;
+              officialOperationSaveFailed = true;
+            }
+            return;
+          }
+        }
+        if (!stillCurrent()) return;
+        if (upgradeResult.kind === 'observed') {
+          officialTunnelDiagnostic = { kind: 'observed', state: upgradeResult.state };
+          officialOperation = upgradeResult.operation;
+          officialControlFeedback = upgradeResult.operation.status === 'unknown'
+            ? '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。'
+            : upgradeResult.operation.status === 'not-executed'
+              ? '未执行；未建立就绪或对话访问。'
+              : upgradeResult.operation.status === 'in-progress'
+                ? '官方运行时操作仍在进行；结果未确认。'
+                : '已升级为内置 18 工具完整 Windows 控制 MCP 并开启 409 初始化开关；请在 ChatGPT 插件页对现有连接点击刷新。';
+          if (upgradeResult.operation.status === 'settled') {
+            await checkOfficialStartupStatus({ preferredFallbackHost: activeHost });
+            await inspectOfficialMcpTools({ fromTurnkey: true });
+          }
+        } else {
+          officialOperation = { id, action: 'repair', status: 'unknown' };
+          officialControlFeedback = upgradeResult.kind === 'rejected'
+            ? '官方运行时请求被拒绝；结果未确认，不会自动重试。'
+            : '无法确认官方运行时操作结果；不会自动重试。';
+        }
         return;
       }
 
@@ -2110,7 +2266,7 @@ async function executeOfficialControl(action, automatic = false) {
       }
     });
   } finally {
-    if (action === 'repair' || action === 'enable-recovery') officialLastRepairAt = Date.now();
+    if (action === 'repair' || action === 'enable-recovery' || action === 'upgrade-mcp') officialLastRepairAt = Date.now();
     officialLastPollAt = 0;
     officialControlBusy = false;
     render();
@@ -2164,11 +2320,11 @@ function setOfficialFleetFeedback(key, ...values) {
 }
 
 function renderOfficialFleet(state = controller.getState()) {
-  const eligible = runtimeDiagnosticEligible(state) && !officialControlBusy;
+  const eligible = runtimeDiagnosticEligible(state) && !officialControlBusy && !turnkeyBusy;
   $('refreshOfficialFleet').disabled = !eligible || officialFleetBusy;
   $('recoverOfficialFleet').disabled = !eligible || officialFleetBusy;
   $('officialFleetAutoRepair').checked = officialFleetAutoRepairEnabled;
-  $('officialFleetAutoRepair').disabled = !state.initialized || officialControlBusy;
+  $('officialFleetAutoRepair').disabled = !state.initialized || officialControlBusy || turnkeyBusy;
   $('fleetAliasInput').disabled = !eligible || officialFleetBusy;
   $('fleetTunnelIdInput').disabled = !eligible || officialFleetBusy;
   $('fleetApiKeyRefInput').disabled = !eligible || officialFleetBusy;
@@ -2243,9 +2399,9 @@ async function runOfficialFleetBridge(fn) {
   return result;
 }
 
-async function scanOfficialFleet() {
+async function scanOfficialFleet({ fromTurnkey = false } = {}) {
   const state = controller.getState();
-  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy) return;
+  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy || (!fromTurnkey && turnkeyBusy)) return;
   const revision = ++officialFleetSequence;
   officialFleetBusy = true;
   setOfficialFleetFeedback('正在扫描全部独立账号隧道配置。');
@@ -2269,7 +2425,7 @@ async function scanOfficialFleet() {
 
 async function mutateOfficialFleetAlias(action, alias) {
   const state = controller.getState();
-  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy) return;
+  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy || turnkeyBusy) return;
   const revision = ++officialFleetSequence;
   officialFleetBusy = true;
   setOfficialFleetFeedback('正在操作隧道 {0}。', alias);
@@ -2294,9 +2450,9 @@ async function mutateOfficialFleetAlias(action, alias) {
   }
 }
 
-async function recoverAllFleetTunnels() {
+async function recoverAllFleetTunnels({ fromTurnkey = false } = {}) {
   const state = controller.getState();
-  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy) return;
+  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy || (!fromTurnkey && turnkeyBusy)) return;
   const revision = ++officialFleetSequence;
   officialFleetBusy = true;
   setOfficialFleetFeedback('正在拉起全部未暂停独立账号隧道。');
@@ -2322,7 +2478,7 @@ async function recoverAllFleetTunnels() {
 
 async function provisionNewFleetAlias() {
   const state = controller.getState();
-  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy) return;
+  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy || turnkeyBusy) return;
   const alias = $('fleetAliasInput').value.trim();
   const tunnelId = $('fleetTunnelIdInput').value.trim();
   const apiKeyRef = $('fleetApiKeyRefInput').value.trim();
@@ -2378,48 +2534,70 @@ function renderRuntimeDiagnostics(state = controller.getState()) {
 
 async function checkRuntimeStatus({ auditPayload = false } = {}) {
   const state = controller.getState();
-  if (!runtimeDiagnosticEligible(state) || runtimeDiagnosticBusy) return;
+  if (!runtimeDiagnosticEligible(state)) return;
+  if (runtimeDiagnosticBusy && runtimeDiagnosticPromise) {
+    const inflight = runtimeDiagnosticPromise;
+    const inflightAudited = runtimeDiagnosticPromiseAudited;
+    await inflight;
+    if (auditPayload && !inflightAudited && runtimeDiagnosticEligible()) {
+      return checkRuntimeStatus({ auditPayload: true });
+    }
+    return;
+  }
   const revision = ++runtimeDiagnosticSequence;
   runtimeDiagnosticBusy = true;
+  runtimeDiagnosticPromiseAudited = Boolean(auditPayload);
   runtimeDiagnosticFeedback = '正在只读检查 MCP 与隧道。';
   render();
-  try {
-    const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
-    const primaryHost = observedRuntimeHost || preferredHost;
-    let usedHost = primaryHost;
-    let result = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, primaryHost, { auditPayload });
-    if (revision !== runtimeDiagnosticSequence || !runtimeDiagnosticEligible()) return;
-    if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
-      const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
-      const fallback = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, alternateHost, { auditPayload });
+  let settled = false;
+  let run;
+  run = (async () => {
+    try {
+      const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
+      const primaryHost = observedRuntimeHost || preferredHost;
+      let usedHost = primaryHost;
+      let result = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, primaryHost, { auditPayload });
       if (revision !== runtimeDiagnosticSequence || !runtimeDiagnosticEligible()) return;
-      if (fallback.kind === 'observed') {
-        result = fallback;
-        usedHost = alternateHost;
+      if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
+        const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
+        const fallback = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, alternateHost, { auditPayload });
+        if (revision !== runtimeDiagnosticSequence || !runtimeDiagnosticEligible()) return;
+        if (fallback.kind === 'observed') {
+          result = fallback;
+          usedHost = alternateHost;
+        }
       }
+      if (result.kind === 'observed') {
+        observedRuntimeHost = usedHost;
+        const retainedPayload = runtimeDiagnostic?.payload;
+        runtimeDiagnostic = !auditPayload && !result.payload && retainedPayload ? { ...result, payload: retainedPayload } : result;
+        runtimeDiagnosticStale = false;
+        runtimeDiagnosticFeedback = '只读诊断已完成；不代表对话授权或远端调用成功。';
+      } else {
+        runtimeDiagnosticStale = true;
+        runtimeDiagnosticFeedback = result.reason === 'host-absent' ?
+          '未获得本机桥接权限；未发起诊断。' : result.reason === 'invalid-response' && runtimeDiagnostic ?
+            '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。' :
+            runtimeDiagnostic ? '无法刷新本机诊断；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
+      }
+    } catch {
+      if (revision === runtimeDiagnosticSequence) {
+        runtimeDiagnosticStale = true;
+        runtimeDiagnosticFeedback = runtimeDiagnostic ?
+          '无法刷新本机诊断；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
+      }
+    } finally {
+      settled = true;
+      if (!run || runtimeDiagnosticPromise === run) {
+        runtimeDiagnosticBusy = false;
+        runtimeDiagnosticPromise = null;
+        runtimeDiagnosticPromiseAudited = false;
+      }
+      if (revision === runtimeDiagnosticSequence) render();
     }
-    if (result.kind === 'observed') {
-      observedRuntimeHost = usedHost;
-      const retainedPayload = runtimeDiagnostic?.payload;
-      runtimeDiagnostic = !auditPayload && !result.payload && retainedPayload ? { ...result, payload: retainedPayload } : result;
-      runtimeDiagnosticStale = false;
-      runtimeDiagnosticFeedback = '只读诊断已完成；不代表对话授权或远端调用成功。';
-    } else {
-      runtimeDiagnosticStale = true;
-      runtimeDiagnosticFeedback = result.reason === 'host-absent' ?
-        '未获得本机桥接权限；未发起诊断。' : result.reason === 'invalid-response' && runtimeDiagnostic ?
-          '本机桥接可能版本过旧或响应无效；请更新 Agent Continue 本机组件。显示上次成功状态。' :
-          runtimeDiagnostic ? '无法刷新本机诊断；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
-    }
-  } catch {
-    if (revision === runtimeDiagnosticSequence) {
-      runtimeDiagnosticStale = true;
-      runtimeDiagnosticFeedback = runtimeDiagnostic ?
-        '无法刷新本机诊断；显示上次成功状态。' : '本机诊断不可用；未启动或修复任何组件。';
-    }
-  } finally {
-    if (revision === runtimeDiagnosticSequence) { runtimeDiagnosticBusy = false; render(); }
-  }
+  })();
+  if (!settled) runtimeDiagnosticPromise = run;
+  return run;
 }
 
 async function checkOfficialTunnelStatus() {
@@ -2484,9 +2662,9 @@ async function checkOfficialTunnelStatus() {
   return run;
 }
 
-async function inspectOfficialMcpTools() {
+async function inspectOfficialMcpTools({ fromTurnkey = false } = {}) {
   const state = controller.getState();
-  if (!runtimeDiagnosticEligible(state) || officialMcpToolsBusy || officialControlBusy) return;
+  if (!runtimeDiagnosticEligible(state) || officialMcpToolsBusy || (!fromTurnkey && (officialControlBusy || turnkeyBusy))) return;
   const revision = ++officialMcpToolsSequence;
   officialMcpToolsBusy = true;
   officialTunnelDiagnosticFeedback = '正在只读检查 409 初始化开关与 MCP 工具列表。';
@@ -2560,10 +2738,10 @@ async function refreshRuntimeDiagnostics({ auditPayload = false, official = true
   if (runtimeDiagnosticEligible()) {
     await Promise.all([
       checkRuntimeStatus({ auditPayload }),
-      ...(official && !officialControlBusy ? [checkOfficialTunnelStatus()] : []),
+      ...(official && !officialControlBusy && !turnkeyBusy ? [checkOfficialTunnelStatus()] : []),
     ]);
     await maybeAutoRepair();
-    if (!officialControlBusy) await maybeAutoRepairOfficialRuntime();
+    if (!officialControlBusy && !turnkeyBusy) await maybeAutoRepairOfficialRuntime();
   }
 }
 
@@ -2600,6 +2778,9 @@ function invalidateRuntimeDiagnostics(feedback = '尚未检查 MCP 与隧道。'
   observedOfficialHost = null;
   officialFallbackUsed = false;
   officialTunnelDiagnosticPromise = null;
+  runtimeDiagnosticPromise = null;
+  runtimeDiagnosticPromiseAudited = false;
+  officialStartupDiagnosticPromise = null;
   runtimeDiagnosticSequence++;
   runtimeDiagnostic = null;
   runtimeDiagnosticBusy = false;
@@ -2636,6 +2817,336 @@ function invalidateRuntimeDiagnostics(feedback = '尚未检查 MCP 与隧道。'
   pendingOfficialStartupAction = null;
   if ($('operationDialog').open && !pendingAction) $('operationDialog').close();
   render();
+}
+
+function renderTurnkeyHero(state = controller.getState()) {
+  const busy = turnkeyBusy || officialControlBusy || officialStartupControlBusy ||
+    state.requestingPermission || adminPermissionRefreshing;
+  const tunnelReady = Boolean(
+    officialTunnelDiagnostic?.kind === 'observed' &&
+    !officialTunnelDiagnosticStale &&
+    officialTunnelDiagnostic.state?.paused === false &&
+    officialTunnelDiagnostic.state?.tunnel === 'ready' &&
+    officialTunnelDiagnostic.state?.mcpHealth !== 'failed'
+  );
+  const bridgeMissing = Boolean(
+    state.permission === 'granted' &&
+    ((officialTunnelDiagnostic && officialTunnelDiagnostic.kind !== 'observed') ||
+     officialTunnelDiagnostic?.state?.configuration === 'missing' ||
+     upgradeMcpPayloadOutdated(runtimeDiagnostic?.payload))
+  );
+  $('turnkeyUpgradeFullMcp').disabled = !state.initialized || !validSelection || target !== null || busy;
+  $('turnkeyConsent').disabled = !state.initialized || !validSelection || target !== null || busy;
+  $('turnkeyFullSetup').disabled = !state.initialized || !validSelection || target !== null ||
+    !$('turnkeyConsent').checked || busy;
+  $('turnkeyOpenSetup').hidden = !(turnkeyShowSetupGuide || bridgeMissing);
+  $('turnkeyOpenSetup').disabled = !state.initialized || busy;
+  $('turnkeyCopyPrompt').hidden = !(turnkeyShowCopyPrompt || tunnelReady);
+  $('turnkeyCopyPrompt').disabled = !state.initialized || busy;
+  text('turnkeyFeedback', t(turnkeyFeedback));
+}
+
+async function runTurnkeyFullSetup() {
+  const initialState = controller.getState();
+  if (!initialState.initialized || !validSelection || target !== null || !$('turnkeyConsent').checked ||
+      turnkeyBusy || officialControlBusy || officialStartupControlBusy ||
+      initialState.requestingPermission || adminPermissionRefreshing) return;
+
+  if (initialState.permission !== 'granted') {
+    if (!initialState.journalHealthy || Boolean(initialState.priorityPause || initialState.pending) ||
+        initialState.statusBusy || initialState.mutationBusy || initialState.pauseBusy) {
+      turnkeyFeedback = '当前不满足开启自动恢复条件；请先检查桥接、profile 与登录恢复状态。';
+      render();
+      return;
+    }
+    const permRequest = controller.requestPermission(true);
+    turnkeyBusy = true;
+    turnkeyFeedback = '正在请求浏览器原生消息权限…';
+    render();
+    try {
+      await permRequest;
+      if (adminPermissionUnverified || adminPermissionRefreshing) await refreshBrowserPermission();
+    } catch { }
+    if (controller.getState().permission !== 'granted') {
+      turnkeyBusy = false;
+      turnkeyFeedback = '浏览器权限未获批准。未联系原生控制桥。';
+      render();
+      return;
+    }
+  } else {
+    turnkeyBusy = true;
+    render();
+  }
+
+  if (browserManaged && selectedAccount !== 'current') {
+    cancelAdministratorStartupFollowup();
+    selectedAccount = 'current';
+    accountSelectionMade = true;
+    renderAccountSurface();
+    invalidateRuntimeDiagnostics();
+  }
+
+  const revision = officialControlSequence;
+  const wantFullMcpUpgrade = Boolean($('turnkeyUpgradeFullMcp').checked);
+  try {
+    await withOfficialRecoveryLock(async () => {
+      const stillCurrent = () => revision === officialControlSequence && runtimeDiagnosticEligible();
+      if (!stillCurrent()) return;
+
+      let existingBlock;
+      try {
+        existingBlock = (await adminStorage.get([OFFICIAL_REPAIR_BLOCK_KEY]))[OFFICIAL_REPAIR_BLOCK_KEY];
+      } catch {
+        officialOperationStorageReady = false;
+        officialOperationSaveFailed = true;
+        turnkeyFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+        return;
+      }
+      if (!stillCurrent()) return;
+      if (existingBlock != null) {
+        if (validOfficialRepairBlock(existingBlock)) {
+          officialOperation = Object.freeze({ id: existingBlock.id, action: 'repair', status: 'unknown' });
+          lastKnownRepairBlockPresent = true;
+          officialOperationStorageReady = true;
+          officialControlFeedback = '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。';
+          turnkeyFeedback = '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。';
+        } else {
+          officialOperationStorageReady = false;
+          lastKnownRepairBlockPresent = false;
+          turnkeyFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+        }
+        return;
+      }
+
+      await refreshOfficialStartupJournal();
+      if (!stillCurrent()) return;
+      if (officialStartupOutcomeUnresolved()) {
+        turnkeyFeedback = '登录恢复操作结果未知；请先在登录恢复区核对后再试。';
+        return;
+      }
+
+      turnkeyFeedback = '正在检查本机桥接与官方隧道状态…';
+      render();
+      await Promise.all([
+        checkRuntimeStatus({ auditPayload: true }),
+        checkOfficialTunnelStatus(),
+      ]);
+      if (!stillCurrent()) return;
+
+      if (wantFullMcpUpgrade && upgradeMcpPayloadOutdated(runtimeDiagnostic?.payload)) {
+        turnkeyShowSetupGuide = true;
+        turnkeyFeedback = '本机桥接组件载荷过旧或缺少内置完整 MCP 文件；请先通过安装指南同步最新本机载荷后再升级。';
+        return;
+      }
+
+      if (officialTunnelDiagnostic?.kind !== 'observed' || officialTunnelDiagnosticStale) {
+        turnkeyShowSetupGuide = true;
+        turnkeyFeedback = '无法联系本机桥接；请先通过安装指南注册当前用户的 Windows 本机桥接。';
+        return;
+      }
+
+      const runtime = globalThis.chrome?.runtime;
+      const activeHost = observedOfficialHost || observedRuntimeHost || (browserManaged ? BROWSER_WAKE_HOST : HOST);
+      let tunnelState = officialTunnelDiagnostic.state;
+      if (tunnelState.configuration === 'missing') {
+        turnkeyShowSetupGuide = true;
+        await scanOfficialFleet({ fromTurnkey: true });
+        turnkeyFeedback = '未检测到已配置的官方 tunnel-client profile；请在下方面板填写 tunnel_id 与密钥引用创建，或打开安装指南完成首次绑定。';
+        return;
+      }
+      if (tunnelState.configuration !== 'configured' || !['running', 'stopped'].includes(tunnelState.client)) {
+        turnkeyFeedback = '当前不满足开启自动恢复条件；请先检查桥接、profile 与登录恢复状态。';
+        return;
+      }
+
+      if (tunnelState.paused !== false) {
+        turnkeyFeedback = '正在绑定并恢复当前用户官方隧道访问…';
+        render();
+        const adoptResult = await controlOfficialRuntime(runtime, 'adopt', crypto.randomUUID(), 45000, activeHost);
+        if (adoptResult.kind === 'observed' && adoptResult.operation.status === 'settled') {
+          try { await writeOfficialRepairBlock(null); }
+          catch {
+            officialOperationStorageReady = false;
+            officialOperationSaveFailed = true;
+            turnkeyFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+            return;
+          }
+        }
+        if (!stillCurrent()) return;
+        if (adoptResult.kind === 'observed') {
+          officialTunnelDiagnostic = { kind: 'observed', state: adoptResult.state };
+          officialOperation = adoptResult.operation;
+          tunnelState = adoptResult.state;
+        }
+        if (!(adoptResult.kind === 'observed' && adoptResult.operation.status === 'settled')) {
+          turnkeyFeedback = '当前不满足开启自动恢复条件；请先检查桥接、profile 与登录恢复状态。';
+          return;
+        }
+      }
+
+      if (wantFullMcpUpgrade) {
+        const upgradeId = crypto.randomUUID();
+        try {
+          await writeOfficialRepairBlock({ id: upgradeId, action: 'repair', status: 'unknown' });
+        } catch {
+          officialOperationStorageReady = false;
+          officialOperationSaveFailed = true;
+          turnkeyFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+          return;
+        }
+        turnkeyFeedback = '正在升级为内置 18 工具完整 Windows 控制 MCP 并重连隧道…';
+        render();
+        const upgradeResult = await upgradeOfficialRuntimeMcp(runtime, upgradeId, 45000, activeHost);
+        officialLastRepairAt = Date.now();
+        if (upgradeResult.kind === 'observed' && ['settled', 'not-executed'].includes(upgradeResult.operation.status)) {
+          try {
+            await writeOfficialRepairBlock(null);
+          } catch {
+            officialOperation = { id: upgradeId, action: 'repair', status: 'unknown' };
+            officialOperationStorageReady = false;
+            officialOperationSaveFailed = true;
+            turnkeyFeedback = '无法保存官方运行时安全记录；修复保持禁用。';
+            return;
+          }
+        }
+        if (!stillCurrent()) return;
+        if (upgradeResult.kind === 'observed') {
+          officialTunnelDiagnostic = { kind: 'observed', state: upgradeResult.state };
+          officialOperation = upgradeResult.operation;
+          tunnelState = upgradeResult.state;
+          if (upgradeResult.operation.status === 'settled') {
+            officialControlFeedback = '已升级为内置 18 工具完整 Windows 控制 MCP 并开启 409 初始化开关；请在 ChatGPT 插件页对现有连接点击刷新。';
+          }
+        } else {
+          officialOperation = { id: upgradeId, action: 'repair', status: 'unknown' };
+        }
+        if (!(upgradeResult.kind === 'observed' && upgradeResult.operation.status === 'settled')) {
+          turnkeyFeedback = upgradeResult.kind === 'observed' && upgradeResult.operation.status === 'not-executed'
+            ? '内置完整 Windows 控制 MCP 升级未完成；请查看下方官方运行时状态后重试。'
+            : '官方运行时操作结果未知；不会自动重试。请明确重新启用或撤销。';
+          return;
+        }
+      }
+
+      turnkeyFeedback = '正在配置 Windows 登录后自动恢复与浏览器启动自愈…';
+      render();
+      await checkOfficialStartupStatus({ preferredFallbackHost: activeHost });
+      if (!stillCurrent()) return;
+      if (officialStartupDiagnosticStale || officialStartupDiagnostic?.kind !== 'observed') {
+        turnkeyFeedback = '启用登录恢复前未能读取状态；自动修复保持关闭。';
+        return;
+      }
+      const st = officialStartupDiagnostic.state;
+      const startupHost = officialStartupDiagnostic.host;
+      if (['disabled', 'not-configured'].includes(st.enabled)) {
+        if (!officialStartupActionPermitted('enable', controller.getState(), { ignoreControlBusy: true })) {
+          turnkeyFeedback = '启用登录恢复未完成；自动修复保持关闭。';
+          return;
+        }
+        const pending = await officialStartupJournal.begin(
+          officialStartupDiagnostic.journalReceipt,
+          { id: crypto.randomUUID(), action: 'enable', host: startupHost },
+          () => true,
+        );
+        if (!pending) {
+          await refreshOfficialStartupJournal();
+          turnkeyFeedback = '启用登录恢复未完成；自动修复保持关闭。';
+          return;
+        }
+        if (!stillCurrent()) {
+          await officialStartupJournal.cancelUnsent(pending);
+          return;
+        }
+        const enableResult = await controlOfficialStartup(runtime, 'enable', pending.id, 45000, startupHost);
+        const saved = enableResult.kind === 'observed'
+          ? await officialStartupJournal.recordReply(pending, enableResult.operation)
+          : null;
+        await refreshOfficialStartupJournal();
+        await checkOfficialStartupStatus({ preferredFallbackHost: startupHost });
+        if (!stillCurrent()) return;
+        if (!saved || enableResult.kind !== 'observed' || enableResult.operation.status !== 'settled') {
+          turnkeyFeedback = '启用登录恢复未完成；自动修复保持关闭。';
+          return;
+        }
+      }
+
+      const verifiedSt = officialStartupDiagnostic?.state;
+      const startupVerified = Boolean(
+        verifiedSt &&
+        verifiedSt.profile === 'bound' &&
+        verifiedSt.enabled === 'enabled' &&
+        verifiedSt.helper === 'valid' &&
+        verifiedSt.user === 'current' &&
+        ['task-scheduler', 'startup-folder'].includes(verifiedSt.mechanism) &&
+        verifiedSt.task !== 'conflict' &&
+        verifiedSt.entry !== 'conflict'
+      );
+      if (!startupVerified) {
+        turnkeyFeedback = '启用登录恢复未完成；自动修复保持关闭。';
+        return;
+      }
+
+      await scanOfficialFleet({ fromTurnkey: true });
+      if (!stillCurrent()) return;
+      const multiAliasFleet = (officialFleetDiagnostic?.fleet?.aliases?.length ?? 0) > 1;
+      const storageUpdates = {
+        [OFFICIAL_AUTO_REPAIR_KEY]: true,
+        ...(multiAliasFleet ? { [OFFICIAL_FLEET_AUTO_REPAIR_KEY]: true } : {}),
+      };
+      try {
+        await adminStorage.set(storageUpdates);
+        officialAutoRepairEnabled = true;
+        if (multiAliasFleet) officialFleetAutoRepairEnabled = true;
+        officialAutoRepairPreferenceFailed = false;
+      } catch {
+        officialAutoRepairPreferenceFailed = true;
+        turnkeyFeedback = '自动修复设置保存失败；已恢复原设置。';
+        return;
+      }
+
+      turnkeyFeedback = '正在校验隧道就绪状态与 MCP 工具集…';
+      render();
+      if (multiAliasFleet) {
+        await recoverAllFleetTunnels({ fromTurnkey: true });
+      }
+      if (officialTunnelDiagnosticBusy && officialTunnelDiagnosticPromise) await officialTunnelDiagnosticPromise;
+      officialTunnelDiagnosticSequence++;
+      officialTunnelDiagnosticBusy = false;
+      officialTunnelDiagnosticPromise = null;
+      await checkOfficialTunnelStatus();
+      if (!stillCurrent()) return;
+      if (officialTunnelDiagnostic?.state && needsOfficialRepair(officialTunnelDiagnostic.state)) {
+        await executeOfficialRepairUnderLock({
+          revision,
+          activeHost: observedOfficialHost || activeHost,
+          automatic: true,
+          fromOnboarding: true,
+        });
+      }
+      await inspectOfficialMcpTools({ fromTurnkey: true });
+      if (!stillCurrent()) return;
+      const finalState = officialTunnelDiagnostic?.state;
+      const isReady = Boolean(
+        finalState &&
+        finalState.paused === false &&
+        finalState.mcp === 'configured' &&
+        finalState.configuration === 'configured' &&
+        finalState.tunnel === 'ready' &&
+        finalState.mcpHealth !== 'failed'
+      );
+      turnkeyShowSetupGuide = false;
+      turnkeyShowCopyPrompt = isReady;
+      turnkeyFeedback = isReady
+        ? (wantFullMcpUpgrade
+          ? '快速配置已完成：内置完整 Windows 控制 MCP、开机登录恢复与浏览器启动自愈均已开启，当前隧道已就绪。请在 ChatGPT 插件页点击刷新以加载最新 18 个工具。'
+          : '快速配置已完成：开机登录恢复与浏览器启动自愈均已开启，当前隧道已就绪。')
+        : '已完成自愈与配置，但当前隧道尚未报告就绪；请检查网络或运行官方 doctor。';
+    });
+  } finally {
+    officialLastPollAt = 0;
+    turnkeyBusy = false;
+    render();
+  }
 }
 
 function render() {
@@ -2706,6 +3217,7 @@ function render() {
   renderOfficialTunnelDiagnostics(s);
   renderOfficialStartup(s);
   renderRuntimeDiagnostics(s);
+  renderTurnkeyHero(s);
   renderAdministrator(s);
   renderPrepared(s);
   renderAccountSurface();
@@ -3016,6 +3528,32 @@ $('riskConsent').addEventListener('change', () => {
   render();
 });
 $('grantPermission').addEventListener('click', () => { void controller.requestPermission($('riskConsent').checked); });
+$('turnkeyConsent').addEventListener('change', () => {
+  if (!turnkeyBusy) {
+    turnkeyFeedback = $('turnkeyConsent').checked
+      ? '点击上方按钮可运行快速配置（桥接授权、内置完整 MCP 升级与自愈）。'
+      : '请先勾选上方风险同意后再运行快速配置。';
+  }
+  render();
+});
+$('turnkeyFullSetup').addEventListener('click', () => { void runTurnkeyFullSetup(); });
+$('turnkeyOpenSetup').addEventListener('click', () => {
+  if (typeof globalThis.location?.assign === 'function') globalThis.location.assign('setup.html');
+});
+$('turnkeyCopyPrompt').addEventListener('click', async () => {
+  try {
+    if (typeof globalThis.navigator?.clipboard?.writeText !== 'function') throw new Error('clipboard_unavailable');
+    await globalThis.navigator.clipboard.writeText(officialMaintenancePrompt);
+    officialMaintenanceFeedbackKey = '维护提示词已复制。';
+    turnkeyFeedback = '自检与操控提示词已复制；可直接粘贴给 Dot 或 ChatGPT。';
+  } catch {
+    officialMaintenanceFeedbackKey = '无法自动复制；提示词已选中，请手动复制。';
+    turnkeyFeedback = '无法自动复制；提示词已选中，请手动复制。';
+    $('officialMaintenancePrompt').focus?.();
+    $('officialMaintenancePrompt').select?.();
+  }
+  render();
+});
 $('checkRuntimeStatus').addEventListener('click', () => { void checkRuntimeStatus({ auditPayload: true }); });
 $('checkOfficialTunnelStatus').addEventListener('click', () => { void checkOfficialTunnelStatus(); });
 $('checkOfficialMcpTools').addEventListener('click', () => { void inspectOfficialMcpTools(); });
@@ -3236,11 +3774,11 @@ function officialPollDue() {
 function pollVisibleRuntimeDiagnostics() {
   if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible()) return;
   void checkRuntimeStatus();
-  if (!officialControlBusy && officialPollDue()) void checkOfficialTunnelStatus();
+  if (!officialControlBusy && !turnkeyBusy && officialPollDue()) void checkOfficialTunnelStatus();
 }
 async function maintainVisibleRuntimeDiagnostics() {
   if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible() ||
-      !officialAutoRepairLoaded || !officialAutoRepairEnabled || officialControlBusy || officialTunnelDiagnosticBusy) return;
+      !officialAutoRepairLoaded || !officialAutoRepairEnabled || officialControlBusy || turnkeyBusy || officialTunnelDiagnosticBusy) return;
   await maybeAutoRepairOfficialRuntime();
 }
 function scheduleRuntimeMaintenance(delay = RUNTIME_MAINTENANCE_INTERVAL_MS) {
@@ -3267,7 +3805,7 @@ function updateRuntimePolling() {
 }
 function refreshVisibleRuntimeDiagnostics() {
   if (document.visibilityState === 'visible') {
-    void refreshRuntimeDiagnostics({ official: !officialControlBusy && (officialTunnelDiagnostic === null || officialPollDue()) });
+    void refreshRuntimeDiagnostics({ official: !officialControlBusy && !turnkeyBusy && (officialTunnelDiagnostic === null || officialPollDue()) });
     updateRuntimePolling();
   } else {
     officialLastPollAt = 0;

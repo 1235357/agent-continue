@@ -23,6 +23,18 @@
       <h2 id="existing-mcp-title" data-i18n="使用已有 MCP 连接">Use an existing MCP connection</h2>
       <p><a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer" data-i18n="打开 ChatGPT 插件">Open ChatGPT Plugins</a> · <span data-i18n="在 ChatGPT 或 Dot 中选择已配置的插件。">Select your plugin in ChatGPT or Dot.</span></p>
       <p class="muted"><a href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer" data-i18n="OpenAI 隧道管理">OpenAI tunnel management</a> · <a href="https://platform.openai.com/settings/organization/api-keys" target="_blank" rel="noopener noreferrer" data-i18n="OpenAI API 密钥">OpenAI API keys</a> · <a href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener noreferrer" data-i18n="ChatGPT 连接器设置">ChatGPT connector settings</a></p>
+      <div id="turnkeyHeroCard" class="turnkey-hero" role="group" aria-labelledby="turnkeyHeroTitle">
+        <h3 id="turnkeyHeroTitle" data-i18n="快速打通：完整 Windows 控制与开机/浏览器自愈">Express setup: full Windows control &amp; auto-recovery</h3>
+        <p id="turnkeyHeroSteps" class="muted" data-i18n="步骤 1：勾选同意并运行下方配置（完成桥接授权、内置完整 MCP 升级与自愈） → 步骤 2：在上方 ChatGPT 插件页绑定隧道或点击刷新 → 步骤 3：复制下方维护提示词交给 Dot 自检与操控。">Step 1: Check consent and run express setup below (bridge access, built-in full MCP upgrade, and auto-recovery) → Step 2: Bind your tunnel or click Refresh in ChatGPT Plugins above → Step 3: Copy the maintenance prompt below for Dot.</p>
+        <label class="consent" for="turnkeyUpgradeFullMcp"><input id="turnkeyUpgradeFullMcp" type="checkbox" checked><span data-i18n="同时将当前隧道升级为内置 18 工具完整当前用户 Windows 控制 MCP（含无限制 PowerShell、全盘文件读写编辑、长时交互进程与任意 OpenSSH 跳板，自动备份原配置）">Also upgrade the active tunnel to the built-in 18-tool current-user Windows control MCP (PowerShell, filesystem, background processes, and OpenSSH jump-host; backs up previous profile)</span></label>
+        <label class="consent" for="turnkeyConsent"><input id="turnkeyConsent" type="checkbox" aria-describedby="turnkeyHeroSteps"><span data-i18n="我理解当前账户完整本机控制及恢复已暂停/已撤销官方运行时访问的风险，并同意授权本机桥接、升级所选 MCP 及开启登录与浏览器自动恢复。">I understand the risks of current-account device control and restoring paused or revoked official runtime access, and consent to local bridge access, selected MCP upgrade, and sign-in plus browser auto-recovery.</span></label>
+        <div class="actions">
+          <button type="button" id="turnkeyFullSetup" class="turnkey-primary-button" data-i18n="全自动打通完整 Windows 控制与自愈" disabled>Set up full Windows control &amp; auto-recovery</button>
+          <button type="button" id="turnkeyOpenSetup" data-i18n="首次安装：打开 Windows 安装指南" hidden>First-time setup: Open Installation guide</button>
+          <button type="button" id="turnkeyCopyPrompt" data-i18n="复制交给 Dot 的自检与操控提示词" hidden>Copy prompt for Dot self-check &amp; control</button>
+        </div>
+        <p id="turnkeyFeedback" class="feedback" role="status" aria-live="polite">Check consent above to run express setup.</p>
+      </div>
       <p class="muted" data-i18n="只读识别当前用户已有的官方 MCP 配置与隧道健康；不安装、不重连、不修改现有连接。">Read-only detection of the current user's official MCP configuration and tunnel health. It does not install, reconnect or modify an existing connection.</p>
       <dl class="status-grid">
         <dt data-i18n="MCP 配置">MCP configuration</dt><dd id="officialMcp" data-i18n="未验证">Not verified</dd>
@@ -56,6 +68,7 @@
         <p class="muted" data-i18n="默认关闭。仅在已启用、配置有效、未撤销且隧道未就绪或 MCP 初始化失败时尝试修复；结果未知时不会自动重试。">Off by default. Repairs only an adopted, configured, unpaused runtime whose tunnel is not ready or whose MCP initialization failed. An unknown outcome is never retried automatically.</p>
         <div class="actions">
           <button type="button" id="officialEnableAutoRecovery" aria-haspopup="dialog" data-i18n="开启开机与浏览器自动恢复" disabled>Enable reboot &amp; browser auto-recovery</button>
+          <button type="button" id="officialUpgradeFullMcp" aria-haspopup="dialog" data-i18n="升级为内置完整 Windows 控制 MCP" disabled>Upgrade to built-in full Windows MCP</button>
           <button type="button" id="officialRuntimeAdopt" aria-haspopup="dialog" data-i18n="启用现有官方运行时" disabled>Adopt existing official runtime</button>
           <button type="button" id="officialRuntimeRepair" aria-haspopup="dialog" data-i18n="修复官方运行时" disabled>Repair official runtime</button>
           <button type="button" id="officialRuntimeRevoke" aria-haspopup="dialog" data-i18n="撤销官方运行时设备访问" disabled>Revoke official runtime device access</button>
@@ -74,7 +87,7 @@
             <label for="fleetAliasInput"><span data-i18n="新配置别名（英文小写字母/数字/连字符）">New alias (lowercase letters, digits, hyphens)</span><input id="fleetAliasInput" type="text" placeholder="dot-account-2" autocomplete="off" spellcheck="false" disabled></label>
             <label for="fleetTunnelIdInput"><span data-i18n="OpenAI 隧道编号（tunnel_...）">OpenAI tunnel ID (tunnel_...)</span><input id="fleetTunnelIdInput" type="text" placeholder="tunnel_..." autocomplete="off" spellcheck="false" disabled></label>
             <label for="fleetApiKeyRefInput"><span data-i18n="密钥引用（仅填 file: 路径或 env: 变量名）">Key reference (file: path or env: variable only)</span><input id="fleetApiKeyRefInput" type="text" placeholder="file:D:/.../OpenAI_API_KEY_2.txt or env:TUNNEL_KEY_2" autocomplete="off" spellcheck="false" disabled></label>
-            <label for="fleetMcpCommandInput"><span data-i18n="MCP 服务命令（留空复用现有主命令）">MCP server command (leave blank to reuse existing command)</span><input id="fleetMcpCommandInput" type="text" placeholder="C:/PROGRA~1/nodejs/node.exe D:/.../server.cjs" autocomplete="off" spellcheck="false" disabled></label>
+            <label for="fleetMcpCommandInput"><span data-i18n="MCP 服务命令（留空默认内置 18 工具完整 Windows 控制 MCP）">MCP server command (leave blank for built-in 18-tool Windows MCP)</span><input id="fleetMcpCommandInput" type="text" placeholder="Leave blank for built-in 18-tool Windows MCP" autocomplete="off" spellcheck="false" disabled></label>
             <div class="actions">
               <button type="button" id="provisionOfficialAlias" data-i18n="创建并启动独立账号隧道" disabled>Provision &amp; start account tunnel</button>
             </div>

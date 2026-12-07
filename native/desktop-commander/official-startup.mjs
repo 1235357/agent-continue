@@ -218,7 +218,7 @@ export function officialStartupRepairDecision({ record, control, operation } = {
   if (control.paused !== false) return { allowed: false, reason: 'paused-or-revoked' };
   if (record.profileSha256 !== control.profileSha256) return { allowed: false, reason: 'profile-drift' };
   if (control.client !== 'stopped') return { allowed: false, reason: 'client-not-stopped' };
-  if (operation?.action === 'repair' && ['unknown', 'in-progress'].includes(operation.status)) return { allowed: false, reason: 'unknown-repair' };
+  if (['repair', 'upgrade-mcp'].includes(operation?.action) && ['unknown', 'in-progress'].includes(operation.status)) return { allowed: false, reason: 'unknown-repair' };
   if (control.configuration !== 'configured') return { allowed: false, reason: 'configuration-unverified' };
   return { allowed: true };
 }

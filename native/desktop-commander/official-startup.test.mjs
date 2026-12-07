@@ -193,3 +193,19 @@ test('default official startup state follows LOCALAPPDATA without exposing paths
     'C:\\Users\\tester\\AppData\\Local\\AgentContinue\\official-runtime-startup.json');
   assert.equal(defaultOfficialStartupState({}), null);
 });
+
+test('officialStartupRepairDecision refuses unknown or in-progress upgrade-mcp operations', async () => {
+  const { officialStartupRepairDecision } = await import('./official-startup.mjs');
+  const record = { enabled: true, profileSha256: 'a'.repeat(64) };
+  const control = { paused: false, profileSha256: 'a'.repeat(64), client: 'stopped', configuration: 'configured' };
+  for (const status of ['unknown', 'in-progress']) {
+    assert.deepEqual(
+      officialStartupRepairDecision({ record, control, operation: { id: 'up-1', action: 'upgrade-mcp', status } }),
+      { allowed: false, reason: 'unknown-repair' },
+    );
+  }
+  assert.deepEqual(
+    officialStartupRepairDecision({ record, control, operation: { id: 'up-1', action: 'upgrade-mcp', status: 'settled' } }),
+    { allowed: true },
+  );
+});

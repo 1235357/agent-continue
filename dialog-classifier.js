@@ -398,12 +398,21 @@
         firstSeenMap.delete(dialog);
         continue;
       }
-      // Non-modal Radix popovers (model pickers, workspace/tool popovers) render
-      // role="dialog" without aria-modal="true" alongside the active composer.
+      // Non-modal anchored popovers (Radix / Floating UI / Base UI model pickers,
+      // workspace/tool popovers) render role="dialog" without aria-modal="true"
+      // alongside the active composer.
+      const hasDialogAttr = (el, attr) => typeof el?.hasAttribute === 'function' ? el.hasAttribute(attr) : el?.getAttribute?.(attr) != null;
+      const isAnchoredPopover = hasDialogAttr(dialog, 'data-side')
+        || hasDialogAttr(dialog, 'data-placement')
+        || hasDialogAttr(dialog, 'data-align')
+        || hasDialogAttr(dialog, 'data-floating-ui-focusable')
+        || hasDialogAttr(dialog, 'data-radix-popover-content')
+        || hasDialogAttr(dialog, 'data-radix-menu-content')
+        || Boolean(dialog.closest?.('[data-radix-popper-content-wrapper], [data-popover], [data-positioner]'));
       if (hasComposer
           && dialog.getAttribute('role') === 'dialog'
           && dialog.getAttribute('aria-modal') !== 'true'
-          && (dialog.hasAttribute?.('data-side') || dialog.closest?.('[data-radix-popper-content-wrapper]'))
+          && isAnchoredPopover
           && !hasCaptchaOrSessionText
           && !hasSensitiveWidget
           && !/(?:sign\s*in|log\s*in|oauth|登录|授权登录)/i.test(dlgText)) {

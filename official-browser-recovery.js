@@ -187,6 +187,11 @@ export function createOfficialBrowserRecovery({
           const fleetResult = await recoverOfficialTunnelFleet(runtime, fleetId, 60000, activeHost);
           if (fleetResult?.kind === 'observed' && fleetResult.operation?.status === 'settled') {
             fleetRecovered = true;
+          } else if (fleetResult?.kind === 'observed' && fleetResult.operation?.status === 'not-executed' &&
+              fleetResult.fleet?.fleetAvailable === true && Array.isArray(fleetResult.fleet.aliases) &&
+              fleetResult.fleet.aliases.filter(item => item.paused === false).every(item =>
+                item.configuration === 'configured' && item.client === 'running' && item.tunnel === 'ready' && item.mcpState !== 'failed')) {
+            fleetPendingRetry = false;
           } else {
             fleetPendingRetry = true;
           }

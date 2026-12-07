@@ -46,7 +46,7 @@ test('command-only bootstrap excludes legacy EXE launcher sources from its packa
     assert.equal(meta.files.includes(name), false, `legacy launcher must not ship through npm: ${name}`);
   }
   assert.ok(meta.scripts.test.includes('native-launcher.test.mjs'));
-  assert.equal(RUNTIME_FILES.length, 25);
+  assert.equal(RUNTIME_FILES.length, 26);
   assert.ok(RUNTIME_FILES.includes('device-server.mjs'));
   assert.ok(RUNTIME_FILES.includes('device-ssh.mjs'));
   assert.ok(sources.every(name => !RUNTIME_FILES.includes(name)));

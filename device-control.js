@@ -456,6 +456,45 @@ export async function controlOfficialRuntime(runtime, action, id = crypto.random
   } finally { clearTimeout(timer); }
 }
 
+export async function upgradeOfficialRuntimeMcp(runtime, id = crypto.randomUUID(), timeoutMs = 45000, host = HOST) {
+  const bridgeAction = 'official-runtime-upgrade-mcp';
+  if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) {
+    throw new Error('invalid_request');
+  }
+  const request = Object.freeze({ version: 1, id, action: bridgeAction });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state', 'operation']) ||
+        response.version !== 1 || response.id !== id || response.action !== bridgeAction ||
+        typeof response.ok !== 'boolean') {
+      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'response' });
+    }
+    if (!response.ok) {
+      reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'rejected', 'rejected', { requestId: id, failureStage: 'response' });
+      return { kind: 'rejected' };
+    }
+    const s = response.state, op = response.operation;
+    if (!validOfficialState(s) || !exactKeys(op, ['id', 'action', 'status']) ||
+        op.id !== id || op.action !== 'upgrade-mcp' ||
+        !['in-progress', 'settled', 'not-executed', 'unknown'].includes(op.status)) {
+      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
+    }
+    reportBridgeDiagnostic(runtime, bridgeAction, host, startedAt, 'observed', 'observed', {
+      requestId: id, operationId: op.id, operationAction: op.action, operationStatus: op.status,
+      officialState: s,
+    });
+    return { kind: 'observed', state: Object.freeze({ ...s }), operation: Object.freeze({ ...op }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, bridgeAction, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
+  } finally { clearTimeout(timer); }
+}
+
 export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST) {
   if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
       ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');

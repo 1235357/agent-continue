@@ -192,7 +192,7 @@ jobs:
       - run: npm test
       - name: Verify Windows startup recovery readback
         if: runner.os == 'Windows'
-        run: node --test official-startup-runtime.test.mjs
+        run: node --test official-startup-runtime.test.mjs official-startup.test.mjs runtime-diagnostics.test.mjs
       - name: Verify fresh current-account setup with local fixtures only
         run: node --test ../../tests/current-account-setup-tests.mjs ../../tests/current-account-native-protocol-tests.mjs ../../tests/current-account-setup-integration-tests.mjs ../../tests/current-account-installer-runner-tests.mjs
       - uses: actions/setup-python@v6

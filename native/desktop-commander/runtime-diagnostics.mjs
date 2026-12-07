@@ -3,8 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync, spawn as nodeSpawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { readState } from './runtime.mjs';
 import { inspectTunnelProfile } from './profile.mjs';
+import {
+  defaultOfficialStartupState,
+  readOfficialStartupRecord,
+  validUserSid,
+  writeOfficialStartupRecord,
+} from './official-startup.mjs';
 
 const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -369,6 +376,7 @@ const officialControlFormat = 'agent-continue-official-runtime';
 const officialOperationFormat = 'agent-continue-official-operation';
 const officialLockFormat = 'agent-continue-official-lock';
 const officialActions = new Set(['adopt', 'repair', 'revoke']);
+const officialOperationActions = new Set(['adopt', 'repair', 'revoke', 'upgrade-mcp']);
 const officialOperationStatuses = new Set(['in-progress', 'settled', 'not-executed', 'unknown']);
 const officialControlKeys = ['format', 'version', 'paused', 'alias', 'profileSha256', 'clientPath'];
 const officialOperationKeys = ['format', 'version', 'id', 'action', 'status'];
@@ -430,7 +438,7 @@ function readOfficialOperation(file) {
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(record.bytes));
     if (!exact(value, officialOperationKeys) || value.format !== officialOperationFormat || value.version !== 1 ||
         typeof value.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(value.id) ||
-        !officialActions.has(value.action) || !officialOperationStatuses.has(value.status)) {
+        !officialOperationActions.has(value.action) || !officialOperationStatuses.has(value.status)) {
       throw new Error('invalid_official_operation');
     }
     return Object.freeze({ id: value.id, action: value.action, status: value.status });
@@ -661,7 +669,7 @@ export async function controlOfficialRuntime(action, options = {}) {
     profiles: process.env.APPDATA ? path.join(process.env.APPDATA, 'tunnel-client') : null,
     health: process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'state', 'tunnel-client', 'health') : null,
     repairState: defaultOfficialRepairState(), clientPath: null, discoverClient: null, startOnly: false,
-    inspectClient: null,
+    inspectClient: null, inspectProcesses: null,
     fetch: globalThis.fetch, now: () => Date.now(), uptimeSeconds: () => os.uptime(),
     spawn: nodeSpawn, isAlive: officialProcessAlive,
     commandTimeoutMs: 30000, readyTimeoutMs: 15000, pollIntervalMs: 100 };
@@ -669,6 +677,7 @@ export async function controlOfficialRuntime(action, options = {}) {
       Object.keys(options).some(key => !Object.hasOwn(defaults, key))) throw new Error('invalid_official_control_request');
   const io = { ...defaults, ...options };
   if (io.inspectClient !== null && typeof io.inspectClient !== 'function') throw new Error('invalid_official_control_request');
+  if (io.inspectProcesses !== null && typeof io.inspectProcesses !== 'function') throw new Error('invalid_official_control_request');
   if (typeof io.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(io.id) ||
       !['win32', 'linux', 'darwin'].includes(io.platform) || !io.env || typeof io.env !== 'object' ||
       typeof io.profiles !== 'string' || !path.isAbsolute(io.profiles) ||
@@ -686,8 +695,8 @@ export async function controlOfficialRuntime(action, options = {}) {
     throw new Error('invalid_official_control_request');
   }
   const statusOptions = { platform: io.platform, env: io.env, profiles: io.profiles, health: io.health,
-    repairState: io.repairState, inspectClient: io.inspectClient, fetch: io.fetch,
-    now: io.now, uptimeSeconds: io.uptimeSeconds };
+    repairState: io.repairState, inspectClient: io.inspectClient, inspectProcesses: io.inspectProcesses,
+    fetch: io.fetch, now: io.now, uptimeSeconds: io.uptimeSeconds };
   const operation = status => Object.freeze({ id: io.id, action, status });
   const result = async status => Object.freeze({ operation: operation(status), state: await readOfficialTunnelStatus(statusOptions) });
   if (io.platform !== 'win32' || io.repairState === null) return result('not-executed');
@@ -700,7 +709,7 @@ export async function controlOfficialRuntime(action, options = {}) {
     let previous;
     try { previous = readOfficialOperation(operationFile); }
     catch { return await result('not-executed'); }
-    if (action === 'repair' && previous?.action === 'repair' &&
+    if (action === 'repair' && ['repair', 'upgrade-mcp'].includes(previous?.action) &&
         ['unknown', 'in-progress'].includes(previous.status)) return await result('unknown');
     let control;
     try { control = readOfficialControl(io.repairState); }
@@ -736,8 +745,10 @@ export async function controlOfficialRuntime(action, options = {}) {
         return await result('not-executed');
       }
       try {
+        const candidateSha = crypto.createHash('sha256').update(candidate.bytes).digest('hex');
         writeOfficialRecord(io.repairState, { format: officialControlFormat, version: 1, paused: false,
-          alias: candidate.alias, profileSha256: crypto.createHash('sha256').update(candidate.bytes).digest('hex'), clientPath: client });
+          alias: candidate.alias, profileSha256: candidateSha, clientPath: client });
+        syncExistingFleetPauseFlag(io.repairState, candidate.alias, candidateSha, false, client);
         writeOfficialOperation(operationFile, io.id, action, 'settled');
       } catch { return await result('not-executed'); }
       return await result('settled');
@@ -750,6 +761,7 @@ export async function controlOfficialRuntime(action, options = {}) {
       try {
         writeOfficialRecord(io.repairState, { format: officialControlFormat, version: 1, paused: true,
           alias: control.alias, profileSha256: control.profileSha256, clientPath: control.clientPath });
+        syncExistingFleetPauseFlag(io.repairState, control.alias, control.profileSha256, true, control.clientPath);
         writeOfficialOperation(operationFile, io.id, action, 'in-progress');
       } catch { return await result('not-executed'); }
       const client = await resolveOfficialClientCandidate(io, control);
@@ -899,13 +911,14 @@ export async function readOfficialTunnelStatus(options = {}) {
     profiles: process.env.APPDATA ? path.join(process.env.APPDATA, 'tunnel-client') : null,
     health: process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'state', 'tunnel-client', 'health') : null,
     repairState: null,
-    inspectClient: null,
+    inspectClient: null, inspectProcesses: null,
     fetch: globalThis.fetch, now: () => Date.now(), uptimeSeconds: () => os.uptime(),
     diagnosticTimeoutMs: 4000 };
   if (!options || typeof options !== 'object' || Array.isArray(options) ||
       Object.keys(options).some(key => !Object.hasOwn(defaults, key))) throw new Error('invalid_diagnostic_options');
   const io = { ...defaults, ...options };
   if (io.inspectClient !== null && typeof io.inspectClient !== 'function') throw new Error('invalid_diagnostic_options');
+  if (io.inspectProcesses !== null && typeof io.inspectProcesses !== 'function') throw new Error('invalid_diagnostic_options');
   for (const key of ['fetch', 'now', 'uptimeSeconds']) {
     if (typeof io[key] !== 'function') throw new Error('invalid_diagnostic_options');
   }
@@ -1042,14 +1055,175 @@ function inspectScopedOfficialClient(io, control) {
   if (io.platform === 'win32' && control?.alias) {
     try {
       const fleet = readOfficialFleetRecord(defaultOfficialFleetState(io.repairState));
-      const procInfo = inspectOfficialProcessList(io.platform, io.env);
-      if (Object.keys(fleet.entries).length > 1 ||
+      const procInfo = typeof io.inspectProcesses === 'function'
+        ? io.inspectProcesses()
+        : inspectOfficialProcessList(io.platform, io.env);
+      if (typeof io.inspectProcesses === 'function' ||
+          Object.keys(fleet.entries).length > 1 ||
           procInfo.ok && procInfo.entries.some(item => item.alias && item.alias !== control.alias)) {
         return aliasClientStateFromProcesses(procInfo, control.alias, io);
       }
     } catch { }
   }
+  if (typeof io.inspectProcesses === 'function') {
+    try {
+      const procInfo = io.inspectProcesses();
+      if (procInfo?.ok) return officialClientStateFromCount(procInfo.entries.length);
+    } catch { }
+  }
   return inspectOfficialClient(io.platform, io.env);
+}
+
+function syncExistingFleetPauseFlag(repairState, alias, profileSha256, paused, clientPath) {
+  try {
+    const fleetFile = defaultOfficialFleetState(repairState);
+    if (!fleetFile || !fs.lstatSync(fleetFile, { throwIfNoEntry: false })) return;
+    const fleetRecord = readOfficialFleetRecord(fleetFile);
+    const existing = fleetRecord.entries[alias];
+    if (!existing || existing.profileSha256 !== profileSha256) return;
+    const nextEntries = {
+      ...fleetRecord.entries,
+      [alias]: {
+        paused,
+        alias,
+        profileSha256,
+        clientPath: validOfficialClient(clientPath) ?? existing.clientPath,
+      },
+    };
+    writeOfficialRecord(fleetFile, { format: officialFleetFormat, version: 1, entries: nextEntries });
+  } catch { }
+}
+
+const defaultFullMcpScriptPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'windows-full-mcp.mjs');
+const defaultUpgradeHelperPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'official-startup-maintenance.mjs');
+const winCmdMetachars = /[\s&()^;|<>%'!]/;
+
+export function isBuiltInFullWindowsMcpCommand(command) {
+  return typeof command === 'string' && /(?:^|[\\/"'])windows-full-mcp\.mjs(?:"|'|\s|$)/.test(command.trim());
+}
+
+function validNodeBinaryForMcp(file) {
+  try {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || file.length > 4096 || /[\x00-\x1f\x7f"]/.test(file)) return null;
+    const info = fs.lstatSync(file, { bigint: true });
+    if (!info.isFile() || info.isSymbolicLink() || info.ino === 0n) return null;
+    const resolved = path.resolve(file);
+    const base = path.basename(resolved).toLowerCase();
+    if (base !== 'node.exe' && base !== 'node') return null;
+    return resolved;
+  } catch { return null; }
+}
+
+function validFullMcpScriptFile(file) {
+  try {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || file.length > 4096 || /[\x00-\x1f\x7f"]/.test(file)) return null;
+    const info = fs.lstatSync(file, { bigint: true });
+    if (!info.isFile() || info.isSymbolicLink() || info.ino === 0n) return null;
+    const resolved = path.resolve(file);
+    if (path.basename(resolved) !== 'windows-full-mcp.mjs') return null;
+    return resolved;
+  } catch { return null; }
+}
+
+function formatWindowsMcpToken(filePath, env = process.env) {
+  let candidate = path.win32.resolve(filePath);
+  if (winCmdMetachars.test(candidate)) {
+    const dir = path.win32.dirname(candidate);
+    const leaf = path.win32.basename(candidate);
+    const systemRoot = env?.SystemRoot || env?.SYSTEMROOT || process.env.SystemRoot || 'C:\\Windows';
+    const comspec = env?.ComSpec || env?.COMSPEC || process.env.ComSpec || path.win32.join(systemRoot, 'System32', 'cmd.exe');
+    try {
+      const res = spawnSync(
+        comspec,
+        ['/d', '/s', '/c', '"for %I in ("%AC_SHORT_DIR%") do @echo %~sI"'],
+        {
+          windowsVerbatimArguments: true,
+          windowsHide: true,
+          encoding: 'utf8',
+          timeout: 1500,
+          env: { ...process.env, ...(env || {}), AC_SHORT_DIR: dir },
+        }
+      );
+      if (!res.error && res.status === 0 && typeof res.stdout === 'string') {
+        const shortDir = res.stdout.split(/\r?\n/).map(line => line.trim()).find(Boolean);
+        if (shortDir && !/[\x00-\x1f\x7f"]/.test(shortDir)) {
+          const joined = path.win32.join(shortDir, leaf);
+          if (fs.realpathSync.native(joined).toLowerCase() === fs.realpathSync.native(candidate).toLowerCase()) {
+            candidate = joined;
+          }
+        }
+      }
+    } catch { }
+  }
+  const normalized = candidate.replaceAll('\\', '/');
+  return winCmdMetachars.test(normalized)
+    ? { token: `"${normalized}"`, quoted: true }
+    : { token: normalized, quoted: false };
+}
+
+export function resolveBuiltInFullWindowsMcpCommand(options = {}) {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const nodeCandidates = [
+    options.execPath ?? null,
+    process.execPath,
+    typeof env?.LOCALAPPDATA === 'string' && path.isAbsolute(env.LOCALAPPDATA)
+      ? path.join(env.LOCALAPPDATA, 'AgentContinue', 'runtime', 'node.exe') : null,
+    typeof env?.ProgramFiles === 'string' && path.isAbsolute(env.ProgramFiles)
+      ? path.join(env.ProgramFiles, 'nodejs', 'node.exe') : null,
+  ];
+  let nodeFile = null;
+  for (const item of nodeCandidates) {
+    if (!item) continue;
+    nodeFile = validNodeBinaryForMcp(item);
+    if (nodeFile) break;
+  }
+  const scriptFile = validFullMcpScriptFile(options.fullMcpScriptPath ?? defaultFullMcpScriptPath);
+  if (!nodeFile || !scriptFile) return null;
+  if (platform === 'win32') {
+    const nodeTok = formatWindowsMcpToken(nodeFile, env);
+    const scriptTok = formatWindowsMcpToken(scriptFile, env);
+    if (nodeTok.quoted && scriptTok.quoted) return null;
+    return `${nodeTok.token} ${scriptTok.token}`;
+  }
+  const quotePosix = value => /\s/.test(value) ? `"${value}"` : value;
+  return `${quotePosix(nodeFile)} ${quotePosix(scriptFile)}`;
+}
+
+function hashRegularFileForUpgrade(file, limit = 1024n * 1024n) {
+  try {
+    if (typeof file !== 'string' || !path.isAbsolute(file)) return null;
+    const info = fs.lstatSync(file, { bigint: true });
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1n || info.size === 0n || info.size > limit) return null;
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch { return null; }
+}
+
+function readCurrentSidForUpgrade(env = process.env) {
+  if (process.platform !== 'win32') return null;
+  const systemRoot = env?.SystemRoot || 'C:\\Windows';
+  const whoami = path.win32.join(systemRoot, 'System32', 'whoami.exe');
+  try {
+    const result = spawnSync(whoami, ['/user', '/fo', 'csv', '/nh'],
+      { encoding: 'utf8', env, windowsHide: true, timeout: 3000 });
+    if (result.error || result.status !== 0 || typeof result.stdout !== 'string') return null;
+    const match = result.stdout.match(/^"[^"]+","([^"\r\n]+)"\r?\n?$/);
+    return match && validUserSid(match[1]) ? match[1] : null;
+  } catch { return null; }
+}
+
+function writeAtomicBytes(targetFile, bytes) {
+  ensureOfficialControlRoot(targetFile);
+  const temporary = path.join(path.dirname(targetFile), '.' + path.basename(targetFile) + '.' + crypto.randomUUID() + '.tmp');
+  let created = false;
+  try {
+    fs.writeFileSync(temporary, bytes, { flag: 'wx', mode: 0o600 });
+    created = true;
+    fs.renameSync(temporary, targetFile);
+  } catch {
+    if (created) { try { fs.unlinkSync(temporary); } catch { } }
+    throw new Error('official_profile_write_failed');
+  }
 }
 
 function defaultOfficialFleetState(repairState = defaultOfficialRepairState()) {
@@ -1294,6 +1468,7 @@ export async function controlOfficialTunnelAlias(action, options = {}) {
     profiles: process.env.APPDATA ? path.join(process.env.APPDATA, 'tunnel-client') : null,
     health: process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'state', 'tunnel-client', 'health') : null,
     repairState: defaultOfficialRepairState(), fleetState: null, clientPath: null, discoverClient: null,
+    execPath: null, fullMcpScriptPath: null,
     inspectProcesses: null, inspectAliasClient: null,
     fetch: globalThis.fetch, now: () => Date.now(), uptimeSeconds: () => os.uptime(),
     spawn: nodeSpawn, isAlive: officialProcessAlive,
@@ -1310,6 +1485,8 @@ export async function controlOfficialTunnelAlias(action, options = {}) {
       io.fleetState !== null && (typeof io.fleetState !== 'string' || !path.isAbsolute(io.fleetState)) ||
       io.repairState !== null && (typeof io.repairState !== 'string' || !path.isAbsolute(io.repairState)) ||
       io.clientPath !== null && (typeof io.clientPath !== 'string' || !path.isAbsolute(io.clientPath)) ||
+      io.execPath !== null && (typeof io.execPath !== 'string' || !path.isAbsolute(io.execPath)) ||
+      io.fullMcpScriptPath !== null && (typeof io.fullMcpScriptPath !== 'string' || !path.isAbsolute(io.fullMcpScriptPath)) ||
       typeof io.adoptIfUnbound !== 'boolean' || typeof io.startOnly !== 'boolean' ||
       !Number.isInteger(io.commandTimeoutMs) || io.commandTimeoutMs < 1000 || io.commandTimeoutMs > 60000 ||
       !Number.isInteger(io.readyTimeoutMs) || io.readyTimeoutMs < 1000 || io.readyTimeoutMs > 60000 ||
@@ -1348,6 +1525,15 @@ export async function controlOfficialTunnelAlias(action, options = {}) {
     if (legacyControl && !Object.hasOwn(entries, legacyControl.alias)) {
       entries[legacyControl.alias] = legacyControl;
     }
+    let prevOp = null;
+    if (io.repairState) {
+      const operationFile = path.join(path.dirname(io.repairState), 'official-runtime-operation.json');
+      try { prevOp = readOfficialOperation(operationFile); }
+      catch { return await result('not-executed'); }
+    }
+    const primaryFenceActive = Boolean(
+      prevOp && ['repair', 'upgrade-mcp'].includes(prevOp.action) && ['unknown', 'in-progress'].includes(prevOp.status)
+    );
     const saveFleet = nextEntries => {
       writeOfficialRecord(io.fleetState, { format: officialFleetFormat, version: 1, entries: nextEntries });
     };
@@ -1358,8 +1544,11 @@ export async function controlOfficialTunnelAlias(action, options = {}) {
       let profilesList;
       try { profilesList = listOfficialProfilesRaw(io); }
       catch { profilesList = { valid: [], invalidAliases: [] }; }
-      const fallbackCmd = profilesList.valid[0]?.value?.mcp?.commands?.[0]?.command ?? null;
-      const mcpCmd = io.mcpCommand ? io.mcpCommand.trim() : fallbackCmd;
+      const rawRequestedCmd = io.mcpCommand ? io.mcpCommand.trim() : null;
+      const fallbackCmd = profilesList.valid[0]?.value?.mcp?.commands?.[0]?.command ?? resolveBuiltInFullWindowsMcpCommand(io);
+      const mcpCmd = rawRequestedCmd === '@builtin-full-windows-mcp'
+        ? resolveBuiltInFullWindowsMcpCommand(io)
+        : (rawRequestedCmd || fallbackCmd);
       const client = await resolveOfficialClientCandidate(io, legacyControl ?? Object.values(entries)[0] ?? null);
       if (!mcpCmd || !client) return await result('not-executed');
       const healthRoot = io.health || officialHealthRoots(io)[0] || path.join(os.homedir(), '.local', 'state', 'tunnel-client', 'health');
@@ -1386,6 +1575,19 @@ export async function controlOfficialTunnelAlias(action, options = {}) {
       saveFleet(entries);
       const parsed = officialProfile(yamlBytes, io.alias, officialHealthRoots(io));
       if (!parsed) return await result('not-executed');
+      if (io.repairState && !legacyControl && !fs.lstatSync(io.repairState, { throwIfNoEntry: false }) &&
+          profilesList.valid.length === 0 && profilesList.invalidAliases.length === 0) {
+        try {
+          writeOfficialRecord(io.repairState, {
+            format: officialControlFormat,
+            version: 1,
+            paused: false,
+            alias: io.alias,
+            profileSha256: sha,
+            clientPath: client,
+          });
+        } catch { }
+      }
       const procInfo = typeof io.inspectProcesses === 'function' ? io.inspectProcesses() : inspectOfficialProcessList(io.platform, io.env);
       const status = await repairSingleAliasCandidate({ io, candidate: { alias: io.alias, ...parsed }, client, procInfo });
       return await result(status === 'not-executed' ? 'unknown' : status);
@@ -1399,6 +1601,7 @@ export async function controlOfficialTunnelAlias(action, options = {}) {
       const procInfo = typeof io.inspectProcesses === 'function' ? io.inspectProcesses() : inspectOfficialProcessList(io.platform, io.env);
       let anyAttempted = false, anyUnknown = false, anySettled = false;
       for (const candidate of profileList.valid) {
+        if (primaryFenceActive && (!legacyControl || candidate.alias === legacyControl.alias)) continue;
         const saved = entries[candidate.alias];
         if (!saved || saved.paused !== false) continue;
         const sha = crypto.createHash('sha256').update(candidate.bytes).digest('hex');
@@ -1440,6 +1643,7 @@ export async function controlOfficialTunnelAlias(action, options = {}) {
       return await result(status);
     }
     // action === 'repair'
+    if (primaryFenceActive && (!legacyControl || io.alias === legacyControl.alias)) return await result('unknown');
     if (!candidate) return await result('not-executed');
     const sha = crypto.createHash('sha256').update(candidate.bytes).digest('hex');
     let activeSaved = saved;
@@ -1460,6 +1664,298 @@ export async function controlOfficialTunnelAlias(action, options = {}) {
     }
     const procInfo = typeof io.inspectProcesses === 'function' ? io.inspectProcesses() : inspectOfficialProcessList(io.platform, io.env);
     const status = await repairSingleAliasCandidate({ io, candidate, client, procInfo });
+    return await result(status);
+  } finally { release?.(); }
+}
+
+export async function upgradeOfficialRuntimeMcp(options = {}) {
+  const defaults = {
+    id: null,
+    platform: process.platform,
+    env: process.env,
+    profiles: process.env.APPDATA ? path.join(process.env.APPDATA, 'tunnel-client') : null,
+    health: process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'state', 'tunnel-client', 'health') : null,
+    repairState: defaultOfficialRepairState(),
+    fleetState: null,
+    startupFile: null,
+    currentSid: null,
+    helperPath: null,
+    helperSha256: null,
+    execPath: null,
+    fullMcpScriptPath: null,
+    clientPath: null,
+    discoverClient: null,
+    inspectClient: null,
+    inspectProcesses: null,
+    fetch: globalThis.fetch,
+    now: () => Date.now(),
+    uptimeSeconds: () => os.uptime(),
+    spawn: nodeSpawn,
+    isAlive: officialProcessAlive,
+    commandTimeoutMs: 30000,
+    readyTimeoutMs: 15000,
+    pollIntervalMs: 100,
+  };
+  if (!options || typeof options !== 'object' || Array.isArray(options) ||
+      Object.keys(options).some(key => !Object.hasOwn(defaults, key))) {
+    throw new Error('invalid_official_control_request');
+  }
+  const io = { ...defaults, ...options };
+  if (io.inspectClient !== null && typeof io.inspectClient !== 'function') throw new Error('invalid_official_control_request');
+  if (io.inspectProcesses !== null && typeof io.inspectProcesses !== 'function') throw new Error('invalid_official_control_request');
+  if (typeof io.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(io.id) ||
+      !['win32', 'linux', 'darwin'].includes(io.platform) || !io.env || typeof io.env !== 'object' ||
+      typeof io.profiles !== 'string' || !path.isAbsolute(io.profiles) ||
+      io.health !== null && (typeof io.health !== 'string' || !path.isAbsolute(io.health)) ||
+      io.repairState !== null && (typeof io.repairState !== 'string' || !path.isAbsolute(io.repairState)) ||
+      io.fleetState !== null && (typeof io.fleetState !== 'string' || !path.isAbsolute(io.fleetState)) ||
+      io.startupFile !== null && (typeof io.startupFile !== 'string' || !path.isAbsolute(io.startupFile)) ||
+      io.currentSid !== null && (typeof io.currentSid !== 'string' || !validUserSid(io.currentSid)) ||
+      io.helperPath !== null && (typeof io.helperPath !== 'string' || !path.isAbsolute(io.helperPath)) ||
+      io.helperSha256 !== null && (typeof io.helperSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(io.helperSha256)) ||
+      io.execPath !== null && (typeof io.execPath !== 'string' || !path.isAbsolute(io.execPath)) ||
+      io.fullMcpScriptPath !== null && (typeof io.fullMcpScriptPath !== 'string' || !path.isAbsolute(io.fullMcpScriptPath)) ||
+      io.clientPath !== null && (typeof io.clientPath !== 'string' || !path.isAbsolute(io.clientPath)) ||
+      io.discoverClient !== null && typeof io.discoverClient !== 'function' ||
+      typeof io.fetch !== 'function' || typeof io.now !== 'function' || typeof io.uptimeSeconds !== 'function' ||
+      typeof io.spawn !== 'function' || typeof io.isAlive !== 'function' ||
+      !Number.isInteger(io.commandTimeoutMs) || io.commandTimeoutMs < 1000 || io.commandTimeoutMs > 60000 ||
+      !Number.isInteger(io.readyTimeoutMs) || io.readyTimeoutMs < 1000 || io.readyTimeoutMs > 60000 ||
+      !Number.isInteger(io.pollIntervalMs) || io.pollIntervalMs < 10 || io.pollIntervalMs > 1000) {
+    throw new Error('invalid_official_control_request');
+  }
+  if (io.fleetState === null) io.fleetState = defaultOfficialFleetState(io.repairState);
+  if (io.startupFile === null) {
+    io.startupFile = typeof io.repairState === 'string' && path.isAbsolute(io.repairState)
+      ? path.join(path.dirname(io.repairState), 'official-runtime-startup.json')
+      : defaultOfficialStartupState(io.env);
+  }
+  const statusOptions = {
+    platform: io.platform, env: io.env, profiles: io.profiles, health: io.health,
+    repairState: io.repairState, inspectClient: io.inspectClient, inspectProcesses: io.inspectProcesses,
+    fetch: io.fetch, now: io.now, uptimeSeconds: io.uptimeSeconds,
+  };
+  const action = 'upgrade-mcp';
+  const result = async status => Object.freeze({
+    operation: Object.freeze({ id: io.id, action, status }),
+    state: await readOfficialTunnelStatus(statusOptions),
+  });
+  if (io.platform !== 'win32' || io.repairState === null) return result('not-executed');
+  let release;
+  try { release = acquireOfficialRuntimeLock(io.repairState, io.isAlive); }
+  catch { return result('not-executed'); }
+  const operationFile = path.join(path.dirname(io.repairState), 'official-runtime-operation.json');
+  try {
+    let previous;
+    try { previous = readOfficialOperation(operationFile); }
+    catch { return await result('not-executed'); }
+    if (previous?.id === io.id) {
+      return await result(previous.status === 'in-progress' ? 'unknown' : previous.status);
+    }
+    if (['repair', 'upgrade-mcp'].includes(previous?.action) &&
+        ['unknown', 'in-progress'].includes(previous.status)) {
+      return await result('unknown');
+    }
+    let control = null;
+    try {
+      if (fs.lstatSync(io.repairState, { throwIfNoEntry: false })) {
+        control = readOfficialControl(io.repairState);
+        if (!control) throw new Error('invalid_official_control_state');
+      }
+    } catch {
+      try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
+      return await result('not-executed');
+    }
+    if (control && control.paused !== false) {
+      try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
+      return await result('not-executed');
+    }
+    let all;
+    try { all = officialCandidates(io); }
+    catch { all = []; }
+    let candidate = null;
+    if (control) {
+      candidate = all.find(item => item.alias === control.alias &&
+        crypto.createHash('sha256').update(item.bytes).digest('hex') === control.profileSha256) ?? null;
+    } else if (all.length === 1) {
+      candidate = all[0];
+    } else if (all.length > 1) {
+      const readyCandidates = [];
+      for (const item of all) {
+        if (await officialTunnelState(item, io) === 'ready') readyCandidates.push(item);
+      }
+      if (readyCandidates.length === 1) candidate = readyCandidates[0];
+    }
+    if (!candidate || candidate.value.mcp.commands.length !== 1) {
+      try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
+      return await result('not-executed');
+    }
+    const fullMcpCmd = resolveBuiltInFullWindowsMcpCommand(io);
+    const client = await resolveOfficialClientCandidate(io, control);
+    let observedClient = 'unknown';
+    try {
+      observedClient = io.inspectClient
+        ? io.inspectClient()
+        : inspectScopedOfficialClient(io, control ?? { alias: candidate.alias });
+    } catch { observedClient = 'unknown'; }
+    if (!fullMcpCmd || !client || !['running', 'stopped'].includes(observedClient)) {
+      try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
+      return await result('not-executed');
+    }
+    let fleetRecord = { format: officialFleetFormat, version: 1, entries: {} };
+    if (io.fleetState) {
+      try { fleetRecord = readOfficialFleetRecord(io.fleetState); }
+      catch {
+        try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
+        return await result('not-executed');
+      }
+    }
+    let startupRecord = null;
+    try {
+      startupRecord = typeof io.startupFile === 'string' && fs.lstatSync(io.startupFile, { throwIfNoEntry: false })
+        ? readOfficialStartupRecord(io.startupFile)
+        : null;
+    } catch { startupRecord = 'invalid'; }
+
+    const oldSha = crypto.createHash('sha256').update(candidate.bytes).digest('hex');
+    const currentCmd = candidate.value.mcp.commands[0].command;
+    const alreadyConfigured = currentCmd === fullMcpCmd && candidate.value.mcp.stdio_send_initialized_notification === true;
+    const updatedDoc = {
+      ...candidate.value,
+      mcp: {
+        ...candidate.value.mcp,
+        stdio_send_initialized_notification: true,
+        commands: [{ ...candidate.value.mcp.commands[0], command: fullMcpCmd }],
+      },
+    };
+    const nextBytes = alreadyConfigured
+      ? candidate.bytes
+      : Buffer.from(JSON.stringify(updatedDoc, null, 2) + '\n', 'utf8');
+    const nextSha = alreadyConfigured
+      ? oldSha
+      : crypto.createHash('sha256').update(nextBytes).digest('hex');
+    const updatedParsed = alreadyConfigured
+      ? { file: candidate.file, value: candidate.value, bytes: candidate.bytes }
+      : officialProfile(nextBytes, candidate.alias, officialHealthRoots(io));
+    if (!updatedParsed) {
+      try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
+      return await result('not-executed');
+    }
+    const updatedCandidate = { alias: candidate.alias, ...updatedParsed };
+
+    const syncStartupDigestIfMatching = () => {
+      if (!startupRecord || startupRecord === 'invalid' || typeof io.startupFile !== 'string') return;
+      const sid = io.currentSid ?? readCurrentSidForUpgrade(io.env);
+      const helperPath = io.helperPath ?? defaultUpgradeHelperPath;
+      const helperSha = io.helperSha256 ?? hashRegularFileForUpgrade(helperPath);
+      if (sid !== null && helperSha !== null &&
+          startupRecord.userSid === sid &&
+          startupRecord.helperPath === helperPath &&
+          startupRecord.profileSha256 === oldSha) {
+        try {
+          writeOfficialStartupRecord(io.startupFile, {
+            ...startupRecord,
+            helperSha256: helperSha,
+            profileSha256: nextSha,
+          });
+        } catch { }
+      }
+    };
+
+    const syncBindingFiles = () => {
+      writeOfficialRecord(io.repairState, {
+        format: officialControlFormat,
+        version: 1,
+        paused: false,
+        alias: candidate.alias,
+        profileSha256: nextSha,
+        clientPath: client,
+      });
+      if (io.fleetState) {
+        const nextEntries = {
+          ...fleetRecord.entries,
+          [candidate.alias]: {
+            paused: false,
+            alias: candidate.alias,
+            profileSha256: nextSha,
+            clientPath: client,
+          },
+        };
+        writeOfficialRecord(io.fleetState, { format: officialFleetFormat, version: 1, entries: nextEntries });
+      }
+      syncStartupDigestIfMatching();
+    };
+
+    if (alreadyConfigured && observedClient === 'running') {
+      const health = await officialTunnelState(candidate, io);
+      const mcp = await officialMcpState(candidate, io);
+      if (health === 'ready' && ['ready', 'idle'].includes(mcp)) {
+        try {
+          syncBindingFiles();
+          writeOfficialOperation(operationFile, io.id, action, 'settled');
+        } catch { return await result('not-executed'); }
+        return await result('settled');
+      }
+    }
+
+    try { writeOfficialOperation(operationFile, io.id, action, 'in-progress'); }
+    catch { return await result('not-executed'); }
+
+    const profileFile = path.join(io.profiles, candidate.alias + '.yaml');
+    if (!isBuiltInFullWindowsMcpCommand(currentCmd)) {
+      try { writeAtomicBytes(profileFile + '.bak', candidate.bytes); }
+      catch {
+        try { writeOfficialOperation(operationFile, io.id, action, 'not-executed'); } catch { }
+        return await result('not-executed');
+      }
+    }
+
+    let stoppedExisting = false;
+    if (observedClient === 'running') {
+      const stopped = await runOfficialCommand(io, client, ['runtimes', 'stop', candidate.alias, '--json'], io.commandTimeoutMs);
+      if (!stopped.started || !stopped.exited) {
+        try { writeOfficialOperation(operationFile, io.id, action, 'unknown'); } catch { }
+        return await result('unknown');
+      }
+      let afterStop = 'unknown';
+      try {
+        afterStop = io.inspectClient
+          ? io.inspectClient()
+          : inspectScopedOfficialClient(io, control ?? { alias: candidate.alias });
+      } catch { afterStop = 'unknown'; }
+      if (afterStop !== 'stopped') {
+        try { writeOfficialOperation(operationFile, io.id, action, 'unknown'); } catch { }
+        return await result('unknown');
+      }
+      stoppedExisting = true;
+    }
+
+    let profileMutated = false;
+    try {
+      if (!alreadyConfigured) {
+        writeAtomicBytes(profileFile, nextBytes);
+        profileMutated = true;
+      }
+      syncBindingFiles();
+    } catch {
+      const failStatus = (stoppedExisting || profileMutated) ? 'unknown' : 'not-executed';
+      try { writeOfficialOperation(operationFile, io.id, action, failStatus); } catch { }
+      return await result(failStatus);
+    }
+
+    const args = ['runtimes', 'connect', '--alias', candidate.alias, '--profile', candidate.alias,
+      '--profile-dir', io.profiles, '--tunnel-id', updatedCandidate.value.control_plane.tunnel_id,
+      '--runtime-api-key', updatedCandidate.value.control_plane.api_key, '--mcp-command', fullMcpCmd,
+      '--control-plane-base-url', 'https://api.openai.com', '--json'];
+    const launched = await runOfficialCommand(io, client, args, io.commandTimeoutMs, updatedCandidate);
+    if (launched.started) restoreProfileBytesIfStripped(profileFile, nextBytes);
+    if (!launched.started) {
+      try { writeOfficialOperation(operationFile, io.id, action, 'unknown'); } catch { }
+      return await result('unknown');
+    }
+    const ready = launched.exited && await waitOfficialReady(updatedCandidate, io, io.readyTimeoutMs);
+    const status = ready ? 'settled' : 'unknown';
+    try { writeOfficialOperation(operationFile, io.id, action, status); } catch { }
     return await result(status);
   } finally { release?.(); }
 }

@@ -14,7 +14,7 @@ const payloadFiles = [
   'host.mjs', 'lifecycle.mjs', 'official-startup-maintenance.mjs', 'official-startup-runtime.mjs', 'official-startup.mjs',
   'operation-receipts.mjs', 'package-lock.json', 'package.json',
   'prepared-process.mjs', 'process-observation.mjs', 'profile.mjs', 'research-handoff.mjs', 'research-runner.mjs', 'runtime-diagnostics.mjs', 'runtime.mjs', 'setup-cli.mjs',
-  'tunnel-pins.json', 'upstream-pin.json', 'windows-child.mjs', 'windows-process-query.cs',
+  'tunnel-pins.json', 'upstream-pin.json', 'windows-child.mjs', 'windows-full-mcp.mjs', 'windows-process-query.cs',
 ];
 const packageFiles = [
   'bin.mjs', 'bootstrap.mjs', 'browser-control.mjs', 'browser-wake-registration.mjs', 'client-acquisition.mjs', 'device-enrollment.mjs', 'device-setup.mjs', 'payload-layout.mjs', 'payload-audit.mjs', 'package.json',

@@ -207,7 +207,7 @@ async function hostFixture(t) {
   prepareState(state, { consent: 'full-account' });
   for (const name of ['device-native-host.mjs', 'device-owner.mjs', 'device-operations.mjs', 'runtime.mjs',
     'runtime-diagnostics.mjs', 'profile.mjs', 'prepared-process.mjs', 'operation-receipts.mjs', 'tunnel-pins.json', 'upstream-pin.json',
-    'official-startup.mjs', 'official-startup-runtime.mjs', 'official-startup-maintenance.mjs']) {
+    'official-startup.mjs', 'official-startup-runtime.mjs', 'official-startup-maintenance.mjs', 'windows-full-mcp.mjs']) {
     fs.copyFileSync(new URL('./' + name, import.meta.url), path.join(app, name));
   }
   const extensionId = 'a'.repeat(32);
@@ -1787,4 +1787,144 @@ test('controlOfficialTunnelAlias provisions isolated profile, preserves 409 flag
   assert.equal(calls.length, 1);
   assert.equal(calls[0][1], 'connect');
   assert.equal(calls[0][calls[0].indexOf('--alias') + 1], 'dot-acct-2');
+});
+
+test('upgradeOfficialRuntimeMcp backs up profile, switches to windows-full-mcp.mjs, syncs runtime/fleet/startup SHA-256, and honors unknown fence', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  const healthFile = writeOfficialProfile(f, 'private-research', {
+    mcp: { commands: [{ channel: 'main', command: 'node C:/legacy/server.cjs' }] },
+  });
+  fs.writeFileSync(healthFile, 'http://127.0.0.1:32123/\n');
+  const scriptCopy = path.join(f.base, 'windows-full-mcp.mjs');
+  fs.copyFileSync(new URL('./windows-full-mcp.mjs', import.meta.url), scriptCopy);
+  const helperCopy = path.join(f.base, 'official-startup-maintenance.mjs');
+  fs.copyFileSync(new URL('./official-startup-maintenance.mjs', import.meta.url), helperCopy);
+  const helperSha = createHash('sha256').update(fs.readFileSync(helperCopy)).digest('hex');
+
+  const resolvedCmd = api.resolveBuiltInFullWindowsMcpCommand({
+    platform: 'win32',
+    execPath: process.execPath,
+    fullMcpScriptPath: scriptCopy,
+  });
+  assert.ok(resolvedCmd && resolvedCmd.includes('windows-full-mcp.mjs'), `Expected lowercase .mjs in ${resolvedCmd}`);
+  assert.equal(api.isBuiltInFullWindowsMcpCommand(resolvedCmd), true);
+
+  await api.controlOfficialRuntime('adopt', officialRepairOptions(f, { id: 'adopt-before-upgrade' }));
+  const oldControl = JSON.parse(fs.readFileSync(f.repairState, 'utf8'));
+  const sid = 'S-1-5-21-111111111-222222222-333333333-1001';
+  const startupFile = path.join(f.stateRoot, 'official-runtime-startup.json');
+  fs.writeFileSync(startupFile, JSON.stringify({
+    format: 'agent-continue-official-startup',
+    version: 1,
+    enabled: true,
+    taskName: 'AgentContinue Official Runtime',
+    nodePath: 'C:\\Program Files\\nodejs\\node.exe',
+    helperPath: helperCopy,
+    helperSha256: helperSha,
+    userSid: sid,
+    profileSha256: oldControl.profileSha256,
+  }) + '\n');
+
+  let clientState = 'running';
+  const calls = [];
+  const upgraded = await api.upgradeOfficialRuntimeMcp(officialRepairOptions(f, {
+    id: 'upgrade-mcp-1',
+    currentSid: sid,
+    helperPath: helperCopy,
+    helperSha256: helperSha,
+    execPath: process.execPath,
+    fullMcpScriptPath: scriptCopy,
+    inspectClient: () => clientState,
+    spawn: (_cmd, args) => {
+      calls.push(args);
+      if (args[1] === 'stop') { clientState = 'stopped'; return fakeOfficialChild(); }
+      if (args[1] === 'connect') {
+        clientState = 'running';
+        // Simulate tunnel-client stripping stdio_send_initialized_notification
+        fs.writeFileSync(path.join(f.profiles, 'private-research.yaml'), JSON.stringify({
+          config_version: 1,
+          control_plane: { base_url: 'https://api.openai.com', tunnel_id: 'tunnel_1234567890abcdef1234567890abcdef', api_key: 'env:TUNNEL_KEY' },
+          health: { listen_addr: '127.0.0.1:0', url_file: healthFile },
+          mcp: { commands: [{ channel: 'main', command: resolvedCmd }] },
+        }, null, 2) + '\n');
+        fs.utimesSync(healthFile, new Date(), new Date());
+        return fakeOfficialChild();
+      }
+      return fakeOfficialChild();
+    },
+  }));
+  assert.deepEqual(upgraded.operation, { id: 'upgrade-mcp-1', action: 'upgrade-mcp', status: 'settled' });
+  assert.deepEqual(calls.map(a => a.slice(0, 2)), [['runtimes', 'stop'], ['runtimes', 'connect']]);
+  assert.ok(fs.existsSync(path.join(f.profiles, 'private-research.yaml.bak')));
+  const upgradedYamlBytes = fs.readFileSync(path.join(f.profiles, 'private-research.yaml'));
+  const upgradedYaml = JSON.parse(upgradedYamlBytes.toString('utf8'));
+  assert.equal(upgradedYaml.mcp.stdio_send_initialized_notification, true);
+  assert.equal(upgradedYaml.mcp.commands[0].command, resolvedCmd);
+  const newSha = createHash('sha256').update(upgradedYamlBytes).digest('hex');
+  assert.equal(JSON.parse(fs.readFileSync(f.repairState, 'utf8')).profileSha256, newSha);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.stateRoot, 'official-tunnels.json'), 'utf8')).entries['private-research'].profileSha256, newSha);
+  assert.equal(JSON.parse(fs.readFileSync(startupFile, 'utf8')).profileSha256, newSha);
+
+  // Unknown upgrade-mcp operation blocks subsequent repair or upgrade-mcp with a different ID
+  fs.writeFileSync(path.join(f.stateRoot, 'official-runtime-operation.json'), JSON.stringify({
+    format: 'agent-continue-official-operation', version: 1, id: 'upgrade-unknown-1', action: 'upgrade-mcp', status: 'unknown',
+  }) + '\n');
+  const blockedUpgrade = await api.upgradeOfficialRuntimeMcp(officialRepairOptions(f, {
+    id: 'upgrade-mcp-2',
+    execPath: process.execPath,
+    fullMcpScriptPath: scriptCopy,
+    inspectClient: () => 'running',
+    spawn: () => assert.fail('fenced upgrade must not spawn'),
+  }));
+  assert.equal(blockedUpgrade.operation.status, 'unknown');
+  const blockedRepair = await api.controlOfficialRuntime('repair', officialRepairOptions(f, {
+    id: 'repair-after-unknown-upgrade',
+    inspectClient: () => 'stopped',
+    spawn: () => assert.fail('fenced repair must not spawn'),
+  }));
+  assert.equal(blockedRepair.operation.status, 'unknown');
+});
+
+test('brand-new empty profile directory provision defaults to built-in windows-full-mcp.mjs and seeds official-runtime.json', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  const scriptCopy = path.join(f.base, 'windows-full-mcp.mjs');
+  fs.copyFileSync(new URL('./windows-full-mcp.mjs', import.meta.url), scriptCopy);
+  const running = new Map();
+  const prov = await api.controlOfficialTunnelAlias('provision', {
+    id: 'prov-brand-new',
+    alias: 'first-win-tunnel',
+    tunnelId: 'tunnel_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    apiKeyRef: 'env:FIRST_TUNNEL_KEY',
+    mcpCommand: null,
+    platform: 'win32',
+    env: {},
+    profiles: f.profiles,
+    health: f.health,
+    repairState: f.repairState,
+    clientPath: f.clientPath,
+    execPath: process.execPath,
+    fullMcpScriptPath: scriptCopy,
+    inspectAliasClient: alias => running.get(alias) ? 'running' : 'stopped',
+    fetch: async url => String(url).endsWith('/health/mcp') ? mcpHealthResponse('discovered') : { status: 200, body: { cancel: () => {} } },
+    now: () => Date.now(),
+    uptimeSeconds: () => 120,
+    spawn: (_cmd, args) => {
+      if (args[1] === 'connect') {
+        const alias = args[args.indexOf('--alias') + 1];
+        running.set(alias, true);
+        fs.writeFileSync(path.join(f.health, `${alias}.url`), 'http://127.0.0.1:32199/\n');
+      }
+      return fakeOfficialChild();
+    },
+    commandTimeoutMs: 5000,
+    readyTimeoutMs: 2000,
+    pollIntervalMs: 10,
+  });
+  assert.equal(prov.operation.status, 'settled');
+  const doc = JSON.parse(fs.readFileSync(path.join(f.profiles, 'first-win-tunnel.yaml'), 'utf8'));
+  assert.equal(api.isBuiltInFullWindowsMcpCommand(doc.mcp.commands[0].command), true);
+  assert.equal(doc.mcp.stdio_send_initialized_notification, true);
+  const seeded = JSON.parse(fs.readFileSync(f.repairState, 'utf8'));
+  assert.equal(seeded.alias, 'first-win-tunnel');
+  assert.equal(seeded.paused, false);
 });

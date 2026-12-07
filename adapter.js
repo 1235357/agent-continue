@@ -410,10 +410,45 @@ export async function pageAction(args) {
     if (!btn) return true;
     const aria = btn.getAttribute?.('aria-label') || '';
     const tid = btn.getAttribute?.('data-testid') || '';
-    return nonSendButtonPattern.test(aria) || nonSendButtonPattern.test(tid) || Boolean(btn.matches?.(stopSelector));
+    const title = btn.getAttribute?.('title') || '';
+    return nonSendButtonPattern.test(aria) || nonSendButtonPattern.test(tid) || nonSendButtonPattern.test(title) || Boolean(btn.matches?.(stopSelector));
   };
-  const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[data-testid*="send" i], button[data-testid*="submit" i], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="发送"], button[aria-label="提交"], button[aria-label*="Send" i], button[aria-label*="发送" i], button[type="submit"]';
-  const takeoverIdleSendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="发送"], button[type="submit"]:not([aria-label*="feedback" i]):not([aria-label*="反馈"])';
+  const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[data-testid*="send" i], button[data-testid*="submit" i], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="发送"], button[aria-label="提交"], button[aria-label*="Send" i], button[aria-label*="Submit" i], button[aria-label*="发送" i], button[aria-label*="提交" i], button[title*="Send" i], button[title*="Submit" i], button[title*="发送" i], button[title*="提交" i], button[type="submit"]';
+  const takeoverIdleSendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="发送"], button[aria-label="提交"], button[title*="Send" i], button[title*="Submit" i], button[title*="发送" i], button[title*="提交" i], button[type="submit"]:not([aria-label*="feedback" i]):not([aria-label*="反馈"])';
+  const dotFooterNonSendPattern = /(?:attach|upload|add|plus|voice|mic|dictat|speech|audio|stop|pause|resume|cancel|close|feedback|model|tool|search|reason|think|canvas|image|photo|camera|file|menu|more|option|setting|附件|上传|添加|语音|麦克风|停止|暂停|继续|取消|关闭|反馈|模型|工具|搜索|思考|菜单|更多|设置)/i;
+  const extractNonSvgText = node => {
+    if (!node) return '';
+    if (node.nodeType === 3) return node.nodeValue ?? node.data ?? '';
+    if (node.nodeType !== 1) return '';
+    if (String(node.tagName || node.nodeName || '').toUpperCase() === 'SVG') return '';
+    let out = '';
+    const children = node.childNodes || [];
+    for (let i = 0; i < children.length; i++) out += extractNonSvgText(children[i]);
+    return out;
+  };
+  const hasElementAttr = (el, name) => typeof el?.hasAttribute === 'function' ? el.hasAttribute(name) : el?.getAttribute?.(name) != null;
+  const findDotFooterFallbackSendButtons = (scope, styleCache = null) => {
+    if (!isDot || !scope) return [];
+    const footer = scope.matches?.('[data-composer-footer-responsive]')
+      ? scope
+      : scope.querySelector?.('[data-composer-footer-responsive]');
+    if (!footer) return [];
+    const visibleBtns = [...footer.querySelectorAll('button')].filter(btn => scope.contains(btn) && visible(btn, styleCache));
+    if (!visibleBtns.length) return [];
+    const last = visibleBtns[visibleBtns.length - 1];
+    if (isExcludedNonSendButton(last)) return [];
+    const meta = `${last.getAttribute?.('aria-label') || ''} ${last.getAttribute?.('data-testid') || ''} ${last.getAttribute?.('title') || ''}`;
+    if (dotFooterNonSendPattern.test(meta)) return [];
+    if (hasElementAttr(last, 'aria-haspopup') || hasElementAttr(last, 'aria-pressed') || hasElementAttr(last, 'aria-expanded')) return [];
+    const role = (last.getAttribute?.('role') || '').toLowerCase();
+    if (['switch', 'combobox', 'menuitem', 'tab'].includes(role)) return [];
+    if (!last.querySelector?.('svg')) return [];
+    if (extractNonSvgText(last).trim() !== '') return [];
+    return [last];
+  };
+  const hasVisibleSendControl = (scope, styleCache = null) =>
+    visibleMatches(sendSelector, scope, styleCache).some(btn => !isExcludedNonSendButton(btn))
+    || findDotFooterFallbackSendButtons(scope, styleCache).length > 0;
   const modernSelector = role => `[data-chatgpt-search-unit-key$=":${role}"][data-chatgpt-search-message-ids]`;
   const userSelector = isDot
     ? '[data-message-author-role="user"], article.message-row.self .message-body, article.message-row.self, article.self .message-body, article.self'
@@ -585,9 +620,9 @@ export async function pageAction(args) {
     const { editor } = resolveMainEditor(styleCache);
     if (!editor) return null;
     let composer = editor.closest('[data-composer-root]') || editor.closest('form') || editor.closest('[data-composer-body]') || editor.closest('[data-composer-footer-responsive]') || editor.parentElement;
-    if (composer && composer.getAttribute?.('data-composer-root') === null && composer.tagName?.toUpperCase?.() !== 'FORM') {
+    if (composer && composer.getAttribute?.('data-composer-root') == null && composer.tagName?.toUpperCase?.() !== 'FORM') {
       let wrapper = composer.parentElement;
-      for (let step = 0; step < 2 && wrapper; step++, wrapper = wrapper.parentElement) {
+      for (let step = 0; step < 4 && wrapper; step++, wrapper = wrapper.parentElement) {
         const tag = wrapper.tagName?.toUpperCase?.() || '';
         if (!wrapper.isConnected || wrapper === document.body || wrapper === document.documentElement
             || ['MAIN', 'HEADER', 'NAV', 'ASIDE'].includes(tag)
@@ -596,7 +631,7 @@ export async function pageAction(args) {
         if (typeof wrapper.querySelectorAll === 'function') {
           if (wrapper.querySelectorAll(editorSelector).length > 1) break;
           if (wrapper.querySelectorAll('article.message-row, [data-message-author-role], article[data-testid^="conversation-turn-"]').length > 0) break;
-          if (wrapper.getAttribute?.('data-composer-root') !== null || tag === 'FORM'
+          if (wrapper.getAttribute?.('data-composer-root') != null || tag === 'FORM'
               || wrapper.querySelectorAll('[data-composer-footer-responsive]').length > 0) {
             composer = wrapper;
             break;
@@ -879,11 +914,15 @@ export async function pageAction(args) {
       const composerBinding = findComposer(styleCache);
       const hasDotSendControl = Boolean(
         composerBinding
-        && visibleMainMatches(takeoverIdleSendSelector, composerBinding.composer, scope).some(btn => (
-          !/\b(?:feedback|cancel|close|attach|upload|search)\b|反馈|取消|关闭|附件|上传|搜索/i.test(
-            (btn.textContent || '') + ' ' + (btn.getAttribute?.('aria-label') || '')
-          )
-        ))
+        && (
+          visibleMainMatches(takeoverIdleSendSelector, composerBinding.composer, scope).some(btn => (
+            !isExcludedNonSendButton(btn)
+            && !/\b(?:feedback|cancel|close|attach|upload|search)\b|反馈|取消|关闭|附件|上传|搜索/i.test(
+              (btn.textContent || '') + ' ' + (btn.getAttribute?.('aria-label') || '') + ' ' + (btn.getAttribute?.('title') || '')
+            )
+          ))
+          || findDotFooterFallbackSendButtons(composerBinding.composer, styleCache).length > 0
+        )
       );
       const blockedByStreamingOrPause = Boolean(busy(scope));
       if (activeStop || isDotPaused(scope) || (blockedByStreamingOrPause && !hasDotSendControl)) return null;
@@ -1837,8 +1876,12 @@ export async function pageAction(args) {
     const target = event.target;
     let submitting = false;
     if (event.type === 'click') {
-      const button = target?.closest?.('button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="发送"], button[aria-label="提交"], button[type="submit"]');
-      submitting = !!button && composer.contains(button) && !isExcludedNonSendButton(button);
+      const explicitBtn = target?.closest?.(sendSelector);
+      const closestBtn = target?.closest?.('button');
+      const button = (explicitBtn && !isExcludedNonSendButton(explicitBtn))
+        ? explicitBtn
+        : (closestBtn && findDotFooterFallbackSendButtons(composer).includes(closestBtn) ? closestBtn : null);
+      submitting = !!button && composer.contains(button);
     } else if (event.type === 'submit') {
       submitting = target === composer || (composer.contains(target) && target?.matches?.('form'));
     } else if (event.type === 'keydown') {
@@ -2622,15 +2665,26 @@ export async function pageAction(args) {
         const preferred = matches.find(b => {
           const tid = (b.getAttribute('data-testid') || '').toLowerCase();
           const aria = (b.getAttribute('aria-label') || '').toLowerCase();
-          return tid.includes('send') || tid.includes('submit') || aria.includes('send') || aria.includes('submit') || aria.includes('发送') || aria.includes('提交');
+          const title = (b.getAttribute('title') || '').toLowerCase();
+          return tid.includes('send') || tid.includes('submit') || aria.includes('send') || aria.includes('submit') || aria.includes('发送') || aria.includes('提交') || title.includes('send') || title.includes('submit') || title.includes('发送') || title.includes('提交');
         });
         return preferred || matches[matches.length - 1];
+      }
+      if (!metrics.observations.sendPresent) {
+        const fallbackBtns = findDotFooterFallbackSendButtons(scope);
+        if (fallbackBtns.length === 1) {
+          metrics.observations.sendPresent = true;
+          if (enabled(fallbackBtns[0])) {
+            metrics.observations.sendEnabled = true;
+            return fallbackBtns[0];
+          }
+        }
       }
       return null;
     };
 
     const buttonDeadline = Math.min(Date.now() + 3200, args.runDeadline);
-    let observedSend = visibleMatches(sendSelector, composer).length > 0;
+    let observedSend = hasVisibleSendControl(composer);
     while (args.unlimitedReadiness === true || Date.now() < buttonDeadline) {
       mutable();
       progress('readiness', 'waiting-send');
@@ -2663,7 +2717,7 @@ export async function pageAction(args) {
       if (useKeyboardOnly) {
         break;
       }
-      observedSend ||= visibleMatches(sendSelector, composer).length > 0;
+      observedSend ||= hasVisibleSendControl(composer);
       // A framework clear can leave the known Send disabled indefinitely.
       // Recover the empty pre-submit draft here, not after the readiness wait.
       if (args.persistentDelivery === true && args.unlimitedReadiness === true
@@ -2680,7 +2734,7 @@ export async function pageAction(args) {
         // Auto can use its documented keyboard method only if no Send control
         // exists, not as a timeout fallback from a known disabled control.
         await wait(150);
-        observedSend = visibleMatches(sendSelector, composer).length > 0;
+        observedSend = hasVisibleSendControl(composer);
         if (!observedSend) break;
       }
       await wait(150);
@@ -2791,7 +2845,7 @@ export async function pageAction(args) {
     // The page can replace controls while the final authorization is pending.
     let currentButton = useKeyboardOnly ? null : findSendButton(composer);
     let sendButton = currentButton?.isConnected && composer.contains(currentButton) ? currentButton : null;
-    observedSend ||= visibleMatches(sendSelector, composer).length > 0;
+    observedSend ||= hasVisibleSendControl(composer);
     while (!useKeyboardOnly && (observedSend || sendMethod === 'button') && !sendButton
       && (args.unlimitedReadiness === true || Date.now() < buttonDeadline)) {
       mutable();

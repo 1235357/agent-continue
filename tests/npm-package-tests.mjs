@@ -344,7 +344,7 @@ test('actual root npm tarball contains verified payload and a runnable CLI', { t
       'host.mjs', 'lifecycle.mjs', 'official-startup-maintenance.mjs', 'official-startup-runtime.mjs', 'official-startup.mjs',
       'operation-receipts.mjs', 'package-lock.json', 'package.json', 'prepared-process.mjs',
       'process-observation.mjs', 'profile.mjs', 'research-handoff.mjs', 'research-runner.mjs', 'runtime-diagnostics.mjs', 'runtime.mjs', 'setup-cli.mjs',
-      'tunnel-pins.json', 'upstream-pin.json', 'windows-child.mjs', 'windows-process-query.cs',
+      'tunnel-pins.json', 'upstream-pin.json', 'windows-child.mjs', 'windows-full-mcp.mjs', 'windows-process-query.cs',
     ];
     assert.deepEqual(fs.readdirSync(path.join(bootstrap, 'payload')).sort(), expectedRuntimeFiles.toSorted());
     assert.equal(api.verifyPayload(bootstrap).files, expectedRuntimeFiles.length);

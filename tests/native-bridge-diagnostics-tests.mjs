@@ -97,3 +97,20 @@ test('payload drift is retained in diagnostics, classified as error, and not ded
   const unsafe = { ...drifted, payloadState: { ...drifted.payloadState, path: secret } };
   assert.deepEqual(sanitizeNativeBridgeDiagnostic(unsafe), drifted);
 });
+
+test('official-runtime-upgrade-mcp action and upgrade-mcp operationAction sanitize cleanly', () => {
+  const diag = {
+    code: 'native-bridge',
+    action: 'official-runtime-upgrade-mcp',
+    host: 'device-wake',
+    outcome: 'observed',
+    reason: 'observed',
+    durationMs: 42,
+    requestId: 'req-up-1',
+    operationId: 'req-up-1',
+    operationAction: 'upgrade-mcp',
+    operationStatus: 'settled',
+  };
+  assert.deepEqual(sanitizeNativeBridgeDiagnostic({ ...diag, secretPath: secret }), diag);
+  assert.equal(nativeBridgeEvent(diag), 'ready');
+});

@@ -883,3 +883,60 @@ test('sole visible overlay editor refuses to hijack when a non-overlay main edit
   assert.equal(result.code, 'composer-unavailable');
   noDispatch(h);
 });
+
+test('Dot trailing icon-only SVG button inside [data-composer-footer-responsive] is clicked without promoting left +/attach buttons', () => {
+  const h = fixture({ dot: true, noSend: true });
+  let plusClicks = 0;
+  let arrowClicks = 0;
+  const plusBtn = {
+    nodeType: 1, tagName: 'BUTTON', isConnected: true, disabled: false, parentElement: h.state.composer,
+    style: { display: 'block', visibility: 'visible', opacity: '1' },
+    childNodes: [{ nodeType: 3, data: '+' }],
+    getAttribute: () => null,
+    getClientRects: () => [{}],
+    closest: () => null,
+    querySelector: () => null,
+    click() { plusClicks++; },
+  };
+  const arrowBtn = {
+    nodeType: 1, tagName: 'BUTTON', isConnected: true, disabled: false, parentElement: h.state.composer,
+    style: { display: 'block', visibility: 'visible', opacity: '1' },
+    childNodes: [{ nodeType: 1, tagName: 'svg', childNodes: [{ nodeType: 1, tagName: 'title', childNodes: [{ nodeType: 3, data: 'arrow-up' }] }] }],
+    getAttribute: () => null,
+    getClientRects: () => [{}],
+    closest: () => null,
+    querySelector: sel => sel === 'svg' ? {} : null,
+    click() { arrowClicks++; h.state.metrics.clicks++; h.state.metrics.sent.push(h.state.view.state.doc.lines.join('\n')); },
+  };
+  const origContains = h.state.composer.contains;
+  h.state.composer.contains = el => origContains(el) || el === plusBtn || el === arrowBtn;
+  h.state.composer.querySelector = sel => sel === '[data-composer-footer-responsive]' ? {
+    querySelectorAll: q => q === 'button' ? [plusBtn, arrowBtn] : [],
+  } : null;
+
+  const obs = h.run({ phase: 'observe', sendMethod: 'button' });
+  assert.equal(obs.code, 'ready');
+  assert.equal(obs.hasSend, true);
+
+  const committed = h.run({ phase: 'commit', sendMethod: 'button' });
+  assert.equal(committed.code, 'dispatched');
+  assert.equal(committed.method, 'button');
+  assert.equal(plusClicks, 0);
+  assert.equal(arrowClicks, 1);
+
+  // If trailing button is a voice/mic icon (excluded by title), left '+' button is NEVER promoted
+  const hNoArrow = fixture({ dot: true, noSend: true });
+  const micTrailing = {
+    ...arrowBtn,
+    parentElement: hNoArrow.state.composer,
+    getAttribute: name => name === 'title' ? 'Dictate voice' : null,
+  };
+  const origContains2 = hNoArrow.state.composer.contains;
+  hNoArrow.state.composer.contains = el => origContains2(el) || el === plusBtn || el === micTrailing;
+  hNoArrow.state.composer.querySelector = sel => sel === '[data-composer-footer-responsive]' ? {
+    querySelectorAll: q => q === 'button' ? [plusBtn, micTrailing] : [],
+  } : null;
+  const rejected = hNoArrow.run({ phase: 'commit', sendMethod: 'button' });
+  assert.equal(rejected.dispatched, false);
+  assert.equal(plusClicks, 0);
+});
