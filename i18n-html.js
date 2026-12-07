@@ -180,4 +180,6 @@ export default {
   '确认清空': 'Confirm clear',
   '开发者与支持': 'Developer & support',
   '支持与反馈': 'Support & feedback',
+  '发送阶段诊断': 'Delivery stage diagnostics',
+  '诊断保留最近 20 轮；每轮最多 64 个阶段变化。不含提示词或聊天正文。': 'Diagnostics retain the latest 20 rounds with up to 64 stage transitions each. Prompts and chat content are never included.',
 };

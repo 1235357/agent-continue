@@ -82,6 +82,25 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
     assert.equal(domAudit.hasUnlimitedBtn, true);
     assert.equal(domAudit.overflowX, 0);
 
+    // Every tab in default English mode must have zero untranslated CJK text and zero horizontal overflow
+    for (const tabId of ['tab-task', 'tab-prompt', 'tab-settings', 'tab-logs']) {
+      await page.click(`#${tabId}`);
+      await page.waitForTimeout(100);
+      const tabCheck = await page.evaluate(id => {
+        const panel = document.getElementById(id.replace('tab-', 'panel-'));
+        const text = panel ? panel.innerText : '';
+        // Allow the explicit language option label "简体中文" in #language selector
+        const cleaned = text.replace(/简体中文/g, '');
+        return {
+          hasCjk: /[\u4e00-\u9fff]/.test(cleaned),
+          overflowX: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        };
+      }, tabId);
+      assert.equal(tabCheck.hasCjk, false, `Untranslated CJK text found in English CWS Pure ${tabId}`);
+      assert.equal(tabCheck.overflowX, 0, `Horizontal overflow in CWS Pure ${tabId}: ${tabCheck.overflowX}px`);
+    }
+    await page.click('#tab-task');
+
     // Narrow popup/sidebar width check (380x700)
     await page.setViewportSize({ width: 380, height: 700 });
     await page.waitForTimeout(150);
