@@ -169,7 +169,7 @@ test('popup.js recovers cleanly when Firefox throws synchronously on unsupported
 
     const page = await context.newPage();
     await page.goto('https://ui-fixture.invalid/popup.html');
-    await page.waitForFunction(() => !document.querySelector('#start').disabled);
+    await page.waitForFunction(() => document.querySelector('#interval')?.value === '5' && !document.querySelector('#start').disabled);
     assert.equal(await page.locator('#keepAwake').isChecked(), true);
     await page.locator('#start').click();
     await page.waitForFunction(() => globalThis.__ffUiMock.requests.some(item => item.type === 'START'));

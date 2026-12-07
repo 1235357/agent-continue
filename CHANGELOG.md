@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.8.3] - 2026-12-06
+
+### Fixed
+- Fixed an initialization race in `tests/cross-browser-tests.mjs` on Linux CI where static HTML `#start` enabled state resolved before `popup.js` painted `GET_STATE` (`#interval` / `#keepAwake`).
+
 ## [3.8.2] - 2026-12-06
 
 ### Added
