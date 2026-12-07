@@ -55,6 +55,25 @@ const validOfficialMcpTools = value => exactKeys(value, ['available', 'profileIn
   Number.isInteger(value.toolCount) && value.toolCount >= 0 && value.toolCount <= 256 &&
   Array.isArray(value.toolNames) && value.toolNames.length <= 32 &&
   value.toolNames.every(name => typeof name === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(name));
+const validOfficialFleetAlias = value => exactKeys(value, [
+  'alias', 'tunnelIdSuffix', 'configuration', 'paused', 'profileInitNotification',
+  'client', 'tunnel', 'mcpState', 'initializeOk', 'serverDiscoverOk', 'toolCount',
+]) &&
+  typeof value.alias === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value.alias) &&
+  typeof value.tunnelIdSuffix === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(value.tunnelIdSuffix) &&
+  ['configured', 'invalid'].includes(value.configuration) &&
+  (value.paused === null || typeof value.paused === 'boolean') &&
+  (value.profileInitNotification === null || typeof value.profileInitNotification === 'boolean') &&
+  ['running', 'stopped', 'ambiguous', 'unknown'].includes(value.client) &&
+  ['ready', 'stale', 'unreachable', 'not-observed', 'unknown'].includes(value.tunnel) &&
+  ['not_observed', 'initialized', 'server_discovered', 'discovered', 'failed', 'unknown'].includes(value.mcpState) &&
+  typeof value.initializeOk === 'boolean' &&
+  typeof value.serverDiscoverOk === 'boolean' &&
+  Number.isInteger(value.toolCount) && value.toolCount >= 0 && value.toolCount <= 256;
+const validOfficialFleetState = value => exactKeys(value, ['fleetAvailable', 'clientCount', 'aliases']) &&
+  typeof value.fleetAvailable === 'boolean' &&
+  Number.isInteger(value.clientCount) && value.clientCount >= 0 && value.clientCount <= 64 &&
+  Array.isArray(value.aliases) && value.aliases.length <= 32 && value.aliases.every(validOfficialFleetAlias);
 const validOfficialDoctorState = value => exactKeys(value, ['result', 'failedChecks', 'checks']) &&
   Array.isArray(value.failedChecks) && value.failedChecks.length <= 64 &&
   Array.isArray(value.checks) && value.checks.length <= 64 &&
@@ -270,6 +289,131 @@ export async function readOfficialMcpTools(runtime, id = crypto.randomUUID(), ti
       return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
     }
     return { kind: 'observed', state: Object.freeze({ ...s, toolNames: Object.freeze([...s.toolNames]) }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
+  } finally { clearTimeout(timer); }
+}
+
+const validAliasInput = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
+const validTunnelInput = value => typeof value === 'string' && /^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$/.test(value);
+const validKeyRefInput = value => typeof value === 'string' && /^(?:file|env):[^\x00-\x1f\x7f]{1,1024}$/.test(value);
+
+function freezeFleetState(fleet) {
+  return Object.freeze({
+    ...fleet,
+    aliases: Object.freeze(fleet.aliases.map(item => Object.freeze({ ...item }))),
+  });
+}
+
+export async function readOfficialTunnelFleet(runtime, id = crypto.randomUUID(), timeoutMs = 6000, host = HOST) {
+  if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+  const request = Object.freeze({ version: 1, id, action: 'official-tunnel-fleet-status' });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'fleet']) ||
+        response.version !== 1 || response.id !== id || response.action !== request.action ||
+        response.ok !== true || !validOfficialFleetState(response.fleet)) {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
+    }
+    return { kind: 'observed', fleet: freezeFleetState(response.fleet) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
+  } finally { clearTimeout(timer); }
+}
+
+export async function controlOfficialTunnelAlias(runtime, action, alias, id = crypto.randomUUID(), timeoutMs = 45000, host = HOST) {
+  const bridgeAction = { adopt: 'official-tunnel-alias-adopt', repair: 'official-tunnel-alias-repair', revoke: 'official-tunnel-alias-revoke' }[action];
+  if (!bridgeAction || !validAliasInput(alias) || !validID(id) ||
+      !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) {
+    throw new Error(!bridgeAction ? 'invalid_official_action' : 'invalid_request');
+  }
+  const request = Object.freeze({ version: 1, id, action: bridgeAction, alias });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'fleet', 'operation']) ||
+        response.version !== 1 || response.id !== id || response.action !== bridgeAction || typeof response.ok !== 'boolean') {
+      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'response' });
+    }
+    if (!response.ok) return { kind: 'rejected' };
+    const op = response.operation;
+    if (!validOfficialFleetState(response.fleet) || !exactKeys(op, ['id', 'action', 'status']) ||
+        op.id !== id || op.action !== action || !['settled', 'not-executed', 'unknown'].includes(op.status)) {
+      return bridgeUnavailable(runtime, bridgeAction, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
+    }
+    return { kind: 'observed', fleet: freezeFleetState(response.fleet), operation: Object.freeze({ ...op }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, bridgeAction, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
+  } finally { clearTimeout(timer); }
+}
+
+export async function provisionOfficialTunnelAlias(runtime, { alias, tunnelId, apiKeyRef, mcpCommand = null } = {}, id = crypto.randomUUID(), timeoutMs = 45000, host = HOST) {
+  if (!validAliasInput(alias) || !validTunnelInput(tunnelId) || !validKeyRefInput(apiKeyRef) ||
+      mcpCommand !== null && (typeof mcpCommand !== 'string' || !mcpCommand.trim() || mcpCommand.length > 4096 || /[\x00-\x1f\x7f]/.test(mcpCommand)) ||
+      !validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) {
+    throw new Error('invalid_request');
+  }
+  const request = Object.freeze({
+    version: 1, id, action: 'official-tunnel-alias-provision',
+    alias, tunnelId, apiKeyRef, mcpCommand: mcpCommand ? mcpCommand.trim() : null,
+  });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'fleet', 'operation']) ||
+        response.version !== 1 || response.id !== id || response.action !== request.action || typeof response.ok !== 'boolean') {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'response' });
+    }
+    if (!response.ok) return { kind: 'rejected' };
+    const op = response.operation;
+    if (!validOfficialFleetState(response.fleet) || !exactKeys(op, ['id', 'action', 'status']) ||
+        op.id !== id || op.action !== 'provision' || !['settled', 'not-executed', 'unknown'].includes(op.status)) {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
+    }
+    return { kind: 'observed', fleet: freezeFleetState(response.fleet), operation: Object.freeze({ ...op }) };
+  } catch (error) {
+    return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
+  } finally { clearTimeout(timer); }
+}
+
+export async function recoverOfficialTunnelFleet(runtime, id = crypto.randomUUID(), timeoutMs = 60000, host = HOST) {
+  if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+  const request = Object.freeze({ version: 1, id, action: 'official-tunnel-fleet-recover' });
+  const startedAt = Date.now();
+  let timer;
+  try {
+    const response = await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+    if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'fleet', 'operation']) ||
+        response.version !== 1 || response.id !== id || response.action !== request.action || typeof response.ok !== 'boolean') {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'response' });
+    }
+    if (!response.ok) return { kind: 'rejected' };
+    const op = response.operation;
+    if (!validOfficialFleetState(response.fleet) || !exactKeys(op, ['id', 'action', 'status']) ||
+        op.id !== id || op.action !== 'recover-all' || !['settled', 'not-executed', 'unknown'].includes(op.status)) {
+      return bridgeUnavailable(runtime, request.action, host, startedAt, 'invalid-response', { requestId: id, failureStage: 'validation' });
+    }
+    return { kind: 'observed', fleet: freezeFleetState(response.fleet), operation: Object.freeze({ ...op }) };
   } catch (error) {
     return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
   } finally { clearTimeout(timer); }

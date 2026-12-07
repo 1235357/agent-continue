@@ -24,6 +24,15 @@ section:last-child { border-bottom: 0; }
 .official-runtime-controls > summary, .startup-recovery > summary { cursor: pointer; font-weight: 600; }
 .official-runtime-controls .consent { margin-bottom: 8px; }
 .official-runtime-controls .actions, .startup-recovery .actions { margin-top: 12px; }
+.official-fleet { margin-top: 20px; padding-top: 16px; border-top: 1px solid #cfd5da; }
+.official-fleet h3 { margin: 0; font-size: 1rem; }
+.fleet-list { display: grid; gap: 10px; margin-top: 12px; }
+.fleet-entry { padding: 12px; border: 1px solid #cfd5da; border-radius: 6px; background: #fff; }
+.fleet-entry-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; font-weight: 600; }
+.fleet-entry-meta { margin-top: 4px; color: #525b64; font-size: 12px; }
+.fleet-provision { display: grid; gap: 10px; margin-top: 14px; }
+.fleet-provision label { display: block; font-size: 13px; color: #525b64; }
+.fleet-provision input { display: block; width: 100%; min-height: 44px; margin-top: 4px; padding: 8px 10px; color: inherit; background: transparent; border: 1px solid #77828c; border-radius: 6px; font: 13px ui-monospace, Consolas, monospace; }
 .startup-recovery .status-grid { margin-top: 12px; }
 #officialRuntimeRevoke { border-color: #9c4545; color: #8a342d; }
 #officialRuntimeRevoke:disabled { color: #646d75; border-color: #c5ccd2; }
@@ -142,4 +151,8 @@ dialog .actions { justify-content: flex-end; }
   .notice { background: #392c2b; color: #ffb7a9; border-color: #e98b7b; }
   .release-state { color: #ffb7a9; }
   .skip-link { background: #282f34; }
+  .official-fleet { border-color: #47515a; }
+  .fleet-entry { background: #282f34; border-color: #47515a; }
+  .fleet-entry-meta, .fleet-provision label { color: #bdc6cd; }
+  .fleet-provision input { border-color: #8b969e; }
 }

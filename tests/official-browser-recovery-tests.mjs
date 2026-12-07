@@ -5,6 +5,7 @@ import {
   MAX_BOOT_RETRIES,
   needsOfficialRepair,
   OFFICIAL_AUTO_REPAIR_KEY,
+  OFFICIAL_FLEET_AUTO_REPAIR_KEY,
   OFFICIAL_RECOVERY_ALARM,
   OFFICIAL_RECOVERY_LOCK_NAME,
   OFFICIAL_RECOVERY_SESSION_KEY,
@@ -346,4 +347,34 @@ test('runRecovery fails closed with block-clear-failed when clearing repair bloc
   assert.deepEqual(h.clearedAlarms, [OFFICIAL_RECOVERY_ALARM, OFFICIAL_RECOVERY_ALARM]);
   assert.equal(h.diagnostics.at(-1).diagnostic.operationStatus, 'unknown');
   assert.equal(h.diagnostics.at(-1).diagnostic.outcome, 'unavailable');
+});
+
+test('runRecovery invokes recoverOfficialTunnelFleet only when officialFleetAutoRepairV1 is enabled', async () => {
+  const withoutFleet = createHarness({
+    localInitial: { [OFFICIAL_AUTO_REPAIR_KEY]: false, [OFFICIAL_FLEET_AUTO_REPAIR_KEY]: false, [OFFICIAL_REPAIR_BLOCK_KEY]: null },
+  });
+  assert.deepEqual(await createOfficialBrowserRecovery(withoutFleet).runRecovery({ trigger: 'startup' }), { recovered: false, reason: 'disabled' });
+  assert.equal(withoutFleet.nativeCalls.length, 0);
+
+  const fleetOnly = createHarness({
+    localInitial: { [OFFICIAL_AUTO_REPAIR_KEY]: false, [OFFICIAL_FLEET_AUTO_REPAIR_KEY]: true, [OFFICIAL_REPAIR_BLOCK_KEY]: null },
+    onSend(_host, request) {
+      if (request.action === 'official-tunnel-status') {
+        return { version: 1, id: request.id, action: request.action, ok: true, state: baseState({ client: 'running', tunnel: 'ready', mcpHealth: 'ready' }) };
+      }
+      if (request.action === 'official-tunnel-fleet-recover') {
+        return {
+          version: 1,
+          id: request.id,
+          action: request.action,
+          ok: true,
+          operation: { id: request.id, action: 'recover-all', status: 'settled' },
+          fleet: { fleetAvailable: true, clientCount: 2, aliases: [] },
+        };
+      }
+      throw new Error('unexpected action: ' + request.action);
+    },
+  });
+  assert.deepEqual(await createOfficialBrowserRecovery(fleetOnly).runRecovery({ trigger: 'startup' }), { recovered: true, reason: 'fleet-settled' });
+  assert.deepEqual(fleetOnly.nativeCalls.map(([, r]) => r.action), ['official-tunnel-status', 'official-tunnel-fleet-recover']);
 });

@@ -5617,13 +5617,13 @@ try {
     assert.equal(sizes.reduce((sum, size) => sum + size, 0), largePrompt.length);
     assert.equal(sizes[0], 1000);
     assert.equal(sizes[1], 250);
-    assert.ok(sizes.slice(2).every(size => size <= 64));
+    assert.ok(sizes.slice(2).every(size => size > 250 && size <= 1000));
     assert.equal(result.job.sentCount, 1, result.job.statusText);
     assert.deepEqual(observed.sentTexts, [largePrompt]);
     assert.equal(observed.submits, 1);
   });
   await scenario('A sustained slow editor remains authorized beyond one lease and stops only on Pause', async page => {
-    const largePrompt = 'SYNTHETIC_SUSTAINED_' + 'h'.repeat(6000);
+    const largePrompt = 'SYNTHETIC_SUSTAINED_' + 'h'.repeat(11000);
     const started = await start(page, { prompt: largePrompt, sendMethod: 'auto', intervalMinutes: 30 });
     await worker.evaluate(async tabId => chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', func: () => {
       const original = document.execCommand.bind(document);
@@ -5666,7 +5666,7 @@ try {
       return frames.find(frame => frame.frameId === 0)?.result;
     }, started.job.tabId);
     const trace = (await worker.evaluate(async () => (await chrome.storage.local.get('deliveryDiagnostics')).deliveryDiagnostics))?.at(-1);
-    assert.deepEqual(sizes.slice(0, 4), [1000, 250, 64, 64]);
+    assert.deepEqual(sizes.slice(0, 4), [1000, 250, 1000, 1000]);
     assert.equal(sizes.length, 10);
     assert.equal((await inspect(page)).submits, 0);
     assert.equal((await call({ type: 'GET_STATE' })).job.enabled, false);
@@ -7957,7 +7957,7 @@ try {
       const partial = await page.evaluate(() => pm.state.doc.textBetween(0, pm.state.doc.content.size, '\n'));
       assert.deepEqual(sizes.slice(0, 2), [1000, 250]);
       assert.equal(sizes.length, 6);
-      assert.ok(sizes.slice(2).every(size => size <= 64));
+      assert.ok(sizes.slice(2).every(size => size === 1000));
       assert.equal(partial, largePrompt.slice(0, sizes.reduce((sum, size) => sum + size, 0)));
       assert.ok(partial.length < largePrompt.length);
       assert.equal(metrics.counters.textChunks, 6);

@@ -125,6 +125,15 @@ async function main() {
     control: null, operation: null, id: 'startup-' + randomUUID().replaceAll('-', ''),
     maxAttempts: 4, retryDelayMs: 10000, inspect,
     repair: id => diagnostics.controlOfficialRuntime('repair', { id, repairState, startOnly: true }) });
+  if (result.status !== 'unknown' && typeof diagnostics.controlOfficialTunnelAlias === 'function') {
+    try {
+      await diagnostics.controlOfficialTunnelAlias('recover-all', {
+        id: 'startup-fleet-' + randomUUID().replaceAll('-', ''),
+        repairState,
+        startOnly: true,
+      });
+    } catch { }
+  }
   process.stdout.write(JSON.stringify(result) + '\n');
 }
 

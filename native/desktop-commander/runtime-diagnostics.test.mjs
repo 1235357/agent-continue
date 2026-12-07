@@ -1598,3 +1598,193 @@ test('official runtime repair preserves custom stdio_send_initialized_notificati
   assert.equal(repaired.state.tunnel, 'ready');
   assert.deepEqual(fs.readFileSync(yamlFile), expectedBytes);
 });
+
+test('parseTunnelProfileArg extracts validated --profile alias formats and ignores malformed args', { skip: !api }, () => {
+  assert.equal(api.parseTunnelProfileArg('tunnel-client.exe run --profile private-research'), 'private-research');
+  assert.equal(api.parseTunnelProfileArg('tunnel-client.exe run --profile=dot_acct-2 --json'), 'dot_acct-2');
+  assert.equal(api.parseTunnelProfileArg('tunnel-client.exe run --profile "dot-3"'), 'dot-3');
+  assert.equal(api.parseTunnelProfileArg('tunnel-client.exe run'), null);
+  assert.equal(api.parseTunnelProfileArg('tunnel-client.exe run --profile ../bad'), null);
+});
+
+test('readOfficialTunnelFleet inspects multiple isolated account profiles without false ambiguity', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  const health1 = writeOfficialProfile(f, 'private-research', {
+    control_plane: { base_url: 'https://api.openai.com', tunnel_id: 'tunnel_1111111111111111111111111111aaaa', api_key: 'env:TUNNEL_KEY_1' },
+    mcp: { stdio_send_initialized_notification: true, commands: [{ channel: 'main', command: 'node C:/private/server.cjs' }] },
+  });
+  const health2 = writeOfficialProfile(f, 'dot-acct-2', {
+    control_plane: { base_url: 'https://api.openai.com', tunnel_id: 'tunnel_2222222222222222222222222222bbbb', api_key: 'env:TUNNEL_KEY_2' },
+    mcp: { stdio_send_initialized_notification: false, commands: [{ channel: 'main', command: 'node C:/private/server.cjs' }] },
+  });
+  fs.writeFileSync(health1, 'http://127.0.0.1:32123/\n');
+  fs.writeFileSync(health2, 'http://127.0.0.1:32124/\n');
+  fs.mkdirSync(f.stateRoot, { recursive: true });
+  const fleetFile = path.join(f.stateRoot, 'official-tunnels.json');
+  const sha1 = createHash('sha256').update(fs.readFileSync(path.join(f.profiles, 'private-research.yaml'))).digest('hex');
+  const sha2 = createHash('sha256').update(fs.readFileSync(path.join(f.profiles, 'dot-acct-2.yaml'))).digest('hex');
+  fs.writeFileSync(fleetFile, JSON.stringify({
+    format: 'agent-continue-official-fleet',
+    version: 1,
+    entries: {
+      'private-research': { paused: false, alias: 'private-research', profileSha256: sha1, clientPath: f.clientPath },
+      'dot-acct-2': { paused: true, alias: 'dot-acct-2', profileSha256: sha2, clientPath: f.clientPath },
+    },
+  }) + '\n');
+  const fleet = await api.readOfficialTunnelFleet({
+    platform: 'win32',
+    env: {},
+    profiles: f.profiles,
+    health: f.health,
+    repairState: f.repairState,
+    fleetState: fleetFile,
+    inspectProcesses: () => ({
+      ok: true,
+      entries: [
+        { pid: 1001, alias: 'private-research', commandLine: 'tunnel-client.exe run --profile private-research' },
+        { pid: 1002, alias: 'dot-acct-2', commandLine: 'tunnel-client.exe run --profile dot-acct-2' },
+        { pid: 1003, alias: 'dot-acct-2', commandLine: 'tunnel-client.exe run --profile dot-acct-2' },
+      ],
+    }),
+    fetch: async url => {
+      if (String(url).startsWith('http://127.0.0.1:32123') && String(url).endsWith('/health/mcp')) {
+        return new Response(JSON.stringify({
+          schema_version: 1, component: 'mcp', status: 'ok', state: 'discovered',
+          details: { tools_list: { retained_count: 3, tool_names: ['echo', 'research_ssh', 'windows_status'] } },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (String(url).startsWith('http://127.0.0.1:32124') && String(url).endsWith('/health/mcp')) {
+        return mcpHealthResponse('not_observed');
+      }
+      return { status: 200, body: { cancel: () => {} } };
+    },
+    now: () => Date.now(),
+    uptimeSeconds: () => 120,
+  });
+  assert.equal(fleet.fleetAvailable, true);
+  assert.equal(fleet.clientCount, 3);
+  assert.deepEqual(fleet.aliases.map(a => a.alias), ['dot-acct-2', 'private-research']);
+  const [dot2, primary] = fleet.aliases;
+  assert.equal(dot2.client, 'ambiguous');
+  assert.equal(dot2.paused, true);
+  assert.equal(dot2.profileInitNotification, false);
+  assert.equal(dot2.tunnelIdSuffix, '2222bbbb');
+  assert.equal(primary.client, 'running');
+  assert.equal(primary.paused, false);
+  assert.equal(primary.profileInitNotification, true);
+  assert.equal(primary.toolCount, 3);
+  assert.equal(JSON.stringify(fleet).includes('TUNNEL_KEY'), false);
+});
+
+test('controlOfficialTunnelAlias provisions isolated profile, preserves 409 flag, revokes single alias, and recovers active fleet', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  const primaryHealth = writeOfficialProfile(f, 'private-research', {
+    mcp: { stdio_send_initialized_notification: true, commands: [{ channel: 'main', command: 'node C:/private/server.cjs' }] },
+  });
+  fs.writeFileSync(primaryHealth, 'http://127.0.0.1:32123/\n');
+  fs.mkdirSync(f.stateRoot, { recursive: true });
+  const fleetFile = path.join(f.stateRoot, 'official-tunnels.json');
+  await assert.rejects(
+    api.controlOfficialTunnelAlias('provision', {
+      id: 'bad-key', alias: 'dot-2',
+      tunnelId: 'tunnel_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      apiKeyRef: 'sk-raw-secret-not-allowed',
+      platform: 'win32', env: {}, profiles: f.profiles, health: f.health,
+      repairState: f.repairState, fleetState: fleetFile, clientPath: f.clientPath,
+    }),
+    /invalid_official_fleet_request/,
+  );
+
+  const runningPids = new Map([['private-research', 1]]);
+  const healthyAliases = new Set(['private-research']);
+  const calls = [];
+  const commonOpts = {
+    platform: 'win32',
+    env: {},
+    profiles: f.profiles,
+    health: f.health,
+    repairState: f.repairState,
+    fleetState: fleetFile,
+    clientPath: f.clientPath,
+    inspectAliasClient: alias => (runningPids.get(alias) ?? 0) === 0 ? 'stopped' : runningPids.get(alias) === 1 ? 'running' : 'ambiguous',
+    fetch: async url => {
+      const s = String(url);
+      const isPrimary = s.startsWith('http://127.0.0.1:32123');
+      const isSecond = s.startsWith('http://127.0.0.1:32124');
+      const ok = isPrimary && healthyAliases.has('private-research') || isSecond && healthyAliases.has('dot-acct-2');
+      if (s.endsWith('/health/mcp')) return ok ? mcpHealthResponse('discovered') : new Response('', { status: 503 });
+      return ok ? { status: 200, body: { cancel: () => {} } } : { status: 503, body: { cancel: () => {} } };
+    },
+    now: () => Date.now(),
+    uptimeSeconds: () => 120,
+    spawn: (_cmd, args) => {
+      calls.push(args);
+      if (args[1] === 'stop') {
+        runningPids.set(args[2], 0);
+        healthyAliases.delete(args[2]);
+        return fakeOfficialChild();
+      }
+      if (args[1] === 'connect') {
+        const idx = args.indexOf('--alias');
+        const targetAlias = args[idx + 1];
+        runningPids.set(targetAlias, 1);
+        healthyAliases.add(targetAlias);
+        const yamlPath = path.join(f.profiles, `${targetAlias}.yaml`);
+        // Simulate runtimes connect stripping stdio_send_initialized_notification.
+        fs.writeFileSync(yamlPath, JSON.stringify({
+          config_version: 1,
+          control_plane: { base_url: 'https://api.openai.com', tunnel_id: 'tunnel_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', api_key: 'env:TUNNEL_KEY_2' },
+          health: { listen_addr: '127.0.0.1:0', url_file: path.join(f.health, `${targetAlias}.url`) },
+          mcp: { commands: [{ channel: 'main', command: 'node C:/private/server.cjs' }] },
+        }, null, 2) + '\n');
+        fs.writeFileSync(path.join(f.health, `${targetAlias}.url`), 'http://127.0.0.1:32124/\n');
+        return fakeOfficialChild();
+      }
+      return fakeOfficialChild();
+    },
+    commandTimeoutMs: 5000,
+    readyTimeoutMs: 2000,
+    pollIntervalMs: 10,
+  };
+
+  const prov = await api.controlOfficialTunnelAlias('provision', {
+    ...commonOpts,
+    id: 'prov-dot-2',
+    alias: 'dot-acct-2',
+    tunnelId: 'tunnel_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    apiKeyRef: 'env:TUNNEL_KEY_2',
+  });
+  assert.equal(prov.operation.status, 'settled');
+  const provisionedYaml = JSON.parse(fs.readFileSync(path.join(f.profiles, 'dot-acct-2.yaml'), 'utf8'));
+  assert.equal(provisionedYaml.mcp.stdio_send_initialized_notification, true);
+  assert.equal(provisionedYaml.control_plane.api_key, 'env:TUNNEL_KEY_2');
+
+  const dup = await api.controlOfficialTunnelAlias('provision', {
+    ...commonOpts,
+    id: 'prov-dup',
+    alias: 'dot-acct-2',
+    tunnelId: 'tunnel_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    apiKeyRef: 'env:TUNNEL_KEY_2',
+  });
+  assert.equal(dup.operation.status, 'not-executed');
+
+  const rev = await api.controlOfficialTunnelAlias('revoke', { ...commonOpts, id: 'rev-dot-2', alias: 'dot-acct-2' });
+  assert.equal(rev.operation.status, 'settled');
+  assert.equal(runningPids.get('dot-acct-2'), 0);
+  assert.equal(runningPids.get('private-research'), 1);
+
+  // Paused alias stays stopped during recover-all.
+  const recPaused = await api.controlOfficialTunnelAlias('recover-all', { ...commonOpts, id: 'rec-paused' });
+  assert.equal(recPaused.operation.status, 'not-executed');
+  assert.equal(runningPids.get('dot-acct-2'), 0);
+
+  // Adopt re-enables dot-acct-2 and recover-all launches it without touching healthy private-research.
+  const adopt = await api.controlOfficialTunnelAlias('adopt', { ...commonOpts, id: 'adopt-dot-2', alias: 'dot-acct-2' });
+  assert.equal(adopt.operation.status, 'settled');
+  calls.length = 0;
+  const rec = await api.controlOfficialTunnelAlias('recover-all', { ...commonOpts, id: 'rec-active' });
+  assert.equal(rec.operation.status, 'settled');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1], 'connect');
+  assert.equal(calls[0][calls[0].indexOf('--alias') + 1], 'dot-acct-2');
+});

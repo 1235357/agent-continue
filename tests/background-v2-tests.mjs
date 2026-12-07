@@ -5518,6 +5518,94 @@ await scenario('tabs.onUpdated auto-rebinds unique complete target tab without b
   assert.equal(h.state.session.job.tabId, 11);
   assert.ok(h.state.session.job.nextAt > Date.now() + 60_000, 'future schedule must not accelerate on rebind');
 });
+
+await scenario('tabs.onUpdated during sending keeps job enabled in waiting when CANCEL_RUN proves zero writes, and pauses if domWrites > 0', async () => {
+  // 1. Proven zero-write pre-commit URL transition (#2921 fix)
+  {
+    const h = await harness();
+    await h.start();
+    const pendingSend = deferred();
+    h.pageResult = args => args.mode === 'send' ? pendingSend.promise : { status: 'ready' };
+    const origSendMsg = h.chrome.tabs.sendMessage;
+    h.chrome.tabs.sendMessage = async (tabId, message, options) => {
+      if (message?.type === 'CANCEL_RUN') {
+        return {
+          revoked: true,
+          runId: message.runId,
+          resultToken: message.resultToken,
+          diagnosticProgress: {
+            stage: 'prepare',
+            counters: {
+              fillCalls: 0, modelWrites: 0, domWrites: 0,
+              dispatchAttempts: 0, manualIntents: 0, rejectedChunks: 0, attachmentsRemoved: 0,
+            },
+            observations: { manualPending: false },
+          },
+        };
+      }
+      return origSendMsg(tabId, message, options);
+    };
+    const sending = h.message({ type: 'SEND_NOW' });
+    await until(() => h.sends().length === 1 && h.state.session.job.phase === 'sending' && h.state.session.job.preDispatch === false, 'in-flight send');
+    await h.navigate(otherUrl);
+    await sending;
+    await until(() => h.state.session.job.phase === 'idle', 'transitioned to idle waiting');
+    assert.equal(h.state.session.job.enabled, true, 'zero-write URL transition must remain enabled in waiting');
+    assert.equal(h.state.session.job.tabId, null);
+    assert.equal(h.state.session.job.unknownCount, 0, 'zero-write URL transition must not increment unknownCount');
+    assert.ok(h.state.local.logs.some(entry => entry.event === 'target-closed' && entry.diagnostic?.code === 'target-changed'));
+  }
+  // 2. Nonzero domWrites fails closed to paused / unconfirmed / document-replaced
+  {
+    const h = await harness();
+    await h.start();
+    const pendingSend = deferred();
+    h.pageResult = args => args.mode === 'send' ? pendingSend.promise : { status: 'ready' };
+    const origSendMsg = h.chrome.tabs.sendMessage;
+    h.chrome.tabs.sendMessage = async (tabId, message, options) => {
+      if (message?.type === 'CANCEL_RUN') {
+        return {
+          revoked: true,
+          runId: message.runId,
+          resultToken: message.resultToken,
+          diagnosticProgress: {
+            stage: 'prepare',
+            counters: {
+              fillCalls: 1, modelWrites: 0, domWrites: 1,
+              dispatchAttempts: 0, manualIntents: 0, rejectedChunks: 0, attachmentsRemoved: 0,
+            },
+            observations: { manualPending: false },
+          },
+        };
+      }
+      return origSendMsg(tabId, message, options);
+    };
+    const sending = h.message({ type: 'SEND_NOW' });
+    await until(() => h.sends().length === 1 && h.state.session.job.phase === 'sending' && h.state.session.job.preDispatch === false, 'in-flight send');
+    await h.navigate(otherUrl);
+    await sending;
+    await until(() => h.state.session.job.enabled === false, 'paused on nonzero domWrites');
+    assert.equal(h.state.session.job.unknownCount, 1);
+    assert.equal(h.state.session.job.lastDiagnosticCode, 'document-replaced');
+  }
+});
+
+await scenario('non-discarded frozen tab defers non-destructively without chrome.tabs.reload while discarded tab reloads', async () => {
+  const h = await harness();
+  await h.start();
+  let reloads = 0;
+  h.chrome.tabs.reload = async () => { reloads++; };
+  h.state.tabs.set(7, { ...h.state.tabs.get(7), frozen: true, discarded: false, autoDiscardable: true });
+  const frozenOutcome = await h.message({ type: 'SEND_NOW' });
+  assert.equal(reloads, 0, 'frozen non-discarded tab must not be reloaded');
+  assert.equal(frozenOutcome.job.enabled, true);
+  assert.equal(h.state.tabs.get(7).autoDiscardable, false);
+  assert.ok(h.state.tabUpdates.every(update => !('active' in update)));
+
+  h.state.tabs.set(7, { ...h.state.tabs.get(7), frozen: false, discarded: true });
+  await h.message({ type: 'SEND_NOW' });
+  assert.equal(reloads, 1, 'discarded tab must reload to recover missing DOM');
+});
 const failed = results.filter(result => result.status === 'FAIL');
 console.log(`RESULT ${results.length - failed.length}/${results.length} background v2 scenarios passed`);
 for (const result of failed) console.error(result.error);

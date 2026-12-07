@@ -1,6 +1,6 @@
-# 给接手同事的入口（2026-12-06 · v3.8.1+）
+# 给接手同事的入口（2026-12-06 · v3.8.2）
 
-请先读 [v3.8.1+ 开发与交接文档](./2026-12-06-v3.8.1-HANDOFF.zh-CN.md)。当前已同步推送 **`cd30c38`**（`v3.8.1`）与 **`d050563`**（无限推进模式、隧道自愈/409 门禁、Edge/Firefox 三端原生宿主支持）到 `origin/main`。
+请先读 [v3.8.2 开发与交接文档](./2026-12-06-v3.8.1-HANDOFF.zh-CN.md)。当前已同步推进 **`cd30c38`**（`v3.8.1`）、**`d050563`**（无限推进模式、隧道自愈/409 门禁、Edge/Firefox 三端原生宿主支持）与 **`v3.8.2`（多独立账号并行隧道集群 Multi-Tunnel Fleet + 自适应防坍缩注入加速 + Dot 复合底栏发送识别 + 零写入预提交防误锁 + 冻结标签无损保活）**。
 
 历史背景与规范参考：
 
@@ -25,6 +25,7 @@
    - `resolveOfficialClientCandidate` 自愈损坏/移动的 `clientPath`；`controlOfficialRuntime('repair')` 透传 `MCP_STDIO_SEND_INITIALIZED_NOTIFICATION=true`，并在 `tunnel-client runtimes connect` 剥离自定义 YAML 字段时原子恢复原已验证字节，防止 `profileSha256` 漂移。
    - 新增只读 `official-mcp-tools` 与 `#checkOfficialMcpTools` 按钮观测 `409` 初始化开关与已发现 MCP 工具列表（**绝不自动轮询调用**）。
    - 补齐 Chrome、Edge（`syncEdgeNativeHost`）与 Firefox（`syncFirefoxNativeHost` + `firefoxWakeLayout` + `isFirefoxWakeArgs`）原生桥接；修改 `native/desktop-commander/` 后务必重新运行 `prepareCompatibilityPayload()` 同步 `native/bootstrap/payload/` 与 `payload-manifest.json`。
+   - **多独立账号并行隧道集群（`official-tunnels.json` / `readOfficialTunnelFleet` / `controlOfficialTunnelAlias`）**：按 `--profile <alias>` 隔离每个独立账号的 `tunnel-client` 进程检查与停启，支持 `adopt` / `repair` / `revoke` / `provision` / `recover-all`、系统登录与浏览器唤醒集群拉起（`OFFICIAL_FLEET_AUTO_REPAIR_KEY`），且严格拒绝非 `file:`/`env:` 密钥引用（`devices.*` 打开页面零自动探针）。
 
 3. **安全与协议硬边界**：
    - `DEFAULT_CONFIG` 安全 Opt-in 项（`autoAllow`、`autoAuthorizeTakeover`、`unlimitedTakeover`、`autoContinueGeneration`）默认必须保持 `false`；真实 CAPTCHA 与未授权 OAuth 必须暂停。

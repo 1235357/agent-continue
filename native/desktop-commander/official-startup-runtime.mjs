@@ -109,7 +109,7 @@ async function executeStartupEntry(env, action, entry) {
 async function executeTask(env, action, task) {
   let script;
   if (action === 'register') {
-    script = `$ErrorActionPreference = 'Stop'; $action = New-ScheduledTaskAction -Execute ${quote(task.execute)} -Argument ${quote(task.arguments)}; $trigger = New-ScheduledTaskTrigger -AtLogOn; $principal = New-ScheduledTaskPrincipal -UserId ${quote(task.userSid)} -LogonType Interactive -RunLevel Limited; $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask ${startupTaskTarget} -Action $action -Trigger $trigger -Principal $principal -Settings $settings${task.description === undefined ? '' : ' -Description ' + quote(task.description)} | Out-Null`;
+    script = `$ErrorActionPreference = 'Stop'; $action = New-ScheduledTaskAction -Execute ${quote(task.execute)} -Argument ${quote(task.arguments)}; $trigger = New-ScheduledTaskTrigger -AtLogOn; $principal = New-ScheduledTaskPrincipal -UserId ${quote(task.userSid)} -LogonType Interactive -RunLevel Limited; $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1); Register-ScheduledTask ${startupTaskTarget} -Action $action -Trigger $trigger -Principal $principal -Settings $settings${task.description === undefined ? '' : ' -Description ' + quote(task.description)} | Out-Null`;
   } else if (action === 'enable' || action === 'disable') {
     const command = action === 'enable' ? 'Enable-ScheduledTask' : 'Disable-ScheduledTask';
     script = `

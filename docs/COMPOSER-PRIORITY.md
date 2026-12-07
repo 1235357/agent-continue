@@ -21,7 +21,7 @@ a fixed MAIN-world helper can apply a ProseMirror transaction and attempt
 submission, including for long or many-line text. When that supported owner is
 unavailable, the event adapter handles long text in initial source segments of
 at most 1,000 UTF-16 units and prefers paragraph or line boundaries;
-slow writes and rejected or mismatched chunks reduce the segment size on retry,
+slow writes probe a smaller segment once (restoring up to 1,000 UTF-16 units when fixed per-write latency dominates) and rejected or mismatched chunks reduce the segment size on retry,
 without splitting a Unicode surrogate pair. Segment boundaries do not intentionally
 add newlines, including splits inside a line. The saved source is unchanged, but
 CR and CRLF are normalized to LF in the prepared text. The adapter

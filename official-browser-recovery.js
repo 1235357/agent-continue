@@ -1,8 +1,9 @@
-import { HOST, readOfficialTunnelStatus, controlOfficialRuntime } from './device-control.js';
+import { HOST, readOfficialTunnelStatus, controlOfficialRuntime, recoverOfficialTunnelFleet } from './device-control.js';
 import { BROWSER_WAKE_HOST } from './browser-wake.js';
 
 export const OFFICIAL_RECOVERY_ALARM = 'agent-continue-official-recovery-retry';
 export const OFFICIAL_AUTO_REPAIR_KEY = 'officialRuntimeAutoRepairV1';
+export const OFFICIAL_FLEET_AUTO_REPAIR_KEY = 'officialFleetAutoRepairV1';
 export const OFFICIAL_REPAIR_BLOCK_KEY = 'officialRuntimeRepairBlockedV1';
 export const OFFICIAL_RECOVERY_SESSION_KEY = 'officialBrowserRecoverySessionV1';
 export const OFFICIAL_RECOVERY_LOCK_NAME = 'agent-continue-official-recovery-v1';
@@ -132,15 +133,16 @@ export function createOfficialBrowserRecovery({
 
       let stored;
       try {
-        stored = await storageLocal?.get?.([OFFICIAL_AUTO_REPAIR_KEY, OFFICIAL_REPAIR_BLOCK_KEY]);
+        stored = await storageLocal?.get?.([OFFICIAL_AUTO_REPAIR_KEY, OFFICIAL_REPAIR_BLOCK_KEY, OFFICIAL_FLEET_AUTO_REPAIR_KEY]);
       } catch {
         await writeSession({ ...session, checked: true, ready: false, lastAt: Date.now() });
         await clearRetryAlarm();
         return { recovered: false, reason: 'disabled' };
       }
       const autoRepair = stored?.[OFFICIAL_AUTO_REPAIR_KEY];
+      const fleetAutoRepair = stored?.[OFFICIAL_FLEET_AUTO_REPAIR_KEY] === true;
       const block = stored?.[OFFICIAL_REPAIR_BLOCK_KEY];
-      if (autoRepair !== true || block != null) {
+      if ((autoRepair !== true && !fleetAutoRepair) || block != null) {
         await writeSession({ ...session, checked: true, ready: false, lastAt: Date.now() });
         await clearRetryAlarm();
         return { recovered: false, reason: block != null ? 'blocked' : 'disabled' };
@@ -177,10 +179,34 @@ export function createOfficialBrowserRecovery({
         return { recovered: false, reason: 'probe-unavailable' };
       }
 
-      if (!needsOfficialRepair(probe.state)) {
-        await writeSession({ ...session, checked: true, ready: true, lastAt: Date.now() });
+      let fleetRecovered = false;
+      let fleetPendingRetry = false;
+      if (fleetAutoRepair) {
+        try {
+          const fleetId = randomUUID();
+          const fleetResult = await recoverOfficialTunnelFleet(runtime, fleetId, 60000, activeHost);
+          if (fleetResult?.kind === 'observed' && fleetResult.operation?.status === 'settled') {
+            fleetRecovered = true;
+          } else {
+            fleetPendingRetry = true;
+          }
+        } catch {
+          fleetPendingRetry = true;
+        }
+      }
+      if (autoRepair !== true || !needsOfficialRepair(probe.state)) {
+        if (fleetPendingRetry && allowAlarm === true && typeof alarms?.create === 'function' && session.attempts < MAX_BOOT_RETRIES) {
+          const saved = await writeSession({ ...session, attempts: session.attempts + 1, checked: true, ready: false, lastAt: Date.now() });
+          if (saved) {
+            await scheduleRetryAlarm();
+            return { recovered: false, reason: 'fleet-retry-scheduled' };
+          }
+        }
+        await writeSession({ ...session, checked: true, ready: !fleetPendingRetry, lastAt: Date.now() });
         await clearRetryAlarm();
-        return { recovered: false, reason: 'already-ready' };
+        return fleetRecovered ? { recovered: true, reason: 'fleet-settled' }
+          : fleetPendingRetry ? { recovered: false, reason: 'fleet-unsettled' }
+          : { recovered: false, reason: 'already-ready' };
       }
 
       const id = randomUUID();

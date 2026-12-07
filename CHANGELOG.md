@@ -1,24 +1,28 @@
 # Changelog
 
-## Unreleased
+## [3.8.2] - 2026-12-06
+
+### Added
+- Added parallel multi-independent-account OpenAI tunnel fleet management (`official-tunnels.json`, per-alias `--profile <alias>` process isolation via `parseTunnelProfileArg` / `inspectScopedOfficialClient`, `readOfficialTunnelFleet`, `controlOfficialTunnelAlias` supporting `'adopt' | 'repair' | 'revoke' | 'provision' | 'recover-all'` in `native/desktop-commander/runtime-diagnostics.mjs`, `official-tunnel-fleet-*` / `official-tunnel-alias-*` actions in `device-native-host.mjs`, opt-in startup logon fleet start-only recovery in `official-startup-maintenance.mjs`, `device-control.js` fleet client validators enforcing `file:`/`env:` key references without echoing secrets, `official-browser-recovery.js` `OFFICIAL_FLEET_AUTO_REPAIR_KEY` startup recovery with retry alarm scheduling, and `devices.html` / `devices.js` / `devices.css` fleet scan, provision, adopt, repair, revoke, and auto-recovery controls).
+- Hardened Windows sign-in Scheduled Task registration (`native/desktop-commander/official-startup-runtime.mjs`) with `-RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)` for resilient post-reboot recovery, and updated multi-account guidance on `setup.html` and `devices.html` alongside `ensureFullTabView()` full-tab configuration enforcement.
+
+### Fixed
+- Eliminated the post-reload `198s` (`46`-chunk, `64`-char) prompt injection collapse on reactive Dot/ChatGPT editors (`adapter.js`, `background.js`): throughput-adaptive chunk sizing probes `250` once on a `>= 2000ms` write and restores `1000`-char chunks when per-character latency proves fixed per-write React/ProseMirror overhead, lazy-evaluates `checkAndHandleGenerationRecovery()` button filters before layout checks, and fixes `prepare <-> dispatch` stage history ping-pong (`droppedHistory`).
+- Fixed Dot composite composer scoping and Send button recognition (`adapter.js`, `editor-commit.js`): widen `[data-composer-body]` up to 2 static card ancestors when `[data-composer-footer-responsive]` is a sibling toolbar (without crossing into `<main>` or message rows), support `composer-send-button` / `Submit` / `提交`, and exclude attach/voice/mic/stop/feedback controls.
+- Fixed zero-write pre-commit `tabs.onUpdated` false `unconfirmed / document-replaced` lockouts (`background.js`): verify `CANCEL_RUN` cryptographic run/token receipt with explicit all-zero mutation counters before transitioning cleanly to enabled `waiting` (`target-closed`), while keeping any uncertain or nonzero-mutation target change fail-closed.
+- Separated non-discarded `frozen` tabs from `discarded` tabs (`background.js`): preserve live ChatGPT/Dot DOM state on `frozen` tabs with `protectFromDiscard` + 60s `busy` deferral instead of calling destructive `chrome.tabs.reload()`, and bound read-only `executeScript` document probes with 5s timeouts.
+
+## [3.8.1] - 2026-12-06
 
 ### Added
 - Added opt-in unlimited progression mode (`config.js`, `background.js`, `adapter.js`, `popup.html`, `popup.js`, i18n): `#enableUnlimitedMode` 1-click preset, `unlimitedTakeover` (removes the 3-reply takeover cap while keeping token deduplication), and `autoContinueGeneration` (clicks `"Continue generating"` or error-context `"Retry"` / `"Regenerate"` up to 5 times per turn without touching healthy regenerate buttons).
 - Added read-only 409 init notification and discovered MCP tool inspection (`official-mcp-tools` in `native/desktop-commander/device-native-host.mjs` and `runtime-diagnostics.mjs`, `readOfficialMcpTools` in `device-control.js`, and explicit `#checkOfficialMcpTools` control in `devices.html` / `devices.js`).
-- Added Windows Firefox native-wake support alongside Chrome and Edge (`syncFirefoxNativeHost` and `firefoxWakeLayout` in `native/bootstrap/browser-wake-registration.mjs`, `isFirefoxWakeArgs` in `native/desktop-commander/device-native-host.mjs`) and Firefox CI build/verification in `.github/workflows/test.yml` and `.github/workflows/release.yml`.
+- Added Windows Firefox native-wake support alongside Chrome and Edge (`syncFirefoxNativeHost` and `firefoxWakeLayout` in `native/bootstrap/browser-wake-registration.mjs`, `isFirefoxWakeArgs` in `native/desktop-commander/device-native-host.mjs`), `--firefox` MV3 packaging mode in `scripts/package.py` (`agent-continue-<version>-firefox.zip`), and cross-browser regression suites (`tests/cross-browser-tests.mjs`, `tests/mv3-integration-tests.mjs`, `tests/background-state-tests.mjs`, `tests/test_package.py`).
 
 ### Fixed
+- Fixed client-side SPA navigation (`history.pushState` / `replaceState`, e.g. opening `/dots/...` from `https://chatgpt.com/`) failing with `cancelled` / `page-mismatch` across Microsoft Edge, Google Chrome, and Mozilla Firefox (`background.js` `verifiedTopDocuments`), and fixed Firefox synchronous `TypeError` on optional `"power"` permission (`popup.js`).
 - Fixed nested Radix/React portal `[role="dialog"]` wrappers false-blocking Dot `"Always allow this tool?"` modals (`leafDialogMatches` and `overlappingBackdropModal` containment checks in `adapter.js`), and accelerated two-step inline card → modal follow-up scans (`content.js` `bypassMinGap` and `background.js` `FAST_RETRY_MS` / `350ms` `SCAN_DIALOG_CONTEXT`).
 - Fixed `controlOfficialRuntime` (`native/desktop-commander/runtime-diagnostics.mjs`) to self-heal broken `official-runtime.json` `clientPath` values, forward `MCP_STDIO_SEND_INITIALIZED_NOTIFICATION=true`, and atomically restore custom adopted profile bytes when `tunnel-client runtimes connect` rewrites `<profile>.yaml` without custom MCP flags.
-
-## [3.8.1] - 2026-12-06
-
-### Fixed
-- Fixed client-side SPA navigation (`history.pushState` / `replaceState`, e.g. opening `/dots/...` from `https://chatgpt.com/`) failing with `cancelled` / `page-mismatch` across Microsoft Edge, Google Chrome, and Mozilla Firefox (`background.js`): browsers retain the initial document commit URL on `MessageSender.url` while `sender.tab.url` and `location.href` update, so top-frame `chrome.scripting.executeScript` captures and session-hydrates the verified `documentId` (`verifiedTopDocuments`) for same-origin SPA route checks (`CHECK_RUN`, `COMMIT_RUN`, `PAGE_RESULT`, `MANUAL_SUBMISSION`, `DIALOG_EXCEPTION`, `ROUTINE_APPROVAL_OBSERVED`, `TAKEOVER_PROMPT_OBSERVED`) while continuing to reject unverified, stale, reloaded, wrong-tab, subframe, or cross-origin senders.
-- Fixed Firefox synchronous `TypeError` when checking the optional `"power"` permission during task start (`popup.js`) so Firefox falls back cleanly instead of blocking `START`.
-
-### Added
-- Added `--firefox` MV3 packaging mode in `scripts/package.py` (`agent-continue-<version>-firefox.zip` with `background.scripts`, `type: "module"`, `browser_specific_settings.gecko`, and Chromium-only `key` / `minimum_chrome_version` / `"power"` removed) plus Edge/Chrome/Firefox regression tests (`tests/cross-browser-tests.mjs`, `tests/mv3-integration-tests.mjs`, `tests/background-state-tests.mjs`, `tests/test_package.py`).
 
 ## [3.8.0] - 2026-12-05
 

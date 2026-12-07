@@ -1591,6 +1591,48 @@ try {
     assert.equal(outcome.diagnosticProgress.counters.chunkUnserializableChecks, 0, JSON.stringify(outcome.diagnosticProgress));
     assert.equal(await page.evaluate(() => fixture.sends), 1);
   });
+  await scenario('Dot composite composer finds Submit/Send inside sibling [data-composer-footer-responsive] while ignoring attach and mic controls', async ({ page, args }) => {
+    await page.evaluate(() => {
+      fixture.acknowledgement = 'new';
+      fixture.attachClicks = 0;
+      fixture.micClicks = 0;
+      const root = document.querySelector('[data-composer-root]');
+      if (root) root.removeAttribute('data-composer-root');
+      const body = document.querySelector('[data-composer-body]');
+      const oldSend = document.querySelector('button[aria-label="Send"]');
+      if (oldSend) oldSend.remove();
+      const footer = document.createElement('div');
+      footer.setAttribute('data-composer-footer-responsive', '');
+      const attachBtn = document.createElement('button');
+      attachBtn.type = 'button';
+      attachBtn.setAttribute('aria-label', 'Attach files');
+      attachBtn.textContent = '+';
+      attachBtn.addEventListener('click', () => { fixture.attachClicks++; });
+      const micBtn = document.createElement('button');
+      micBtn.type = 'button';
+      micBtn.setAttribute('aria-label', 'Dictate voice');
+      micBtn.textContent = 'mic';
+      micBtn.addEventListener('click', () => { fixture.micClicks++; });
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'button';
+      submitBtn.setAttribute('aria-label', 'Submit');
+      submitBtn.textContent = '↑';
+      submitBtn.addEventListener('click', () => {
+        fixture.sends++;
+        const input = document.querySelector('[data-composer-markdown]');
+        const msg = input.textContent || '';
+        input.innerHTML = '';
+        appendMessage(msg, `acct~dot~Msg~${Date.now()}`, true);
+      });
+      footer.append(attachBtn, micBtn, submitBtn);
+      body.parentElement.append(footer);
+    });
+    const outcome = await page.evaluate(pageAction, { ...args, sendMethod: 'button' });
+    assert.equal(outcome.status, 'sent', JSON.stringify(outcome));
+    assert.equal(outcome.diagnosticProgress.observations.sendPresent, true);
+    assert.equal(outcome.diagnosticProgress.observations.sendEnabled, true);
+    assert.deepEqual(await page.evaluate(() => [fixture.attachClicks, fixture.micClicks, fixture.sends]), [0, 0, 1]);
+  });
 } finally { await browser.close(); }
 console.log(`RESULT ${passed}/${passed + failed} Dot adapter scenarios passed`);
 process.exitCode = failed ? 1 : 0;

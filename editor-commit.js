@@ -112,6 +112,7 @@ export function editorCommit(args) {
       ? '[data-composer-input] [contenteditable="true"][role="textbox"][aria-label="Message"], [contenteditable="true"][role="textbox"][data-composer-markdown], [data-composer-input] [contenteditable="true"], [data-composer-markdown][contenteditable="true"]'
       : '#prompt-textarea, form[data-chatgpt-composer] .ProseMirror[contenteditable="true"], .ProseMirror[contenteditable="true"]';
     const overlaySelector = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
+    const sidebarSelector = 'nav, aside, [role="navigation"], [data-testid*="sidebar"]';
     const hasFixedAncestor = element => {
       for (let node = element?.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
         try {
@@ -141,9 +142,28 @@ export function editorCommit(args) {
         if (pool.length !== 1) return null;
         editor = pool[0];
       }
-      const composer = editor.closest('[data-composer-root]') || editor.closest('form')
+      let composer = editor.closest('[data-composer-root]') || editor.closest('form')
         || editor.closest('[data-composer-body]') || editor.closest('[data-composer-footer-responsive]')
         || editor.parentElement;
+      if (composer && composer.getAttribute?.('data-composer-root') == null && composer.tagName?.toUpperCase?.() !== 'FORM') {
+        let wrapper = composer.parentElement;
+        for (let step = 0; step < 2 && wrapper; step++, wrapper = wrapper.parentElement) {
+          const tag = wrapper.tagName?.toUpperCase?.() || '';
+          if (!wrapper.isConnected || wrapper === document.body || wrapper === document.documentElement
+              || ['MAIN', 'HEADER', 'NAV', 'ASIDE'].includes(tag)
+              || wrapper.closest?.(sidebarSelector) || wrapper.closest?.(overlaySelector)
+              || !visible(wrapper)) break;
+          if (typeof wrapper.querySelectorAll === 'function') {
+            if (wrapper.querySelectorAll(editorSelector).length > 1) break;
+            if (wrapper.querySelectorAll('article.message-row, [data-message-author-role], article[data-testid^="conversation-turn-"]').length > 0) break;
+            if (wrapper.getAttribute?.('data-composer-root') != null || tag === 'FORM'
+                || wrapper.querySelectorAll('[data-composer-footer-responsive]').length > 0) {
+              composer = wrapper;
+              break;
+            }
+          }
+        }
+      }
       if (!composer || composer === document.body || composer === document.documentElement
           || composer === editor || !composer.contains(editor) || !visible(composer)) return null;
       return { editor, composer };
@@ -184,10 +204,17 @@ export function editorCommit(args) {
     if (initialFailure) return result(initialFailure);
     // A present but disabled Send is not permission to fall back to a keyboard
     // event. Controlled frameworks may enable it in their next render.
-    const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="\u53d1\u9001\u63d0\u793a"], button[aria-label="\u53d1\u9001\u6d88\u606f"], button[aria-label="\u53d1\u9001"]';
+    const nonSendButtonPattern = /(?:feedback|\u53cd\u9988|stop|\u505c\u6b62|attach|\u9644\u4ef6|voice|mic|dictat|speech|\u8bed\u97f3|\u9ea6\u514b\u98ce)/i;
+    const isExcludedNonSendButton = button => {
+      if (!button) return true;
+      const aria = button.getAttribute?.('aria-label') || '';
+      const tid = button.getAttribute?.('data-testid') || '';
+      return nonSendButtonPattern.test(aria) || nonSendButtonPattern.test(tid);
+    };
+    const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="\u53d1\u9001\u63d0\u793a"], button[aria-label="\u53d1\u9001\u6d88\u606f"], button[aria-label="\u53d1\u9001"], button[aria-label="\u63d0\u4ea4"], button[type="submit"]';
     const sendControls = () => {
       const controls = [...new Set([...composer.querySelectorAll(sendSelector)]
-        .filter(button => composer.contains(button) && visible(button)))];
+        .filter(button => composer.contains(button) && !isExcludedNonSendButton(button) && visible(button)))];
       observations.sendPresent = controls.length > 0;
       if (controls.length && receiptState) receiptState.hasSend = true;
       return controls;

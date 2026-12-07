@@ -687,3 +687,8 @@ test('an already enabled record with a missing mechanism does not create another
   assert.equal(result.state.mechanism, 'none');
   assert.deepEqual(calls, []);
 });
+
+test('scheduled task registration configures bounded crash restart settings', () => {
+  const source = fs.readFileSync(new URL('./official-startup-runtime.mjs', import.meta.url), 'utf8');
+  assert.match(source, /-RestartCount 3 -RestartInterval \(New-TimeSpan -Minutes 1\)/);
+});

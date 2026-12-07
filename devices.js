@@ -1,5 +1,5 @@
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
-import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, controlOfficialRuntime, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, hasOwnedStartupDuplicate, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
+import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, readOfficialTunnelFleet, controlOfficialTunnelAlias, provisionOfficialTunnelAlias, recoverOfficialTunnelFleet, controlOfficialRuntime, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, hasOwnedStartupDuplicate, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
 import { ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_LAST, ADMIN_BROWSER_PAUSE_RECONCILE, ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE, adminBrowserObservation, adminBrowserPauseRecord } from './admin-browser.js';
 import { ADMIN_CONTROL_SUPPORT, ADMIN_CONTROL, ADMIN_CONTROL_STATUS, ADMIN_CONTROL_FENCE, ADMIN_CONTROL_RECONCILE, ADMIN_CONTROL_JOURNAL, administratorControlRecord, administratorControlJournal, administratorControlSupport, administratorControlStatus } from './admin-control.js';
@@ -19,7 +19,7 @@ Do not expose keys, credentials, local paths, or private audit contents.
 9. After any approved change, verify tunnel health after a natural reboot and require matching local receipts for real calls.
 10. When the MCP server's tool names, descriptions, schemas, annotations or UI resources change, restart the local MCP host, then ask the user to open ChatGPT Plugins, select the existing connection, and select Refresh; confirm the advertised tool list changed and rerun the affected tests in a new conversation. Do not re-register the connector or add a duplicate custom MCP server for a metadata update, and do not treat a model reply as proof that the refreshed tool list is live.
 11. When assisting on initial setup, PowerShell/OpenSSH access, or recurring tasks after tools respond: confirm current-user environment paths ($HOME, $env:USERPROFILE, ~/.ssh/config, and Windows ssh.exe), run read-only preflight checks (such as node .\\bin.mjs ssh-preflight --local-only --check-split-routing and optional target checks) to inspect EasyConnect VNIC status and split-routing without altering OS routes, confirm mcp.stdio_send_initialized_notification: true in the tunnel profile when diagnosing 409 initialization gates, and configure recurring scheduled tasks only after explicit user approval while keeping device revocation separate from prompt schedules.
-12. Multi-account ChatGPT / Multi-Dot / Multi-Browser sharing on this Windows device: one current-user tunnel-client installation and profile (with current-account native wake hosts registered for both Chrome and Edge, or administrator HKLM fallback) can serve multiple Chrome or Edge profiles and multiple ChatGPT/Dot accounts in the same OpenAI Organization when each account connects and authorizes its plugin against that Organization tunnel on chatgpt.com/plugins. Keep the same Extension ID installed across browser profiles, do NOT install duplicate Windows runtimes or add duplicate connectors for the same organization tunnel, and remember that one user install currently hosts one active tunnel_id at a time (unrelated OpenAI Organizations with different tunnel_ids are not hosted simultaneously on one user install).`;
+12. Multi-account ChatGPT / Multi-Dot / Multi-Browser sharing on this Windows device: one current-user tunnel-client installation and profile (with current-account native wake hosts registered for Chrome, Edge, and Firefox, or administrator HKLM fallback) can serve multiple browser profiles and multiple ChatGPT/Dot accounts in the same OpenAI Organization when each account connects and authorizes its plugin against that Organization tunnel on chatgpt.com/plugins. Keep the same Extension ID installed across browser profiles, do NOT add duplicate connectors for the same organization tunnel, and remember that each --profile manages one active tunnel_id (for independent non-Organization accounts with separate tunnel_ids, use separate --profile <alias> entries in Parallel Multi-Account Tunnel Fleet).`;
 const catalog = {
   '使用已有 MCP 连接': 'Use an existing MCP connection',
   '打开 ChatGPT 插件': 'Open ChatGPT Plugins',
@@ -38,6 +38,37 @@ const catalog = {
   '未开启（Legacy 409 风险）': 'Disabled (409 risk)',
   '{0} 个工具：{1}': '{0} tools: {1}',
   '{0} 个工具': '{0} tools',
+  '多独立账号并行隧道管理': 'Parallel Multi-Account Tunnel Fleet',
+  '无 OpenAI Organization 的独立 ChatGPT / Dot 账号可为每个账号创建独立 tunnel_id 配置文件并行运行。仅接受 file: 或 env: 密钥路径引用，不向浏览器回传明文密钥。': 'Independent ChatGPT or Dot accounts without an OpenAI Organization can run parallel isolated tunnel profiles simultaneously on this Windows device. Only file: or env: key references are accepted; raw API keys are never returned.',
+  '扫描全部独立账号隧道': 'Scan all independent account tunnels',
+  '拉起全部未暂停隧道': 'Start or repair all active tunnels',
+  '浏览器启动时同步拉起全部独立账号隧道': 'Start all active account tunnels automatically when browser opens',
+  '新配置别名（英文小写字母/数字/连字符）': 'New alias (lowercase letters, digits, hyphens)',
+  'OpenAI 隧道编号（tunnel_...）': 'OpenAI tunnel ID (tunnel_...)',
+  '密钥引用（仅填 file: 路径或 env: 变量名）': 'Key reference (file: path or env: variable only)',
+  'MCP 服务命令（留空复用现有主命令）': 'MCP server command (leave blank to reuse existing command)',
+  '创建并启动独立账号隧道': 'Provision & start account tunnel',
+  '尚未扫描多账号隧道列表。': 'Multi-account tunnel fleet has not been scanned yet.',
+  '正在扫描全部独立账号隧道配置。': 'Scanning all independent account tunnel profiles.',
+  '未发现任何官方 tunnel-client profile。': 'No official tunnel-client profile found.',
+  '已扫描 {0} 个隧道配置（运行中进程：{1}）。': 'Scanned {0} tunnel profile(s) ({1} active client process(es)).',
+  '无法读取多账号隧道列表；请确认本机桥接可用。': 'Could not read multi-account tunnel fleet; verify the local bridge.',
+  '正在拉起全部未暂停独立账号隧道。': 'Starting or repairing all unpaused account tunnels.',
+  '已拉起或修复全部待恢复隧道。': 'Active independent account tunnels started or repaired.',
+  '没有需要启动或修复的已启用独立隧道。': 'No stopped or unhealthy adopted tunnel needed repair.',
+  '批量拉起结果部分未知；请检查列表状态。': 'Fleet recovery outcome is partially unknown; check tunnel list.',
+  '正在创建并启动独立账号隧道。': 'Provisioning and starting account tunnel.',
+  '新独立账号隧道已创建并就绪。': 'New independent account tunnel provisioned and ready.',
+  '未能创建独立账号隧道；请核对别名是否重复、tunnel_id 与 file:/env: 密钥引用是否有效。': 'Could not provision account tunnel; check alias uniqueness, tunnel_id, and file:/env: key reference.',
+  '请填写合法的别名（小写字母/数字/连字符）、tunnel_id（tunnel_...）及 file:/env: 密钥引用。': 'Enter a valid lowercase alias, tunnel_id (tunnel_...), and file: or env: key reference.',
+  '正在操作隧道 {0}。': 'Updating tunnel {0}.',
+  '隧道 {0} 已更新。': 'Tunnel {0} updated.',
+  '隧道 {0} 未执行变更。': 'Tunnel {0} was not changed.',
+  '隧道 {0} 操作结果未知。': 'Tunnel {0} operation outcome is unknown.',
+  '启动/修复': 'Start / repair',
+  '暂停/停止': 'Pause / stop',
+  '启用': 'Adopt',
+  '状态：{0} · 客户端：{1} · 409：{2} · 工具：{3}': 'Tunnel: {0} · Client: {1} · 409: {2} · Tools: {3}',
   '未观测到发现流程': 'No discovery observed',
   '失败': 'Failed',
   '官方隧道配置': 'Official tunnel configuration',
@@ -104,8 +135,8 @@ const catalog = {
     'Reboot and browser auto-recovery are enabled; the official tunnel is ready.',
   '已开启开机与浏览器自动恢复；当前官方隧道尚未就绪，请检查状态。':
     'Reboot and browser auto-recovery are enabled, but the official tunnel is not ready yet; check tunnel status.',
-  '多账号与多浏览器共用说明：同一台 Windows 只需运行一套当前用户官方隧道（安装时已同时注册 Chrome 与 Edge 的 HKCU 唤醒宿主；管理员模式下 Edge 亦可兼容读取 Chrome 主机键）。多个 Chrome 或 Edge 配置文件及不同 ChatGPT／Dot 账号只要接入同一个 OpenAI Organization 隧道并在各自 ChatGPT 插件授权页完成绑定与授权，即可共用本机访问能力，无需为同组织重复安装多套本地运行时；当前单机单用户安装一次托管一个激活的 tunnel_id，暂不支持同机同用户同时并行运行多个互不相同的独立组织 tunnel_id。':
-    "Multi-account & multi-browser sharing: One current-user official tunnel on this Windows device serves both Chrome and Edge (setup registers HKCU wake hosts for both browsers; in administrator mode Edge falls back to Chrome's registration). Multiple Chrome or Edge profiles and different ChatGPT or Dot accounts belonging to the same OpenAI Organization can bind to and authorize that shared Organization tunnel in their own ChatGPT Plugins settings without duplicate Windows installs. Each Windows user installation currently manages one active tunnel_id at a time and does not run multiple distinct organization tunnel_ids in parallel.",
+  '多账号与多浏览器共用说明：同一台 Windows 在同一个 OpenAI Organization 下只需运行一套当前用户官方隧道（安装时已同时注册 Chrome、Edge 与 Firefox 的 HKCU 唤醒宿主），多个浏览器配置文件及不同 ChatGPT／Dot 账号绑定该共享隧道即可共用；若使用无 Organization 的多个独立 ChatGPT／Dot 账号，可在下方“多独立账号并行隧道管理”中为每个账号配置独立的 --profile 别名与 tunnel_id 并行运行。':
+    'Multi-account & multi-browser sharing: Within one OpenAI Organization, a single current-user official tunnel on this Windows device serves Chrome, Edge, and Firefox profiles (setup registers HKCU wake hosts for all three browsers). For independent ChatGPT or Dot accounts without a shared OpenAI Organization, use Parallel Multi-Account Tunnel Fleet below to run isolated per-alias --profile tunnel_ids concurrently.',
   '现有 MCP 与官方隧道只读检查已完成（已自动切换到可用本机桥接）；不代表对话授权或远端调用成功。':
     'Read-only check of existing MCP and official tunnel completed (automatically fell back to the working local bridge); this does not prove chat authorization or remote tool calls.',
   '官方运行时操作状态已更新；请查看当前状态。':
@@ -524,7 +555,11 @@ let officialDoctorDiagnostic = null, officialDoctorBusy = false, officialDoctorS
 let officialDoctorFeedback = '尚未运行官方 doctor。';
 let officialMaintenanceFeedbackKey = '';
 const OFFICIAL_AUTO_REPAIR_KEY = 'officialRuntimeAutoRepairV1';
+const OFFICIAL_FLEET_AUTO_REPAIR_KEY = 'officialFleetAutoRepairV1';
 const OFFICIAL_REPAIR_BLOCK_KEY = 'officialRuntimeRepairBlockedV1';
+let officialFleetDiagnostic = null, officialFleetBusy = false, officialFleetSequence = 0;
+let officialFleetAutoRepairEnabled = false;
+let officialFleetFeedbackArgs = ['尚未扫描多账号隧道列表。'];
 const OFFICIAL_RECOVERY_LOCK_NAME = 'agent-continue-official-recovery-v1';
 const OFFICIAL_ACTION_BUTTON_IDS = {
   adopt: 'officialRuntimeAdopt',
@@ -1512,6 +1547,7 @@ function renderOfficialTunnelDiagnostics(state = controller.getState()) {
   for (const [action, buttonId] of Object.entries(OFFICIAL_ACTION_BUTTON_IDS)) {
     $(buttonId).disabled = !officialActionPermitted(action, state);
   }
+  renderOfficialFleet(state);
   if (pendingOfficialAction && !officialActionPermitted(pendingOfficialAction, state)) {
     pendingOfficialAction = null;
     $('operationDialog').close();
@@ -2115,11 +2151,215 @@ async function maybeAutoRepairOfficialRuntime() {
 
 async function loadOfficialRepairPreference() {
   try {
-    const values = await adminStorage.get([OFFICIAL_AUTO_REPAIR_KEY]);
+    const values = await adminStorage.get([OFFICIAL_AUTO_REPAIR_KEY, OFFICIAL_FLEET_AUTO_REPAIR_KEY]);
     officialAutoRepairEnabled = values[OFFICIAL_AUTO_REPAIR_KEY] === true;
-  } catch { officialAutoRepairEnabled = false; }
+    officialFleetAutoRepairEnabled = values[OFFICIAL_FLEET_AUTO_REPAIR_KEY] === true;
+  } catch { officialAutoRepairEnabled = false; officialFleetAutoRepairEnabled = false; }
   officialAutoRepairLoaded = true;
   render();
+}
+
+function setOfficialFleetFeedback(key, ...values) {
+  officialFleetFeedbackArgs = [key, ...values];
+}
+
+function renderOfficialFleet(state = controller.getState()) {
+  const eligible = runtimeDiagnosticEligible(state) && !officialControlBusy;
+  $('refreshOfficialFleet').disabled = !eligible || officialFleetBusy;
+  $('recoverOfficialFleet').disabled = !eligible || officialFleetBusy;
+  $('officialFleetAutoRepair').checked = officialFleetAutoRepairEnabled;
+  $('officialFleetAutoRepair').disabled = !state.initialized || officialControlBusy;
+  $('fleetAliasInput').disabled = !eligible || officialFleetBusy;
+  $('fleetTunnelIdInput').disabled = !eligible || officialFleetBusy;
+  $('fleetApiKeyRefInput').disabled = !eligible || officialFleetBusy;
+  $('fleetMcpCommandInput').disabled = !eligible || officialFleetBusy;
+  $('provisionOfficialAlias').disabled = !eligible || officialFleetBusy;
+  const [fbKey, ...fbVals] = officialFleetFeedbackArgs;
+  text('officialFleetFeedback', fbVals.length
+    ? fbVals.reduce((acc, v, i) => acc.replace(`{${i}}`, String(v)), t(fbKey))
+    : t(fbKey));
+  const container = $('officialFleetList');
+  container.replaceChildren();
+  const aliases = officialFleetDiagnostic?.fleet?.aliases ?? [];
+  for (const item of aliases) {
+    const card = document.createElement('div');
+    card.className = 'fleet-entry';
+    const hdr = document.createElement('div');
+    hdr.className = 'fleet-entry-header';
+    const title = document.createElement('span');
+    title.textContent = `${item.alias} (tunnel_...${item.tunnelIdSuffix})`;
+    const pausedTag = document.createElement('span');
+    pausedTag.textContent = item.paused === null ? t('未启用') : item.paused ? t('已暂停') : t('已启用');
+    hdr.append(title, pausedTag);
+    const meta = document.createElement('div');
+    meta.className = 'fleet-entry-meta';
+    const tunnelLabel = t(runtimeLabelKeys[item.tunnel] ?? '未知');
+    const clientLabel = t(runtimeLabelKeys[item.client] ?? '未知');
+    const initLabel = item.profileInitNotification === true ? t('已开启（409 已免疫）')
+      : item.profileInitNotification === false ? t('未开启（Legacy 409 风险）') : t('未验证');
+    meta.textContent = t('状态：{0} · 客户端：{1} · 409：{2} · 工具：{3}')
+      .replace('{0}', tunnelLabel).replace('{1}', clientLabel).replace('{2}', initLabel).replace('{3}', String(item.toolCount));
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    if (item.paused === true) {
+      const btnAdopt = document.createElement('button');
+      btnAdopt.type = 'button';
+      btnAdopt.dataset.fleetAlias = item.alias;
+      btnAdopt.dataset.fleetAction = 'adopt';
+      btnAdopt.textContent = t('启用');
+      btnAdopt.disabled = !eligible || officialFleetBusy || item.configuration !== 'configured';
+      actions.append(btnAdopt);
+    }
+    const btnRepair = document.createElement('button');
+    btnRepair.type = 'button';
+    btnRepair.dataset.fleetAlias = item.alias;
+    btnRepair.dataset.fleetAction = 'repair';
+    btnRepair.textContent = item.paused === null ? t('启用') + ' & ' + t('启动/修复') : t('启动/修复');
+    btnRepair.disabled = !eligible || officialFleetBusy || item.paused === true || item.configuration !== 'configured';
+    const btnRevoke = document.createElement('button');
+    btnRevoke.type = 'button';
+    btnRevoke.dataset.fleetAlias = item.alias;
+    btnRevoke.dataset.fleetAction = 'revoke';
+    btnRevoke.textContent = t('暂停/停止');
+    btnRevoke.disabled = !eligible || officialFleetBusy || item.paused !== false;
+    actions.append(btnRepair, btnRevoke);
+    card.append(hdr, meta, actions);
+    container.append(card);
+  }
+}
+
+async function runOfficialFleetBridge(fn) {
+  const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
+  const primaryHost = observedOfficialHost || preferredHost;
+  let result = await fn(primaryHost);
+  if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
+    const altHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
+    const fallback = await fn(altHost);
+    if (fallback.kind === 'observed') {
+      observedOfficialHost = altHost;
+      return fallback;
+    }
+  }
+  return result;
+}
+
+async function scanOfficialFleet() {
+  const state = controller.getState();
+  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy) return;
+  const revision = ++officialFleetSequence;
+  officialFleetBusy = true;
+  setOfficialFleetFeedback('正在扫描全部独立账号隧道配置。');
+  render();
+  try {
+    const result = await runOfficialFleetBridge(h => readOfficialTunnelFleet(globalThis.chrome?.runtime, undefined, 6000, h));
+    if (revision !== officialFleetSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') {
+      officialFleetDiagnostic = result;
+      if (!result.fleet.aliases.length) setOfficialFleetFeedback('未发现任何官方 tunnel-client profile。');
+      else setOfficialFleetFeedback('已扫描 {0} 个隧道配置（运行中进程：{1}）。', result.fleet.aliases.length, result.fleet.clientCount);
+    } else {
+      setOfficialFleetFeedback('无法读取多账号隧道列表；请确认本机桥接可用。');
+    }
+  } catch {
+    if (revision === officialFleetSequence) setOfficialFleetFeedback('无法读取多账号隧道列表；请确认本机桥接可用。');
+  } finally {
+    if (revision === officialFleetSequence) { officialFleetBusy = false; render(); }
+  }
+}
+
+async function mutateOfficialFleetAlias(action, alias) {
+  const state = controller.getState();
+  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy) return;
+  const revision = ++officialFleetSequence;
+  officialFleetBusy = true;
+  setOfficialFleetFeedback('正在操作隧道 {0}。', alias);
+  render();
+  try {
+    const result = await runOfficialFleetBridge(h => controlOfficialTunnelAlias(globalThis.chrome?.runtime, action, alias, undefined, 45000, h));
+    if (revision !== officialFleetSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') {
+      officialFleetDiagnostic = { kind: 'observed', fleet: result.fleet };
+      setOfficialFleetFeedback(
+        result.operation.status === 'settled' ? '隧道 {0} 已更新。'
+          : result.operation.status === 'not-executed' ? '隧道 {0} 未执行变更。' : '隧道 {0} 操作结果未知。',
+        alias
+      );
+    } else {
+      setOfficialFleetFeedback('无法读取多账号隧道列表；请确认本机桥接可用。');
+    }
+  } catch {
+    if (revision === officialFleetSequence) setOfficialFleetFeedback('隧道 {0} 操作结果未知。', alias);
+  } finally {
+    if (revision === officialFleetSequence) { officialFleetBusy = false; render(); }
+  }
+}
+
+async function recoverAllFleetTunnels() {
+  const state = controller.getState();
+  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy) return;
+  const revision = ++officialFleetSequence;
+  officialFleetBusy = true;
+  setOfficialFleetFeedback('正在拉起全部未暂停独立账号隧道。');
+  render();
+  try {
+    const result = await runOfficialFleetBridge(h => recoverOfficialTunnelFleet(globalThis.chrome?.runtime, undefined, 60000, h));
+    if (revision !== officialFleetSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') {
+      officialFleetDiagnostic = { kind: 'observed', fleet: result.fleet };
+      setOfficialFleetFeedback(result.operation.status === 'settled'
+        ? '已拉起或修复全部待恢复隧道。'
+        : result.operation.status === 'not-executed'
+          ? '没有需要启动或修复的已启用独立隧道。' : '批量拉起结果部分未知；请检查列表状态。');
+    } else {
+      setOfficialFleetFeedback('无法读取多账号隧道列表；请确认本机桥接可用。');
+    }
+  } catch {
+    if (revision === officialFleetSequence) setOfficialFleetFeedback('批量拉起结果部分未知；请检查列表状态。');
+  } finally {
+    if (revision === officialFleetSequence) { officialFleetBusy = false; render(); }
+  }
+}
+
+async function provisionNewFleetAlias() {
+  const state = controller.getState();
+  if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy) return;
+  const alias = $('fleetAliasInput').value.trim();
+  const tunnelId = $('fleetTunnelIdInput').value.trim();
+  const apiKeyRef = $('fleetApiKeyRefInput').value.trim();
+  const mcpCommand = $('fleetMcpCommandInput').value.trim() || null;
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(alias) || !/^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$/.test(tunnelId) ||
+      !/^(?:file|env):[^\x00-\x1f\x7f]{1,1024}$/.test(apiKeyRef)) {
+    setOfficialFleetFeedback('请填写合法的别名（小写字母/数字/连字符）、tunnel_id（tunnel_...）及 file:/env: 密钥引用。');
+    render();
+    return;
+  }
+  const revision = ++officialFleetSequence;
+  officialFleetBusy = true;
+  setOfficialFleetFeedback('正在创建并启动独立账号隧道。');
+  render();
+  try {
+    const result = await runOfficialFleetBridge(h => provisionOfficialTunnelAlias(
+      globalThis.chrome?.runtime, { alias, tunnelId, apiKeyRef, mcpCommand }, undefined, 45000, h
+    ));
+    if (revision !== officialFleetSequence || !runtimeDiagnosticEligible()) return;
+    if (result.kind === 'observed') {
+      officialFleetDiagnostic = { kind: 'observed', fleet: result.fleet };
+      if (result.operation.status === 'settled') {
+        $('fleetAliasInput').value = '';
+        $('fleetTunnelIdInput').value = '';
+        $('fleetApiKeyRefInput').value = '';
+        setOfficialFleetFeedback('新独立账号隧道已创建并就绪。');
+      } else {
+        setOfficialFleetFeedback('未能创建独立账号隧道；请核对别名是否重复、tunnel_id 与 file:/env: 密钥引用是否有效。');
+      }
+    } else {
+      setOfficialFleetFeedback('未能创建独立账号隧道；请核对别名是否重复、tunnel_id 与 file:/env: 密钥引用是否有效。');
+    }
+  } catch {
+    if (revision === officialFleetSequence) setOfficialFleetFeedback('未能创建独立账号隧道；请核对别名是否重复、tunnel_id 与 file:/env: 密钥引用是否有效。');
+  } finally {
+    if (revision === officialFleetSequence) { officialFleetBusy = false; render(); }
+  }
 }
 
 function renderRuntimeDiagnostics(state = controller.getState()) {
@@ -2371,6 +2611,10 @@ function invalidateRuntimeDiagnostics(feedback = '尚未检查 MCP 与隧道。'
   officialMcpToolsDiagnostic = null;
   officialMcpToolsSequence++;
   officialMcpToolsBusy = false;
+  officialFleetDiagnostic = null;
+  officialFleetSequence++;
+  officialFleetBusy = false;
+  setOfficialFleetFeedback(feedback === '未获得本机桥接权限；未发起诊断。' ? feedback : '尚未扫描多账号隧道列表。');
   officialTunnelDiagnosticBusy = false;
   officialTunnelDiagnosticStale = false;
   officialTunnelDiagnosticFeedback = feedback === '未获得本机桥接权限；未发起诊断。' ? feedback : '尚未检查现有 MCP 与官方隧道。';
@@ -2775,6 +3019,25 @@ $('grantPermission').addEventListener('click', () => { void controller.requestPe
 $('checkRuntimeStatus').addEventListener('click', () => { void checkRuntimeStatus({ auditPayload: true }); });
 $('checkOfficialTunnelStatus').addEventListener('click', () => { void checkOfficialTunnelStatus(); });
 $('checkOfficialMcpTools').addEventListener('click', () => { void inspectOfficialMcpTools(); });
+$('refreshOfficialFleet').addEventListener('click', () => { void scanOfficialFleet(); });
+$('recoverOfficialFleet').addEventListener('click', () => { void recoverAllFleetTunnels(); });
+$('provisionOfficialAlias').addEventListener('click', () => { void provisionNewFleetAlias(); });
+$('officialFleetList').addEventListener('click', event => {
+  const btn = event.target.closest('button[data-fleet-alias][data-fleet-action]');
+  if (!btn || btn.disabled) return;
+  void mutateOfficialFleetAlias(btn.dataset.fleetAction, btn.dataset.fleetAlias);
+});
+$('officialFleetAutoRepair').addEventListener('change', async event => {
+  const previous = officialFleetAutoRepairEnabled, enabled = event.target.checked;
+  officialFleetAutoRepairEnabled = enabled;
+  render();
+  try { await adminStorage.set({ [OFFICIAL_FLEET_AUTO_REPAIR_KEY]: enabled }); }
+  catch {
+    officialFleetAutoRepairEnabled = previous;
+    officialAutoRepairPreferenceFailed = true;
+    render();
+  }
+});
 $('runOfficialDoctor').addEventListener('click', () => { void runOfficialDoctor(); });
 $('checkOfficialStartup').addEventListener('click', () => {
   void checkOfficialStartupStatus({ preferredFallbackHost: observedOfficialHost });
@@ -2873,7 +3136,7 @@ globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
   if (area === 'local' && Object.hasOwn(changes, RUNTIME_AUTO_REPAIR_KEY)) {
     void loadRuntimeRepairPreference();
   }
-  if (area === 'local' && Object.hasOwn(changes, OFFICIAL_AUTO_REPAIR_KEY)) {
+  if (area === 'local' && (Object.hasOwn(changes, OFFICIAL_AUTO_REPAIR_KEY) || Object.hasOwn(changes, OFFICIAL_FLEET_AUTO_REPAIR_KEY))) {
     void loadOfficialRepairPreference();
   }
   if (area === 'local' && Object.hasOwn(changes, OFFICIAL_REPAIR_BLOCK_KEY)) {

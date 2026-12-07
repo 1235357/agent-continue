@@ -51,7 +51,7 @@
         <summary data-i18n="官方运行时控制">Official runtime controls</summary>
         <p class="muted" data-i18n="仅复用当前用户已有的官方 profile、隧道编号、MCP 命令和设备端密钥引用；不创建隧道、不要求管理员提权、不更改提示词调度。">Reuses only the current user's existing official profile, tunnel ID, MCP command, and device-side key reference. It does not create a tunnel, request administrator elevation, or change prompt scheduling.</p>
         <p id="officialRecoveryGuide" class="muted" data-i18n="点击下方按钮将按步骤申请并保存本机自动恢复：若当前官方 profile 尚未绑定则先启用，未配置登录恢复时配置当前用户登录后恢复，开启浏览器打开时自动修复开关，并在隧道未就绪时执行一次修复。">Use the button below to configure consent-gated local auto-recovery: adopt an unbound official profile if needed, set up current-user sign-in recovery, turn on browser-launch auto-repair, and run a repair if the tunnel is not ready.</p>
-        <p id="officialMultiAccountNote" class="muted" data-i18n="多账号与多浏览器共用说明：同一台 Windows 只需运行一套当前用户官方隧道（安装时已同时注册 Chrome 与 Edge 的 HKCU 唤醒宿主；管理员模式下 Edge 亦可兼容读取 Chrome 主机键）。多个 Chrome 或 Edge 配置文件及不同 ChatGPT／Dot 账号只要接入同一个 OpenAI Organization 隧道并在各自 ChatGPT 插件授权页完成绑定与授权，即可共用本机访问能力，无需为同组织重复安装多套本地运行时；当前单机单用户安装一次托管一个激活的 tunnel_id，暂不支持同机同用户同时并行运行多个互不相同的独立组织 tunnel_id。">Multi-account &amp; multi-browser sharing: One current-user official tunnel on this Windows device serves both Chrome and Edge (setup registers HKCU wake hosts for both browsers; in administrator mode Edge falls back to Chrome's registration). Multiple Chrome or Edge profiles and different ChatGPT or Dot accounts belonging to the same OpenAI Organization can bind to and authorize that shared Organization tunnel in their own ChatGPT Plugins settings without duplicate Windows installs. Each Windows user installation currently manages one active tunnel_id at a time and does not run multiple distinct organization tunnel_ids in parallel.</p>
+        <p id="officialMultiAccountNote" class="muted" data-i18n="多账号与多浏览器共用说明：同一台 Windows 在同一个 OpenAI Organization 下只需运行一套当前用户官方隧道（安装时已同时注册 Chrome、Edge 与 Firefox 的 HKCU 唤醒宿主），多个浏览器配置文件及不同 ChatGPT／Dot 账号绑定该共享隧道即可共用；若使用无 Organization 的多个独立 ChatGPT／Dot 账号，可在下方“多独立账号并行隧道管理”中为每个账号配置独立的 --profile 别名与 tunnel_id 并行运行。">Multi-account &amp; multi-browser sharing: Within one OpenAI Organization, a single current-user official tunnel on this Windows device serves Chrome, Edge, and Firefox profiles (setup registers HKCU wake hosts for all three browsers). For independent ChatGPT or Dot accounts without a shared OpenAI Organization, use Parallel Multi-Account Tunnel Fleet below to run isolated per-alias --profile tunnel_ids concurrently.</p>
         <label class="consent" for="officialRuntimeAutoRepair"><input id="officialRuntimeAutoRepair" type="checkbox" disabled><span data-i18n="自动修复官方运行时">Automatically repair official runtime</span></label>
         <p class="muted" data-i18n="默认关闭。仅在已启用、配置有效、未撤销且隧道未就绪或 MCP 初始化失败时尝试修复；结果未知时不会自动重试。">Off by default. Repairs only an adopted, configured, unpaused runtime whose tunnel is not ready or whose MCP initialization failed. An unknown outcome is never retried automatically.</p>
         <div class="actions">
@@ -61,6 +61,26 @@
           <button type="button" id="officialRuntimeRevoke" aria-haspopup="dialog" data-i18n="撤销官方运行时设备访问" disabled>Revoke official runtime device access</button>
         </div>
         <p id="officialRuntimeFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未更改官方运行时。">The official runtime has not been changed.</p>
+        <div class="official-fleet">
+          <h3 data-i18n="多独立账号并行隧道管理">Parallel Multi-Account Tunnel Fleet</h3>
+          <p class="muted" data-i18n="无 OpenAI Organization 的独立 ChatGPT / Dot 账号可为每个账号创建独立 tunnel_id 配置文件并行运行。仅接受 file: 或 env: 密钥路径引用，不向浏览器回传明文密钥。">Independent ChatGPT or Dot accounts without an OpenAI Organization can run parallel isolated tunnel profiles simultaneously on this Windows device. Only file: or env: key references are accepted; raw API keys are never returned.</p>
+          <div class="actions">
+            <button type="button" id="refreshOfficialFleet" data-i18n="扫描全部独立账号隧道" disabled>Scan all independent account tunnels</button>
+            <button type="button" id="recoverOfficialFleet" data-i18n="拉起全部未暂停隧道" disabled>Start or repair all active tunnels</button>
+          </div>
+          <label class="consent" for="officialFleetAutoRepair"><input id="officialFleetAutoRepair" type="checkbox" disabled><span data-i18n="浏览器启动时同步拉起全部独立账号隧道">Start all active account tunnels automatically when browser opens</span></label>
+          <div id="officialFleetList" class="fleet-list" aria-live="polite"></div>
+          <div id="officialProvisionForm" class="fleet-provision">
+            <label for="fleetAliasInput"><span data-i18n="新配置别名（英文小写字母/数字/连字符）">New alias (lowercase letters, digits, hyphens)</span><input id="fleetAliasInput" type="text" placeholder="dot-account-2" autocomplete="off" spellcheck="false" disabled></label>
+            <label for="fleetTunnelIdInput"><span data-i18n="OpenAI 隧道编号（tunnel_...）">OpenAI tunnel ID (tunnel_...)</span><input id="fleetTunnelIdInput" type="text" placeholder="tunnel_..." autocomplete="off" spellcheck="false" disabled></label>
+            <label for="fleetApiKeyRefInput"><span data-i18n="密钥引用（仅填 file: 路径或 env: 变量名）">Key reference (file: path or env: variable only)</span><input id="fleetApiKeyRefInput" type="text" placeholder="file:D:/.../OpenAI_API_KEY_2.txt or env:TUNNEL_KEY_2" autocomplete="off" spellcheck="false" disabled></label>
+            <label for="fleetMcpCommandInput"><span data-i18n="MCP 服务命令（留空复用现有主命令）">MCP server command (leave blank to reuse existing command)</span><input id="fleetMcpCommandInput" type="text" placeholder="C:/PROGRA~1/nodejs/node.exe D:/.../server.cjs" autocomplete="off" spellcheck="false" disabled></label>
+            <div class="actions">
+              <button type="button" id="provisionOfficialAlias" data-i18n="创建并启动独立账号隧道" disabled>Provision &amp; start account tunnel</button>
+            </div>
+          </div>
+          <p id="officialFleetFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未扫描多账号隧道列表。">Multi-account tunnel fleet has not been scanned yet.</p>
+        </div>
       </details>
       <details class="startup-recovery" open>
         <summary data-i18n="登录后自动恢复">Recover after sign-in</summary>

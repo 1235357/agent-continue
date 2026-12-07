@@ -19,25 +19,40 @@ const matchesOrigin = (args, origin) => isFirefoxWakeArgs(args) || (args[0] === 
   (args.length === 1 || process.platform === 'win32' && args.length === 2 && /^--parent-window=\d{1,20}$/.test(args[1])));
 
 const preparedActions = new Set(['prepared-review', 'prepared-revoke']);
-const diagnosticActions = new Set(['runtime-status', 'official-tunnel-status', 'official-tunnel-doctor', 'official-mcp-tools', 'official-startup-status', 'official-startup-operation-status']);
+const diagnosticActions = new Set(['runtime-status', 'official-tunnel-status', 'official-tunnel-doctor', 'official-mcp-tools', 'official-tunnel-fleet-status', 'official-startup-status', 'official-startup-operation-status']);
 const officialRuntimeActions = new Map([
   ['official-runtime-adopt', 'adopt'],
   ['official-runtime-repair', 'repair'],
   ['official-runtime-revoke', 'revoke'],
 ]);
+const officialFleetAliasActions = new Map([
+  ['official-tunnel-alias-adopt', 'adopt'],
+  ['official-tunnel-alias-repair', 'repair'],
+  ['official-tunnel-alias-revoke', 'revoke'],
+]);
+const officialFleetSpecialActions = new Set(['official-tunnel-fleet-recover', 'official-tunnel-alias-provision']);
 const officialStartupActions = new Map([
   ['official-startup-enable', 'enable'],
   ['official-startup-disable', 'disable'],
 ]);
-const directActions = new Set([...diagnosticActions, ...officialRuntimeActions.keys(), ...officialStartupActions.keys()]);
+const directActions = new Set([...diagnosticActions, ...officialRuntimeActions.keys(), ...officialFleetAliasActions.keys(), ...officialFleetSpecialActions, ...officialStartupActions.keys()]);
+const validAliasArg = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
+const validTunnelArg = value => typeof value === 'string' && /^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$/.test(value);
+const validKeyRefArg = value => typeof value === 'string' && /^(?:file|env):[^\x00-\x1f\x7f]{1,1024}$/.test(value);
 const exact = (value,keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key=>Object.hasOwn(value,key));
 const validDiagnostic = (request, action) => action === request?.action && directActions.has(action) &&
   (action === 'official-startup-operation-status'
     ? exact(request,['version','id','action','startupAction']) && ['enable','disable'].includes(request.startupAction)
-    : exact(request,['version','id','action']) || action === 'runtime-status' &&
-    exact(request,['version','id','action','payloadManifest']) && request.payloadManifest !== null &&
-    typeof request.payloadManifest === 'object' && !Array.isArray(request.payloadManifest)) && request.version === 1 &&
+    : officialFleetAliasActions.has(action)
+      ? exact(request,['version','id','action','alias']) && validAliasArg(request.alias)
+      : action === 'official-tunnel-alias-provision'
+        ? exact(request,['version','id','action','alias','tunnelId','apiKeyRef','mcpCommand']) &&
+          validAliasArg(request.alias) && validTunnelArg(request.tunnelId) && validKeyRefArg(request.apiKeyRef) &&
+          (request.mcpCommand === null || typeof request.mcpCommand === 'string' && request.mcpCommand.length <= 4096 && !/[\x00-\x1f\x7f]/.test(request.mcpCommand))
+        : exact(request,['version','id','action']) || action === 'runtime-status' &&
+          exact(request,['version','id','action','payloadManifest']) && request.payloadManifest !== null &&
+          typeof request.payloadManifest === 'object' && !Array.isArray(request.payloadManifest)) && request.version === 1 &&
   typeof request.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(request.id);
 
 function officialRepairStatePath() {
@@ -64,6 +79,34 @@ async function dispatchRuntimeRequest(request, binding, observeManager, bridge =
   }
   if (request.action === 'official-mcp-tools') {
     return { state: await diagnostics.readOfficialMcpTools({ repairState: officialRepairStatePath() }) };
+  }
+  if (request.action === 'official-tunnel-fleet-status') {
+    return { fleet: await diagnostics.readOfficialTunnelFleet({ repairState: officialRepairStatePath() }) };
+  }
+  if (request.action === 'official-tunnel-fleet-recover') {
+    const res = await diagnostics.controlOfficialTunnelAlias('recover-all', {
+      id: request.id, repairState: officialRepairStatePath(),
+      clientPath: typeof process.env.AGENT_CONTINUE_TUNNEL_CLIENT === 'string' ? process.env.AGENT_CONTINUE_TUNNEL_CLIENT : null,
+    });
+    return { fleet: res.fleet, operation: res.operation };
+  }
+  if (officialFleetAliasActions.has(request.action)) {
+    const fleetAction = officialFleetAliasActions.get(request.action);
+    const res = await diagnostics.controlOfficialTunnelAlias(fleetAction, {
+      id: request.id, alias: request.alias, adoptIfUnbound: fleetAction === 'repair',
+      repairState: officialRepairStatePath(),
+      clientPath: typeof process.env.AGENT_CONTINUE_TUNNEL_CLIENT === 'string' ? process.env.AGENT_CONTINUE_TUNNEL_CLIENT : null,
+    });
+    return { fleet: res.fleet, operation: res.operation };
+  }
+  if (request.action === 'official-tunnel-alias-provision') {
+    const res = await diagnostics.controlOfficialTunnelAlias('provision', {
+      id: request.id, alias: request.alias, tunnelId: request.tunnelId,
+      apiKeyRef: request.apiKeyRef, mcpCommand: request.mcpCommand || null,
+      repairState: officialRepairStatePath(),
+      clientPath: typeof process.env.AGENT_CONTINUE_TUNNEL_CLIENT === 'string' ? process.env.AGENT_CONTINUE_TUNNEL_CLIENT : null,
+    });
+    return { fleet: res.fleet, operation: res.operation };
   }
   if (request.action === 'official-startup-status') {
     const startup = await import('./official-startup-runtime.mjs');

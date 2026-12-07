@@ -8,7 +8,7 @@ const clientURL = new URL('../device-control.js', import.meta.url);
 test('device client exists in canonical repository', () => assert.ok(fs.existsSync(clientURL)));
 const client = fs.existsSync(clientURL) ? await import(clientURL) : {};
 const { readOfficialStartupOperation } = client;
-const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, decodeResponse, createDeviceController } = client;
+const { HOST, PENDING_KEY, REVISION_KEY, controlDevice, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, readOfficialTunnelFleet, controlOfficialTunnelAlias, provisionOfficialTunnelAlias, recoverOfficialTunnelFleet, controlOfficialRuntime, readOfficialStartupStatus, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, decodeResponse, createDeviceController } = client;
 const reply = (request, state = { paused: false, connection: 'ready' }) => ({ ...request, ok: true, state });
 const operation = (id, action = 'reconnect', status = 'in-progress') => ({ id, action, status });
 const envelope = state => reply({ version: 1, id: 'fixture', action: 'status' }, state);
@@ -2012,4 +2012,72 @@ test('official MCP tool inspection validates closed bounded schema and sanitizes
   assert.equal(bad.kind, 'unavailable');
   assert.equal(bad.reason, 'invalid-response');
   await assert.rejects(readOfficialMcpTools({ sendNativeMessage() {} }, 'fixture', 1000, 'bad.host'), /invalid_request/);
+});
+
+test('official tunnel fleet APIs validate closed bounded schema, key reference constraints, and host allowlist', async () => {
+  const sampleFleet = {
+    fleetAvailable: true,
+    clientCount: 2,
+    aliases: [{
+      alias: 'dot-2',
+      tunnelIdSuffix: '1234abcd',
+      configuration: 'configured',
+      paused: false,
+      profileInitNotification: true,
+      client: 'running',
+      tunnel: 'ready',
+      mcpState: 'discovered',
+      initializeOk: true,
+      serverDiscoverOk: true,
+      toolCount: 4,
+    }],
+  };
+  const fleetRes = await readOfficialTunnelFleet({
+    async sendNativeMessage(_h, req) { return { ...req, ok: true, fleet: sampleFleet }; },
+  }, 'fleet-status-1', 1000, BROWSER_WAKE_HOST);
+  assert.equal(fleetRes.kind, 'observed');
+  assert.equal(fleetRes.fleet.aliases[0].alias, 'dot-2');
+
+  const badFleet = await readOfficialTunnelFleet({
+    async sendNativeMessage(_h, req) { return { ...req, ok: true, fleet: { ...sampleFleet, extraSecret: 'C:\\secret' } }; },
+  }, 'fleet-status-bad', 1000);
+  assert.equal(badFleet.kind, 'unavailable');
+  assert.equal(badFleet.reason, 'invalid-response');
+
+  const aliasOp = await controlOfficialTunnelAlias({
+    async sendNativeMessage(_h, req) {
+      return { version: 1, id: req.id, action: req.action, ok: true, operation: { id: req.id, action: 'repair', status: 'settled' }, fleet: sampleFleet };
+    },
+  }, 'repair', 'dot-2', 'fleet-op-1', 1000);
+  assert.equal(aliasOp.kind, 'observed');
+  assert.equal(aliasOp.operation.status, 'settled');
+
+  await assert.rejects(
+    provisionOfficialTunnelAlias({ sendNativeMessage() {} }, {
+      alias: 'dot-2',
+      tunnelId: 'tunnel_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      apiKeyRef: 'sk-raw-api-key',
+    }, 'prov-bad-key'),
+    /invalid_request/,
+  );
+
+  const provOk = await provisionOfficialTunnelAlias({
+    async sendNativeMessage(_h, req) {
+      return { version: 1, id: req.id, action: req.action, ok: true, operation: { id: req.id, action: 'provision', status: 'settled' }, fleet: sampleFleet };
+    },
+  }, {
+    alias: 'dot-2',
+    tunnelId: 'tunnel_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    apiKeyRef: 'env:TUNNEL_KEY_2',
+    mcpCommand: 'node C:/server.cjs',
+  }, 'prov-ok');
+  assert.equal(provOk.kind, 'observed');
+
+  const recoverOk = await recoverOfficialTunnelFleet({
+    async sendNativeMessage(_h, req) {
+      return { ...req, ok: true, operation: { id: req.id, action: 'recover-all', status: 'settled' }, fleet: sampleFleet };
+    },
+  }, 'rec-ok');
+  assert.equal(recoverOk.kind, 'observed');
+  assert.equal(recoverOk.operation.action, 'recover-all');
 });

@@ -450,6 +450,7 @@ function pageProgress(pending, progress, source) {
     }
   }
   if (source !== 'adapter' || !pending.ownsModelStages) {
+    if (progress.stage) pending.stage = progress.stage;
     patch.stage = progress.stage; patch.reason = progress.reason;
   }
   deliveryProgress(pending, patch);
@@ -1132,8 +1133,12 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
             || current.tabId !== tabId || current.url !== args.expectedUrl) return;
           // Diagnose replacement using the current top frame, read-only. Every
           // actual page admission and MAIN mutation stays on its pinned document.
-          const frames = await chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED',
-            func: pageInvocationState, args: [{ runId: args.runId, resultToken }] });
+          let admissionTimer;
+          const frames = await Promise.race([
+            chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED',
+              func: pageInvocationState, args: [{ runId: args.runId, resultToken }] }),
+            new Promise(resolve => { admissionTimer = setTimeout(() => resolve(null), 5000); }),
+          ]).finally(() => clearTimeout(admissionTimer));
           const frame = frames?.find(item => item.frameId === 0);
           if (settled || !frame || !['absent', 'running', 'settled'].includes(frame.result?.state)) return;
           if ((!pending.documentId || pending.documentId === frame.documentId) && frame.result.state === 'settled'
@@ -1908,7 +1913,7 @@ async function commitRun(message, sender) {
     if (prepared?.supported === false && prepared.dispatched === false && prepared.code === 'unsupported-view') {
       if (!pendingRunAllowed(pending)) return { ok: false, code: 'cancelled' };
       if (pending) {
-        pending.stage = 'dispatch';
+        pending.stage = 'prepare';
         pending.ownsModelStages = false;
         if (pending.delivery?.retired.length) pending.delivery.successorDispatchPossible = true;
       }
@@ -2199,13 +2204,25 @@ async function executeActiveSendLifecycle(initialSnapshot, version, delivery, tr
       const resolved = await resolveTarget(snapshot);
       if (!resolved.tab) result = resolved;
       else if (!await runStillCurrent(snapshot) || !deliveryIntentCurrent(delivery) || hasDeliveryEvidence(delivery)) result = { status: 'cancelled' };
-      else if (resolved.tab.frozen || resolved.tab.discarded) {
+      else if (resolved.tab.discarded) {
         try {
           await chrome.tabs.reload(resolved.tab.id);
           result = { status: 'busy', message: t('目标标签已休眠，正在自动唤醒刷新，一分钟后再检查。') };
         } catch {
           result = { status: 'busy', message: t('目标标签已冻结或休眠，请设置网站始终保持活动。') };
         }
+      } else if (resolved.tab.frozen) {
+        const protection = await protectFromDiscard(resolved.tab, snapshot.preventDiscard);
+        if (protection.autoDiscardableChanged !== snapshot.autoDiscardableChanged
+            || protection.discardProtection !== snapshot.discardProtection) {
+          await transact(async () => {
+            const current = await getJob();
+            if (current?.id === snapshot.id && current.runId === snapshot.runId) {
+              await setJob({ ...current, ...protection });
+            }
+          });
+        }
+        result = { status: 'busy', message: t('目标标签已冻结或休眠，请设置网站始终保持活动。') };
       } else {
         result = await buildStep(resolved.tab, snapshot);
       }
@@ -2225,8 +2242,9 @@ async function executeActiveSendLifecycle(initialSnapshot, version, delivery, tr
       let sameDocument = false;
       if (delivery.mainCommitNoDispatch && typeof delivery.commitDocumentId === 'string') {
         try {
-          const frames = await chrome.scripting.executeScript({ target: { tabId: snapshot.tabId },
-            world: 'ISOLATED', func: pageInvocationState, args: [{ runId: snapshot.runId }] });
+          const sameDocRace = await raceWithTimeout(chrome.scripting.executeScript({ target: { tabId: snapshot.tabId },
+            world: 'ISOLATED', func: pageInvocationState, args: [{ runId: snapshot.runId }] }), 5000);
+          const frames = !sameDocRace.timedOut && !sameDocRace.error ? sameDocRace.value : null;
           const topFrame = frames?.find(frame => frame.frameId === 0);
           sameDocument = topFrame?.documentId === delivery.commitDocumentId;
           if (sameDocument) recordVerifiedTopDocument(snapshot.tabId, snapshot.url, topFrame);
@@ -2914,7 +2932,7 @@ async function rebindOrphanedJobIfUnique(version, expectedTabId = null) {
   let verified;
   try { verified = await probe(candidate, precheck, precheck.targetIdentity); }
   catch { return false; }
-  if (!verified || verified.status === 'blocked'
+  if (!verified || !['ready', 'busy', 'draft'].includes(verified.status)
       || (precheck.targetIdentity && verified.identity && verified.identity !== precheck.targetIdentity)) {
     return false;
   }
@@ -3173,28 +3191,100 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const version = intentVersion;
   ensureInitialized().then(async () => {
     if (changeInfo.url) {
-      const leftTarget = await transact(async () => {
+      const zeroWriteCounterKeys = ['fillCalls', 'modelWrites', 'domWrites', 'dispatchAttempts', 'manualIntents', 'rejectedChunks', 'attachmentsRemoved'];
+      const hasRecordedSendMutation = (job, pending) => !pending
+        || job.editorCommitRunId === job.runId
+        || job.manualSubmissionPending === true
+        || pending.mainCommitPending === true
+        || pending.mainCommitAdmitted === true
+        || pending.dispatched === true
+        || pending.commitUncertain === true
+        || pending.manualSubmission === true
+        || Boolean(pending.confirmedReceipt)
+        || pending.delivery?.mainCommitAdmitted === true
+        || (pending.delivery?.retired?.length || 0) > 0
+        || zeroWriteCounterKeys.some(key => (pending.trace?.counters?.[key] || 0) > 0);
+      const phaseOne = await transact(async () => {
         const job = await getJob();
-        if (!job?.enabled || job.tabId !== tabId) return false;
+        if (!job?.enabled || job.tabId !== tabId) return { done: false, leftTarget: false };
         let currentTab;
-        try { currentTab = await chrome.tabs.get(tabId); } catch { return true; }
-        if (normalizeUrl(currentTab.url) === job.url) return false;
+        try { currentTab = await chrome.tabs.get(tabId); } catch { return { done: true, leftTarget: true }; }
+        if (normalizeUrl(currentTab.url) === job.url) return { done: false, leftTarget: false };
         const interrupted = job.phase === 'sending' && !['reply-check', 'approval-check'].includes(job.runKind) && job.preDispatch !== true;
-        if (interrupted) {
+        if (!interrupted) {
+          await restoreDiscard(job);
+          const waiting = { ...job, tabId: null, runId: token(), runDeadline: null, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, nextAt: Math.max(job.nextAt || 0, Date.now() + RETRY_MS), autoDiscardableChanged: false, discardProtection: 'pending', statusText: t('原目标页面已离开；等待原地址重新打开，不会给其他会话发送。') };
+          await setJob(waiting);
+          await recordActivityEvent('target-closed', waiting.statusText,
+            jobLogContext(waiting, null, { code: 'target-changed', trigger: 'tab-updated' }));
+          await updateBadge(waiting);
+          return { done: true, leftTarget: true };
+        }
+        const activePending = [...pendingPageResults.values()].filter(item => item.runId === job.runId && !item.accountingReceipt && !item.retiredForReplacement);
+        const pending = activePending.length === 1 ? activePending[0] : null;
+        if (hasRecordedSendMutation(job, pending)) {
           const paused = await pauseLocked(job, t('发送期间页面改变，结果未确认；已暂停，请检查原会话后再继续。'), 'unconfirmed',
             jobLogContext(job, null, { code: 'target-changed', trigger: 'tab-updated' }), true);
           await setJob({ ...paused, tabId: null, runKind: null, preDispatch: undefined, discardProtection: 'pending' });
-          return true;
+          return { done: true, leftTarget: true };
         }
-        await restoreDiscard(job);
-        const waiting = { ...job, tabId: null, runId: token(), runDeadline: null, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, nextAt: Math.max(job.nextAt || 0, Date.now() + RETRY_MS), autoDiscardableChanged: false, discardProtection: 'pending', statusText: t('原目标页面已离开；等待原地址重新打开，不会给其他会话发送。') };
-        await setJob(waiting);
-        await recordActivityEvent('target-closed', waiting.statusText,
-          jobLogContext(waiting, null, { code: 'target-changed', trigger: 'tab-updated' }));
-        await updateBadge(waiting);
-        return true;
+        return { done: false, leftTarget: false, probe: { jobId: job.id, runId: job.runId, pending } };
       });
-      if (leftTarget) return;
+      if (phaseOne.done) {
+        if (phaseOne.leftTarget) return;
+      } else if (phaseOne.probe) {
+        const { jobId, runId, pending } = phaseOne.probe;
+        let provenZeroWrite = false;
+        try {
+          const cancelRace = await raceWithTimeout(
+            chrome.tabs.sendMessage(pending.tabId, { type: 'CANCEL_RUN', runId: pending.runId, resultToken: pending.resultToken },
+              pending.documentId ? { documentId: pending.documentId } : { frameId: 0 }),
+            1000
+          );
+          const reply = !cancelRace.timedOut && !cancelRace.error ? cancelRace.value : null;
+          const counters = reply?.diagnosticProgress?.counters;
+          if (reply?.revoked === true && reply.runId === pending.runId && reply.resultToken === pending.resultToken
+              && reply.diagnosticProgress?.observations?.manualPending !== true
+              && counters && typeof counters === 'object'
+              && zeroWriteCounterKeys.every(key => counters[key] === 0)) {
+            pageProgress(pending, reply.diagnosticProgress, 'adapter');
+            provenZeroWrite = true;
+          }
+        } catch { provenZeroWrite = false; }
+        const leftTarget = await transact(async () => {
+          const current = await getJob();
+          if (!current?.enabled || current.id !== jobId || current.tabId !== tabId) return false;
+          let currentTab;
+          try { currentTab = await chrome.tabs.get(tabId); } catch { return true; }
+          if (normalizeUrl(currentTab.url) === current.url) return false;
+          const stillInterrupted = current.phase === 'sending' && current.runId === runId
+            && !['reply-check', 'approval-check'].includes(current.runKind) && current.preDispatch !== true;
+          if (stillInterrupted && provenZeroWrite && version === intentVersion && !hasRecordedSendMutation(current, pending)) {
+            revokedRuns.add(current.runId);
+            wakeRunWaiters(current.runId);
+            pending.closed = true;
+            if (pending.delivery) pending.delivery.cancelReason = 'target-changed';
+            pending.resolve({ status: 'cancelled' });
+            await restoreDiscard(current);
+            const waiting = { ...current, tabId: null, runId: token(), runDeadline: null, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, nextAt: Math.max(current.nextAt || 0, Date.now() + RETRY_MS), autoDiscardableChanged: false, discardProtection: 'pending', statusText: t('原目标页面已离开；等待原地址重新打开，不会给其他会话发送。') };
+            await setJob(waiting);
+            await syncAlarm(waiting);
+            await syncPower(waiting);
+            await recordActivityEvent('target-closed', waiting.statusText,
+              jobLogContext(waiting, null, { code: 'target-changed', trigger: 'tab-updated' }));
+            await updateBadge(waiting);
+            return true;
+          }
+          if (stillInterrupted) {
+            const paused = await pauseLocked(current, t('发送期间页面改变，结果未确认；已暂停，请检查原会话后再继续。'), 'unconfirmed',
+              jobLogContext(current, null, { code: 'target-changed', trigger: 'tab-updated' }), true);
+            await setJob({ ...paused, tabId: null, runKind: null, preDispatch: undefined, discardProtection: 'pending' });
+            return true;
+          }
+          return false;
+        });
+        if (leftTarget) return;
+      }
     }
     if (changeInfo.status === 'complete') {
       const rebound = await rebindOrphanedJobIfUnique(version, tabId);

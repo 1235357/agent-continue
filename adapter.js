@@ -405,7 +405,14 @@ export async function pageAction(args) {
       return false;
     } catch { return false; }
   };
-  const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="fruitjuice-send-button"], button[data-testid*="send" i], button[data-testid*="submit" i], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="Send"], button[aria-label="发送"], button[aria-label*="Send" i], button[aria-label*="发送" i], button[type="submit"]';
+  const nonSendButtonPattern = /(?:feedback|反馈|stop|停止|attach|附件|voice|mic|dictat|speech|语音|麦克风)/i;
+  const isExcludedNonSendButton = btn => {
+    if (!btn) return true;
+    const aria = btn.getAttribute?.('aria-label') || '';
+    const tid = btn.getAttribute?.('data-testid') || '';
+    return nonSendButtonPattern.test(aria) || nonSendButtonPattern.test(tid) || Boolean(btn.matches?.(stopSelector));
+  };
+  const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[data-testid*="send" i], button[data-testid*="submit" i], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="发送"], button[aria-label="提交"], button[aria-label*="Send" i], button[aria-label*="发送" i], button[type="submit"]';
   const takeoverIdleSendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="发送"], button[type="submit"]:not([aria-label*="feedback" i]):not([aria-label*="反馈"])';
   const modernSelector = role => `[data-chatgpt-search-unit-key$=":${role}"][data-chatgpt-search-message-ids]`;
   const userSelector = isDot
@@ -577,10 +584,27 @@ export async function pageAction(args) {
   const findComposer = (styleCache = null) => {
     const { editor } = resolveMainEditor(styleCache);
     if (!editor) return null;
-    return {
-      editor,
-      composer: editor.closest('[data-composer-root]') || editor.closest('form') || editor.closest('[data-composer-body]') || editor.closest('[data-composer-footer-responsive]') || editor.parentElement
-    };
+    let composer = editor.closest('[data-composer-root]') || editor.closest('form') || editor.closest('[data-composer-body]') || editor.closest('[data-composer-footer-responsive]') || editor.parentElement;
+    if (composer && composer.getAttribute?.('data-composer-root') === null && composer.tagName?.toUpperCase?.() !== 'FORM') {
+      let wrapper = composer.parentElement;
+      for (let step = 0; step < 2 && wrapper; step++, wrapper = wrapper.parentElement) {
+        const tag = wrapper.tagName?.toUpperCase?.() || '';
+        if (!wrapper.isConnected || wrapper === document.body || wrapper === document.documentElement
+            || ['MAIN', 'HEADER', 'NAV', 'ASIDE'].includes(tag)
+            || wrapper.closest?.(sidebarSelector) || wrapper.closest?.(overlaySelector)
+            || !visible(wrapper, styleCache)) break;
+        if (typeof wrapper.querySelectorAll === 'function') {
+          if (wrapper.querySelectorAll(editorSelector).length > 1) break;
+          if (wrapper.querySelectorAll('article.message-row, [data-message-author-role], article[data-testid^="conversation-turn-"]').length > 0) break;
+          if (wrapper.getAttribute?.('data-composer-root') !== null || tag === 'FORM'
+              || wrapper.querySelectorAll('[data-composer-footer-responsive]').length > 0) {
+            composer = wrapper;
+            break;
+          }
+        }
+      }
+    }
+    return { editor, composer };
   };
 
   const closedSignInCardPattern = /\bsign[\s-]?in\s+request\s+(?:closed|completed|canceled|cancelled|dismissed|done)\b|登录请求\s*(?:已关闭|已完成|已取消|已结束)/i;
@@ -903,7 +927,6 @@ export async function pageAction(args) {
     const nowMs = Date.now();
     const retryMap = (globalThis.__agentContinueGenRecoveryClicks ??= new WeakMap());
     const errorTurnCounts = (globalThis.__agentContinueErrorRetryCounts ??= new Map());
-    const turnKey = assistantState(scope).assistantToken || 'no-turn';
     const root = document.querySelector('main') || document.body;
     if (!root) return null;
     const excludedSelector = '[data-message-author-role="user"], article.message-row.self, article.self, pre, code, nav, aside, footer, [role="navigation"], [data-testid*="sidebar"]';
@@ -912,17 +935,21 @@ export async function pageAction(args) {
     let errorRetryBtn = null;
     for (let i = btns.length - 1; i >= 0; i--) {
       const btn = btns[i];
-      if (!btn?.isConnected || btn.disabled || btn.matches?.(':disabled') || btn.closest?.('[inert], [aria-disabled="true"]')
-          || btn.childElementCount > 4 || btn.closest?.(excludedSelector) || isInOverlay(btn) || !visible(btn, styleCache)) continue;
+      if (!btn?.isConnected || btn.disabled || btn.childElementCount > 4) continue;
       const txt = (btn.textContent || '').replace(/\s+/g, ' ').trim();
       const label = (btn.getAttribute?.('aria-label') || '').trim();
       const combined = txt || label;
       if (!combined || combined.length > 48) continue;
-      if (/^(?:continue\s+generating|继续生成)$/i.test(combined)) {
+      const isContinue = /^(?:continue\s+generating|继续生成)$/i.test(combined);
+      const isRetry = !isContinue && !errorRetryBtn && /^(?:retry|try\s+again|regenerate|regenerate\s+response|重试|重新生成)$/i.test(combined);
+      if (!isContinue && !isRetry) continue;
+      if (btn.matches?.(':disabled') || btn.closest?.('[inert], [aria-disabled="true"]')
+          || btn.closest?.(excludedSelector) || isInOverlay(btn) || !visible(btn, styleCache)) continue;
+      if (isContinue) {
         continueBtn = btn;
         break;
       }
-      if (!errorRetryBtn && /^(?:retry|try\s+again|regenerate|regenerate\s+response|重试|重新生成)$/i.test(combined)) {
+      if (isRetry) {
         let hasErrorContext = false;
         let curr = btn.parentElement;
         for (let depth = 0; depth < 6 && curr && curr !== document.body && curr !== document.documentElement; depth++, curr = curr.parentElement) {
@@ -965,6 +992,7 @@ export async function pageAction(args) {
       return result('busy', '已自动点击“继续生成”，等待输出完成。', 'auto-continued-generation', { surface: 'assistant-turn', evidenceFlags: ['continue-generating'] });
     }
     if (errorRetryBtn) {
+      const turnKey = messageKey(lastMessageNode('assistant', scope)) || 'no-turn';
       const turnState = errorTurnCounts.get(turnKey) || { count: 0, lastAt: 0 };
       if (turnState.count < 5) {
         if (turnState.lastAt > 0 && nowMs - turnState.lastAt < 15_000) {
@@ -1809,8 +1837,8 @@ export async function pageAction(args) {
     const target = event.target;
     let submitting = false;
     if (event.type === 'click') {
-      const button = target?.closest?.('button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="发送"], button[type="submit"]');
-      submitting = !!button && composer.contains(button) && !button.matches?.(stopSelector);
+      const button = target?.closest?.('button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="发送"], button[aria-label="提交"], button[type="submit"]');
+      submitting = !!button && composer.contains(button) && !isExcludedNonSendButton(button);
     } else if (event.type === 'submit') {
       submitting = target === composer || (composer.contains(target) && target?.matches?.('form'));
     } else if (event.type === 'keydown') {
@@ -1965,6 +1993,8 @@ export async function pageAction(args) {
       let actualExpected = '';
       let expectedPrepared = '';
       let differences = [];
+      let prevSlowRate = 0;
+      let fixedOverheadDetected = false;
       const readChunkDraft = () => {
         const draft = plainDraft(editor, true);
         if (draft === null) metrics.counters.chunkUnserializableChecks++;
@@ -2049,8 +2079,20 @@ export async function pageAction(args) {
         actualExpected = logicalActual;
         if (chunkElapsed >= 2000) {
           metrics.counters.slowChunks++;
-          chunkSize = Math.min(chunkSize, Math.max(64, Math.floor(chunkSize / 4)));
-        } else if (chunkElapsed >= 500) {
+          const rate = chunkElapsed / Math.max(1, chunk.length);
+          if (!fixedOverheadDetected) {
+            if (prevSlowRate === 0 && chunkSize > 250) {
+              chunkSize = Math.min(chunkSize, Math.max(250, Math.floor(chunkSize / 4)));
+              prevSlowRate = rate;
+            } else if (chunkSize <= 250 && chunkElapsed >= 1500 && rate >= prevSlowRate * 1.5) {
+              fixedOverheadDetected = true;
+              chunkSize = 1000;
+            } else {
+              chunkSize = Math.min(chunkSize, Math.max(64, Math.floor(chunkSize / 4)));
+              prevSlowRate = rate;
+            }
+          }
+        } else if (chunkElapsed >= 500 && !fixedOverheadDetected) {
           chunkSize = Math.min(chunkSize, Math.max(128, Math.floor(chunkSize / 2)));
         }
         if (offset < logicalValue.length) {
@@ -2546,7 +2588,7 @@ export async function pageAction(args) {
       const scope = root;
       if (!scope) return null;
       const usable = btn => {
-        if (!visible(btn) || btn.matches?.(stopSelector)) return false;
+        if (!visible(btn) || isExcludedNonSendButton(btn)) return false;
         metrics.observations.sendPresent = true;
         if (!enabled(btn)) return false;
         metrics.observations.sendEnabled = true;
@@ -2556,7 +2598,7 @@ export async function pageAction(args) {
         const first = scope.querySelector(selector);
         return usable(first) ? first : [...scope.querySelectorAll(selector)].find(usable);
       };
-      const testIds = ['send-button', 'composer-submit-button', 'fruitjuice-send-button'];
+      const testIds = ['send-button', 'composer-submit-button', 'composer-send-button', 'fruitjuice-send-button'];
       for (const tid of testIds) {
         const btn = firstUsable(`button[data-testid="${tid}"]`);
         if (btn) return btn;
@@ -2565,9 +2607,11 @@ export async function pageAction(args) {
         'button[aria-label="Send prompt"]',
         'button[aria-label="Send message"]',
         'button[aria-label="Send"]',
+        'button[aria-label="Submit"]',
         'button[aria-label="发送提示"]',
         'button[aria-label="发送消息"]',
-        'button[aria-label="发送"]'
+        'button[aria-label="发送"]',
+        'button[aria-label="提交"]'
       ];
       for (const sel of ariaLabels) {
         const btn = firstUsable(sel);
@@ -2578,7 +2622,7 @@ export async function pageAction(args) {
         const preferred = matches.find(b => {
           const tid = (b.getAttribute('data-testid') || '').toLowerCase();
           const aria = (b.getAttribute('aria-label') || '').toLowerCase();
-          return tid.includes('send') || aria.includes('send') || aria.includes('发送');
+          return tid.includes('send') || tid.includes('submit') || aria.includes('send') || aria.includes('submit') || aria.includes('发送') || aria.includes('提交');
         });
         return preferred || matches[matches.length - 1];
       }

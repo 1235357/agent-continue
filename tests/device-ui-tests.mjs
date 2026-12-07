@@ -40,7 +40,7 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
   await context.addInitScript(({ granted, uiLanguage, mode, paused, connection, adminObservation, standardBrowser, pauseKey, lastPause, officialState, officialDoctorState, officialMcpToolsState, officialControlMode, officialAutoRepair, officialBlockedOperation, startupState, startupControlMode, officialStatusMode, runtimeStatusMode, startupStatusMode, payloadManifest, payloadState }) => {
     const data = JSON.parse(localStorage.getItem('fixture-data') ||
       JSON.stringify({ uiLanguage, [pauseKey]: lastPause, officialRuntimeAutoRepairV1: officialAutoRepair, officialRuntimeRepairBlockedV1: officialBlockedOperation }));
-    const mock = { data, granted, mode, paused, connection, adminObservation, listeners: [], calls: [], diagnosticCalls: [], diagnosticCompletions: [], officialCalls: [], officialCompletions: [], doctorCalls: [], doctorCompletions: [], mcpToolsCalls: [], officialControlCalls: [], officialControlCompletions: [], startupCalls: [], startupCompletions: [], startupControlCalls: [], startupControlCompletions: [], schedulerCalls: [], adminCalls: [],
+    const mock = { data, granted, mode, paused, connection, adminObservation, listeners: [], calls: [], diagnosticCalls: [], diagnosticCompletions: [], officialCalls: [], officialCompletions: [], doctorCalls: [], doctorCompletions: [], mcpToolsCalls: [], officialFleetCalls: [], officialControlCalls: [], officialControlCompletions: [], startupCalls: [], startupCompletions: [], startupControlCalls: [], startupControlCompletions: [], schedulerCalls: [], adminCalls: [],
       diagnosticMessages: [],
       pauseReceiptCalls: [], pauseReceiptCompletions: [], pauseReceipt: null, pauseCalls: [], pauseCompletions: [],
       reconcileCalls: [], standardBrowserCalls: [], clipboard: [],
@@ -67,6 +67,14 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
     mock.officialState = officialState;
     mock.officialDoctorState = officialDoctorState;
     mock.officialMcpToolsState = officialMcpToolsState;
+    mock.officialFleetState = {
+      fleetAvailable: true,
+      clientCount: 2,
+      aliases: [
+        { alias: 'dot-2', tunnelIdSuffix: '2222bbbb', configuration: 'configured', paused: false, profileInitNotification: true, client: 'stopped', tunnel: 'unreachable', mcpState: 'not_observed', initializeOk: false, serverDiscoverOk: false, toolCount: 0 },
+        { alias: 'private-research', tunnelIdSuffix: '1111aaaa', configuration: 'configured', paused: false, profileInitNotification: true, client: 'running', tunnel: 'ready', mcpState: 'discovered', initializeOk: false, serverDiscoverOk: true, toolCount: 4 },
+      ],
+    };
     mock.officialControlMode = officialControlMode;
     mock.startupState = startupState ? { entry: 'not-observed',
       mechanism: startupState.task === 'ready' ? 'task-scheduler' : startupState.task === 'conflict' ? 'conflict' : 'none',
@@ -212,6 +220,43 @@ async function createPage({ granted = false, uiLanguage, mode = 'ready', width =
               available: true, profileInitNotification: true, mcpState: 'discovered',
               initializeOk: false, serverDiscoverOk: true, toolCount: 3, toolNames: ['echo', 'research_ssh', 'windows_status'],
             } };
+          }
+          if (request.action === 'official-tunnel-fleet-status') {
+            mock.officialFleetCalls.push({ host, request });
+            return { ...request, ok: true, fleet: structuredClone(mock.officialFleetState) };
+          }
+          if (request.action === 'official-tunnel-fleet-recover') {
+            mock.officialFleetCalls.push({ host, request });
+            for (const entry of mock.officialFleetState.aliases) {
+              if (entry.paused === false) {
+                entry.client = 'running';
+                entry.tunnel = 'ready';
+              }
+            }
+            mock.officialFleetState.clientCount = mock.officialFleetState.aliases.filter(a => a.client === 'running').length;
+            return { version: 1, id: request.id, action: request.action, ok: true, operation: { id: request.id, action: 'recover-all', status: 'settled' }, fleet: structuredClone(mock.officialFleetState) };
+          }
+          if (['official-tunnel-alias-adopt', 'official-tunnel-alias-repair', 'official-tunnel-alias-revoke'].includes(request.action)) {
+            mock.officialFleetCalls.push({ host, request });
+            const opAction = request.action.slice('official-tunnel-alias-'.length);
+            const target = mock.officialFleetState.aliases.find(a => a.alias === request.alias);
+            if (target) {
+              if (opAction === 'adopt') target.paused = false;
+              else if (opAction === 'revoke') { target.paused = true; target.client = 'stopped'; target.tunnel = 'not-observed'; }
+              else if (opAction === 'repair') { target.paused = false; target.client = 'running'; target.tunnel = 'ready'; }
+            }
+            mock.officialFleetState.clientCount = mock.officialFleetState.aliases.filter(a => a.client === 'running').length;
+            return { version: 1, id: request.id, action: request.action, ok: true, operation: { id: request.id, action: opAction, status: 'settled' }, fleet: structuredClone(mock.officialFleetState) };
+          }
+          if (request.action === 'official-tunnel-alias-provision') {
+            mock.officialFleetCalls.push({ host, request });
+            mock.officialFleetState.aliases.push({
+              alias: request.alias, tunnelIdSuffix: request.tunnelId.slice(-8), configuration: 'configured',
+              paused: false, profileInitNotification: true, client: 'running', tunnel: 'ready', mcpState: 'discovered',
+              initializeOk: false, serverDiscoverOk: true, toolCount: 4,
+            });
+            mock.officialFleetState.clientCount = mock.officialFleetState.aliases.filter(a => a.client === 'running').length;
+            return { version: 1, id: request.id, action: request.action, ok: true, operation: { id: request.id, action: 'provision', status: 'settled' }, fleet: structuredClone(mock.officialFleetState) };
           }
           if (request.action === 'official-tunnel-doctor') {
             mock.doctorCalls.push({ host, request });
@@ -3212,6 +3257,42 @@ try {
       assert.deepEqual(mcpToolsPage.errors, []);
       pass('#checkOfficialMcpTools runs read-only inspection on click and renders 409 gate and discovered tool names');
     } finally { await mcpToolsPage.context.close(); }
+  }
+  {
+    const fleetPage = await createPage({
+      granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current',
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' },
+    });
+    const { page } = fleetPage;
+    try {
+      await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
+      assert.equal(await page.evaluate(() => __deviceMock.officialFleetCalls.length), 0, 'fleet scan must be opt-in on click');
+      await page.locator('#refreshOfficialFleet').click();
+      await page.waitForFunction(() => document.querySelectorAll('#officialFleetList .fleet-entry').length === 2);
+      await page.locator('button[data-fleet-alias="dot-2"][data-fleet-action="repair"]').click();
+      await page.waitForFunction(() => /dot-2/.test(document.querySelector('#officialFleetFeedback').textContent) &&
+        !document.querySelector('button[data-fleet-alias="dot-2"][data-fleet-action="revoke"]').disabled);
+      await page.locator('button[data-fleet-alias="dot-2"][data-fleet-action="revoke"]').click();
+      await page.waitForFunction(() => document.querySelector('button[data-fleet-alias="dot-2"][data-fleet-action="revoke"]').disabled);
+      await page.locator('button[data-fleet-alias="dot-2"][data-fleet-action="adopt"]').click();
+      await page.waitForFunction(() => !document.querySelector('button[data-fleet-alias="dot-2"][data-fleet-action="revoke"]').disabled);
+      await page.locator('#fleetAliasInput').fill('dot-3');
+      await page.locator('#fleetTunnelIdInput').fill('tunnel_cccccccccccccccccccccccccccccccc');
+      await page.locator('#fleetApiKeyRefInput').fill('sk-plaintext-invalid');
+      await page.locator('#provisionOfficialAlias').click();
+      await page.waitForFunction(() => /file: or env:/i.test(document.querySelector('#officialFleetFeedback').textContent));
+      assert.equal(await page.locator('#officialFleetList .fleet-entry').count(), 2);
+      await page.locator('#fleetApiKeyRefInput').fill('env:TUNNEL_KEY_3');
+      await page.locator('#provisionOfficialAlias').click();
+      await page.waitForFunction(() => document.querySelectorAll('#officialFleetList .fleet-entry').length === 3);
+      assert.equal(await page.locator('#fleetAliasInput').inputValue(), '');
+      await page.locator('#officialFleetAutoRepair').check();
+      assert.equal(await page.evaluate(() => __deviceMock.data.officialFleetAutoRepairV1), true);
+      await page.locator('#recoverOfficialFleet').click();
+      await page.waitForFunction(() => __deviceMock.officialFleetCalls.some(c => c.request.action === 'official-tunnel-fleet-recover'));
+      assert.deepEqual(fleetPage.errors, []);
+      pass('multi-account fleet UI scans, repairs, revokes, provisions with file:/env: validation, and persists fleet auto-repair');
+    } finally { await fleetPage.context.close(); }
   }
   console.log(`Device UI: ${checks}/${checks} checks passed (synthetic only; no installed extension or native host).`);
 } finally { await browser.close(); }
