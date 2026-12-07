@@ -595,6 +595,12 @@ export function createStreamableHttpBridge(options = {}) {
       if (oc.needsInput) {
         document.getElementById('credBox').hidden = false;
       }
+      if (oc.summary || oc.summaryZh) {
+        const cur = document.getElementById('feedback').textContent;
+        if (!cur || cur.includes('All green') || cur.includes('全部就绪') || cur.includes('One-click')) {
+          setFeedback(lang === 'zh' ? (oc.summaryZh || oc.summary) : (oc.summary || oc.summaryZh));
+        }
+      }
     }
 
     function renderStatus(status) {

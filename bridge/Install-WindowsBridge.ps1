@@ -12,6 +12,7 @@ param(
   [string[]]$Workspace = @(),
   [switch]$NoTray,
   [switch]$NoStart,
+  [switch]$NoOpenBrowser,
   [switch]$SkipOneClick,
   [switch]$Uninstall
 )
@@ -38,6 +39,9 @@ $repoRoot = Split-Path -Parent $scriptRoot
 
 # 1. Environment auto-check (Node.js >= 20; attempt silent winget install if missing)
 $nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
+if (-not $nodeCmd -and (Test-Path -LiteralPath "$env:ProgramFiles\nodejs\node.exe")) {
+  $nodeCmd = Get-Command "$env:ProgramFiles\nodejs\node.exe" -ErrorAction SilentlyContinue
+}
 if (-not $nodeCmd) {
   $wingetCmd = Get-Command winget.exe -ErrorAction SilentlyContinue
   if ($wingetCmd) {
@@ -45,6 +49,9 @@ if (-not $nodeCmd) {
     & $wingetCmd.Source install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements --silent | Out-Null
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
     $nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
+    if (-not $nodeCmd -and (Test-Path -LiteralPath "$env:ProgramFiles\nodejs\node.exe")) {
+      $nodeCmd = Get-Command "$env:ProgramFiles\nodejs\node.exe" -ErrorAction SilentlyContinue
+    }
   }
 }
 if (-not $nodeCmd) {
@@ -149,13 +156,17 @@ if (-not $NoTray) {
 }
 
 if (-not $NoStart) {
-  # Restart cleanly if an older daemon instance is currently bound to $Port
+  # Restart cleanly if an older daemon instance is currently bound to $Port (handles VBS-quoted args!)
   try {
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-      Where-Object { $_.CommandLine -match 'windows-bridge-cli\.mjs' -and $_.CommandLine -match "--port\s+$Port" } |
+    Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='wscript.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -match 'windows-bridge-cli\.mjs' -and $_.CommandLine -match "--port""?\s+""?$Port\b" } |
       ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Start-Sleep -Milliseconds 700
+    for ($w = 0; $w -lt 10; $w++) {
+      $busy = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+      if (-not $busy) { break }
+      Start-Sleep -Milliseconds 300
+    }
   } catch { }
 
   if ($taskRegistered) {
@@ -165,8 +176,8 @@ if (-not $NoStart) {
   }
 
   $ready = $null
-  for ($i = 0; $i -lt 15; $i++) {
-    Start-Sleep -Milliseconds 600
+  for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Milliseconds 500
     try {
       $ready = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/readyz" -TimeoutSec 3
       if ($ready.ok) { break }
@@ -196,5 +207,8 @@ if (-not $NoStart) {
     if (-not $existingTray) {
       Start-Process -FilePath $wscriptExe -ArgumentList $trayArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
     }
+  }
+  if (-not $NoOpenBrowser -and [Environment]::UserInteractive -and $ready) {
+    try { Start-Process "http://127.0.0.1:$Port/ui" } catch { }
   }
 }

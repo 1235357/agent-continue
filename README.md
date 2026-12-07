@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v4.1.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v4.1.1)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/PRIVACY.md">Privacy</a> ·
@@ -33,7 +33,7 @@
 ---
 
 > [!TIP]
-> **v4.1.0 — Literal One-Click Setup, Official Doctor & OS-Level Reboot Watchdog:**
+> **v4.1.1 — Zero-Git Clean-PC 1-Line Install, Literal One-Click Setup, Official Doctor & OS-Level Reboot Watchdog:**
 > Agent Continue cleanly decouples into two purpose-built products:
 > 1. **Chrome Web Store Pure Extension (`--cws-pure`)** — zero `nativeMessaging`, zero GitHub host permissions, pure `'self'` CSP, focused solely on reliable background prompt scheduling for ChatGPT & Your Dot.
 > 2. **Standalone Windows Companion Bridge (`bridge/`)** — zero browser dependency, defaults to **OpenAI Official Managed Tunnel (`v0.0.22`)**, runs as a **Windows Task Scheduler persistent watchdog**, and bundles environment check, SHA-256 official binary auto-install, 18-tool Windows/SSH MCP setup, integrated official `tunnel-client doctor`, and auto-healing into **one single button** (you only enter your OpenAI Tunnel ID & API Key once).
@@ -90,7 +90,7 @@ flowchart LR
 
 | Capability | Product A · Chrome Web Store Pure | Product B · Standalone Windows Bridge | GitHub Full Edition |
 | --- | :---: | :---: | :---: |
-| **Target Package** | `agent-continue-4.1.0-cws-store.zip` | `bridge/Install-WindowsBridge.ps1` | `agent-continue-4.1.0.zip` |
+| **Target Package** | `agent-continue-4.1.1-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.1.1.zip` |
 | **ChatGPT & Your Dot Background Scheduler** | ✅ | — *(OS Daemon)* | ✅ |
 | **Local PDF / DOCX / Markdown / HTML Import** | ✅ | — | ✅ |
 | **`nativeMessaging` Permission** | ❌ Zero *(CWS Pure)* | ❌ Zero *(No Browser Needed)* | Optional |
@@ -105,16 +105,18 @@ flowchart LR
 ## Quick Start
 
 ### 1. Install the Scheduler Extension (Chrome / Edge)
-- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download `agent-continue-4.1.0-cws-store.zip` / `agent-continue-4.1.0.zip` from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)**.
+- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download `agent-continue-4.1.1-cws-store.zip` / `agent-continue-4.1.1.zip` from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)**.
 - Open any ChatGPT or Your Dot tab on `chatgpt.com`, enter a prompt (or import local PDF/DOCX/MD), bind the target, and start. Pause anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd>.
 
-### 2. One-Command Windows + OpenSSH MCP Bridge (OpenAI Official Default)
+### 2. Zero-Git One-Command Windows + OpenSSH MCP Bridge (OpenAI Official Default)
 
-Run this single PowerShell command on Windows (no manual `tunnel-client` download, no manual YAML editing, no browser required):
+On **any brand-new Windows 10/11 PC** (no Git, no Node.js, no manual `tunnel-client` download, no YAML editing, no browser required), paste this **single PowerShell command**:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1
+irm https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1 | iex
 ```
+
+*(Prefer a clickable ZIP? Download `agent-continue-windows-bridge.zip` from [GitHub Releases](https://github.com/1235357/agent-continue/releases/latest), extract it, and double-click `Install-AgentContinue-Bridge.cmd`. From a local git clone, run `powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1`.)*
 
 What happens automatically in **~4 seconds**:
 1. Checks Node.js (`>= 20`, auto-installs via `winget` if absent), PowerShell, and OpenSSH (`ssh.exe`).

@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.1.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.1.1)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
   <a href="PRIVACY.md">隐私政策</a> ·
@@ -33,7 +33,7 @@
 ---
 
 > [!TIP]
-> **v4.1.0 — 字面意义的一键打通、集成官方 Doctor 与系统级开机常驻自愈：**
+> **v4.1.1 — 全新电脑免 Git 一行直装、字面意义一键打通、集成官方 Doctor 与系统级开机常驻自愈：**
 > 项目采用清晰的**双产品解耦架构**：
 > 1. **Product A · Chrome 应用商店纯净版（`--cws-pure`）**：零 `nativeMessaging`、零 GitHub 权限、纯 `'self'` CSP，专注 ChatGPT 与 Your Dot 的后台定时续发与队列编排，后台运行不抢焦点。
 > 2. **Product B · 独立 Windows 伴侣守护服务（`bridge/`）**：彻底脱离浏览器依赖，默认走 **OpenAI 官方托管隧道（`tunnel-client v0.0.22`）**，以 **Windows 计划任务系统级常驻守护**运行，将环境检测、官方软件 SHA-256 自动下载升级、18 工具 Windows/SSH MCP 配置、官方 `doctor` 体检与异常自愈全部收敛到**唯一主按钮**，用户全程无感，仅首次填入 Tunnel ID 与 API Key。
@@ -90,7 +90,7 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-4.1.0-cws-store.zip` | `bridge/Install-WindowsBridge.ps1` | `agent-continue-4.1.0.zip` |
+| **交付产物** | `agent-continue-4.1.1-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.1.1.zip` |
 | **ChatGPT / Your Dot 后台定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |
@@ -105,16 +105,18 @@ flowchart LR
 ## 快速上手
 
 ### 1. 安装定时续发扩展（Chrome / Edge）
-- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.1.0-cws-store.zip` / `agent-continue-4.1.0.zip` 解压加载。
+- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.1.1-cws-store.zip` / `agent-continue-4.1.1.zip` 解压加载。
 - 打开任意 `chatgpt.com` 对话或 Your Dot 标签页，输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
 
-### 2. 一行命令部署 Windows 系统级守护与 OpenAI 官方隧道
+### 2. 全新 Windows 电脑免 Git 一行直装（默认 OpenAI 官方托管）
 
-在本地 Windows PowerShell 运行以下命令（无需手动下载 `tunnel-client`、无需手写 YAML、无需打开浏览器）：
+在**任意一台全新 Windows 10/11 电脑**（无需预装 Git、无需预装 Node.js、无需手动下载 `tunnel-client`、无需手写 YAML），打开 PowerShell 粘贴运行这一行命令即可全自动安装并弹出控制台：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1
+irm https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1 | iex
 ```
+
+*（更喜欢图形化压缩包？前往 [GitHub Releases](https://github.com/1235357/agent-continue/releases/latest) 下载 `agent-continue-windows-bridge.zip`，解压后直接双击 `Install-AgentContinue-Bridge.cmd`；若已克隆仓库，直接运行 `powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1`。）*
 
 **约 4 秒内全自动完成全部配置：**
 1. 自动检查本机 Node.js（`>= 20`，缺失时自动通过 `winget` 安装）、PowerShell 与 OpenSSH（`ssh.exe`）。

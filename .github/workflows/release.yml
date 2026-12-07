@@ -439,6 +439,41 @@ jobs:
         timeout-minutes: 5
         run: |
           python3 scripts/package.py --cws-pure
+          python3 - <<'PY'
+          import shutil
+          import zipfile
+          from pathlib import Path
+
+          dist = Path("dist")
+          dist.mkdir(parents=True, exist_ok=True)
+          bridge_zip = dist / "agent-continue-windows-bridge.zip"
+          entries = [
+              ("bridge/Install-AgentContinue-Bridge.cmd", "Install-AgentContinue-Bridge.cmd"),
+              ("bridge/Install-WindowsBridge.ps1", "bridge/Install-WindowsBridge.ps1"),
+              ("bridge/AgentContinueBridgeTray.ps1", "bridge/AgentContinueBridgeTray.ps1"),
+              ("bridge/Run-HiddenBridge.vbs", "bridge/Run-HiddenBridge.vbs"),
+              ("bridge/mcp-security.mjs", "bridge/mcp-security.mjs"),
+              ("bridge/oauth-server.mjs", "bridge/oauth-server.mjs"),
+              ("bridge/one-click-engine.mjs", "bridge/one-click-engine.mjs"),
+              ("bridge/streamable-http-server.mjs", "bridge/streamable-http-server.mjs"),
+              ("bridge/tunnel-supervisor.mjs", "bridge/tunnel-supervisor.mjs"),
+              ("bridge/windows-bridge-cli.mjs", "bridge/windows-bridge-cli.mjs"),
+              ("bridge/README.md", "bridge/README.md"),
+              ("native/desktop-commander/windows-full-mcp.mjs", "native/desktop-commander/windows-full-mcp.mjs"),
+          ]
+          with zipfile.ZipFile(bridge_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for src, arcname in entries:
+                  p = Path(src)
+                  if not p.is_file():
+                      raise SystemExit(f"Missing Windows Bridge file: {src}")
+                  zf.write(p, arcname=arcname)
+          shutil.copyfile("bridge/install-bridge.ps1", dist / "install-bridge.ps1")
+          with zipfile.ZipFile(bridge_zip, "r") as zf:
+              names = set(zf.namelist())
+              for _, arcname in entries:
+                  if arcname not in names:
+                      raise SystemExit(f"Bridge archive missing {arcname}")
+          PY
           node --test bridge/bridge.test.mjs
           xvfb-run -a env TEST_HEADED=1 node --test tests/cws-pure-tests.mjs
 
@@ -447,7 +482,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          sha256sum "agent-continue-${RELEASE_VERSION}.zip" "agent-continue-${RELEASE_VERSION}-store.zip" "agent-continue-${RELEASE_VERSION}-cws-store.zip" "agent-continue-${RELEASE_VERSION}-firefox.zip" > SHA256SUMS
+          sha256sum "agent-continue-${RELEASE_VERSION}.zip" "agent-continue-${RELEASE_VERSION}-store.zip" "agent-continue-${RELEASE_VERSION}-cws-store.zip" "agent-continue-${RELEASE_VERSION}-firefox.zip" "agent-continue-windows-bridge.zip" "install-bridge.ps1" > SHA256SUMS
           sha256sum --check SHA256SUMS
 
       - name: Create the GitHub Release draft without replacing assets
@@ -473,7 +508,8 @@ jobs:
             exit 1
           fi
           # Exact draft assets need live acceptance before a separate publish action.
-          gh release create "$RELEASE_TAG" "$archive" "$store" "$cws_pure" "$firefox" dist/SHA256SUMS \
+          gh release create "$RELEASE_TAG" "$archive" "$store" "$cws_pure" "$firefox" \
+            dist/agent-continue-windows-bridge.zip dist/install-bridge.ps1 dist/SHA256SUMS \
             dist/native-setup/agent-continue-setup.zip dist/native-setup/install.ps1 \
             dist/native-setup/install-administrator.ps1 dist/native-setup/Stage-WindowsAdministratorBundle.ps1 \
             dist/native-setup/agent-continue-windows-administrator-x64.zip \

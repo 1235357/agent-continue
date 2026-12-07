@@ -108,6 +108,11 @@ function resolveShortPathIfSpaced(filePath, platform = process.platform, runSpaw
   return toPosixCmdPath(filePath);
 }
 
+function formatMcpArgPath(filePath, platform = process.platform, runSpawnSync = spawnSync) {
+  const resolved = resolveShortPathIfSpaced(filePath, platform, runSpawnSync);
+  return /\s/.test(resolved) ? `"${resolved}"` : resolved;
+}
+
 export function detectEnvironment(options = {}) {
   const runSpawnSync = options.spawnSync ?? spawnSync;
   const platform = options.platform ?? process.platform;
@@ -443,8 +448,8 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
   }
 
   const mcpScript = options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir);
-  const nodeCmd = resolveNodeExeForMcp(platform, runSpawnSync);
-  const scriptCmd = resolveShortPathIfSpaced(mcpScript, platform, runSpawnSync);
+  const nodeCmd = formatMcpArgPath(resolveNodeExeForMcp(platform, runSpawnSync), platform, runSpawnSync);
+  const scriptCmd = formatMcpArgPath(mcpScript, platform, runSpawnSync);
   const desiredCommand = `${nodeCmd} ${scriptCmd}`;
 
   const needsWrite = !existing.exists

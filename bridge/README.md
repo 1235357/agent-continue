@@ -19,11 +19,13 @@ Standalone Windows companion daemon that supervises your **OpenAI Official Tunne
 
 ## Literal One-Click Setup & Auto-Heal
 
-Run one command in Windows PowerShell:
+On **any brand-new Windows 10/11 PC** (zero Git, zero Node.js preinstall required), paste one command into Windows PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1
+irm https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1 | iex
 ```
+
+Or download **`agent-continue-windows-bridge.zip`** from [GitHub Releases](https://github.com/1235357/agent-continue/releases/latest), extract it, and double-click **`Install-AgentContinue-Bridge.cmd`** (from a local git clone, run `powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1`).
 
 This single command automatically:
 1. **Environment Check** — verifies Node.js (`>= 20`, auto-installs via `winget` if absent), PowerShell, and OpenSSH (`ssh.exe`).

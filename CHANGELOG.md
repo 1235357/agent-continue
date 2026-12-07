@@ -1,5 +1,15 @@
 # Changelog
 
+## [4.1.1] - 2026-12-07
+
+### Added
+- **Zero-Git Brand-New Windows PC One-Line Bootstrap & Double-Click ZIP (`bridge/install-bridge.ps1`, `bridge/Install-AgentContinue-Bridge.cmd`, `agent-continue-windows-bridge.zip`)**: Tagged GitHub Releases now ship `agent-continue-windows-bridge.zip` and `install-bridge.ps1` verified by `SHA256SUMS`. On a brand-new Windows 10/11 PC with zero Git or Node.js preinstalled, running `irm https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1 | iex` (or extracting `agent-continue-windows-bridge.zip` and double-clicking `Install-AgentContinue-Bridge.cmd`) verifies SHA-256, installs Node.js LTS via `winget` if absent, downloads SHA-256-verified `openai/tunnel-client v0.0.22`, registers the OS-level Scheduled Task watchdog (`--mode openai`), launches the System Tray Kill Switch, and automatically opens `http://127.0.0.1:39140/ui`.
+
+### Fixed
+- **Clean Daemon Upgrade Restart (`bridge/Install-WindowsBridge.ps1`)**: Fixed the port-matching stop regex (`--port"?\s+"?$Port`) and `wscript.exe` cleanup when upgrading an already-running VBS-launched `AgentContinue Bridge Daemon`, eliminating `EADDRINUSE` (`0x1`) restart conflicts so the Windows Scheduled Task reliably transitions to `Running`.
+- **Spaced Windows Usernames Without 8.3 Short Names (`bridge/one-click-engine.mjs`)**: Quote POSIX-normalized `node.exe` and `windows-full-mcp.mjs` paths whenever whitespace remains (verified live against `tunnel-client v0.0.22 doctor --json` with `exit=0`).
+- **Bilingual Chinese Summary Persistence (`bridge/streamable-http-server.mjs`)**: Preserve localized `summaryZh` across `/ui` refreshes and language switches.
+
 ## [4.1.0] - 2026-12-07
 
 ### Added
