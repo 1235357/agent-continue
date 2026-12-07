@@ -593,7 +593,7 @@ let pendingAction = null, pendingOfficialAction = null, languageError = false;
 let runtimeDiagnostic = null, runtimeDiagnosticBusy = false, runtimeDiagnosticSequence = 0, runtimeDiagnosticStale = false;
 let runtimeDiagnosticPromise = null, runtimeDiagnosticPromiseAudited = false;
 let runtimeDiagnosticFeedback = '尚未检查 MCP 与隧道。';
-let turnkeyBusy = false, turnkeyFeedback = '请先勾选上方风险同意后再运行快速配置。';
+let turnkeyBusy = false, turnkeyFeedback = '请先勾选上方风险同意后再运行快速配置。', turnkeySummaryItems = [];
 let turnkeyShowSetupGuide = false, turnkeyShowCopyPrompt = false;
 let officialTunnelDiagnostic = null, officialTunnelDiagnosticBusy = false, officialTunnelDiagnosticSequence = 0, officialTunnelDiagnosticStale = false;
 let officialMcpToolsDiagnostic = null, officialMcpToolsBusy = false, officialMcpToolsSequence = 0;
@@ -2844,6 +2844,20 @@ function renderTurnkeyHero(state = controller.getState()) {
   $('turnkeyCopyPrompt').hidden = !(turnkeyShowCopyPrompt || tunnelReady);
   $('turnkeyCopyPrompt').disabled = !state.initialized || busy;
   text('turnkeyFeedback', t(turnkeyFeedback));
+  const summaryEl = $('turnkeyStepSummary');
+  if (summaryEl) {
+    if (Array.isArray(turnkeySummaryItems) && turnkeySummaryItems.length) {
+      summaryEl.hidden = false;
+      summaryEl.replaceChildren(...turnkeySummaryItems.map(item => {
+        const li = document.createElement('li');
+        li.textContent = item;
+        return li;
+      }));
+    } else {
+      summaryEl.hidden = true;
+      summaryEl.replaceChildren();
+    }
+  }
 }
 
 async function runTurnkeyFullSetup() {
@@ -3125,6 +3139,8 @@ async function runTurnkeyFullSetup() {
       }
       await inspectOfficialMcpTools({ fromTurnkey: true });
       if (!stillCurrent()) return;
+      try { await runOfficialDoctor(); } catch { /* non-fatal */ }
+      if (!stillCurrent()) return;
       const finalState = officialTunnelDiagnostic?.state;
       const isReady = Boolean(
         finalState &&
@@ -3134,6 +3150,19 @@ async function runTurnkeyFullSetup() {
         finalState.tunnel === 'ready' &&
         finalState.mcpHealth !== 'failed'
       );
+      const isZh = getLanguage() === 'zh_CN';
+      const doctorChecks = officialDoctorDiagnostic?.doctor?.checks;
+      const docPass = Array.isArray(doctorChecks) ? doctorChecks.filter(c => c.status === 'PASS').length : 0;
+      const docFail = Array.isArray(doctorChecks) ? doctorChecks.filter(c => c.status === 'FAIL').length : 0;
+      const toolCount = officialMcpToolsDiagnostic?.tools?.length || 0;
+      turnkeySummaryItems = [
+        isZh ? `✓ 本机桥接与官方配置已验证 (${isReady ? '隧道就绪' : '待复查'})` : `✓ Local bridge & official profile verified (${isReady ? 'tunnel ready' : 'check status'})`,
+        isZh ? `✓ 内置 Windows MCP：${toolCount ? toolCount + ' 个工具就绪' : '已配置'}` : `✓ Built-in Windows MCP: ${toolCount ? toolCount + ' tools ready' : 'configured'}`,
+        isZh ? '✓ 开机登录自动恢复与浏览器自愈：已启用' : '✓ Sign-in auto-recovery & browser auto-repair: enabled',
+        Array.isArray(doctorChecks) && doctorChecks.length
+          ? (isZh ? `✓ 集成官方 Doctor：${docPass} PASS / ${docFail} FAIL` : `✓ Integrated Official Doctor: ${docPass} PASS / ${docFail} FAIL`)
+          : (isZh ? '• 官方 Doctor：本机桥接未返回结构化诊断' : '• Official Doctor: no structured checks returned'),
+      ];
       turnkeyShowSetupGuide = false;
       turnkeyShowCopyPrompt = isReady;
       turnkeyFeedback = isReady

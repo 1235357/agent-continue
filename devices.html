@@ -34,6 +34,7 @@
           <button type="button" id="turnkeyCopyPrompt" data-i18n="复制交给 Dot 的自检与操控提示词" hidden>Copy prompt for Dot self-check &amp; control</button>
         </div>
         <p id="turnkeyFeedback" class="feedback" role="status" aria-live="polite">Check consent above to run express setup.</p>
+        <ul id="turnkeyStepSummary" class="turnkey-steps" aria-live="polite" hidden></ul>
       </div>
       <p class="muted" data-i18n="只读识别当前用户已有的官方 MCP 配置与隧道健康；不安装、不重连、不修改现有连接。">Read-only detection of the current user's official MCP configuration and tunnel health. It does not install, reconnect or modify an existing connection.</p>
       <dl class="status-grid">
@@ -52,14 +53,14 @@
         <button type="button" id="checkOfficialTunnelStatus" data-i18n="检查现有 MCP 与官方隧道" disabled>Check existing MCP and official tunnel</button>
         <button type="button" id="checkOfficialMcpTools" data-i18n="检查 409 开关与 MCP 工具" disabled>Check 409 gate &amp; MCP tools</button>
       </div>
-      <details class="official-doctor" open>
+      <details class="official-doctor">
         <summary data-i18n="官方 CLI 诊断">Official CLI diagnostics</summary>
         <p class="muted" data-i18n="仅手动运行官方 tunnel-client doctor --json；只显示检查 ID 与 PASS/FAIL/SKIP，不显示原始描述、路径或隧道标识。">Runs the official tunnel-client doctor --json only on demand. It shows only check IDs and PASS/FAIL/SKIP, never raw descriptions, paths or tunnel identifiers.</p>
         <div class="actions"><button type="button" id="runOfficialDoctor" data-i18n="运行官方 doctor" disabled>Run official doctor</button></div>
         <p id="officialDoctorFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未运行官方 doctor。">Official doctor has not been run.</p>
         <ul id="officialDoctorChecks" aria-live="polite"></ul>
       </details>
-      <details class="official-runtime-controls" open>
+      <details class="official-runtime-controls">
         <summary data-i18n="官方运行时控制">Official runtime controls</summary>
         <p class="muted" data-i18n="仅复用当前用户已有的官方 profile、隧道编号、MCP 命令和设备端密钥引用；不创建隧道、不要求管理员提权、不更改提示词调度。">Reuses only the current user's existing official profile, tunnel ID, MCP command, and device-side key reference. It does not create a tunnel, request administrator elevation, or change prompt scheduling.</p>
         <p id="officialRecoveryGuide" class="muted" data-i18n="点击下方按钮将按步骤申请并保存本机自动恢复：若当前官方 profile 尚未绑定则先启用，未配置登录恢复时配置当前用户登录后恢复，开启浏览器打开时自动修复开关，并在隧道未就绪时执行一次修复。">Use the button below to configure consent-gated local auto-recovery: adopt an unbound official profile if needed, set up current-user sign-in recovery, turn on browser-launch auto-repair, and run a repair if the tunnel is not ready.</p>
@@ -95,7 +96,7 @@
           <p id="officialFleetFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未扫描多账号隧道列表。">Multi-account tunnel fleet has not been scanned yet.</p>
         </div>
       </details>
-      <details class="startup-recovery" open>
+      <details class="startup-recovery">
         <summary data-i18n="登录后自动恢复">Recover after sign-in</summary>
         <p class="muted" data-i18n="仅当前用户、Interactive、Limited、AtLogon；复用已绑定 profile。未启用、暂停/撤销、profile 漂移、未知修复或任务冲突均不会启动。">Current user only, Interactive, Limited, AtLogon, reusing the bound profile. It does not start when disabled, paused/revoked, drifted, unknown, or conflicting.</p>
         <p class="muted" data-i18n="优先使用 AtLogon 计划任务；若 Windows 拒绝非提权用户创建任务，则回退到当前用户 Startup 文件夹中的精确快捷方式。两种方式都不会请求管理员提权。">AtLogon Task Scheduler is preferred. If Windows denies task creation for the non-elevated user, recovery falls back to an exact shortcut in the current user's Startup folder. Neither method requests administrator elevation.</p>
@@ -115,7 +116,7 @@
         </div>
         <p id="startupFeedback" class="feedback" role="status" aria-live="polite" data-i18n="尚未检查登录恢复。">Sign-in recovery has not been checked.</p>
       </details>
-      <details class="maintenance-handoff" open>
+      <details class="maintenance-handoff">
         <summary data-i18n="交给 Dot 或 ChatGPT 维护">Hand off maintenance to Dot or ChatGPT</summary>
         <p data-i18n="复制内置提示词，让对话端使用官方 CLI 检查、修复并维护现有隧道；不要粘贴密钥或私人审计内容。">Copy the built-in prompt so the chat can inspect, repair and maintain the existing tunnel with the official CLI. Do not paste keys or private audit contents.</p>
         <label for="officialMaintenancePrompt" data-i18n="维护提示词">Maintenance prompt</label>

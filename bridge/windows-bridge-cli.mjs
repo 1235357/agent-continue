@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStreamableHttpBridge } from './streamable-http-server.mjs';
 import { detectAvailableTransports, startTunnelSupervisor } from './tunnel-supervisor.mjs';
+import { DEFAULT_OPENAI_PROFILE, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
 function defaultDataDir() {
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
@@ -20,11 +21,15 @@ export function parseBridgeCliArgs(argv) {
     command,
     port: 39140,
     host: '127.0.0.1',
-    mode: 'auto',
+    mode: 'openai',
     dataDir: defaultDataDir(),
     publicBaseUrl: '',
     cloudflareToken: '',
-    openaiProfile: 'private-research',
+    openaiProfile: DEFAULT_OPENAI_PROFILE,
+    tunnelId: '',
+    apiKey: '',
+    allowDownload: true,
+    skipPersistence: false,
     workspaceRoots: [],
     fullAccess: true,
     protectSensitivePaths: true,
@@ -35,11 +40,15 @@ export function parseBridgeCliArgs(argv) {
     const flag = args[i];
     if (flag === '--port') opts.port = Number(args[++i]);
     else if (flag === '--host') opts.host = String(args[++i] || '127.0.0.1');
-    else if (flag === '--mode') opts.mode = String(args[++i] || 'auto');
+    else if (flag === '--mode') opts.mode = String(args[++i] || 'openai');
     else if (flag === '--data-dir') opts.dataDir = path.resolve(String(args[++i] || opts.dataDir));
     else if (flag === '--public-url') opts.publicBaseUrl = String(args[++i] || '');
     else if (flag === '--cloudflare-token') opts.cloudflareToken = String(args[++i] || '');
-    else if (flag === '--openai-profile') opts.openaiProfile = String(args[++i] || 'private-research');
+    else if (flag === '--openai-profile' || flag === '--profile') opts.openaiProfile = String(args[++i] || DEFAULT_OPENAI_PROFILE);
+    else if (flag === '--tunnel-id') opts.tunnelId = String(args[++i] || '');
+    else if (flag === '--api-key') opts.apiKey = String(args[++i] || '');
+    else if (flag === '--no-download') opts.allowDownload = false;
+    else if (flag === '--skip-persistence') opts.skipPersistence = true;
     else if (flag === '--workspace') opts.workspaceRoots.push(path.resolve(String(args[++i] || '.')));
     else if (flag === '--workspace-only') opts.fullAccess = false;
     else if (flag === '--full-access') opts.fullAccess = true;
@@ -50,13 +59,16 @@ export function parseBridgeCliArgs(argv) {
   return opts;
 }
 
-async function localControlRequest(dataDir, port, method, apiPath) {
+async function localControlRequest(dataDir, port, method, apiPath, bodyObj = null) {
   const tokenFile = path.join(dataDir, 'local-control-token.txt');
   const token = fs.readFileSync(tokenFile, 'utf8').trim();
-  const res = await fetch(`http://127.0.0.1:${port}${apiPath}`, {
-    method,
-    headers: { 'X-Bridge-Local-Token': token },
-  });
+  const headers = { 'X-Bridge-Local-Token': token };
+  let body;
+  if (bodyObj !== null) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(bodyObj);
+  }
+  const res = await fetch(`http://127.0.0.1:${port}${apiPath}`, { method, headers, body });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;
@@ -72,6 +84,37 @@ async function main() {
     return;
   }
 
+  if (opts.command === 'one-click') {
+    fs.mkdirSync(opts.dataDir, { recursive: true });
+    // If live bridge daemon is running and caller did not ask to bypass it, invoke live /api/one-click so the live supervisor heals immediately.
+    try {
+      const liveRes = await localControlRequest(opts.dataDir, opts.port, 'POST', '/api/one-click', {
+        profile: opts.openaiProfile,
+        tunnelId: opts.tunnelId,
+        apiKey: opts.apiKey,
+        allowDownload: opts.allowDownload,
+        skipPersistence: opts.skipPersistence,
+      });
+      console.log(JSON.stringify(liveRes, null, 2));
+      return;
+    } catch {
+      // Fallback to direct offline/cold one-click execution
+      const result = await runOneClickSetupAndHeal({
+        dataDir: opts.dataDir,
+        port: opts.port,
+        mode: opts.mode === 'auto' ? 'openai' : opts.mode,
+        profile: opts.openaiProfile,
+        tunnelId: opts.tunnelId,
+        apiKey: opts.apiKey,
+        allowDownload: opts.allowDownload,
+        skipPersistence: opts.skipPersistence,
+      });
+      console.log(JSON.stringify(result, null, 2));
+      if (!result.ok && !result.needsInput) process.exitCode = 1;
+      return;
+    }
+  }
+
   if (opts.command === 'status') {
     const status = await localControlRequest(opts.dataDir, opts.port, 'GET', '/api/status');
     console.log(JSON.stringify({
@@ -83,6 +126,7 @@ async function main() {
       clients: status.clients.length,
       totalCalls: status.security.totalCalls,
       blockedCalls: status.security.blockedCalls,
+      oneClick: status.oneClick || null,
     }, null, 2));
     return;
   }
@@ -96,15 +140,11 @@ async function main() {
   if (opts.command === 'print-setup') {
     const status = await localControlRequest(opts.dataDir, opts.port, 'GET', '/api/status');
     console.log('=== Agent Continue Windows Bridge Setup ===');
-    console.log('1. Open ChatGPT (Plus/Pro personal account — NO Organization required).');
-    console.log('2. Settings -> Security / Connectors -> Enable Developer Mode.');
-    console.log('3. Plugins / Connectors -> Add custom MCP server:');
-    console.log('   Name:       Agent Continue Windows');
-    console.log('   Server URL: ' + status.mcpUrl);
-    console.log('   Auth:       OAuth');
-    console.log('4. When the authorization popup opens, enter your Operator PIN from:');
-    console.log('   ' + path.join(opts.dataDir, 'operator-pin.txt'));
-    console.log('5. Local Control Panel: http://127.0.0.1:' + status.port + '/ui');
+    console.log('Default Mode:        OpenAI Official Managed Tunnel (OS Watchdog Supervised)');
+    console.log('Local Control Panel: http://127.0.0.1:' + status.port + '/ui');
+    console.log('Tunnel Mode:         ' + status.tunnelMode);
+    console.log('MCP Endpoint URL:    ' + status.mcpUrl);
+    console.log('Operator PIN file:   ' + path.join(opts.dataDir, 'operator-pin.txt'));
     return;
   }
 
@@ -120,14 +160,16 @@ async function main() {
   }
 
   const effectivePort = Number.isInteger(opts.port) && opts.port > 0 ? opts.port : (savedConfig.port || 39140);
+  const effectiveProfile = opts.openaiProfile || savedConfig.openaiProfile || DEFAULT_OPENAI_PROFILE;
   const detected = detectAvailableTransports();
   let effectiveMode = opts.mode;
   if (effectiveMode === 'auto') {
     if (savedConfig.mode && savedConfig.mode !== 'auto') effectiveMode = savedConfig.mode;
-    else if (detected.tailscale.available) effectiveMode = 'tailscale';
-    else if (detected.cloudflared.available && (opts.cloudflareToken || process.env.CLOUDFLARED_TOKEN)) effectiveMode = 'cloudflare';
-    else effectiveMode = 'local';
+    else effectiveMode = 'openai';
   }
+
+  let supervisor = null;
+  let lastOneClick = null;
 
   const bridge = createStreamableHttpBridge({
     dataDir: opts.dataDir,
@@ -135,21 +177,50 @@ async function main() {
     port: effectivePort,
     publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
     tunnelMode: effectiveMode,
+    openaiProfile: effectiveProfile,
     fullAccess: opts.fullAccess,
     protectSensitivePaths: opts.protectSensitivePaths,
     workspaceRoots: opts.workspaceRoots.length ? opts.workspaceRoots : (savedConfig.workspaceRoots || []),
     paused: opts.paused,
+    onRunOneClick: async (reqOpts = {}) => {
+      const targetProfile = String(reqOpts.profile || effectiveProfile).trim() || DEFAULT_OPENAI_PROFILE;
+      const result = await runOneClickSetupAndHeal({
+        dataDir: opts.dataDir,
+        port: effectivePort,
+        mode: effectiveMode,
+        profile: targetProfile,
+        tunnelId: reqOpts.tunnelId || '',
+        apiKey: reqOpts.apiKey || '',
+        allowDownload: reqOpts.allowDownload !== false,
+        skipPersistence: Boolean(reqOpts.skipPersistence),
+        onHealTunnel: async ({ tunnelClientPath }) => {
+          if (supervisor && typeof supervisor.restart === 'function') {
+            await supervisor.restart({ tunnelClientPath });
+          } else if (effectiveMode === 'openai') {
+            supervisor = await startTunnelSupervisor({
+              mode: 'openai',
+              port: effectivePort,
+              openaiProfile: targetProfile,
+              tunnelClientPath,
+              onUpdate(info) { bridge.setTunnelInfo(info); },
+            });
+          }
+        },
+      });
+      lastOneClick = result;
+      return result;
+    },
+    getLastOneClick: () => lastOneClick,
   });
 
   const started = await bridge.start();
-  let supervisor = null;
   try {
     supervisor = await startTunnelSupervisor({
       mode: effectiveMode,
       port: started.port,
       publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
       cloudflareToken: opts.cloudflareToken || process.env.CLOUDFLARED_TOKEN || '',
-      openaiProfile: opts.openaiProfile || savedConfig.openaiProfile || 'private-research',
+      openaiProfile: effectiveProfile,
       detected,
       onUpdate(info) {
         bridge.setTunnelInfo(info);
@@ -157,16 +228,17 @@ async function main() {
     });
   } catch (err) {
     bridge.setTunnelInfo({
-      mode: 'local',
+      mode: effectiveMode,
       baseUrl: `http://127.0.0.1:${started.port}`,
-      detail: `Tunnel fallback (${err.message}); local MCP & /ui are still online.`,
+      detail: `Tunnel standby (${err.message}); open /ui and click One-Click Auto-Setup & Heal.`,
     });
   }
 
   const nonSecretConfig = {
-    version: 1,
+    version: 2,
     port: started.port,
     mode: effectiveMode,
+    openaiProfile: effectiveProfile,
     publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
     fullAccess: opts.fullAccess,
     protectSensitivePaths: opts.protectSensitivePaths,
@@ -178,7 +250,7 @@ async function main() {
     ok: true,
     uiUrl: `http://127.0.0.1:${started.port}/ui`,
     mcpUrl: `${supervisor?.info?.baseUrl || `http://127.0.0.1:${started.port}`}/mcp`,
-    tunnelMode: supervisor?.info?.mode || 'local',
+    tunnelMode: supervisor?.info?.mode || effectiveMode,
     pinFile: bridge.oauth.files.pinFile,
   };
   console.log(JSON.stringify(readyInfo));

@@ -3114,6 +3114,7 @@ try {
         ['com.agentcontinue.device_wake', 'com.agentcontinue.device_control']);
       await page.locator('#checkRuntimeStatus').click();
       await page.waitForFunction(() => __deviceMock.diagnosticCalls.some(c => c.host === 'com.agentcontinue.device_control'));
+      await openDetails(page, '.official-doctor');
       await page.locator('#runOfficialDoctor').click();
       await page.waitForFunction(() => __deviceMock.doctorCalls.some(c => c.host === 'com.agentcontinue.device_control'));
       assert.deepEqual(fallbackFix.errors, []);
@@ -3128,6 +3129,7 @@ try {
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
       await page.evaluate(() => { __deviceMock.adoptBindsStartupState = true; });
+      await openDetails(page, '.official-runtime-controls');
       const btn = page.locator('#officialEnableAutoRecovery');
       assert.equal(await btn.isDisabled(), false, 'unbound paused=null runtime allows consented auto-recovery onboarding');
       await btn.click();
@@ -3155,6 +3157,7 @@ try {
     const { page } = fencedFix;
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 && !document.querySelector('#checkOfficialStartup').disabled);
       assert.equal(await page.locator('#officialEnableAutoRecovery').isDisabled(), true, `${label} forbids #officialEnableAutoRecovery`);
@@ -3171,6 +3174,8 @@ try {
       await page.evaluate(() => {
         __deviceMock.startupStatusMode = 'transport';
       });
+      await openDetails(page, '.startup-recovery');
+      await openDetails(page, '.official-runtime-controls');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => /Sign-in recovery diagnostics are unavailable/i.test(document.querySelector('#startupFeedback').textContent));
       const beforeClickProbes = await page.evaluate(() => __deviceMock.startupCalls.length);
@@ -3193,6 +3198,7 @@ try {
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
       await page.evaluate(() => { __deviceMock.officialStatusFailFromCall = 3; });
+      await openDetails(page, '.official-runtime-controls');
       await page.locator('#officialRuntimeAutoRepair').check();
       await page.waitForFunction(() => __deviceMock.officialCalls.length >= 4 && /Could not refresh existing MCP and official tunnel/i.test(document.querySelector('#officialRuntimeFeedback').textContent));
       const feedback = await page.locator('#officialRuntimeFeedback').textContent();
@@ -3209,6 +3215,7 @@ try {
     const { page } = brokenMech;
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await openDetails(page, '.startup-recovery');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => __deviceMock.startupCalls.length === 1 && !document.querySelector('#checkOfficialStartup').disabled);
       assert.equal(await page.locator('#officialEnableAutoRecovery').isDisabled(), true, `enabled startup with mechanism=${mechanism} forbids #officialEnableAutoRecovery`);
@@ -3223,6 +3230,8 @@ try {
     const { page } = unverifiedPostEnable;
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Unreachable');
+      await openDetails(page, '.startup-recovery');
+      await openDetails(page, '.official-runtime-controls');
       await page.locator('#checkOfficialStartup').click();
       await page.waitForFunction(() => !document.querySelector('#officialEnableAutoRecovery').disabled);
       await page.locator('#officialEnableAutoRecovery').click();
@@ -3278,6 +3287,7 @@ try {
     try {
       await page.waitForFunction(() => document.querySelector('#officialTunnel').textContent === 'Ready');
       assert.equal(await page.evaluate(() => __deviceMock.officialFleetCalls.length), 0, 'fleet scan must be opt-in on click');
+      await openDetails(page, '.official-runtime-controls');
       await page.locator('#refreshOfficialFleet').click();
       await page.waitForFunction(() => document.querySelectorAll('#officialFleetList .fleet-entry').length === 2);
       await page.locator('button[data-fleet-alias="dot-2"][data-fleet-action="repair"]').click();
@@ -3324,6 +3334,8 @@ try {
       assert.equal(await page.locator('#officialRuntimeAutoRepair').isChecked(), true);
       assert.equal(await page.locator('#officialFleetAutoRepair').isChecked(), true);
       assert.match(await page.locator('#officialMcpTools').textContent(), /^18 tools:/);
+      assert.equal(await page.locator('#turnkeyStepSummary li').count(), 4);
+      assert.ok(await page.evaluate(() => __deviceMock.doctorCalls.length >= 1), '#turnkeyFullSetup automatically integrates official doctor');
       assert.equal(await page.evaluate(() => __deviceMock.data.officialRuntimeRepairBlockedV1 ?? null), null);
       assert.ok(await page.evaluate(() => __deviceMock.officialControlCalls.some(c => c.request.action === 'official-runtime-upgrade-mcp')));
       assert.deepEqual(turnkeyPage.errors, []);

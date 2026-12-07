@@ -1,5 +1,15 @@
 # Changelog
 
+## [4.1.0] - 2026-12-07
+
+### Added
+- **Unified One-Click Engine (`bridge/one-click-engine.mjs` & `POST /api/one-click` / `windows-bridge-cli.mjs one-click`)**: Merges environment checks (Node/PowerShell/OpenSSH), automatic SHA-256-verified `openai/tunnel-client v0.0.22` download/upgrade into `%LOCALAPPDATA%\AgentContinueBridge\bin\`, atomic 18-tool Windows + OpenSSH MCP profile creation/upgrade (`.yaml.bak` backup + `stdio_send_initialized_notification: true` + user-only ACL secret file), OS-level Windows Task Scheduler persistence verification, integrated official `tunnel-client doctor --json`, live 18-tool MCP handshake, and automatic tunnel healing into a single click/command.
+- **OpenAI Official Default Mode & OS-Level Continuous Watchdog (`bridge/tunnel-supervisor.mjs`, `bridge/windows-bridge-cli.mjs`, `bridge/Install-WindowsBridge.ps1`, `bridge/Run-HiddenBridge.vbs`)**: Defaults the Windows Companion Bridge to **OpenAI Official Managed Tunnel (`--mode openai`)**, supervises `tunnel-client` continuously with single-instance adoption (preventing split-brain duplicates), 30-second loopback `/readyz` health heartbeats, exponential-backoff crash/network auto-reconnection, hidden zero-console boot execution (`Run-HiddenBridge.vbs`), and optional `AtStartup` + `AtLogOn` Windows Task Scheduler registration.
+- **Flagship Open-Source Repository Polish**: Added adaptive dark/light SVG hero banners (`docs/assets/hero-dark.svg`, `docs/assets/hero-light.svg`), real Chromium UI previews (`docs/assets/preview-extension.png`, `docs/assets/preview-bridge-ui.png`), `SECURITY.md`, `.github/PULL_REQUEST_TEMPLATE.md`, modernized `README.md` / `README.zh-CN.md` / `bridge/README.md` with shields.io badge bars, Mermaid dual-product architecture diagrams, and GitHub alerts, plus dark-mode-aware GitHub Pages styling (`scripts/build-public-site.py`).
+
+### Changed
+- **Radically Consolidated Unified UI (`bridge/streamable-http-server.mjs` `/ui` & `devices.html` / `devices.js` / `devices.css`)**: Replaced scattered diagnostic buttons with a single bilingual (中文 / English) Hero Control Center featuring one primary One-Click Auto-Setup/Doctor/Heal CTA, live 6-step inline status checklist, minimal 2-field OpenAI credential drawer (auto-hidden once configured), and collapsed Advanced/Doctor/Audit drawer. In `devices.html`, `#turnkeyFullSetup` now automatically integrates official `tunnel-client doctor` into its hero summary and collapses secondary/legacy diagnostic panels by default.
+
 ## [4.0.0] - 2026-12-07
 
 ### Added

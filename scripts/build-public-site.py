@@ -13,17 +13,25 @@ PAGE_NAMES = {"index.html", "privacy.html"}
 
 STYLE = """
 * { box-sizing: border-box; }
-body { margin: 0; color: #202124; background: #fff; font: 1rem/1.65 system-ui, sans-serif; }
-main { max-width: 72rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
-h1 { font-size: 2rem; line-height: 1.2; margin: 1rem 0; }
-h2 { font-size: 1.25rem; margin-top: 2rem; }
-a { color: #006b58; text-underline-offset: 0.2em; overflow-wrap: anywhere; }
-a:focus-visible { outline: 2px solid #202124; outline-offset: 3px; }
-nav { border-bottom: 1px solid #dadce0; padding-bottom: 1rem; }
-nav a { display: inline-block; margin-right: 1.5rem; }
-ul { padding-left: 1.5rem; }
+:root { color-scheme: light dark; }
+body { margin: 0; color: #0f172a; background: #f8fafc; font: 1rem/1.65 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+@media (prefers-color-scheme: dark) {
+  body { color: #f1f5f9; background: #070b14; }
+  main { background: #0f172a; border-color: #1e293b; }
+  nav { border-color: #1e293b; }
+  a { color: #34d399; }
+  .card { background: #162033; border-color: #24324a; }
+}
+main { max-width: 56rem; margin: 2rem auto; padding: 2rem 2rem 3rem; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 1.25rem 0 0.5rem; letter-spacing: -0.02em; }
+h2 { font-size: 1.2rem; margin-top: 2rem; }
+a { color: #0f766e; text-underline-offset: 0.2em; overflow-wrap: anywhere; font-weight: 600; }
+a:focus-visible { outline: 2px solid #10b981; outline-offset: 3px; }
+nav { border-bottom: 1px solid #e2e8f0; padding-bottom: 1rem; display: flex; gap: 1.5rem; }
+ul { padding-left: 1.25rem; }
 li { margin: 0.5rem 0; }
-.policy { white-space: pre-wrap; overflow-wrap: anywhere; }
+.card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem 1.25rem; margin-top: 1.25rem; }
+.policy { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; }
 """
 
 
@@ -50,7 +58,8 @@ def render_page(title: str, content: str) -> str:
 
 def render_index() -> str:
     return render_page("Agent Continue", f"""<h1>Agent Continue</h1>
-<p>Schedule your own prompts in one existing ChatGPT or Your dot conversation.</p>
+<p>Autonomous background prompt scheduler for ChatGPT &amp; Your Dot, paired with an optional OS-persistent Windows + OpenSSH MCP bridge.</p>
+<div class="card">
 <h2>Developer and Support</h2>
 <p>Developer: Zhentong Ye</p>
 <ul>
@@ -59,7 +68,8 @@ def render_index() -> str:
 <li>Email: <a href="mailto:{EMAIL}">{EMAIL}</a></li>
 <li><a href="{LINKEDIN}">Zhentong Ye on LinkedIn</a></li>
 <li><a href="privacy.html">Privacy and Data Handling</a></li>
-</ul>""")
+</ul>
+</div>""")
 
 
 def render_privacy(policy: str) -> str:

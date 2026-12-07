@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createWindowsFullMcpRuntime } from '../native/desktop-commander/windows-full-mcp.mjs';
 import { annotateToolDefinition, createSecurityGuard } from './mcp-security.mjs';
 import { createOAuth21Server } from './oauth-server.mjs';
+import { DEFAULT_OPENAI_PROFILE, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'cf-connecting-ip', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user'];
@@ -98,8 +99,13 @@ export function createStreamableHttpBridge(options = {}) {
   const port = Number.isInteger(options.port) ? options.port : 39140;
   const now = options.now ?? (() => Date.now());
   let publicBaseUrl = typeof options.publicBaseUrl === 'string' && options.publicBaseUrl ? options.publicBaseUrl.replace(/\/+$/, '') : '';
-  let tunnelMode = typeof options.tunnelMode === 'string' ? options.tunnelMode : 'local';
+  let tunnelMode = typeof options.tunnelMode === 'string' ? options.tunnelMode : 'openai';
   let tunnelDetail = typeof options.tunnelDetail === 'string' ? options.tunnelDetail : '';
+  const openaiProfile = typeof options.openaiProfile === 'string' && options.openaiProfile.trim()
+    ? options.openaiProfile.trim()
+    : DEFAULT_OPENAI_PROFILE;
+  let lastOneClick = null;
+  let oneClickInFlight = false;
 
   fs.mkdirSync(dataDir, { recursive: true });
   const localControlToken = crypto.randomBytes(24).toString('hex');
@@ -270,43 +276,93 @@ export function createStreamableHttpBridge(options = {}) {
     const mcpUrl = `${origin}/mcp`;
     const promptText = buildDotMaintenancePrompt(mcpUrl);
     return `<!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <title>Agent Continue Windows Bridge</title>
+  <meta name="color-scheme" content="dark light">
+  <title>Agent Continue · Windows Control Center</title>
   <style>
-    :root { --bg: #0b1120; --surface: #111827; --surface-alt: #0f172a; --border: #263248; --text: #f1f5f9; --muted: #94a3b8; --accent: #10b981; --accent-ink: #052e16; --warn: #f59e0b; --danger: #ef4444; }
+    :root {
+      --bg: #070b14; --surface: #0f172a; --surface-2: #162033; --border: #24324a;
+      --text: #f1f5f9; --muted: #94a3b8; --accent: #10b981; --accent-hover: #059669;
+      --accent-ink: #032219; --warn: #f59e0b; --danger: #ef4444; --info: #38bdf8;
+    }
     @media (prefers-color-scheme: light) {
-      :root { --bg: #f4f6f9; --surface: #ffffff; --surface-alt: #f8fafc; --border: #dbe3ee; --text: #0f172a; --muted: #475569; --accent: #0f766e; --accent-ink: #ffffff; --warn: #b45309; --danger: #b91c1c; }
+      :root {
+        --bg: #f4f7fb; --surface: #ffffff; --surface-2: #f8fafc; --border: #dbe3ee;
+        --text: #0f172a; --muted: #475569; --accent: #0f766e; --accent-hover: #0d5e58;
+        --accent-ink: #ffffff; --warn: #b45309; --danger: #b91c1c; --info: #0369a1;
+      }
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; overflow-x: hidden; }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
-    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
-    .title { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .mark { width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 800; flex: 0 0 auto; }
-    h1 { margin: 0; font-size: 20px; }
-    .sub { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
-    .pill { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid var(--border); background: var(--surface); }
-    .pill.ok { color: var(--accent); border-color: var(--accent); }
-    .pill.paused { color: var(--warn); border-color: var(--warn); }
-    .hero { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 16px; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; min-width: 0; }
-    h2 { margin: 0 0 10px; font-size: 15px; }
-    .kv { font-size: 13px; margin: 0 0 8px; word-break: break-all; }
-    .kv strong { color: var(--muted); font-weight: 600; }
-    code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; background: var(--surface-alt); padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border); word-break: break-all; }
-    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-    button { padding: 9px 13px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
-    button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-    button.danger { color: var(--danger); border-color: var(--danger); }
-    .status-note { font-size: 13px; color: var(--muted); margin-top: 10px; min-height: 20px; }
-    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    [hidden] { display: none !important; }
+    body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; background: var(--bg); color: var(--text); line-height: 1.55; overflow-x: hidden; }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 24px 16px 48px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .mark { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, #10b981, #06b6d4); color: #032219; display: grid; place-items: center; font-weight: 800; font-size: 15px; flex: 0 0 auto; }
+    h1 { margin: 0; font-size: 19px; letter-spacing: -0.01em; }
+    .sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+    .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid var(--border); background: var(--surface); display: inline-flex; align-items: center; gap: 6px; }
+    .pill.ok { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+    .pill.paused { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); }
+    .pill.warn { color: var(--warn); border-color: var(--warn); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .lang-btn { padding: 5px 10px; border-radius: 999px; font-size: 12px; min-height: 28px; }
+    .hero { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 22px; margin-bottom: 16px; box-shadow: 0 8px 30px rgba(0,0,0,0.16); }
+    .hero-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+    .hero h2 { margin: 0; font-size: 17px; }
+    .hero-desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+    .meta-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
+    .chip { font-size: 12px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; }
+    .chip strong { color: var(--text); font-weight: 600; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    button { padding: 10px 15px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 13.5px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s; }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; padding: 12px 20px; font-size: 14.5px; font-weight: 700; }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
+    button.ghost { background: transparent; color: var(--muted); font-size: 12.5px; padding: 7px 11px; }
+    .status-note { font-size: 13px; color: var(--muted); margin-top: 12px; min-height: 20px; }
+    .cred-box { margin-top: 16px; padding: 16px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); }
+    .cred-box h3 { margin: 0 0 6px; font-size: 14px; }
+    .cred-links { font-size: 12.5px; color: var(--muted); margin: 0 0 12px; }
+    .cred-links a { color: var(--accent); text-decoration: none; }
+    .cred-links a:hover { text-decoration: underline; }
+    .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+    .field input { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 13px ui-monospace, Consolas, monospace; }
+    .field input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    .pipeline { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 8px; }
+    .step-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; }
+    .step-title { font-weight: 600; color: var(--text); }
+    .step-detail { font-size: 12px; color: var(--muted); margin-top: 2px; word-break: break-word; }
+    .badge { flex: 0 0 auto; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.03em; }
+    .b-pass { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+    .b-fixed { background: color-mix(in srgb, var(--info) 20%, transparent); color: var(--info); }
+    .b-warn, .b-action_needed { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+    .b-fail { background: color-mix(in srgb, var(--danger) 20%, transparent); color: var(--danger); }
+    details.drawer { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px; }
+    details.drawer > summary { cursor: pointer; font-weight: 700; font-size: 14px; color: var(--text); list-style: none; display: flex; align-items: center; justify-content: space-between; }
+    details.drawer > summary::-webkit-details-marker { display: none; }
+    details.drawer > summary::after { content: '+'; font-size: 18px; color: var(--muted); }
+    details.drawer[open] > summary::after { content: '−'; }
+    .drawer-body { margin-top: 16px; display: grid; gap: 16px; }
+    .subcard { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; min-width: 0; }
+    .subcard h3 { margin: 0 0 8px; font-size: 13.5px; }
+    .kv { font-size: 12.5px; margin: 0 0 6px; word-break: break-all; color: var(--muted); }
+    .kv strong { color: var(--text); font-weight: 600; }
+    code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; background: var(--surface); padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border); word-break: break-all; }
+    .doctor-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .doc-pill { font-size: 11.5px; font-family: ui-monospace, Consolas, monospace; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); }
+    .doc-pass { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+    .doc-fail { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
     .table-wrap { width: 100%; overflow-x: auto; }
-    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); vertical-align: top; word-break: break-word; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border); vertical-align: top; word-break: break-word; }
     th { color: var(--muted); font-weight: 600; }
     .tag-ok { color: var(--accent); font-weight: 600; }
     .tag-blocked { color: var(--warn); font-weight: 600; }
@@ -316,62 +372,103 @@ export function createStreamableHttpBridge(options = {}) {
 <body>
   <div class="wrap">
     <header>
-      <div class="title">
+      <div class="brand">
         <div class="mark">AC</div>
         <div>
-          <h1>Agent Continue Windows Bridge</h1>
-          <p class="sub">Standalone 18-Tool Windows + OpenSSH MCP Server · Zero Browser Dependency</p>
+          <h1 data-i18n="title">Agent Continue · Windows 统一控制台</h1>
+          <p class="sub" data-i18n="subtitle">默认 OpenAI 官方托管隧道 · 18 工具 Windows/SSH MCP · 系统级开机常驻自愈</p>
         </div>
       </div>
-      <span id="statusPill" class="pill ok">Online · 18 Tools Ready</span>
+      <div class="header-right">
+        <span id="statusPill" class="pill ok"><span class="dot"></span><span id="statusPillText">在线 · 18 工具就绪</span></span>
+        <button id="langToggle" class="lang-btn" type="button">EN</button>
+      </div>
     </header>
 
     <section class="hero">
-      <h2>Connect Any Personal ChatGPT / Dot Account (No Organization Required)</h2>
-      <p class="kv"><strong>MCP Endpoint URL:</strong> <code id="mcpUrl">${escapeHtml(mcpUrl)}</code></p>
-      <p class="kv"><strong>Tunnel Mode:</strong> <code id="tunnelMode">${escapeHtml(tunnelMode)}</code> <span id="tunnelDetail">${escapeHtml(tunnelDetail)}</span></p>
-      <p class="kv"><strong>OAuth 2.1 Operator PIN:</strong> <code id="pinValue">••••-••••-••••</code></p>
-      <div class="actions">
-        <button id="togglePauseBtn" class="primary" type="button">Pause Remote Access (Kill Switch)</button>
-        <button id="copyUrlBtn" type="button">Copy MCP URL</button>
-        <button id="togglePinBtn" type="button">Reveal PIN</button>
-        <button id="copyPinBtn" type="button">Copy PIN</button>
-        <button id="copyPromptBtn" type="button">Copy Dot Self-Check Prompt</button>
-      </div>
-      <div id="feedback" class="status-note" role="status" aria-live="polite"></div>
-    </section>
-
-    <div class="grid">
-      <section class="card">
-        <h2>Security &amp; Guardrails</h2>
-        <p class="kv"><strong>Access Scope:</strong> <span id="accessScope">Full current-user access</span></p>
-        <p class="kv"><strong>Sensitive Path Guard:</strong> <span id="sensitiveGuard">Enabled</span></p>
-        <p class="kv"><strong>Total / Blocked Tool Calls:</strong> <span id="callStats">0 / 0</span></p>
-        <div class="actions">
-          <button id="rotatePinBtn" type="button">Rotate Operator PIN</button>
-          <button id="revokeAllBtn" class="danger" type="button">Revoke All OAuth Sessions</button>
+      <div class="hero-head">
+        <div>
+          <h2 data-i18n="heroTitle">字面意义的一键打通、安装、诊断与自愈</h2>
+          <p class="hero-desc" data-i18n="heroDesc">自动完成环境检测、OpenAI 官方 tunnel-client 安装升级、18 工具 MCP 配置、开机计划任务注册、官方 doctor 体检与隧道自愈。</p>
         </div>
-      </section>
-
-      <section class="card">
-        <h2>Authorized OAuth 2.1 Clients</h2>
-        <div id="clientsList" class="kv">No external OAuth clients authorized yet.</div>
-      </section>
-    </div>
-
-    <section class="card">
-      <h2>Recent Tool Audit Log (Sanitized)</h2>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Time</th><th>Principal</th><th>Tool</th><th>Outcome</th><th>Summary</th></tr>
-          </thead>
-          <tbody id="auditBody">
-            <tr><td colspan="5">No tool calls recorded yet.</td></tr>
-          </tbody>
-        </table>
       </div>
+
+      <div class="meta-strip">
+        <span class="chip"><strong data-i18n="chipMode">托管模式</strong>: <span id="tunnelMode">${escapeHtml(tunnelMode)}</span></span>
+        <span class="chip"><strong data-i18n="chipProfile">官方配置</strong>: <span id="profileChip">${escapeHtml(openaiProfile)}</span></span>
+        <span class="chip"><strong data-i18n="chipTools">MCP 工具</strong>: <span id="toolsChip">18</span></span>
+        <span class="chip"><strong data-i18n="chipPersist">系统常驻</strong>: <span id="persistChip">Windows Task Scheduler</span></span>
+      </div>
+
+      <div class="cta-row">
+        <button id="oneClickBtn" class="primary" type="button" data-i18n="oneClickBtn">⚡ 一键全自动配置、诊断与自愈</button>
+        <button id="copyPromptBtn" type="button" data-i18n="copyPromptBtn">复制 Dot 操控提示词</button>
+        <button id="togglePauseBtn" type="button" data-i18n="pauseBtn">急停暂停</button>
+        <button id="toggleCredBtn" class="ghost" type="button" data-i18n="editCredBtn">填写 / 更换密钥</button>
+      </div>
+
+      <div id="credBox" class="cred-box" hidden>
+        <h3 data-i18n="credTitle">仅需填入 2 项（OpenAI 官方托管隧道）</h3>
+        <p class="cred-links">
+          <a href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer" data-i18n="linkTunnels">1. 创建/查看 OpenAI Tunnel ID ↗</a> ·
+          <a href="https://platform.openai.com/settings/organization/api-keys" target="_blank" rel="noopener noreferrer" data-i18n="linkKeys">2. 创建 OpenAI API Key ↗</a> ·
+          <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer" data-i18n="linkPlugins">3. 在 ChatGPT Plugins 刷新绑定 ↗</a>
+        </p>
+        <div class="field-grid">
+          <div class="field">
+            <label for="tunnelIdInput" data-i18n="lblTunnelId">OpenAI Tunnel ID（必填）</label>
+            <input id="tunnelIdInput" type="text" placeholder="tunnel_xxxxxxxxxxxxxxxx" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="apiKeyInput" data-i18n="lblApiKey">OpenAI API Key（或 file:/env: 引用，仅本机加密权限保存）</label>
+            <input id="apiKeyInput" type="password" placeholder="sk-... / file:C:/path/key.txt" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+      </div>
+
+      <div id="feedback" class="status-note" role="status" aria-live="polite"></div>
+      <ul id="pipelineList" class="pipeline" hidden></ul>
     </section>
+
+    <details id="advancedDrawer" class="drawer">
+      <summary data-i18n="advancedTitle">高级选项、官方 Doctor 明细与审计日志</summary>
+      <div class="drawer-body">
+        <div class="subcard">
+          <h3 data-i18n="docTitle">官方 tunnel-client doctor 检查项</h3>
+          <p class="kv" id="tunnelDetail">${escapeHtml(tunnelDetail)}</p>
+          <div id="doctorChecks" class="doctor-grid"><span class="kv" data-i18n="docEmpty">点击上方「一键全自动配置、诊断与自愈」后自动显示全部官方 doctor 检查结果。</span></div>
+        </div>
+
+        <div class="subcard">
+          <h3 data-i18n="oauthTitle">独立个人通道（Streamable HTTP + OAuth 2.1 PKCE）与安全护栏</h3>
+          <p class="kv"><strong data-i18n="lblMcpUrl">MCP 地址:</strong> <code id="mcpUrl">${escapeHtml(mcpUrl)}</code></p>
+          <p class="kv"><strong data-i18n="lblPin">OAuth 2.1 Operator PIN:</strong> <code id="pinValue">••••-••••-••••</code></p>
+          <p class="kv"><strong data-i18n="lblScope">权限范围 / 敏感保护 / 调用统计:</strong> <span id="accessScope">Full current-user access</span> · <span id="sensitiveGuard">Enabled</span> · <span id="callStats">0 / 0</span></p>
+          <div id="clientsList" class="kv">No external OAuth clients authorized yet.</div>
+          <div class="cta-row" style="margin-top:10px">
+            <button id="copyUrlBtn" type="button" data-i18n="copyUrlBtn">复制 MCP URL</button>
+            <button id="togglePinBtn" type="button" data-i18n="revealPinBtn">显示 PIN</button>
+            <button id="copyPinBtn" type="button" data-i18n="copyPinBtn">复制 PIN</button>
+            <button id="rotatePinBtn" type="button" data-i18n="rotatePinBtn">轮换 PIN</button>
+            <button id="revokeAllBtn" class="danger" type="button" data-i18n="revokeBtn">撤销全部 OAuth 会话</button>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <h3 data-i18n="auditTitle">最近工具调用审计（已脱敏）</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Time</th><th>Principal</th><th>Tool</th><th>Outcome</th><th>Summary</th></tr>
+              </thead>
+              <tbody id="auditBody">
+                <tr><td colspan="5">No tool calls recorded yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </details>
   </div>
 
   <script>
@@ -379,70 +476,185 @@ export function createStreamableHttpBridge(options = {}) {
     const DOT_PROMPT = ${JSON.stringify(promptText)};
     let currentStatus = null;
     let pinVisible = false;
+    let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 
-    async function api(method, path) {
-      const res = await fetch(path, {
-        method,
-        headers: { 'X-Bridge-Local-Token': LOCAL_TOKEN },
-      });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return res.json();
+    const I18N = {
+      zh: {
+        title: 'Agent Continue · Windows 统一控制台',
+        subtitle: '默认 OpenAI 官方托管隧道 · 18 工具 Windows/SSH MCP · 系统级开机常驻自愈',
+        heroTitle: '字面意义的一键打通、安装、诊断与自愈',
+        heroDesc: '自动完成环境检测、OpenAI 官方 tunnel-client 安装升级、18 工具 MCP 配置、开机计划任务注册、官方 doctor 体检与隧道自愈。',
+        chipMode: '托管模式', chipProfile: '官方配置', chipTools: 'MCP 工具', chipPersist: '系统常驻',
+        oneClickBtn: '⚡ 一键全自动配置、诊断与自愈',
+        oneClickBusy: '⏳ 正在全自动检测、安装、运行官方 doctor 与自愈…',
+        copyPromptBtn: '复制 Dot 操控提示词',
+        pauseBtn: '急停暂停', resumeBtn: '恢复远程访问',
+        editCredBtn: '填写 / 更换密钥',
+        credTitle: '仅需填入 2 项（OpenAI 官方托管隧道）',
+        linkTunnels: '1. 创建/查看 OpenAI Tunnel ID ↗',
+        linkKeys: '2. 创建 OpenAI API Key ↗',
+        linkPlugins: '3. 在 ChatGPT Plugins 刷新绑定 ↗',
+        lblTunnelId: 'OpenAI Tunnel ID（必填）',
+        lblApiKey: 'OpenAI API Key（或 file:/env: 引用，仅本机受限权限保存）',
+        advancedTitle: '高级选项、官方 Doctor 明细与审计日志',
+        docTitle: '官方 tunnel-client doctor 检查项',
+        docEmpty: '点击上方「一键全自动配置、诊断与自愈」后自动显示全部官方 doctor 检查结果。',
+        oauthTitle: '独立个人通道（Streamable HTTP + OAuth 2.1 PKCE）与安全护栏',
+        lblMcpUrl: 'MCP 地址:', lblPin: 'OAuth 2.1 Operator PIN:',
+        lblScope: '权限范围 / 敏感保护 / 调用统计:',
+        copyUrlBtn: '复制 MCP URL', revealPinBtn: '显示 PIN', hidePinBtn: '隐藏 PIN',
+        copyPinBtn: '复制 PIN', rotatePinBtn: '轮换 PIN', revokeBtn: '撤销全部 OAuth 会话',
+        auditTitle: '最近工具调用审计（已脱敏）',
+        onlinePill: '在线 · 18 工具就绪', pausedPill: '已暂停（急停生效）', needInputPill: '待填入 Tunnel ID & Key',
+        langNext: 'EN',
+      },
+      en: {
+        title: 'Agent Continue · Windows Control Center',
+        subtitle: 'OpenAI Official Tunnel Default · 18-Tool Windows/SSH MCP · OS-Level Reboot Watchdog',
+        heroTitle: 'Literal One-Click Setup, Doctor & Auto-Heal',
+        heroDesc: 'Automatically verifies environment, installs/upgrades official tunnel-client, configures 18-tool MCP, registers OS Task Scheduler watchdog, runs official doctor, and heals the tunnel.',
+        chipMode: 'Mode', chipProfile: 'Profile', chipTools: 'MCP Tools', chipPersist: 'OS Service',
+        oneClickBtn: '⚡ One-Click Auto-Setup, Doctor & Heal',
+        oneClickBusy: '⏳ Running environment check, official tunnel-client, doctor & auto-heal...',
+        copyPromptBtn: 'Copy Dot Prompt',
+        pauseBtn: 'Pause (Kill Switch)', resumeBtn: 'Resume Access',
+        editCredBtn: 'Edit Tunnel ID / Key',
+        credTitle: 'Only 2 Required Fields (OpenAI Official Managed Tunnel)',
+        linkTunnels: '1. OpenAI Tunnels ↗',
+        linkKeys: '2. OpenAI API Keys ↗',
+        linkPlugins: '3. Refresh ChatGPT Plugins ↗',
+        lblTunnelId: 'OpenAI Tunnel ID (required)',
+        lblApiKey: 'OpenAI API Key (or file:/env: ref — saved locally with user-only ACL)',
+        advancedTitle: 'Advanced Options, Official Doctor Details & Audit Log',
+        docTitle: 'Official tunnel-client doctor checks',
+        docEmpty: 'Click "One-Click Auto-Setup, Doctor & Heal" above to inspect every official doctor check.',
+        oauthTitle: 'Personal Direct Channel (Streamable HTTP + OAuth 2.1 PKCE) & Guardrails',
+        lblMcpUrl: 'MCP Endpoint:', lblPin: 'OAuth 2.1 Operator PIN:',
+        lblScope: 'Scope / Sensitive Guard / Calls:',
+        copyUrlBtn: 'Copy MCP URL', revealPinBtn: 'Reveal PIN', hidePinBtn: 'Hide PIN',
+        copyPinBtn: 'Copy PIN', rotatePinBtn: 'Rotate PIN', revokeBtn: 'Revoke All OAuth Sessions',
+        auditTitle: 'Recent Tool Audit Log (Sanitized)',
+        onlinePill: 'Online · 18 Tools Ready', pausedPill: 'Paused (Kill Switch)', needInputPill: 'Needs Tunnel ID & Key',
+        langNext: '中文',
+      },
+    };
+
+    function t(key) { return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key; }
+    function esc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+    function applyLocale() {
+      document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      for (const el of document.querySelectorAll('[data-i18n]')) {
+        const key = el.getAttribute('data-i18n');
+        if (key && I18N[lang][key]) el.textContent = I18N[lang][key];
+      }
+      document.getElementById('langToggle').textContent = t('langNext');
+      document.getElementById('togglePinBtn').textContent = pinVisible ? t('hidePinBtn') : t('revealPinBtn');
+      if (currentStatus) renderStatus(currentStatus);
     }
 
-    function setFeedback(msg) {
-      document.getElementById('feedback').textContent = msg;
+    async function api(method, path, payload) {
+      const opts = { method, headers: { 'X-Bridge-Local-Token': LOCAL_TOKEN } };
+      if (payload !== undefined) {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(payload);
+      }
+      const res = await fetch(path, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      return data;
     }
+
+    function setFeedback(msg) { document.getElementById('feedback').textContent = msg; }
 
     async function copyText(text, label) {
       try {
         await navigator.clipboard.writeText(text);
-        setFeedback('Copied ' + label + ' to clipboard.');
+        setFeedback((lang === 'zh' ? '已复制到剪贴板：' : 'Copied to clipboard: ') + label);
       } catch {
-        setFeedback('Clipboard unavailable; copy directly from the field above.');
+        setFeedback(lang === 'zh' ? '无法访问剪贴板，请手动复制。' : 'Clipboard unavailable; copy manually.');
       }
+    }
+
+    function renderOneClick(oc) {
+      if (!oc) return;
+      const list = document.getElementById('pipelineList');
+      list.hidden = false;
+      list.innerHTML = (oc.steps || []).map(step => {
+        const title = lang === 'zh' ? (step.titleZh || step.title) : step.title;
+        const cls = 'b-' + (step.status || 'pass');
+        return '<li class="step-item"><div><div class="step-title">' + esc(title) + '</div><div class="step-detail">' + esc(step.detail) + '</div></div><span class="badge ' + cls + '">' + esc(step.status) + '</span></li>';
+      }).join('');
+
+      if (oc.doctor && Array.isArray(oc.doctor.checks) && oc.doctor.checks.length) {
+        document.getElementById('doctorChecks').innerHTML = oc.doctor.checks.map(c => {
+          const cls = (c.status === 'PASS' || c.status === 'OK') ? 'doc-pass' : (c.status === 'FAIL' ? 'doc-fail' : '');
+          return '<span class="doc-pill ' + cls + '">' + esc(c.id) + ': ' + esc(c.status) + '</span>';
+        }).join('');
+      }
+      if (oc.needsInput) {
+        document.getElementById('credBox').hidden = false;
+      }
+    }
+
+    function renderStatus(status) {
+      const pill = document.getElementById('statusPill');
+      const pillText = document.getElementById('statusPillText');
+      const pauseBtn = document.getElementById('togglePauseBtn');
+      const prof = status.officialProfile || {};
+
+      if (status.security.paused) {
+        pill.className = 'pill paused';
+        pillText.textContent = t('pausedPill');
+        pauseBtn.textContent = t('resumeBtn');
+      } else if (status.tunnelMode === 'openai' && !prof.valid) {
+        pill.className = 'pill warn';
+        pillText.textContent = t('needInputPill');
+        pauseBtn.textContent = t('pauseBtn');
+        document.getElementById('credBox').hidden = false;
+      } else {
+        pill.className = 'pill ok';
+        pillText.textContent = t('onlinePill');
+        pauseBtn.textContent = t('pauseBtn');
+      }
+
+      document.getElementById('tunnelMode').textContent = status.tunnelMode === 'openai'
+        ? (lang === 'zh' ? 'OpenAI 官方托管' : 'OpenAI Official')
+        : status.tunnelMode;
+      document.getElementById('profileChip').textContent = prof.tunnelId
+        ? (prof.alias + ' (' + prof.tunnelId.slice(0, 14) + '…)')
+        : (prof.alias || 'private-research');
+      document.getElementById('mcpUrl').textContent = status.mcpUrl;
+      document.getElementById('tunnelDetail').textContent = status.tunnelDetail || '';
+      document.getElementById('pinValue').textContent = pinVisible ? status.operatorPin : '••••-••••-••••';
+      document.getElementById('accessScope').textContent = status.security.fullAccess
+        ? 'Full current-user access'
+        : ('Workspace allowlist (' + status.security.workspaceRoots.length + ' roots)');
+      document.getElementById('sensitiveGuard').textContent = status.security.protectSensitivePaths ? 'Enabled' : 'Disabled';
+      document.getElementById('callStats').textContent = status.security.totalCalls + ' / ' + status.security.blockedCalls;
+
+      const clientsEl = document.getElementById('clientsList');
+      if (!status.clients.length) {
+        clientsEl.textContent = lang === 'zh' ? '暂无已授权的外部 OAuth 客户端。' : 'No external OAuth clients authorized yet.';
+      } else {
+        clientsEl.innerHTML = status.clients.map(c =>
+          '<div><strong>' + esc(c.clientName) + '</strong> (' + c.activeTokens + ' active token(s))</div>'
+        ).join('');
+      }
+      if (status.oneClick) renderOneClick(status.oneClick);
     }
 
     async function refresh() {
       try {
         const [status, audit] = await Promise.all([api('GET', '/api/status'), api('GET', '/api/audit')]);
         currentStatus = status;
-        const pill = document.getElementById('statusPill');
-        const pauseBtn = document.getElementById('togglePauseBtn');
-        if (status.security.paused) {
-          pill.textContent = 'Paused (Kill Switch Active)';
-          pill.className = 'pill paused';
-          pauseBtn.textContent = 'Resume Remote Access';
-        } else {
-          pill.textContent = 'Online · 18 Tools Ready';
-          pill.className = 'pill ok';
-          pauseBtn.textContent = 'Pause Remote Access (Kill Switch)';
-        }
-        document.getElementById('mcpUrl').textContent = status.mcpUrl;
-        document.getElementById('tunnelMode').textContent = status.tunnelMode;
-        document.getElementById('tunnelDetail').textContent = status.tunnelDetail || '';
-        document.getElementById('pinValue').textContent = pinVisible ? status.operatorPin : '••••-••••-••••';
-        document.getElementById('accessScope').textContent = status.security.fullAccess
-          ? 'Full current-user access'
-          : ('Workspace allowlist (' + status.security.workspaceRoots.length + ' roots)');
-        document.getElementById('sensitiveGuard').textContent = status.security.protectSensitivePaths ? 'Enabled' : 'Disabled';
-        document.getElementById('callStats').textContent = status.security.totalCalls + ' / ' + status.security.blockedCalls;
-
-        const clientsEl = document.getElementById('clientsList');
-        if (!status.clients.length) {
-          clientsEl.textContent = 'No external OAuth clients authorized yet.';
-        } else {
-          clientsEl.innerHTML = status.clients.map(c =>
-            '<div><strong>' + c.clientName.replace(/</g, '&lt;') + '</strong> (' + c.activeTokens + ' active token(s))</div>'
-          ).join('');
-        }
-
+        renderStatus(status);
         const tbody = document.getElementById('auditBody');
         if (!audit.entries.length) {
           tbody.innerHTML = '<tr><td colspan="5">No tool calls recorded yet.</td></tr>';
         } else {
           tbody.innerHTML = audit.entries.map(e => {
             const cls = e.outcome === 'ok' ? 'tag-ok' : e.outcome === 'blocked' ? 'tag-blocked' : 'tag-error';
-            const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             return '<tr><td>' + esc(e.at.slice(11, 19)) + '</td><td>' + esc(e.principal) + '</td><td><code>' + esc(e.tool) +
               '</code></td><td class="' + cls + '">' + esc(e.outcome) + '</td><td>' + esc(e.summary || e.reason) + '</td></tr>';
           }).join('');
@@ -452,31 +664,64 @@ export function createStreamableHttpBridge(options = {}) {
       }
     }
 
+    document.getElementById('oneClickBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('oneClickBtn');
+      btn.disabled = true;
+      btn.textContent = t('oneClickBusy');
+      setFeedback(t('oneClickBusy'));
+      try {
+        const tunnelId = document.getElementById('tunnelIdInput').value.trim();
+        const apiKey = document.getElementById('apiKeyInput').value.trim();
+        const result = await api('POST', '/api/one-click', { tunnelId, apiKey });
+        document.getElementById('apiKeyInput').value = '';
+        renderOneClick(result);
+        setFeedback((lang === 'zh' ? (result.summaryZh || result.summary) : result.summary) || (result.ok ? 'All green.' : 'Needs attention.'));
+        if (result.ok) document.getElementById('credBox').hidden = true;
+        await refresh();
+      } catch (err) {
+        setFeedback((lang === 'zh' ? '一键自愈出错：' : 'One-click error: ') + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = t('oneClickBtn');
+      }
+    });
+
+    document.getElementById('toggleCredBtn').addEventListener('click', () => {
+      const box = document.getElementById('credBox');
+      box.hidden = !box.hidden;
+    });
+    document.getElementById('langToggle').addEventListener('click', () => {
+      lang = lang === 'zh' ? 'en' : 'zh';
+      applyLocale();
+    });
     document.getElementById('togglePauseBtn').addEventListener('click', async () => {
       const nextPath = currentStatus?.security?.paused ? '/api/resume' : '/api/pause';
       await api('POST', nextPath);
-      setFeedback(nextPath === '/api/pause' ? 'Bridge paused. All remote tool calls are now blocked.' : 'Bridge resumed.');
+      setFeedback(nextPath === '/api/pause'
+        ? (lang === 'zh' ? '已急停暂停，所有远程工具调用均被拦截。' : 'Bridge paused. All remote tool calls blocked.')
+        : (lang === 'zh' ? '已恢复远程访问。' : 'Bridge resumed.'));
       await refresh();
     });
     document.getElementById('copyUrlBtn').addEventListener('click', () => copyText(currentStatus?.mcpUrl || '', 'MCP URL'));
     document.getElementById('togglePinBtn').addEventListener('click', () => {
       pinVisible = !pinVisible;
-      document.getElementById('togglePinBtn').textContent = pinVisible ? 'Hide PIN' : 'Reveal PIN';
+      document.getElementById('togglePinBtn').textContent = pinVisible ? t('hidePinBtn') : t('revealPinBtn');
       if (currentStatus) document.getElementById('pinValue').textContent = pinVisible ? currentStatus.operatorPin : '••••-••••-••••';
     });
     document.getElementById('copyPinBtn').addEventListener('click', () => copyText(currentStatus?.operatorPin || '', 'Operator PIN'));
-    document.getElementById('copyPromptBtn').addEventListener('click', () => copyText(DOT_PROMPT, 'Dot self-check prompt'));
+    document.getElementById('copyPromptBtn').addEventListener('click', () => copyText(DOT_PROMPT, 'Dot prompt'));
     document.getElementById('rotatePinBtn').addEventListener('click', async () => {
       await api('POST', '/api/rotate-pin');
-      setFeedback('Operator PIN rotated.');
+      setFeedback(lang === 'zh' ? 'Operator PIN 已轮换。' : 'Operator PIN rotated.');
       await refresh();
     });
     document.getElementById('revokeAllBtn').addEventListener('click', async () => {
       await api('POST', '/api/revoke-all');
-      setFeedback('All OAuth tokens revoked.');
+      setFeedback(lang === 'zh' ? '已撤销全部 OAuth 会话。' : 'All OAuth tokens revoked.');
       await refresh();
     });
 
+    applyLocale();
     refresh();
     setInterval(refresh, 5000);
   </script>
@@ -625,6 +870,17 @@ export function createStreamableHttpBridge(options = {}) {
         }
         if (req.method === 'GET' && pathname === '/api/status') {
           const origin = publicBaseUrl || `http://127.0.0.1:${boundPort}`;
+          const prof = inspectOfficialProfile({ profile: openaiProfile });
+          const safeProfile = {
+            exists: prof.exists,
+            alias: prof.alias,
+            valid: prof.valid,
+            tunnelId: prof.tunnelId || null,
+            hasApiKeyRef: Boolean(prof.hasApiKeyRef),
+            hasFullMcp: Boolean(prof.hasFullMcp),
+            initGateEnabled: Boolean(prof.initGateEnabled),
+          };
+          const latestOc = typeof options.getLastOneClick === 'function' ? (options.getLastOneClick() || lastOneClick) : lastOneClick;
           return sendJson(res, 200, {
             ok: true,
             port: boundPort,
@@ -632,11 +888,45 @@ export function createStreamableHttpBridge(options = {}) {
             mcpUrl: `${origin}/mcp`,
             tunnelMode,
             tunnelDetail,
+            officialProfile: safeProfile,
+            oneClick: latestOc,
             operatorPin: oauth.getOperatorPin(),
             clients: oauth.listClients(),
             security: security.getState(),
             dotPrompt: buildDotMaintenancePrompt(`${origin}/mcp`),
           });
+        }
+        if (req.method === 'POST' && pathname === '/api/one-click') {
+          if (oneClickInFlight) {
+            return sendJson(res, 409, { ok: false, error: 'one_click_already_running' });
+          }
+          let reqPayload = {};
+          try {
+            const raw = await readBody(req, 65536);
+            if (raw && raw.trim()) reqPayload = JSON.parse(raw);
+          } catch {
+            return sendJson(res, 400, { ok: false, error: 'invalid_json_body' });
+          }
+          oneClickInFlight = true;
+          try {
+            const runner = typeof options.onRunOneClick === 'function'
+              ? options.onRunOneClick
+              : (opts => runOneClickSetupAndHeal({
+                  dataDir,
+                  port: boundPort,
+                  mode: tunnelMode,
+                  profile: opts.profile || openaiProfile,
+                  tunnelId: opts.tunnelId || '',
+                  apiKey: opts.apiKey || '',
+                  allowDownload: opts.allowDownload !== false,
+                  skipPersistence: Boolean(opts.skipPersistence),
+                }));
+            const result = await runner(reqPayload || {});
+            lastOneClick = result;
+            return sendJson(res, 200, result);
+          } finally {
+            oneClickInFlight = false;
+          }
         }
         if (req.method === 'GET' && pathname === '/api/audit') {
           const limit = Number(url.searchParams.get('limit') || 50);

@@ -1,46 +1,69 @@
-# Agent Continue Windows Bridge (Standalone Product B)
+<div align="center">
 
-Standalone, zero-browser-dependency Windows companion daemon that exposes the 18-tool current-user Windows + OpenSSH jump-host MCP server (`windows-full-mcp.mjs`) over **MCP `2025-11-25` Streamable HTTP** with **OAuth 2.1 + PKCE (`S256`)**, reboot-safe Windows Task Scheduler persistence, a native Windows System Tray Kill Switch, and tri-transport tunneling.
+# Agent Continue Windows Bridge (Product B)
 
-> **Why standalone?** Decoupling Windows OS control & tunnel persistence from the Chrome Web Store extension eliminates Chrome Web Store Single-Purpose / `nativeMessaging` rejection risk, removes browser-open dependency for reboot recovery, and lets **any independent personal ChatGPT Plus/Pro account (no OpenAI Platform Organization required!)** connect directly via ChatGPT Developer Mode.
+**Zero-Browser-Dependency · OpenAI Official Tunnel Default (`v0.0.22`) · 18-Tool Windows + OpenSSH MCP · OS-Level Reboot Watchdog**
 
-## Quick Start (Windows — 1 Command)
+[![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25_Streamable_HTTP-06b6d4?style=flat-square)](https://modelcontextprotocol.io/)
+[![OAuth 2.1 PKCE](https://img.shields.io/badge/Auth-OAuth_2.1_+_PKCE_S256-10b981?style=flat-square)](#connect-any-personal-chatgpt--your-dot-account)
+[![OpenAI Tunnel](https://img.shields.io/badge/Default-OpenAI_Official_Tunnel_v0.0.22-0f766e?style=flat-square)](#literal-one-click-setup--auto-heal)
+
+</div>
+
+Standalone Windows companion daemon that supervises your **OpenAI Official Tunnel (`tunnel-client v0.0.22`)** and exposes the full **18-tool current-user Windows + OpenSSH jump-host MCP engine** (`windows-full-mcp.mjs`) with OS-level Windows Task Scheduler persistence, crash/network auto-healing, integrated official `doctor`, a System Tray Kill Switch, and optional direct OAuth 2.1 Streamable HTTP tunneling.
+
+> [!TIP]
+> **Why standalone?** Decoupling Windows OS control & tunnel persistence from the Chrome Web Store extension eliminates Chrome Web Store `nativeMessaging` rejection risk, keeps your tunnel alive across reboots **even before Chrome is opened**, and unifies environment checking, official binary installation, 18-tool MCP setup, and `tunnel-client doctor` into **one single click**.
+
+---
+
+## Literal One-Click Setup & Auto-Heal
+
+Run one command in Windows PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1 -Mode auto
+powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1
 ```
 
-- **Local Control Panel:** `http://127.0.0.1:39140/ui` (loopback-only; blocked from remote tunnel requests)
-- **System Tray Icon:** Green (`Online`), Amber (`Paused / Kill Switch`), Red (`Offline`)
-- **Operator PIN File:** `%LOCALAPPDATA%\AgentContinueBridge\operator-pin.txt`
+This single command automatically:
+1. **Environment Check** — verifies Node.js (`>= 20`, auto-installs via `winget` if absent), PowerShell, and OpenSSH (`ssh.exe`).
+2. **Official Binary Auto-Install** — downloads & **SHA-256 verifies** `openai/tunnel-client v0.0.22` into `%LOCALAPPDATA%\AgentContinueBridge\bin\tunnel-client.exe`.
+3. **18-Tool MCP Profile Upgrade** — configures your `%APPDATA%\tunnel-client\<profile>.yaml` with `windows-full-mcp.mjs` and `mcp.stdio_send_initialized_notification: true` (auto-backing up prior profiles to `.yaml.bak`).
+4. **OS-Level Persistent Watchdog** — registers **`AgentContinue Bridge Daemon`** in Windows Task Scheduler (`AtLogOn` + `AtStartup` when elevated + infinite `RestartOnFailure`), consolidates legacy one-shot Startup shortcuts, and installs the System Tray Kill Switch.
+5. **Integrated Official Doctor & Auto-Heal** — runs `tunnel-client doctor --json`, verifies the 18-tool MCP stdio handshake, and starts/heals the live tunnel.
+
+Open **`http://127.0.0.1:39140/ui`** anytime — on a brand-new PC, only **2 fields** are ever required (OpenAI Tunnel ID + API Key), followed by clicking **⚡ One-Click Auto-Setup, Doctor & Heal**.
+
+---
 
 ## Tunnel Modes
 
-1. **Tailscale Funnel (Recommended for Personal ChatGPT / Dot — Zero Domain Needed):**
-   - Install Tailscale (`winget install Tailscale.Tailscale`) and sign in.
-   - Run `Install-WindowsBridge.ps1 -Mode tailscale`.
-   - Tailscale runs as a native Windows Service and persists `https://<your-pc>.ts.net/mcp` across reboots automatically.
-2. **Cloudflare Tunnel (`cloudflared` Native Windows Service):**
-   - Install `cloudflared` (`winget install Cloudflare.cloudflared`).
-   - Named tunnel: `Install-WindowsBridge.ps1 -Mode cloudflare -CloudflareToken <token> -PublicUrl https://mcp.yourdomain.com`
-   - Ephemeral quick test: `Install-WindowsBridge.ps1 -Mode cloudflare`
-3. **OpenAI Official `tunnel-client` (`v0.0.22+`, Zero Public URL Enterprise Mode):**
-   - `Install-WindowsBridge.ps1 -Mode openai -OpenAIProfile private-research`
+| Mode | Command | Best For |
+| --- | --- | --- |
+| **OpenAI Official (Default)** | `.\bridge\Install-WindowsBridge.ps1` *(or `-Mode openai`)* | Zero public URL, official OpenAI `tunnel-client v0.0.22` supervised by OS watchdog. |
+| **Tailscale Funnel** | `.\bridge\Install-WindowsBridge.ps1 -Mode tailscale` | **Any personal ChatGPT Plus/Pro account (zero Organization, zero domain)** over native Tailscale Windows Service (`https://<pc>.ts.net/mcp`). |
+| **Cloudflare Tunnel** | `.\bridge\Install-WindowsBridge.ps1 -Mode cloudflare` | Named custom domain (`-CloudflareToken` + `-PublicUrl`) or zero-account Quick Tunnel. |
 
-## Connect Any Personal ChatGPT / Your Dot Account (No Organization Needed)
+---
 
-1. Open [ChatGPT](https://chatgpt.com) (Plus / Pro / Team / Enterprise) -> **Settings -> Security / Connectors -> Developer Mode (On)**.
-2. Go to **Plugins / Connectors -> Add custom MCP server**:
+## Connect Any Personal ChatGPT / Your Dot Account
+
+When using Tailscale Funnel or Cloudflare Tunnel (zero OpenAI Organization required):
+
+1. Open [ChatGPT](https://chatgpt.com) → **Settings → Security / Connectors → Developer Mode (On)**.
+2. Open **Plugins / Connectors → Add custom MCP server**:
    - **Name:** `Agent Continue Windows`
-   - **Server URL:** `https://<your-tunnel-host>/mcp` (copy in 1 click from the System Tray or `/ui`)
+   - **Server URL:** `https://<your-tunnel-host>/mcp` (1-click copy from System Tray or `/ui`)
    - **Authentication:** `OAuth`
-3. When the consent window opens, paste your **Local Operator PIN** (copy in 1 click from the System Tray).
-4. **Your Dot** automatically inherits your installed custom MCP plugin and gains access to all 18 Windows PowerShell, persistent process, filesystem, and OpenSSH Linux jump-host tools.
+3. When the consent window opens, paste your **Local Operator PIN** (from `%LOCALAPPDATA%\AgentContinueBridge\operator-pin.txt` or System Tray).
+4. **Your Dot** automatically inherits your connector with all 18 Windows PowerShell, persistent process, filesystem, and OpenSSH Linux jump-host tools.
+
+---
 
 ## Built-In Security Guardrails
 
-- **OAuth 2.1 + PKCE (`S256`)** with RFC 9728 / RFC 8414 / RFC 7591 discovery and Operator PIN consent gate (tokens persist across reboots).
-- **Physical Kill Switch:** 1-click **Pause Remote Access** in the Windows System Tray or `/ui` immediately blocks all remote `tools/call` invocations.
-- **Sensitive Path Protection (On by Default):** Blocks filesystem reads/writes against `.ssh` private keys, browser `Login Data` / `Cookies`, `.aws/credentials`, and bridge secret files.
-- **Optional Workspace Allowlist:** Pass `-WorkspaceOnly -Workspace "D:\MyProject"` to restrict file operations to approved folders.
-- **Sanitized Local Audit Log:** Every tool execution is logged to `%LOCALAPPDATA%\AgentContinueBridge\audit.jsonl` with secrets redacted.
+- **OAuth 2.1 + PKCE (`S256`)** with RFC 9728 / 8414 / 7591 discovery and Operator PIN consent gate (tokens persist across reboots).
+- **Loopback-Only Operator Control Plane**: `/ui` and `/api/*` reject any proxied request or missing local CSRF token.
+- **Physical Kill Switch**: 1-click **Pause Remote Access** in the System Tray or `/ui` immediately blocks all remote `tools/call` invocations.
+- **Sensitive Path Protection (On by Default)**: Blocks reads/writes against `.ssh` private keys, browser `Login Data`/`Cookies`, `.aws/credentials`, and bridge secrets (`-WorkspaceOnly -Workspace "D:\MyProject"` optional).
+- **Sanitized Audit Log**: Every call is recorded to `%LOCALAPPDATA%\AgentContinueBridge\audit.jsonl` with secrets redacted.

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 310" width="1200" height="310" role="img" aria-label="Agent Continue - Background Prompt Scheduler and Windows MCP Bridge">
+  <defs>
+    <linearGradient id="bg-l" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="55%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#ecfdf5"/>
+    </linearGradient>
+    <radialGradient id="glow1-l" cx="20%" cy="25%" r="50%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2-l" cx="85%" cy="75%" r="45%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent-l" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#0891b2"/>
+    </linearGradient>
+    <pattern id="grid-l" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" opacity="0.32"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="310" rx="20" fill="url(#bg-l)"/>
+  <rect width="1200" height="310" rx="20" fill="url(#grid-l)"/>
+  <rect width="1200" height="310" rx="20" fill="url(#glow1-l)"/>
+  <rect width="1200" height="310" rx="20" fill="url(#glow2-l)"/>
+  <rect x="1" y="1" width="1198" height="308" rx="19" fill="none" stroke="#cbd5e1" stroke-width="2"/>
+
+  <!-- Brand Emblem -->
+  <g transform="translate(86, 80)">
+    <rect width="92" height="92" rx="22" fill="url(#accent-l)"/>
+    <path d="M46 24 A22 22 0 1 1 25.2 53" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <polyline points="43,15 55,24 44,33" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="46" cy="46" r="5.5" fill="#ffffff"/>
+  </g>
+
+  <!-- Title & Subtitle -->
+  <text x="206" y="122" fill="#0f172a" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="54" font-weight="800" letter-spacing="-1.2">Agent Continue</text>
+  <rect x="612" y="86" width="84" height="32" rx="16" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="654" y="107" text-anchor="middle" fill="#065f46" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">v4.1.0</text>
+
+  <text x="208" y="160" fill="#475569" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="20" font-weight="500">
+    Autonomous Prompt Scheduler for ChatGPT &amp; Your Dot  ·  OS-Persistent Windows + OpenSSH MCP Bridge
+  </text>
+
+  <!-- Capability Pills -->
+  <g transform="translate(208, 198)" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">
+    <rect x="0" y="0" width="188" height="36" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <circle cx="18" cy="18" r="4.5" fill="#059669"/>
+    <text x="32" y="23" fill="#0f172a">Chrome Web Store Pure</text>
+
+    <rect x="202" y="0" width="236" height="36" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <circle cx="220" cy="18" r="4.5" fill="#0891b2"/>
+    <text x="234" y="23" fill="#0f172a">OpenAI Official Tunnel v0.0.22</text>
+
+    <rect x="452" y="0" width="218" height="36" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <circle cx="470" cy="18" r="4.5" fill="#7c3aed"/>
+    <text x="484" y="23" fill="#0f172a">18-Tool Windows + SSH MCP</text>
+
+    <rect x="684" y="0" width="206" height="36" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <circle cx="702" cy="18" r="4.5" fill="#d97706"/>
+    <text x="716" y="23" fill="#0f172a">1-Click Doctor &amp; Auto-Heal</text>
+  </g>
+</svg>

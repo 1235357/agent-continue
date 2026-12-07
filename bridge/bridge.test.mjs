@@ -7,6 +7,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { createStreamableHttpBridge } from './streamable-http-server.mjs';
 import { parseQuickTunnelUrl, parseTailscaleDnsName, startTunnelSupervisor } from './tunnel-supervisor.mjs';
+import {
+  compareSemver,
+  configureOrUpgradeOfficialProfile,
+  parseSha256Sums,
+  runOneClickSetupAndHeal,
+} from './one-click-engine.mjs';
 
 function makeTempDir(prefix = 'ac-bridge-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -394,4 +400,133 @@ test('Tunnel supervisor parses Tailscale DNSName and Cloudflare Quick Tunnel URL
   assert.equal(cfSup.info.mode, 'cloudflare-quick');
   assert.equal(cfSup.info.baseUrl, 'https://demo-win-mcp.trycloudflare.com');
   await cfSup.stop();
+});
+
+test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integrated doctor, and exposes /api/one-click safely', async () => {
+  assert.equal(compareSemver('0.0.22', '0.0.19'), 1);
+  assert.equal(compareSemver('0.0.22', '0.0.22'), 0);
+  const sums = parseSha256Sums('a'.repeat(64) + '  tunnel-client-v0.0.22-windows-amd64.zip\n');
+  assert.equal(sums.get('tunnel-client-v0.0.22-windows-amd64.zip'), 'a'.repeat(64));
+
+  const dataDir = makeTempDir('ac-oneclick-data-');
+  const profileDir = makeTempDir('ac-oneclick-prof-');
+  const fakeBin = path.join(dataDir, 'bin', process.platform === 'win32' ? 'tunnel-client.exe' : 'tunnel-client');
+  fs.mkdirSync(path.dirname(fakeBin), { recursive: true });
+  fs.writeFileSync(fakeBin, 'stub', 'utf8');
+
+  const { spawnSync: realSpawnSync } = await import('node:child_process');
+  const mockSpawnSync = (exe, args, opts) => {
+    if (exe === fakeBin && args[0] === '--version') {
+      return { status: 0, stdout: 'tunnel-client v0.0.22\n', stderr: '' };
+    }
+    if (exe === fakeBin && args[0] === 'doctor') {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          checks: [
+            { id: 'config_source', status: 'PASS' },
+            { id: 'tunnel_id', status: 'PASS' },
+            { id: 'mcp_target', status: 'PASS' },
+          ],
+        }),
+        stderr: '',
+      };
+    }
+    return realSpawnSync(exe, args, opts);
+  };
+
+  try {
+    // 1. Fresh machine with no profile requests ONLY Tunnel ID + API Key
+    const needInput = await runOneClickSetupAndHeal({
+      dataDir,
+      profileDir,
+      profile: 'demo-workstation',
+      allowDownload: false,
+      skipPersistence: true,
+      spawnSync: mockSpawnSync,
+    });
+    assert.equal(needInput.ok, false);
+    assert.equal(needInput.needsInput, true);
+
+    // 2. Providing Tunnel ID + API Key creates protected secret file & 18-tool profile, runs doctor + real 18-tool handshake
+    const full = await runOneClickSetupAndHeal({
+      dataDir,
+      profileDir,
+      profile: 'demo-workstation',
+      tunnelId: 'tunnel_demo_12345678',
+      apiKey: 'sk-synthetic-demo-key-value',
+      allowDownload: false,
+      skipPersistence: true,
+      spawnSync: mockSpawnSync,
+    });
+    assert.equal(full.ok, true, JSON.stringify(full));
+    assert.equal(full.needsInput, false);
+    assert.equal(full.mcpTools, 18);
+    assert.equal(full.doctor.passed, 3);
+    assert.equal(full.doctor.failed, 0);
+    const savedProfile = JSON.parse(fs.readFileSync(path.join(profileDir, 'demo-workstation.yaml'), 'utf8'));
+    assert.equal(savedProfile.mcp.stdio_send_initialized_notification, true);
+    assert.ok(savedProfile.control_plane.api_key.startsWith('file:'));
+    assert.ok(!JSON.stringify(full).includes('sk-synthetic-demo-key-value'));
+
+    // 3. OpenAI watchdog automatically respawns tunnel-client on unexpected crash exit
+    let spawns = 0;
+    const spawned = [];
+    const oaSup = await startTunnelSupervisor({
+      mode: 'openai',
+      port: 39140,
+      openaiProfile: 'demo-workstation',
+      profileDir,
+      tunnelClientPath: fakeBin,
+      initialBackoffMs: 25,
+      healthIntervalMs: 0,
+      spawn() {
+        spawns += 1;
+        const c = new EventEmitter();
+        c.stdout = new EventEmitter();
+        c.stderr = new EventEmitter();
+        c.kill = () => {};
+        spawned.push(c);
+        return c;
+      },
+    });
+    assert.equal(spawns, 1);
+    spawned[0].emit('exit', 1);
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal(spawns, 2, 'Watchdog must automatically respawn OpenAI tunnel-client after crash');
+    await oaSup.stop();
+
+    // 4. POST /api/one-click enforces localhost + local CSRF token
+    const bridge = createStreamableHttpBridge({
+      dataDir,
+      port: 0,
+      tunnelMode: 'openai',
+      openaiProfile: 'demo-workstation',
+      onRunOneClick: async () => full,
+    });
+    const { port, localControlToken } = await bridge.start();
+    try {
+      const noToken = await fetch(`http://127.0.0.1:${port}/api/one-click`, { method: 'POST' });
+      assert.equal(noToken.status, 403);
+      const proxied = await fetch(`http://127.0.0.1:${port}/api/one-click`, {
+        method: 'POST',
+        headers: { 'X-Bridge-Local-Token': localControlToken, 'X-Forwarded-For': '198.51.100.7' },
+      });
+      assert.equal(proxied.status, 403);
+      const okRes = await fetch(`http://127.0.0.1:${port}/api/one-click`, {
+        method: 'POST',
+        headers: { 'X-Bridge-Local-Token': localControlToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(okRes.status, 200);
+      const payload = await okRes.json();
+      assert.equal(payload.ok, true);
+      assert.equal(payload.mcpTools, 18);
+    } finally {
+      await bridge.stop();
+    }
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
 });

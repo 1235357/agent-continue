@@ -60,9 +60,10 @@ export function detectAvailableTransports(options = {}) {
   const tunnelClient = firstExisting([
     options.tunnelClientPath,
     env.AGENT_CONTINUE_TUNNEL_CLIENT,
-    runtimeRecordedClient,
-    localAppData ? path.join(localAppData, 'AgentContinue', 'client', 'tunnel-client-runtime.exe') : null,
     localAppData ? path.join(localAppData, 'AgentContinueBridge', 'bin', 'tunnel-client.exe') : null,
+    localAppData ? path.join(localAppData, 'AgentContinueBridge', 'bin', 'tunnel-client-0.0.22.exe') : null,
+    localAppData ? path.join(localAppData, 'AgentContinue', 'client', 'tunnel-client-runtime.exe') : null,
+    runtimeRecordedClient,
     whichBinary(platform === 'win32' ? 'tunnel-client.exe' : 'tunnel-client', env, platform),
   ]);
 
@@ -202,26 +203,158 @@ export async function startTunnelSupervisor(options = {}) {
   }
 
   if (mode === 'openai') {
-    const exe = detected.openai?.path;
-    if (!exe) {
-      throw new Error('tunnel_client_not_installed: Provide --tunnel-client-path or install openai/tunnel-client v0.0.22+.');
-    }
+    const fetchImpl = options.fetch ?? globalThis.fetch;
     const profile = options.openaiProfile || 'private-research';
-    child = runSpawn(exe, ['run', '--profile', profile], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+    const env = options.env ?? process.env;
+    const platform = options.platform ?? process.platform;
+    const profileDir = options.profileDir || (platform === 'win32' && env.APPDATA
+      ? path.join(env.APPDATA, 'tunnel-client')
+      : path.join(env.HOME || '', '.config', 'tunnel-client'));
+    let activeExe = options.tunnelClientPath || detected.openai?.path || null;
+
+    const readHealthUrlFile = () => {
+      try {
+        const p = path.join(profileDir, `${profile}.yaml`);
+        if (!fs.existsSync(p)) return null;
+        const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+        return parsed?.health?.url_file || null;
+      } catch {
+        return null;
+      }
+    };
+
+    const isLoopbackReady = async () => {
+      const urlFile = readHealthUrlFile();
+      if (!urlFile || !fs.existsSync(urlFile) || typeof fetchImpl !== 'function') return false;
+      try {
+        const base = fs.readFileSync(urlFile, 'utf8').trim().replace(/\/+$/, '');
+        if (!/^http:\/\/127\.0\.0\.1:\d+$/i.test(base)) return false;
+        const r = await fetchImpl(`${base}/readyz`, { signal: AbortSignal.timeout(2500) });
+        return Boolean(r && r.ok);
+      } catch {
+        return false;
+      }
+    };
+
+    const profileExists = () => fs.existsSync(path.join(profileDir, `${profile}.yaml`));
+    let restartTimer = null;
+    let healthTimer = null;
+    let backoffMs = options.initialBackoffMs ?? 3000;
+    const maxBackoffMs = options.maxBackoffMs ?? 30000;
+    let restartCount = 0;
+
+    const emitState = (detail, extra = {}) => {
+      onUpdate({
+        mode: 'openai',
+        baseUrl: `http://127.0.0.1:${port}`,
+        detail,
+        profile,
+        restarts: restartCount,
+        ...extra,
+      });
+    };
+
+    const spawnManagedClient = () => {
+      if (stopped) return;
+      if (!activeExe) {
+        emitState(`OpenAI Official Tunnel awaiting binary (click One-Click Auto-Setup in /ui).`);
+        return;
+      }
+      if (!profileExists()) {
+        emitState(`OpenAI Official Tunnel awaiting profile '${profile}' (enter Tunnel ID & API Key in /ui).`);
+        return;
+      }
+      if (child) return;
+      child = runSpawn(activeExe, ['run', '--profile-dir', profileDir, '--profile', profile, '--log.file', ''], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+      emitState(`OpenAI Official Secure MCP Tunnel active (profile: ${profile}, OS watchdog supervised).`, { healthy: true });
+      child.once('exit', code => {
+        child = null;
+        if (stopped) return;
+        restartCount += 1;
+        const delay = backoffMs;
+        backoffMs = Math.min(maxBackoffMs, Math.round(backoffMs * 1.8));
+        emitState(`OpenAI tunnel-client exited (code ${code}); auto-reconnecting in ${Math.round(delay / 1000)}s (attempt #${restartCount}).`, { healthy: false });
+        restartTimer = setTimeout(async () => {
+          restartTimer = null;
+          if (stopped) return;
+          if (await isLoopbackReady()) {
+            backoffMs = options.initialBackoffMs ?? 3000;
+            emitState(`OpenAI Official Secure MCP Tunnel healthy (profile: ${profile}, watchdog monitoring).`, { healthy: true });
+            return;
+          }
+          spawnManagedClient();
+        }, delay);
+        restartTimer.unref?.();
+      });
+    };
+
+    const alreadyHealthy = await isLoopbackReady();
+    if (alreadyHealthy) {
+      emitState(`OpenAI Official Secure MCP Tunnel healthy (profile: ${profile}, watchdog monitoring).`, { healthy: true });
+    } else if (!activeExe) {
+      emitState('OpenAI Official Tunnel ready for 1-click auto-install in /ui (no manual download needed).', { healthy: false });
+    } else if (!profileExists()) {
+      emitState(`OpenAI Official Tunnel ready for initial Tunnel ID & API Key in /ui (profile: ${profile}).`, { healthy: false });
+    } else {
+      spawnManagedClient();
+    }
+
+    const healthIntervalMs = options.healthIntervalMs ?? 30000;
+    if (healthIntervalMs > 0) {
+      healthTimer = setInterval(async () => {
+        if (stopped || restartTimer) return;
+        const ok = await isLoopbackReady();
+        if (ok) {
+          backoffMs = options.initialBackoffMs ?? 3000;
+          emitState(`OpenAI Official Secure MCP Tunnel active (profile: ${profile}, OS watchdog verified).`, { healthy: true });
+          return;
+        }
+        if (!child && activeExe && profileExists()) {
+          restartCount += 1;
+          emitState(`OpenAI tunnel heartbeat missed; OS watchdog auto-healing '${profile}'...`, { healthy: false });
+          spawnManagedClient();
+        }
+      }, healthIntervalMs);
+      healthTimer.unref?.();
+    }
+
     const info = {
       mode: 'openai',
       baseUrl: `http://127.0.0.1:${port}`,
-      detail: `OpenAI Secure MCP Tunnel (profile: ${profile}, zero public URL)`,
+      detail: alreadyHealthy
+        ? `OpenAI Official Secure MCP Tunnel active (profile: ${profile}, OS watchdog monitoring).`
+        : `OpenAI Official Secure MCP Tunnel (profile: ${profile}, OS watchdog supervised).`,
     };
-    onUpdate(info);
     return {
       info,
+      async restart(nextOpts = {}) {
+        if (nextOpts.tunnelClientPath) activeExe = nextOpts.tunnelClientPath;
+        if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
+        if (child) {
+          const prev = child;
+          child = null;
+          try { prev.kill(); } catch { /* ignore */ }
+          await new Promise(r => setTimeout(r, 600));
+        }
+        backoffMs = options.initialBackoffMs ?? 3000;
+        if (!(await isLoopbackReady())) {
+          spawnManagedClient();
+          for (let i = 0; i < 12; i++) {
+            await new Promise(r => setTimeout(r, 500));
+            if (await isLoopbackReady()) break;
+          }
+        }
+        return { healthy: await isLoopbackReady() };
+      },
       async stop() {
         stopped = true;
+        if (restartTimer) clearTimeout(restartTimer);
+        if (healthTimer) clearInterval(healthTimer);
         try { child?.kill(); } catch { /* ignore */ }
+        child = null;
       },
     };
   }
