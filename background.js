@@ -2977,6 +2977,7 @@ async function handlePagePromptObserved(sender, mode) {
       return {
         ok: true,
         handled: mode !== 'takeover' || ['give-control-back', 'return-control', 'close'].includes(res?.optionKind),
+        ...(mode === 'approval' ? { approvalAction: true } : {}),
         followUpScan: res.surface !== 'modal' && res.optionKind === 'always-allow',
         tabId: claim.claimed.tabId,
         version: claim.version,
@@ -3015,11 +3016,15 @@ async function handlePagePromptObserved(sender, mode) {
       await setJob(next);
       await syncAlarm(next);
       await updateBadge(next);
-      return { ok: true, handled: true };
+      return { ok: true, handled: true, ...(mode === 'approval' ? { approvalAction: false } : {}) };
     }
     await setJob(cleared);
     await updateBadge(cleared);
-    return { ok: true, handled: res !== null && !['unknown', 'error', 'cancelled'].includes(res.status) };
+    return {
+      ok: true,
+      handled: res !== null && !['unknown', 'error', 'cancelled'].includes(res.status),
+      ...(mode === 'approval' ? { approvalAction: false } : {}),
+    };
   });
   if (settlement?.followUpScan && settlement.version === intentVersion && Number.isInteger(settlement.tabId)) {
     setTimeout(() => {
@@ -3031,7 +3036,11 @@ async function handlePagePromptObserved(sender, mode) {
     await runTakeoverReplyRound(settlement.token, settlement.jobId, settlement.version, settlement.language, 'observer');
     return { ok: true, handled: true };
   }
-  return { ok: Boolean(settlement?.ok), ...(settlement?.handled === undefined ? {} : { handled: settlement.handled }) };
+  return {
+    ok: Boolean(settlement?.ok),
+    ...(settlement?.handled === undefined ? {} : { handled: settlement.handled }),
+    ...(settlement?.approvalAction === undefined ? {} : { approvalAction: settlement.approvalAction }),
+  };
 }
 
 async function rebindOrphanedJobIfUnique(version, expectedTabId = null) {

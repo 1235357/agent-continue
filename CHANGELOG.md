@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.6.0] - 2026-12-08
+
+### Added
+- **Smart Opt-In Dot Auto-Allow for Bilingual Authorization Synonyms & Stacked Choice Cards (`adapter.js`, `content.js`, `dialog-classifier.js`, Issue #16)**: Expanded strictly opt-in `autoAllow: true` support to detect, wake (`ROUTINE_APPROVAL_OBSERVED`), and approve real **Your Dot** stacked inline choice/authorization cards — including Chinese & English authorization synonyms (such as `先修复依赖并验证，再授权上线（推荐）`, `授权合并并正式上线`, `Approve & deploy (Recommended)`, `Authorize merge and deploy`, `Allow for this site`, `1、授权...`), 3-option `(推荐)` winners, and inverted negative-first cards (`暂不发布...` / `Hold release...` / `Yes, skip` / `好的，不要发布` listed above the affirmative option).
+  - Updated `content.js` (`hasUnansweredRoutineToolCard`), `adapter.js` (`classifyOptionText`, `findDotChoicePrompt`, `evaluateRoots`), and `dialog-classifier.js` (`classifyButtonText`, Floating UI / HoverCard popovers) consistently while keeping `autoAllow: false` strictly read-only and preserving single-shot choice locking (`data-agent-continue-choice-clicked="1"`), answered-card detection (`1 reply` / `↪` / `pointer-events: none`), non-starvation across turns when an older card is in cooldown, equal-rank multi-option tie ambiguity rejection, and non-decision utility chip filtering (`导出为 CSV（推荐）`, `确认并继续`).
+
+### Security & Fixed
+- **Strict Non-Auto-Click Safety Boundaries**: Preserved and tightened fail-closed guards so OAuth / login / API / repository connection prompts (`Authorize GitHub`, `Authorize Vercel`, `Continue with Google`, `Approve and authorize GitHub`, `Link GitHub repo`, `去授权`, `登录到 GitHub`, `允许连接`), CAPTCHA / 2FA / password / OTP inputs (including inline `.cf-turnstile`), legally-binding consent / e-signature / TOS prompts, and destructive or multi-currency payment prompts (`Delete`, `Force push`, `Pay`, `Place order`) are never auto-clicked even when paired with `Cancel` or `Confirm (Recommended)`.
+- **Observer IPC `approvalAction` Contract (`background.js`, `content.js`)**: Forwarded explicit `approvalAction: true|false` from `handlePagePromptObserved` for `ROUTINE_APPROVAL_OBSERVED` so `approval-required` outcomes do not suppress coexisting `TAKEOVER_PROMPT_OBSERVED` rounds or trigger redundant fast retries while keeping `DIALOG_EXCEPTION` and `autoAllow: false` payloads unchanged.
+- **Verification**: Added comprehensive unit and real-Chromium Playwright regression tests across `tests/dialog-classifier-tests.mjs` and `tests/auto-allow-optin-tests.mjs`.
+
 ## [4.5.0] - 2026-12-08
 
 ### Added

@@ -1,6 +1,6 @@
-# Multi-Assistant Connector Hub (`v4.5.0`)
+# Multi-Assistant Connector Hub (`v4.6.0`)
 
-Agent Continue (`v4.5.0`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot**, while adding an opt-in **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`) Hub** in the extension's full-tab setup flow ([`connect.html`](../connect.html)) and local Control Center (`/ui`) — now featuring **`cloudflare-worker`** (permanent `https://<worker>.workers.dev/mcp` over Cloudflare Workers + WebSocket Hibernation Durable Objects) alongside `cloudflare-quick`, `cloudflare-named`, and `tailscale-funnel` — so you can connect **Google Gemini**, **Anthropic Claude**, and **DeepSeek / Kimi / GLM / MiniMax** CLI/API/agent clients to the exact same 26-tool current-user Windows + SSH + Computer Use MCP engine.
+Agent Continue (`v4.6.0`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot**, while adding an opt-in **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`) Hub** in the extension's full-tab setup flow ([`connect.html`](../connect.html)) and local Control Center (`/ui`) — featuring **`cloudflare-worker`** (permanent `https://<worker>.workers.dev/mcp` over Cloudflare Workers + WebSocket Hibernation Durable Objects) alongside `cloudflare-quick`, `cloudflare-named`, and `tailscale-funnel` — so you can connect **Google Gemini**, **Anthropic Claude**, and **DeepSeek / Kimi / GLM / MiniMax** CLI/API/agent clients to the exact same 26-tool current-user Windows + SSH + Computer Use MCP engine.
 
 ---
 
@@ -15,7 +15,7 @@ Agent Continue (`v4.5.0`) keeps **OpenAI Official Managed Tunnel** as the zero-U
 | **External Agent Workstations / Linux Servers** | Local Windows Bridge + `ssh_exec` / `research_ssh` or `https://.../mcp` | `~/.ssh/config` + GitHub + Bearer MCP | Agents running locally or on remote hosts can invoke your Windows tools via Bearer MCP or reach your Linux/GPU nodes through `ssh_exec` without exposing SSH to the internet. |
 
 > [!NOTE]
-> **Browser Auto-Continue Scheduler Scope (Issue #12):** In `v4.5.0`, the Chrome extension's DOM auto-continue / Auto-Allow content script continues to target `chatgpt.com/*` only (requiring zero new Chrome Web Store host permissions). Extending browser scheduler content scripts to `gemini.google.com`, `claude.ai`, and other web chats via runtime optional host permissions is tracked separately in [Issue #12](https://github.com/1235357/agent-continue/issues/12).
+> **Browser Auto-Continue Scheduler Scope (Issue #12):** In `v4.6.0`, the Chrome extension's DOM auto-continue / Smart Auto-Allow content script continues to target `chatgpt.com/*` only (requiring zero new Chrome Web Store host permissions). Extending browser scheduler content scripts to `gemini.google.com`, `claude.ai`, and other web chats via runtime optional host permissions is tracked separately in [Issue #12](https://github.com/1235357/agent-continue/issues/12).
 
 ---
 
