@@ -175,6 +175,131 @@ test('createPublicEndpointManager supports Quick Tunnel auto-restart, Named Tunn
     assert.equal(stopped.mcpUrl, '');
     assert.ok(tsCommands.some(a => a.includes('off')), 'Must turn off Tailscale Funnel on disable');
     assert.equal(fs.existsSync(path.join(dataDir, 'cloudflared-token.txt')), false);
+
+    // 6. Cloudflare Workers Relay validates inputs, keeps prior active tunnel on validation/start error, saves secret with ACL, and cleans up on clearSecrets
+    await mgr.enable({
+      provider: 'cloudflare-named',
+      hostname: 'mcp.example.com',
+      cloudflareToken: 'cf_secret_before_worker_test',
+    });
+    const workerCalls = [];
+    let failNextWorkerStart = true;
+    const workerMgr = createPublicEndpointManager({
+      dataDir,
+      port: 39140,
+      platform: 'win32',
+      cloudflaredPath: fakeCloudflared,
+      tailscalePath: 'fake-tailscale',
+      spawn,
+      spawnSync: (_exe, args) => (args[0] === 'status' ? { status: 0, stdout: '{}', stderr: '' } : { status: 0, stdout: '', stderr: '' }),
+      createWorkerRelayClient: opts => {
+        const entry = {
+          opts,
+          relayUrl: opts.relayUrl.replace(/\/mcp\/?$/i, ''),
+          mcpUrl: `${opts.relayUrl.replace(/\/mcp\/?$/i, '')}/mcp`,
+          stopped: false,
+          async start() {
+            if (failNextWorkerStart) {
+              throw new Error('worker_relay_auth_failed: HTTP 401');
+            }
+            opts.onState?.({ state: 'running', error: '', detail: 'Worker Relay active' });
+            return { url: this.relayUrl, mcpUrl: this.mcpUrl };
+          },
+          stop() {
+            this.stopped = true;
+          },
+        };
+        workerCalls.push(entry);
+        return entry;
+      },
+    });
+    const quickAgain = workerMgr.enable({ provider: 'cloudflare-quick' });
+    await new Promise(r => setTimeout(r, 15));
+    children.at(-1).stderr.emit('data', Buffer.from('https://keep-alive.trycloudflare.com\n'));
+    await quickAgain;
+    const activeQuickChild = children.at(-1);
+
+    await assert.rejects(
+      () => workerMgr.enable({ provider: 'cloudflare-worker', relayUrl: 'http://localhost:8787', relaySecret: 's'.repeat(40) }),
+      /invalid_worker_relay_url/,
+    );
+    await assert.rejects(
+      () => workerMgr.enable({ provider: 'cloudflare-worker', relayUrl: 'https://relay.example.workers.dev', relaySecret: 'short' }),
+      /worker_relay_secret_required/,
+    );
+    await assert.rejects(
+      () => workerMgr.enable({ provider: 'cloudflare-worker', relayUrl: 'https://relay.example.workers.dev', relaySecret: 'x'.repeat(40) }),
+      /worker_relay_auth_failed/,
+    );
+    assert.equal(activeQuickChild.killed, false, 'Failed worker start must keep prior active tunnel alive');
+
+    failNextWorkerStart = false;
+    const wState1 = await workerMgr.enable({
+      provider: 'cloudflare-worker',
+      relayUrl: 'https://agent-continue-relay.example.workers.dev/mcp',
+      relaySecret: 'worker_secret_never_saved_in_extension_1234',
+    });
+    assert.equal(wState1.enabled, true);
+    assert.equal(wState1.provider, 'cloudflare-worker');
+    assert.equal(wState1.state, 'running');
+    assert.equal(wState1.stable, true);
+    assert.equal(wState1.url, 'https://agent-continue-relay.example.workers.dev');
+    assert.equal(wState1.mcpUrl, 'https://agent-continue-relay.example.workers.dev/mcp');
+    const workerSecretPath = path.join(dataDir, 'worker-relay-secret.txt');
+    assert.equal(fs.existsSync(workerSecretPath), true);
+    assert.equal(fs.readFileSync(workerSecretPath, 'utf8').trim(), 'worker_secret_never_saved_in_extension_1234');
+
+    // Re-enable without resupplying relaySecret reuses worker-relay-secret.txt
+    const wState2 = await workerMgr.enable({
+      provider: 'cloudflare-worker',
+      relayUrl: 'https://agent-continue-relay.example.workers.dev',
+    });
+    assert.equal(wState2.state, 'running');
+    assert.equal(workerCalls.at(-1).opts.relaySecret, 'worker_secret_never_saved_in_extension_1234');
+
+    await workerMgr.disable({ clearSecrets: true });
+    assert.equal(workerCalls.at(-1).stopped, true);
+    assert.equal(fs.existsSync(workerSecretPath), false);
+
+    // 7. Concurrent disable({ clearSecrets: true }) while client.start() is in flight must abort supersede & not recreate secret file
+    let resolveDeferredStart;
+    let deferredEntry;
+    const raceMgr = createPublicEndpointManager({
+      dataDir,
+      port: 39140,
+      platform: 'win32',
+      cloudflaredPath: fakeCloudflared,
+      tailscalePath: 'fake-tailscale',
+      spawn,
+      spawnSync: () => ({ status: 0, stdout: '{}', stderr: '' }),
+      createWorkerRelayClient: opts => {
+        deferredEntry = {
+          opts,
+          stopped: false,
+          start() {
+            return new Promise(resolve => {
+              resolveDeferredStart = () => resolve({ url: opts.relayUrl, mcpUrl: `${opts.relayUrl}/mcp` });
+            });
+          },
+          stop() {
+            this.stopped = true;
+          },
+        };
+        return deferredEntry;
+      },
+    });
+    const inFlightEnable = raceMgr.enable({
+      provider: 'cloudflare-worker',
+      relayUrl: 'https://agent-continue-relay.example.workers.dev',
+      relaySecret: 'worker_secret_race_test_minimum_32_characters',
+    });
+    await new Promise(r => setTimeout(r, 15));
+    await raceMgr.disable({ clearSecrets: true });
+    resolveDeferredStart();
+    await assert.rejects(inFlightEnable, /public_endpoint_superseded/);
+    assert.equal(deferredEntry.stopped, true);
+    assert.equal(fs.existsSync(workerSecretPath), false, 'Superseded enable must not recreate deleted worker-relay-secret.txt');
+    assert.equal(raceMgr.getState().enabled, false);
     assert.ok(updates.length >= 4);
   } finally {
     await mgr.stop({ clearSecrets: true });

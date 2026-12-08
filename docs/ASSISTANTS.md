@@ -1,6 +1,6 @@
-# Multi-Assistant Connector Hub (`v4.4.0`)
+# Multi-Assistant Connector Hub (`v4.5.0`)
 
-Agent Continue (`v4.4.0`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot**, while adding an opt-in **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`) Hub** in the extension's full-tab setup flow ([`connect.html`](../connect.html)) and local Control Center (`/ui`) so you can connect **Google Gemini**, **Anthropic Claude**, and **DeepSeek / Kimi / GLM / MiniMax** CLI/API/agent clients to the exact same 26-tool current-user Windows + SSH + Computer Use MCP engine.
+Agent Continue (`v4.5.0`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot**, while adding an opt-in **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`) Hub** in the extension's full-tab setup flow ([`connect.html`](../connect.html)) and local Control Center (`/ui`) — now featuring **`cloudflare-worker`** (permanent `https://<worker>.workers.dev/mcp` over Cloudflare Workers + WebSocket Hibernation Durable Objects) alongside `cloudflare-quick`, `cloudflare-named`, and `tailscale-funnel` — so you can connect **Google Gemini**, **Anthropic Claude**, and **DeepSeek / Kimi / GLM / MiniMax** CLI/API/agent clients to the exact same 26-tool current-user Windows + SSH + Computer Use MCP engine.
 
 ---
 
@@ -15,7 +15,7 @@ Agent Continue (`v4.4.0`) keeps **OpenAI Official Managed Tunnel** as the zero-U
 | **External Agent Workstations / Linux Servers** | Local Windows Bridge + `ssh_exec` / `research_ssh` or `https://.../mcp` | `~/.ssh/config` + GitHub + Bearer MCP | Agents running locally or on remote hosts can invoke your Windows tools via Bearer MCP or reach your Linux/GPU nodes through `ssh_exec` without exposing SSH to the internet. |
 
 > [!NOTE]
-> **Browser Auto-Continue Scheduler Scope (Issue #12):** In `v4.4.0`, the Chrome extension's DOM auto-continue / Auto-Allow content script continues to target `chatgpt.com/*` only (requiring zero new Chrome Web Store host permissions). Extending browser scheduler content scripts to `gemini.google.com`, `claude.ai`, and other web chats via runtime optional host permissions is tracked separately in [Issue #12](https://github.com/1235357/agent-continue/issues/12).
+> **Browser Auto-Continue Scheduler Scope (Issue #12):** In `v4.5.0`, the Chrome extension's DOM auto-continue / Auto-Allow content script continues to target `chatgpt.com/*` only (requiring zero new Chrome Web Store host permissions). Extending browser scheduler content scripts to `gemini.google.com`, `claude.ai`, and other web chats via runtime optional host permissions is tracked separately in [Issue #12](https://github.com/1235357/agent-continue/issues/12).
 
 ---
 
@@ -25,7 +25,8 @@ Public exposure is **disabled by default** — fresh installs stay on loopback (
 
 | Provider | URL Stability | Setup Requirements | Honest Tradeoff |
 | --- | --- | --- | --- |
-| **`cloudflare-quick`** *(Default)* | Ephemeral (`*.trycloudflare.com`) | Zero account, zero token; downloads SHA-256-verified `cloudflared v2026.12.0` automatically | **URL changes on every restart.** You must re-add the updated `https://.../mcp` URL in Gemini or Claude after a reboot or tunnel restart. |
+| **`cloudflare-worker`** *(Recommended Permanent URL)* | **Permanent** (`https://<worker>.workers.dev/mcp`, e.g. `1235357/agent-continue-relay`) | Your Cloudflare Worker URL + shared `RELAY_SECRET` (>= 32 chars) | Zero custom domain purchase required; Free-tier Cloudflare Workers + SQLite Durable Objects (`WebSocket` Hibernation API) stays pinned across reboots via outbound `wss://<worker>/relay/connect` with auto-reconnect. Forces `Host`/`X-Forwarded-*`/`X-Agent-Continue-Relay: 1` headers so `/ui`, `/api/*`, and `/ext/*` stay isolated (`403`). Free plan is subject to Cloudflare daily request/duration quotas. |
+| **`cloudflare-quick`** *(Zero-Account Default)* | Ephemeral (`*.trycloudflare.com`) | Zero account, zero token; downloads SHA-256-verified `cloudflared v2026.12.0` automatically | **URL changes on every restart.** You must re-add the updated `https://.../mcp` URL in Gemini or Claude after a reboot or tunnel restart. |
 | **`cloudflare-named`** | **Permanent** custom HTTPS domain | Cloudflare Tunnel token + DNS hostname (e.g. `mcp.yourdomain.com`) | Token is saved to `%LOCALAPPDATA%\AgentContinueBridge\cloudflared-token.txt` with current-user ACL (`0o600` + `icacls`) and passed via `TUNNEL_TOKEN` env only (never CLI argv). Never saved in extension storage. |
 | **`tailscale-funnel`** | **Permanent** `https://<node>.ts.net` | Tailscale installed & signed in | Native Tailscale daemon TLS ingress. Disabling or revoking runs `tailscale funnel --https=443 off` (with reset fallback) so Funnel does not stay exposed. |
 
@@ -57,8 +58,8 @@ Rejected redirect registration attempts record a sanitized `oauth_redirect` audi
 
 ## Security & Privacy Guardrails
 
-- **Strict Control-Plane Isolation:** Any request carrying proxy headers (`Cf-Connecting-Ip`, `Cf-Ray`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `Forwarded`, `X-Real-Ip`, `True-Client-Ip`, `Tailscale-User-Login`) or a non-loopback `Host` header receives **HTTP `403`** on `/ui`, `/api/*`, and `/ext/*` (including preflight `OPTIONS`). Only `/mcp`, `/oauth/*`, `/.well-known/*`, `/healthz`, and `/readyz` are reachable over a public tunnel.
+- **Strict Control-Plane Isolation:** Any request carrying proxy headers (`Cf-Connecting-Ip`, `Cf-Ray`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `Forwarded`, `X-Real-Ip`, `True-Client-Ip`, `Tailscale-User-Login`, `X-Agent-Continue-Relay`) or a non-loopback `Host` header receives **HTTP `403`** on `/ui`, `/api/*`, and `/ext/*` (including preflight `OPTIONS`). `bridge/worker-relay-client.mjs` also strips incoming local tokens and forces proxy/`Host`/`X-Agent-Continue-Relay: 1` headers on every forwarded request, and the Cloudflare Worker edge rejects non-allowlisted paths with `403` before waking the Durable Object. Only `/mcp`, `/oauth/*`, `/.well-known/*`, `/healthz`, and `/readyz` are reachable over a public tunnel.
 - **RFC 9207 `iss` + OAuth 2.1 `PKCE S256`:** Metadata advertises `authorization_response_iss_parameter_supported: true` and `client_secret_basic` + `client_secret_post`; token lookup tables use null-prototype maps with `Object.hasOwn` checks; invalid Operator PIN submissions lock out (`429`) after 10 failures in 10 minutes.
-- **Memory-Only Secret Reveal:** `POST /ext/reveal-secrets` returns `Cache-Control: no-store`, logs an audit entry, and keeps Operator PIN & Bearer snippets solely in extension memory (never written to `chrome.storage`).
-- **Protected Bridge Artifacts:** `cloudflared-token.txt`, `local-control-token.txt`, `extension-tokens.json`, `extension-pairing.json`, and `secrets/` are blocked from MCP file/shell reads by `bridge/mcp-security.mjs`, and `CLOUDFLARED_TOKEN` is stripped from spawned child shells.
-- **Fail-Closed Revoke:** Clicking **Revoke All Access** (or calling `/ext/revoke` / `/api/revoke-all`) revokes all extension/OAuth tokens, rotates the static Bearer token, pauses remote tool calls, disables the public HTTPS endpoint, and deletes `cloudflared-token.txt`.
+- **Memory-Only Secret Reveal:** `POST /ext/reveal-secrets` returns `Cache-Control: no-store`, logs an audit entry, and keeps Operator PIN, `RELAY_SECRET`, and Bearer snippets solely in extension memory (never written to `chrome.storage`).
+- **Protected Bridge Artifacts:** `worker-relay-secret.txt`, `cloudflared-token.txt`, `local-control-token.txt`, `extension-tokens.json`, `extension-pairing.json`, and `secrets/` are blocked from MCP file/shell reads by `bridge/mcp-security.mjs`, and `RELAY_SECRET` / `AC_RELAY_SECRET` / `CLOUDFLARED_TOKEN` are stripped from spawned child shells.
+- **Fail-Closed Revoke:** Clicking **Revoke All Access** (or calling `/ext/revoke` / `/api/revoke-all`) revokes all extension/OAuth tokens, rotates the static Bearer token, pauses remote tool calls, disables the public HTTPS endpoint, and deletes both `cloudflared-token.txt` and `worker-relay-secret.txt`.

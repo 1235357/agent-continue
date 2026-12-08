@@ -459,6 +459,7 @@ jobs:
               ("bridge/public-endpoint.mjs", "bridge/public-endpoint.mjs"),
               ("bridge/streamable-http-server.mjs", "bridge/streamable-http-server.mjs"),
               ("bridge/tunnel-supervisor.mjs", "bridge/tunnel-supervisor.mjs"),
+              ("bridge/worker-relay-client.mjs", "bridge/worker-relay-client.mjs"),
               ("bridge/windows-bridge-cli.mjs", "bridge/windows-bridge-cli.mjs"),
               ("bridge/README.md", "bridge/README.md"),
               ("native/desktop-commander/windows-full-mcp.mjs", "native/desktop-commander/windows-full-mcp.mjs"),

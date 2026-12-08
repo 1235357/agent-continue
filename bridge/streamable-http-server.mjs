@@ -8,10 +8,10 @@ import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '4.4.0';
+const BRIDGE_VERSION = '4.5.0';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
-const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login'];
+const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
 
 function isLoopbackAddress(addr) {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
@@ -256,7 +256,7 @@ export function createStreamableHttpBridge(options = {}) {
       mcpUrl: cleanUrl ? `${cleanUrl}/mcp` : '',
       stable: typeof publicEndpointState.stable === 'boolean'
         ? publicEndpointState.stable
-        : (provider === 'cloudflare-named' || provider === 'tailscale-funnel'),
+        : (provider === 'cloudflare-named' || provider === 'cloudflare-worker' || provider === 'tailscale-funnel'),
       urlChangedAt: publicEndpointState.urlChangedAt ?? null,
       detail: String(publicEndpointState.detail || ''),
       error: String(publicEndpointState.error || publicEndpointState.lastError || ''),
@@ -414,7 +414,7 @@ export function createStreamableHttpBridge(options = {}) {
     const provider = typeof body?.provider === 'string' && body.provider.trim()
       ? body.provider.trim()
       : 'cloudflare-quick';
-    if (!['cloudflare-quick', 'cloudflare-named', 'tailscale-funnel'].includes(provider)) {
+    if (!['cloudflare-quick', 'cloudflare-named', 'cloudflare-worker', 'tailscale-funnel'].includes(provider)) {
       return sendJson(res, 400, { ok: false, error: 'invalid_public_endpoint_provider' }, extraHeaders);
     }
     if (typeof options.onPublicEndpoint !== 'function') {
@@ -422,6 +422,8 @@ export function createStreamableHttpBridge(options = {}) {
     }
     const hostname = typeof body?.hostname === 'string' ? body.hostname.trim() : '';
     const cloudflareToken = typeof body?.cloudflareToken === 'string' ? body.cloudflareToken.trim() : '';
+    const relayUrl = typeof body?.relayUrl === 'string' ? body.relayUrl.trim() : '';
+    const relaySecret = typeof body?.relaySecret === 'string' ? body.relaySecret.trim() : '';
     const allowDownload = body?.allowDownload !== false;
     let next = null;
     try {
@@ -430,25 +432,32 @@ export function createStreamableHttpBridge(options = {}) {
         provider,
         cloudflareToken,
         hostname,
+        relayUrl,
+        relaySecret,
         allowDownload,
       });
     } catch (err) {
       const msg = String(err?.message || err || 'public_endpoint_failed');
       const code = msg.split(':')[0].trim() || 'public_endpoint_failed';
-      applyPublicEndpointState({
-        enabled: false,
-        provider,
-        hostname,
-        state: 'error',
-        url: '',
-        mcpUrl: '',
-        error: code,
-        detail: msg,
-      });
+      const live = typeof options.getPublicEndpointState === 'function' ? options.getPublicEndpointState() : null;
+      if (live && live.enabled && live.state === 'running' && live.mcpUrl) {
+        applyPublicEndpointState(live);
+      } else {
+        applyPublicEndpointState({
+          enabled: false,
+          provider,
+          hostname: hostname || (relayUrl ? (() => { try { return new URL(relayUrl).hostname; } catch { return ''; } })() : ''),
+          state: 'error',
+          url: '',
+          mcpUrl: '',
+          error: code,
+          detail: msg,
+        });
+      }
       security.recordAudit({
         principal,
         toolName: 'public_endpoint_enable',
-        args: { provider, hostname, hasToken: Boolean(cloudflareToken) },
+        args: { provider, hostname, relayUrl, hasToken: Boolean(cloudflareToken || relaySecret) },
         outcome: 'error',
         reason: code,
         durationMs: 0,
@@ -457,9 +466,13 @@ export function createStreamableHttpBridge(options = {}) {
         'invalid_public_hostname',
         'cloudflare_token_required',
         'invalid_cloudflare_token',
+        'invalid_worker_relay_url',
+        'invalid_worker_relay_secret',
+        'worker_relay_secret_required',
         'unsupported_public_endpoint_provider',
       ].includes(code);
-      return sendJson(res, clientErr ? 400 : 502, {
+      const authErr = code === 'worker_relay_auth_failed';
+      return sendJson(res, clientErr ? 400 : (authErr ? 401 : 502), {
         ok: false,
         error: msg,
         code,
@@ -471,14 +484,21 @@ export function createStreamableHttpBridge(options = {}) {
     security.recordAudit({
       principal,
       toolName: 'public_endpoint_enable',
-      args: { provider, hostname, hasToken: Boolean(cloudflareToken) },
+      args: { provider, hostname, relayUrl, hasToken: Boolean(cloudflareToken || relaySecret) },
       outcome: failed ? 'error' : 'ok',
       reason: failed ? String(next?.error || next?.lastError || 'public_endpoint_failed') : '',
       durationMs: 0,
     });
     if (failed) {
       const errCode = String(next?.error || next?.lastError || 'public_endpoint_failed');
-      const statusCode = errCode === 'invalid_public_hostname' || errCode === 'cloudflare_token_required' ? 400 : 502;
+      const statusCode = [
+        'invalid_public_hostname',
+        'cloudflare_token_required',
+        'invalid_worker_relay_url',
+        'worker_relay_secret_required',
+      ].includes(errCode)
+        ? 400
+        : (errCode === 'worker_relay_auth_failed' ? 401 : 502);
       return sendJson(res, statusCode, {
         ok: false,
         error: errCode,
@@ -811,18 +831,19 @@ export function createStreamableHttpBridge(options = {}) {
             <div class="field">
               <label for="publicProviderSelect">Provider</label>
               <select id="publicProviderSelect">
+                <option value="cloudflare-worker">Cloudflare Workers Relay (Permanent workers.dev URL)</option>
                 <option value="cloudflare-quick">Cloudflare Quick Tunnel (trycloudflare.com · ephemeral)</option>
                 <option value="cloudflare-named">Cloudflare Named Tunnel (Token + custom hostname)</option>
                 <option value="tailscale-funnel">Tailscale Funnel (tailscale.ts.net)</option>
               </select>
             </div>
             <div class="field">
-              <label for="publicHostnameInput">Custom Hostname (Named Tunnel)</label>
-              <input id="publicHostnameInput" type="text" placeholder="mcp.example.com" autocomplete="off" spellcheck="false">
+              <label for="publicHostnameInput">Custom Hostname / Worker URL</label>
+              <input id="publicHostnameInput" type="text" placeholder="https://agent-continue-relay.subdomain.workers.dev or mcp.example.com" autocomplete="off" spellcheck="false">
             </div>
             <div class="field">
-              <label for="publicTokenInput">Cloudflare Tunnel Token (Named Tunnel only)</label>
-              <input id="publicTokenInput" type="password" placeholder="eyJhIjoi..." autocomplete="off" spellcheck="false">
+              <label for="publicTokenInput">Tunnel Token / Worker RELAY_SECRET</label>
+              <input id="publicTokenInput" type="password" placeholder="Secret / Token (saved locally with ACL)" autocomplete="off" spellcheck="false">
             </div>
           </div>
           <div class="cta-row">
@@ -1117,14 +1138,18 @@ export function createStreamableHttpBridge(options = {}) {
     document.getElementById('enablePublicBtn').addEventListener('click', async () => {
       try {
         const provider = document.getElementById('publicProviderSelect').value;
-        const hostname = document.getElementById('publicHostnameInput').value.trim();
-        const cloudflareToken = document.getElementById('publicTokenInput').value.trim();
-        const res = await api('POST', '/api/public-endpoint', { enabled: true, provider, hostname, cloudflareToken });
-        document.getElementById('publicTokenInput').value = '';
-        setFeedback('Public HTTPS MCP: ' + (res.publicEndpoint?.mcpUrl || res.publicEndpoint?.status || 'enabled'));
+        const hostOrUrl = document.getElementById('publicHostnameInput').value.trim();
+        const secretOrToken = document.getElementById('publicTokenInput').value.trim();
+        const payload = provider === 'cloudflare-worker'
+          ? { enabled: true, provider, relayUrl: hostOrUrl, relaySecret: secretOrToken }
+          : { enabled: true, provider, hostname: hostOrUrl, cloudflareToken: secretOrToken };
+        const res = await api('POST', '/api/public-endpoint', payload);
+        setFeedback('Public HTTPS MCP: ' + (res.publicEndpoint?.mcpUrl || res.publicEndpoint?.state || 'enabled'));
         await refresh();
       } catch (err) {
         setFeedback('Public endpoint error: ' + err.message);
+      } finally {
+        document.getElementById('publicTokenInput').value = '';
       }
     });
     document.getElementById('disablePublicBtn').addEventListener('click', async () => {
@@ -1134,6 +1159,8 @@ export function createStreamableHttpBridge(options = {}) {
         await refresh();
       } catch (err) {
         setFeedback('Disable error: ' + err.message);
+      } finally {
+        document.getElementById('publicTokenInput').value = '';
       }
     });
     document.getElementById('togglePauseBtn').addEventListener('click', async () => {
@@ -1158,6 +1185,7 @@ export function createStreamableHttpBridge(options = {}) {
       await refresh();
     });
     document.getElementById('revokeAllBtn').addEventListener('click', async () => {
+      document.getElementById('publicTokenInput').value = '';
       await api('POST', '/api/revoke-all');
       setFeedback(lang === 'zh' ? '已撤销全部 OAuth 会话。' : 'All OAuth tokens revoked.');
       await refresh();
