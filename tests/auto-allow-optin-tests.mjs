@@ -2054,28 +2054,47 @@ window.chrome = {
     const page = await ctx.newPage();
     await page.goto(url);
 
-    const runObserverOnce = async (reply = { ok: true, handled: true }) => page.evaluate(async ({ cSrc, sSrc, r }) => {
+    const makeObserverRunner = (targetPage, runtimeId) => async (
+      reply = { ok: true, handled: true },
+      { expectedTypes = [], timeoutMs = expectedTypes.length > 0 ? 3000 : 1050, settleMs = 350 } = {},
+    ) => targetPage.evaluate(async ({ cSrc, sSrc, r, rtId, expected, tMs, sMs }) => {
       window.__obsSent = [];
-      window.__obsListeners = [];
-      window.chrome = {
-        runtime: {
-          id: 'ext-smart-allow-obs',
-          connect: () => ({ onDisconnect: { addListener() {} } }),
-          onMessage: { addListener: fn => window.__obsListeners.push(fn) },
-          sendMessage: async msg => {
-            window.__obsSent.push(msg);
-            if (msg?.type === 'CHECK_RUN') return { ok: true, allowed: true, runDeadline: Date.now() + 20000 };
-            return r;
+      window.__obsReply = r;
+      if (!window.__obsBooted) {
+        window.__obsBooted = true;
+        window.__obsListeners = [];
+        window.chrome = {
+          runtime: {
+            id: rtId,
+            connect: () => ({ onDisconnect: { addListener() {} } }),
+            onMessage: { addListener: fn => window.__obsListeners.push(fn) },
+            sendMessage: async msg => {
+              window.__obsSent.push(msg);
+              if (msg?.type === 'CHECK_RUN') return { ok: true, allowed: true, runDeadline: Date.now() + 20000 };
+              return window.__obsReply;
+            },
           },
-        },
-      };
-      delete globalThis.__agentContinueContentRuntimeId;
-      new Function(cSrc)();
-      new Function(sSrc)();
+        };
+        delete globalThis.__agentContinueContentRuntimeId;
+        new Function(cSrc)();
+        new Function(sSrc)();
+      }
+      window.__obsSent = [];
       for (const fn of window.__obsListeners) fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, () => {});
-      await new Promise(res => setTimeout(res, 650));
+      if (expected.length > 0) {
+        const deadline = Date.now() + tMs;
+        while (Date.now() < deadline) {
+          if (expected.every(t => window.__obsSent.some(m => m.type === t))) break;
+          await new Promise(res => setTimeout(res, 40));
+        }
+        await new Promise(res => setTimeout(res, sMs));
+      } else {
+        await new Promise(res => setTimeout(res, tMs));
+      }
       return window.__obsSent.map(m => ({ type: m.type, assistantToken: m.assistantToken }));
-    }, { cSrc: classifierSrc, sSrc: contentSrc, r: reply });
+    }, { cSrc: classifierSrc, sSrc: contentSrc, r: reply, rtId: runtimeId, expected: expectedTypes, tMs: timeoutMs, sMs: settleMs });
+
+    const runObserverOnce = makeObserverRunner(page, 'ext-smart-allow-obs');
 
     // 1. Exact screenshot Case 1 + Answered-card guard ("1 reply" + "↪ ..." + newer turn) + pointer-events: none + 1-shot click guard
     await page.evaluate(() => {
@@ -2112,7 +2131,7 @@ window.chrome = {
     assert.equal(readOnlyCase1.diagnosticCode, 'approval-required');
     assert.deepEqual(await page.evaluate(() => window.__clicks), []);
 
-    const obsCase1 = await runObserverOnce();
+    const obsCase1 = await runObserverOnce({ ok: true, handled: true }, { expectedTypes: ['ROUTINE_APPROVAL_OBSERVED'] });
     assert.ok(obsCase1.some(m => m.type === 'ROUTINE_APPROVAL_OBSERVED'), JSON.stringify(obsCase1));
 
     const allowCase1 = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'c1-allow' });
@@ -2162,7 +2181,7 @@ window.chrome = {
       aCase2.querySelector('#case2-opt2').addEventListener('click', () => window.__clicks.push('case2-opt2'));
       document.getElementById('conversation').append(u2, aCase2);
     });
-    const obsCase2 = await runObserverOnce({ ok: true, handled: true });
+    const obsCase2 = await runObserverOnce({ ok: true, handled: true }, { expectedTypes: ['ROUTINE_APPROVAL_OBSERVED'] });
     assert.equal(obsCase2.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 1, JSON.stringify(obsCase2));
     assert.equal(obsCase2.filter(m => m.type === 'TAKEOVER_PROMPT_OBSERVED').length, 0,
       'when ROUTINE_APPROVAL_OBSERVED handles a Dot choice card, observer must not double-fire TAKEOVER_PROMPT_OBSERVED in same tick');
@@ -2189,7 +2208,7 @@ window.chrome = {
       standalone.querySelector('#sc-opt2').addEventListener('click', () => window.__clicks.push('sc-opt2'));
       document.getElementById('conversation').append(u3, a3, standalone);
     });
-    const obsStandalone = await runObserverOnce();
+    const obsStandalone = await runObserverOnce({ ok: true, handled: true }, { expectedTypes: ['ROUTINE_APPROVAL_OBSERVED'] });
     assert.ok(obsStandalone.some(m => m.type === 'ROUTINE_APPROVAL_OBSERVED'), JSON.stringify(obsStandalone));
     const allowStandalone = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'c3-standalone' });
     assert.equal(allowStandalone.diagnosticCode, 'auto-allowed-prompt');
@@ -2267,7 +2286,7 @@ window.chrome = {
         a.querySelector('#mc-2').addEventListener('click', () => window.__clicks.push('opt2'));
         document.getElementById('conversation').append(u, a);
       }, { mc, idx });
-      const obsMc = await runObserverOnce();
+      const obsMc = await runObserverOnce({ ok: true, handled: true }, { expectedTypes: ['ROUTINE_APPROVAL_OBSERVED'] });
       assert.ok(obsMc.some(m => m.type === 'ROUTINE_APPROVAL_OBSERVED'), `${mc.id} observer must emit ROUTINE_APPROVAL_OBSERVED: ${JSON.stringify(obsMc)}`);
       const resMc = await page.evaluate(pageAction, { ...base, mode: 'check', runId: `mc-${idx}` });
       assert.equal(resMc.diagnosticCode, 'auto-allowed-prompt', `${mc.id}: ${JSON.stringify(resMc)}`);
@@ -2404,35 +2423,11 @@ window.chrome = {
     }
 
     // 7f: When ROUTINE_APPROVAL_OBSERVED settles with approvalAction: false, observer does NOT suppress TAKEOVER_PROMPT_OBSERVED and does NOT spin an extra routine retry
+    await page.close();
     const page2 = await ctx.newPage();
     await page2.goto(url);
-    const runSingleObs = async (reply = { ok: true, handled: true }) => page2.evaluate(async ({ cSrc, sSrc, r }) => {
-      window.__obsSent = [];
-      window.__obsReply = r;
-      if (!window.__obsBooted) {
-        window.__obsBooted = true;
-        window.__obsListeners = [];
-        window.chrome = {
-          runtime: {
-            id: 'ext-smart-allow-obs2',
-            connect: () => ({ onDisconnect: { addListener() {} } }),
-            onMessage: { addListener: fn => window.__obsListeners.push(fn) },
-            sendMessage: async msg => {
-              window.__obsSent.push(msg);
-              if (msg?.type === 'CHECK_RUN') return { ok: true, allowed: true, runDeadline: Date.now() + 20000 };
-              return window.__obsReply;
-            },
-          },
-        };
-        delete globalThis.__agentContinueContentRuntimeId;
-        new Function(cSrc)();
-        new Function(sSrc)();
-      }
-      window.__obsSent = [];
-      for (const fn of window.__obsListeners) fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, () => {});
-      await new Promise(res => setTimeout(res, 650));
-      return window.__obsSent.map(m => ({ type: m.type, assistantToken: m.assistantToken }));
-    }, { cSrc: classifierSrc, sSrc: contentSrc, r: reply });
+    await page2.bringToFront?.();
+    const runSingleObs = makeObserverRunner(page2, 'ext-smart-allow-obs2');
 
     await page2.evaluate(() => {
       window.__clicks = [];
@@ -2446,7 +2441,7 @@ window.chrome = {
       a.innerHTML = '<div class="message-body"><p>请确认我是否继续处理？</p><div><button type="button">Approve and merge</button><button type="button">Cancel</button></div></div>';
       document.getElementById('conversation').append(u, a);
     });
-    const obsCoexist = await runSingleObs({ ok: true, handled: true, approvalAction: false });
+    const obsCoexist = await runSingleObs({ ok: true, handled: true, approvalAction: false }, { expectedTypes: ['ROUTINE_APPROVAL_OBSERVED', 'TAKEOVER_PROMPT_OBSERVED'] });
     assert.equal(obsCoexist.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 1, JSON.stringify(obsCoexist));
     assert.equal(obsCoexist.filter(m => m.type === 'TAKEOVER_PROMPT_OBSERVED').length, 1, JSON.stringify(obsCoexist));
 
@@ -2482,7 +2477,7 @@ window.chrome = {
         a2.querySelector('#t2-opt1').addEventListener('click', () => window.__clicks.push('t2-opt1'));
         document.getElementById('conversation').append(u1, a1, u2, a2);
       }, { turn1Attr, turn2Opts });
-      const obsStarve = await runSingleObs({ ok: true, handled: true, approvalAction: true });
+      const obsStarve = await runSingleObs({ ok: true, handled: true, approvalAction: true }, { expectedTypes: ['ROUTINE_APPROVAL_OBSERVED'] });
       assert.ok(obsStarve.some(m => m.type === 'ROUTINE_APPROVAL_OBSERVED'), `${turn1Attr}: observer must see active Turn 2`);
       const allowTurn2 = await page2.evaluate(pageAction, { ...base, mode: 'check', runId: `starve-${turn1Attr}` });
       assert.equal(allowTurn2.diagnosticCode, 'auto-allowed-prompt', `${turn1Attr}: Turn 2 must not be starved (${JSON.stringify(allowTurn2)})`);
