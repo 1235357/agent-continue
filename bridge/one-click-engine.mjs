@@ -74,8 +74,9 @@ function toPosixCmdPath(p) {
 
 export function resolveShortPathIfSpaced(filePath, platform = process.platform, runSpawnSync = spawnSync) {
   if (platform !== 'win32' || !/\s/.test(filePath)) return toPosixCmdPath(filePath);
-  const dir = path.dirname(filePath);
-  const base = path.basename(filePath);
+  const pathOps = path.win32;
+  const dir = pathOps.dirname(filePath);
+  const base = pathOps.basename(filePath);
   // Shorten only the directory prefix when the filename itself has no whitespace,
   // preserving literal "windows-full-mcp.mjs" for profile inspection & policy resolution.
   const target = !/\s/.test(base) ? dir : filePath;
@@ -86,7 +87,7 @@ export function resolveShortPathIfSpaced(filePath, platform = process.platform, 
       timeout: 4000,
     });
     const shortTarget = (r.stdout || '').trim().split(/\r?\n/)[0]?.trim();
-    const candidate = !/\s/.test(base) && shortTarget ? path.join(shortTarget, base) : shortTarget;
+    const candidate = !/\s/.test(base) && shortTarget ? pathOps.join(shortTarget, base) : shortTarget;
     if (candidate && !/\s/.test(candidate) && (runSpawnSync !== spawnSync || fs.existsSync(candidate))) {
       return toPosixCmdPath(candidate);
     }
