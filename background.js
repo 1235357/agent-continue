@@ -153,6 +153,14 @@ let draftClearPending = 0;
 let draftClearFailed = false;
 chrome.storage.onChanged?.addListener?.((changes, area) => {
   if (area === 'local' && changes.config) configRevision++;
+  if (area === 'local' && changes.acExtToken) {
+    const nextToken = typeof changes.acExtToken.newValue === 'string' ? changes.acExtToken.newValue.trim() : '';
+    if (nextToken) {
+      void syncBridgeHealAlarm();
+    } else {
+      void chrome.alarms?.clear?.(BRIDGE_HEAL_ALARM)?.catch?.(() => undefined);
+    }
+  }
 });
 let diagnosticQueue = Promise.resolve();
 let diagnosticSequence = 0;
@@ -3468,11 +3476,10 @@ chrome.commands.onCommand.addListener(command => {
 
 chrome.runtime.onInstalled?.addListener?.(details => {
   ensureInitialized().then(async () => {
-    await syncBridgeHealAlarm().catch(() => undefined);
     if (details?.reason === 'install') {
       chrome.tabs?.create?.({ url: chrome.runtime.getURL('connect.html') })?.catch?.(() => undefined);
     }
-    void runBridgeSelfHealCheck().catch(() => undefined);
+    void scheduleAndRunBridgeHealIfPaired();
     const tabs = await chrome.tabs.query({ url: 'https://chatgpt.com/*' }).catch(() => []);
     for (const tab of tabs) {
       if (!Number.isInteger(tab?.id) || tab.discarded || tab.frozen) continue;

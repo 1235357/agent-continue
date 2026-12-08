@@ -21,6 +21,7 @@ const checks = [];
 let context;
 let browser;
 let browserProcess;
+let welcomeChecked = false;
 const pass = name => { checks.push(name); console.log('PASS ' + name); };
 // Chromium exposes rich-text paragraph boundaries as double innerText line breaks.
 // Config is checked verbatim; rendered-message assertions normalize that layout.
@@ -161,6 +162,39 @@ async function launch() {
   const control = await newTestPage(launched);
   await control.goto(`chrome-extension://${id}/popup.html?view=full`);
   await control.waitForFunction(() => !document.querySelector('#check').disabled, null, { timeout: 15000 });
+  if (!welcomeChecked) {
+    let welcome = null;
+    const deadline = Date.now() + 8000;
+    while (!welcome && Date.now() < deadline) {
+      for (const page of launched.pages()) {
+        if (page === control) continue;
+        if (page.url() && page.url() !== 'about:blank') {
+          await page.waitForLoadState('domcontentloaded', { timeout: 1000 }).catch(() => {});
+        }
+        try {
+          const parsed = new URL(page.url());
+          if (parsed.protocol === 'chrome-extension:' && parsed.host === id && parsed.pathname === '/connect.html') {
+            welcome = page;
+            break;
+          }
+        } catch {}
+      }
+      if (!welcome) {
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+    }
+    if (!welcome) {
+      throw new Error('Fresh install did not open connect.html');
+    }
+    const welcomeUrl = new URL(welcome.url());
+    if (welcomeUrl.pathname !== '/connect.html') {
+      throw new Error(`Expected /connect.html welcome page, got ${welcomeUrl.pathname}`);
+    }
+    await welcome.close();
+    welcomeChecked = true;
+    pass('Fresh install opens the full-tab connect.html welcome page once.');
+  }
+  await control.bringToFront();
   return { context: launched, worker, id, control };
 }
 async function newTestPage(browserContext) {
