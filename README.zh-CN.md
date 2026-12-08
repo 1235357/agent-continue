@@ -21,7 +21,8 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.3.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.4.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
   <a href="PRIVACY.md">隐私政策</a> ·
@@ -33,9 +34,9 @@
 ---
 
 > [!TIP]
-> **v4.3.0 — 新增受用户授权约束的 26 工具 Windows + SSH + 桌面 Computer Use MCP 与一键权限/急停/撤销控制：**
-> 1. **Product A · Chrome 扩展（含商店版）**：零 `nativeMessaging` 权限，仅按需申请 `http://127.0.0.1:39140` 本机连接器权限；点击**「连接这台电脑」**打开全屏标签页向导（[`connect.html`](connect.html)），提供**授权范围展示、Computer Use 独立开关、物理急停与一键撤销**，并在 Chrome 运行期间后台定时巡检自愈。
-> 2. **Product B · 独立 Windows 守护服务（`bridge/`）**：严格以当前登录 Windows 用户身份运行（绝不静默 UAC 提权），支持无 Git / 免管理员便携 Node LTS、**Admin Key 自动新建 OpenAI 隧道**、官方 `tunnel-client v0.0.22` + `doctor`、**26 工具 Windows/SSH/Desktop Computer Use MCP**、`bridge-policy.json` 实时生效与开机任务计划自愈。
+> **v4.4.0 — 多助手连接中心（ChatGPT / Dot + Google Gemini + Anthropic Claude + DeepSeek · Kimi · GLM · MiniMax）：**
+> 1. **Product A · Chrome 扩展（含商店版）**：零 `nativeMessaging` 权限，仅按需申请 `http://127.0.0.1:39140` 本机连接器权限；[`connect.html`](connect.html) 第 3 步升级为 **4 标签页 AI 助手中心**（`ChatGPT / Dot`、`Google Gemini`、`Anthropic Claude`、`DeepSeek · Kimi · GLM · MiniMax` CLI/API/Agent），内置**公网 HTTPS 开关**、仅内存临时显示的 **Operator PIN / Bearer JSON**，以及授权范围、Computer Use 开关、物理急停与一键撤销。
+> 2. **Product B · 独立 Windows 守护服务（`bridge/`）**：严格以当前登录 Windows 用户身份运行（绝不静默 UAC 提权），默认保持 **OpenAI 官方隧道（`v0.0.22`）**，同时支持按需一键开启 **公网 HTTPS MCP 通道**（`cloudflare-quick` SHA-256 校验 `v2026.12.0`、`cloudflare-named` 固定域名、`tailscale-funnel`）并配合 OAuth 2.1（`PKCE S256` + RFC 9207 `iss`）安全连接 Gemini、Claude 与各类 Agent 客户端。
 
 ---
 
@@ -68,8 +69,8 @@ flowchart LR
     EXT -->|"后台 DOM 注入与回执确认"| CHAT
   end
 
-  subgraph Cloud["OpenAI 官方托管 / 独立 OAuth 2.1 通道"]
-    OAI["OpenAI 官方隧道（默认）<br/>或 Tailscale Funnel / Cloudflare Tunnel"]
+  subgraph Cloud["默认 OpenAI 官方托管 + 按需公网 HTTPS OAuth 2.1"]
+    OAI["ChatGPT / Dot：OpenAI 官方隧道<br/>Gemini / Claude：Cloudflare / Tailscale + OAuth 2.1<br/>CLI / Agent 客户端：本机回环或 Bearer MCP"]
     CHAT <-->|"MCP 2025-11-25 工具调用"| OAI
   end
 
@@ -89,7 +90,7 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-4.3.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.3.0.zip` |
+| **交付产物** | `agent-continue-4.4.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.4.0.zip` |
 | **ChatGPT / Your Dot 后台定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |
@@ -109,10 +110,10 @@ flowchart LR
 
 1. **复制命令并唤醒本机连接器** — 点击**「一键复制安装命令」**授予本机 `http://127.0.0.1:39140` 权限，随后按 <kbd>Win</kbd>+<kbd>R</kbd> → <kbd>Ctrl</kbd>+<kbd>V</kbd> → <kbd>Enter</kbd>（免 Git、无 UAC 弹窗、装好自动回连配对）。
 2. **仅填入你自己的 OpenAI API Key** — 粘贴 **Admin Key**（`sk-admin-...`）即可全自动新建隧道、安装 `tunnel-client v0.0.22`、配置 26 工具 MCP（含桌面 Computer Use）、注册开机常驻并完成官方 `doctor` 体检 *(普通 Project Key 会在需要时自动展开 Tunnel ID 输入框；密钥绝不写入扩展存储)*。
-3. **在 ChatGPT 完成一次授权** — 点击**「打开 ChatGPT 连接器设置」**（开发者模式 → Create → Tunnel），选择对应 Tunnel ID 保存即可；随时可在 [`connect.html`](https://github.com/1235357/agent-continue/blob/main/connect.html) 开关 Computer Use、急停暂停或一键撤销。
+3. **在 AI 助手完成连接** — 默认保留在 **ChatGPT / Dot**（开发者模式 → Create → Tunnel 保存即可），也可切换到 **Google Gemini**（Connectors → + Custom → Connect to an MCP server，Additional settings 留空直接 Next 并输入 Operator PIN）、**Anthropic Claude** 或 **DeepSeek · Kimi · GLM · MiniMax**（CLI/API/Agent 客户端 `mcpServers` Bearer JSON 配置；其网页版聊天框通常不提供自定义远程 MCP 弹窗）。详见 [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md)。
 
 ### 1. 安装定时续发扩展（Chrome / Edge）
-- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.3.0-cws-store.zip` / `agent-continue-4.3.0.zip` 解压加载。
+- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.4.0-cws-store.zip` / `agent-continue-4.4.0.zip` 解压加载。
 - 打开任意 `chatgpt.com` 对话或 Your Dot 标签页，输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
 
 ### 2. 全新 Windows 电脑免 Git 一行直装（默认 OpenAI 官方托管）
@@ -159,6 +160,7 @@ irm https://github.com/1235357/agent-continue/releases/latest/download/install-b
 
 | 主题 | 文档链接 |
 | --- | --- |
+| **多助手接入矩阵（Gemini · Claude · CLI/Agent）** | [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md) |
 | **独立 Windows 守护桥与 OAuth 2.1** | [`bridge/README.md`](https://github.com/1235357/agent-continue/blob/main/bridge/README.md) |
 | **观察器可靠性、取消诊断与事故遥测 (v3.4.3 / v3.6.5)** | [`DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md`](https://github.com/1235357/agent-continue/blob/main/docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md) |
 | **持续自治、重启重绑与 Windows SSH 预检** | [`DESIGN-v3.3.0-CONTINUOUS-AUTONOMY-AND-RECOVERY.md`](https://github.com/1235357/agent-continue/blob/main/docs/DESIGN-v3.3.0-CONTINUOUS-AUTONOMY-AND-RECOVERY.md) |

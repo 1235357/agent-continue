@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import EventEmitter from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  PINNED_CLOUDFLARED_SHA256,
+  PINNED_CLOUDFLARED_VERSION,
+  createPublicEndpointManager,
+  ensureCloudflared,
+  normalizePublicHostname,
+} from './public-endpoint.mjs';
+
+function makeTempDir(prefix = 'ac-public-ep-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function makeFakeSpawn() {
+  const children = [];
+  const spawn = (exe, args, opts) => {
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.killed = false;
+    proc.kill = () => {
+      proc.killed = true;
+    };
+    proc._meta = { exe, args, opts };
+    children.push(proc);
+    return proc;
+  };
+  return { spawn, children };
+}
+
+test('normalizePublicHostname and ensureCloudflared enforce SHA-256 verification and cleanup', async () => {
+  assert.equal(PINNED_CLOUDFLARED_VERSION, '2026.12.0');
+  assert.match(PINNED_CLOUDFLARED_SHA256, /^[0-9a-f]{64}$/);
+  assert.equal(normalizePublicHostname('MCP.Example.com'), 'mcp.example.com');
+  assert.equal(normalizePublicHostname('https://Mcp.Example.com/mcp'), 'mcp.example.com');
+  assert.equal(normalizePublicHostname('http://127.0.0.1:8080'), '');
+  assert.equal(normalizePublicHostname('bad host name'), '');
+
+  const dataDir = makeTempDir();
+  try {
+    const payload = Buffer.from('synthetic-cloudflared-binary-v1');
+    const goodHash = crypto.createHash('sha256').update(payload).digest('hex');
+
+    await assert.rejects(
+      () => ensureCloudflared({
+        dataDir,
+        platform: 'win32',
+        env: { PATH: '' },
+        spawnSync: () => ({ status: 1, stdout: '', stderr: '' }),
+        fetch: async () => new Response(payload, { status: 200 }),
+        expectedSha256: '0'.repeat(64),
+      }),
+      /cloudflared_sha256_mismatch/,
+    );
+    const binDir = path.join(dataDir, 'bin');
+    assert.deepEqual(fs.existsSync(binDir) ? fs.readdirSync(binDir) : [], []);
+
+    const exe = await ensureCloudflared({
+      dataDir,
+      platform: 'win32',
+      env: { PATH: '' },
+      spawnSync: () => ({ status: 1, stdout: '', stderr: '' }),
+      fetch: async () => new Response(payload, { status: 200 }),
+      expectedSha256: goodHash,
+    });
+    assert.equal(exe, path.join(dataDir, 'bin', 'cloudflared.exe'));
+    assert.equal(fs.readFileSync(exe, 'utf8'), 'synthetic-cloudflared-binary-v1');
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('createPublicEndpointManager supports Quick Tunnel auto-restart, Named Tunnel env token, and Tailscale Funnel', async () => {
+  const dataDir = makeTempDir();
+  const fakeCloudflared = path.join(dataDir, 'fake-cloudflared.exe');
+  fs.writeFileSync(fakeCloudflared, 'stub', 'utf8');
+  const updates = [];
+  const { spawn, children } = makeFakeSpawn();
+  let tick = 1000;
+
+  const tsCommands = [];
+  const mgr = createPublicEndpointManager({
+    dataDir,
+    port: 39140,
+    platform: 'win32',
+    cloudflaredPath: fakeCloudflared,
+    tailscalePath: 'fake-tailscale',
+    spawn,
+    spawnSync: (_exe, args) => {
+      if (args[0] === 'status') {
+        return { status: 0, stdout: JSON.stringify({ Self: { DNSName: 'win-host.tail123.ts.net.' } }), stderr: '' };
+      }
+      if (args[0] === 'funnel') {
+        tsCommands.push(args);
+        return { status: 0, stdout: 'Funnel OK', stderr: '' };
+      }
+      return { status: 1, stdout: '', stderr: 'unexpected' };
+    },
+    now: () => {
+      tick += 50;
+      return tick;
+    },
+    initialBackoffMs: 25,
+    maxBackoffMs: 50,
+    onUpdate: st => updates.push(st),
+  });
+
+  try {
+    // 1. Unsupported provider rejects cleanly
+    await assert.rejects(() => mgr.enable({ provider: 'ngrok' }), /unsupported_public_endpoint_provider/);
+
+    // 2. Cloudflare Quick Tunnel parses URL and auto-restarts on exit
+    const quickPromise = mgr.enable({ provider: 'cloudflare-quick' });
+    await new Promise(r => setTimeout(r, 15));
+    children[0].stderr.emit('data', Buffer.from('INF +----------------------------+\nINF | https://alpha-111.trycloudflare.com |\n'));
+    const st1 = await quickPromise;
+    assert.equal(st1.enabled, true);
+    assert.equal(st1.state, 'running');
+    assert.equal(st1.url, 'https://alpha-111.trycloudflare.com');
+    assert.equal(st1.mcpUrl, 'https://alpha-111.trycloudflare.com/mcp');
+    assert.equal(st1.stable, false);
+    const firstChangedAt = st1.urlChangedAt;
+
+    children[0].emit('exit', 1);
+    await new Promise(r => setTimeout(r, 50));
+    assert.ok(children.length >= 2, 'Quick tunnel must respawn on exit');
+    children[1].stderr.emit('data', Buffer.from('https://beta-222.trycloudflare.com\n'));
+    await new Promise(r => setTimeout(r, 20));
+    const st2 = mgr.getState();
+    assert.equal(st2.url, 'https://beta-222.trycloudflare.com');
+    assert.ok(st2.urlChangedAt > firstChangedAt);
+
+    // 3. Invalid Named Tunnel input must NOT kill an active Quick Tunnel!
+    await assert.rejects(
+      () => mgr.enable({ provider: 'cloudflare-named', hostname: 'bad host' }),
+      /invalid_public_hostname/,
+    );
+    await assert.rejects(
+      () => mgr.enable({ provider: 'cloudflare-named', hostname: 'mcp.example.com' }),
+      /cloudflare_token_required/,
+    );
+    assert.equal(children[1].killed, false, 'Validation error must not kill active tunnel');
+    assert.equal(mgr.getState().state, 'running');
+    const namedState = await mgr.enable({
+      provider: 'cloudflare-named',
+      hostname: 'https://MCP.Example.com/ignored',
+      cloudflareToken: 'cf_secret_token_never_in_argv',
+    });
+    assert.equal(namedState.state, 'running');
+    assert.equal(namedState.stable, true);
+    assert.equal(namedState.url, 'https://mcp.example.com');
+    assert.equal(namedState.mcpUrl, 'https://mcp.example.com/mcp');
+    const namedSpawn = children.at(-1)._meta;
+    assert.equal(namedSpawn.args.some(a => String(a).includes('cf_secret_token')), false);
+    assert.equal(namedSpawn.opts.env.TUNNEL_TOKEN, 'cf_secret_token_never_in_argv');
+    assert.equal(fs.existsSync(path.join(dataDir, 'cloudflared-token.txt')), true);
+
+    // 4. Tailscale Funnel parses DNSName and disable turns off funnel cleanly
+    const tsState = await mgr.enable({ provider: 'tailscale-funnel' });
+    assert.equal(tsState.state, 'running');
+    assert.equal(tsState.stable, true);
+    assert.equal(tsState.url, 'https://win-host.tail123.ts.net');
+    assert.equal(tsState.mcpUrl, 'https://win-host.tail123.ts.net/mcp');
+
+    // 5. disable({ clearSecrets: true }) turns off Tailscale funnel, removes cloudflared-token.txt, and stops active child
+    const stopped = await mgr.disable({ clearSecrets: true });
+    assert.equal(stopped.enabled, false);
+    assert.equal(stopped.state, 'stopped');
+    assert.equal(stopped.mcpUrl, '');
+    assert.ok(tsCommands.some(a => a.includes('off')), 'Must turn off Tailscale Funnel on disable');
+    assert.equal(fs.existsSync(path.join(dataDir, 'cloudflared-token.txt')), false);
+    assert.ok(updates.length >= 4);
+  } finally {
+    await mgr.stop({ clearSecrets: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

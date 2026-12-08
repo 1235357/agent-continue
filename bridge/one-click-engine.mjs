@@ -639,7 +639,7 @@ export function inspectOfficialProfile(options = {}) {
   };
 }
 
-function protectSecretFileWindows(filePath, runSpawnSync = spawnSync) {
+export function protectSecretFileWindows(filePath, runSpawnSync = spawnSync) {
   if (process.platform !== 'win32') {
     try { fs.chmodSync(filePath, 0o600); } catch { /* ignore */ }
     return;

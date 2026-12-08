@@ -92,9 +92,7 @@ body {
 }
 
 .status-bar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
+  position: relative;
   max-width: 912px;
   margin: 8px auto 16px;
   padding: 12px 18px;
@@ -509,4 +507,151 @@ input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 2px r
   flex-direction: column;
   gap: 5px;
   font-size: 13px;
+}
+
+.assistant-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+
+.tab-btn {
+  background: var(--surface-alt);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  padding: 7px 14px;
+  font-size: 13px;
+  border-radius: 999px;
+}
+.tab-btn:hover:enabled {
+  color: var(--text);
+  border-color: var(--green);
+}
+.tab-btn.active {
+  background: var(--green-soft);
+  color: var(--green);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.assistant-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.public-endpoint-card,
+.guide-box,
+.secrets-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.guide-box h3,
+.secrets-head h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.public-status-row,
+.secrets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.public-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.select-input {
+  width: 100%;
+  font: inherit;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.named-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.warn-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.error-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--red-soft);
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  color: var(--red);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  padding: 10px 18px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.secrets-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.snippet-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.snippet-code {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-family: Consolas, ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 480px) {
+  .assistant-tabs { gap: 6px; }
+  .tab-btn { padding: 6px 10px; font-size: 12px; }
+  .public-endpoint-card, .guide-box, .secrets-card { padding: 12px; }
+  .input-action-row input { min-width: 0; }
 }

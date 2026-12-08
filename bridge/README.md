@@ -10,7 +10,7 @@
 
 </div>
 
-Standalone Windows companion daemon that supervises your **OpenAI Official Tunnel (`tunnel-client v0.0.22`)** and exposes the full **26-tool current-user Windows + OpenSSH jump-host + consent-gated Desktop Computer Use MCP engine** (`windows-full-mcp.mjs`) with OS-level Windows Task Scheduler persistence, crash/network auto-healing, integrated official `doctor`, a System Tray Kill Switch, live `bridge-policy.json` scope controls, and optional direct OAuth 2.1 Streamable HTTP tunneling.
+Standalone Windows companion daemon that supervises your **OpenAI Official Tunnel (`tunnel-client v0.0.22`)** and exposes the full **26-tool current-user Windows + OpenSSH jump-host + consent-gated Desktop Computer Use MCP engine** (`windows-full-mcp.mjs`) with OS-level Windows Task Scheduler persistence, crash/network auto-healing, integrated official `doctor`, a System Tray Kill Switch, live `bridge-policy.json` scope controls, and an on-demand **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`)** channel (`public-endpoint.mjs`) for Google Gemini, Anthropic Claude, and CLI/API MCP hosts. See [`docs/ASSISTANTS.md`](../docs/ASSISTANTS.md).
 
 > [!TIP]
 > **Why standalone?** Decoupling Windows OS control & tunnel persistence from the Chrome Web Store extension eliminates Chrome Web Store `nativeMessaging` rejection risk, keeps your tunnel alive across reboots **even before Chrome is opened**, and unifies environment checking, official binary installation, 26-tool MCP setup, and `tunnel-client doctor` into **one single click**.
@@ -49,24 +49,23 @@ Open the extension's **Connect this computer** full-tab flow (or `http://127.0.0
 
 ---
 
-## Connect Any Personal ChatGPT / Your Dot Account
+## Connect Gemini, Claude, Personal ChatGPT & CLI Hosts
 
-When using Tailscale Funnel or Cloudflare Tunnel (zero OpenAI Organization required):
+Turn on the **Public HTTPS MCP** toggle in Step 3 of `connect.html` (or `/ui` / `POST /api/public-endpoint`) alongside your default OpenAI Official Tunnel — no daemon restart needed:
 
-1. Open [ChatGPT](https://chatgpt.com) → **Settings → Security / Connectors → Developer Mode (On)**.
-2. Open **Plugins / Connectors → Add custom MCP server**:
-   - **Name:** `Agent Continue Windows`
-   - **Server URL:** `https://<your-tunnel-host>/mcp` (1-click copy from System Tray or `/ui`)
-   - **Authentication:** `OAuth`
-3. When the consent window opens, paste your **Local Operator PIN** (from `%LOCALAPPDATA%\AgentContinueBridge\operator-pin.txt` or System Tray).
-4. **Your Dot** automatically inherits your connector with all 18 Windows PowerShell, persistent process, filesystem, and OpenSSH Linux jump-host tools.
+1. **Google Gemini (`v4.4.0`):** Open Gemini → **Connectors → + Custom → Connect to an MCP server**, paste `https://.../mcp`, leave **Additional settings** (Client ID / Client secret) blank, click **Next**, and approve with your **Local Operator PIN** (OAuth 2.1 DCR + RFC 9207 `iss` + PKCE `S256` automatic).
+2. **Anthropic Claude (`v4.4.0`):** Open Claude → **Settings → Connectors → Add custom connector** (pre-allowlists `https://claude.ai/api/mcp/auth_callback`), paste `https://.../mcp`, and approve with your **Operator PIN**.
+3. **Personal ChatGPT / Your Dot (No OpenAI Organization):** Open [ChatGPT](https://chatgpt.com) → **Settings → Connectors → Developer Mode → Create**, paste `https://<your-tunnel-host>/mcp`, choose **OAuth**, and enter your **Operator PIN**.
+4. **DeepSeek · Kimi · GLM · MiniMax (CLI / API / Agent Hosts):** Consumer web chats do not universally expose custom remote MCP dialogs; connect their CLI, API, or agent `mcpServers` configs to `http://127.0.0.1:39140/mcp` (local) or `https://.../mcp` (public) using the `Authorization: Bearer <token>` snippet revealed on demand in `connect.html`.
+
+Note on **Cloudflare Quick Tunnel** (`cloudflare-quick` default): downloads SHA-256-verified `cloudflared v2026.12.0` automatically, generates a temporary `trycloudflare.com` HTTPS URL that **changes after every restart** (re-add the URL in Gemini/Claude after a reboot, or switch to `cloudflare-named` / `tailscale-funnel` for a permanent hostname). Custom OAuth redirect hosts can be allowlisted locally in `%LOCALAPPDATA%\AgentContinueBridge\allowed-redirect-hosts.json`.
 
 ---
 
 ## Built-In Security Guardrails
 
-- **OAuth 2.1 + PKCE (`S256`)** with RFC 9728 / 8414 / 7591 discovery and Operator PIN consent gate (tokens persist across reboots).
-- **Loopback-Only Operator Control Plane**: `/ui` and `/api/*` reject any proxied request or missing local CSRF token.
-- **Physical Kill Switch**: 1-click **Pause Remote Access** in the System Tray or `/ui` immediately blocks all remote `tools/call` invocations.
-- **Sensitive Path Protection (On by Default)**: Blocks reads/writes against `.ssh` private keys, browser `Login Data`/`Cookies`, `.aws/credentials`, and bridge secrets (`-WorkspaceOnly -Workspace "D:\MyProject"` optional).
+- **OAuth 2.1 + PKCE (`S256`)** with RFC 9728 / 8414 / 7591 discovery, RFC 9207 `iss`, `client_secret_basic` support, null-prototype token maps (`Object.hasOwn`), 10-attempt PIN brute-force lockout (`429`), and Operator PIN consent gate.
+- **Strict Loopback Control Plane**: `/ui`, `/api/*`, and `/ext/*` reject any request carrying proxy headers (`Cf-Connecting-Ip`, `Cf-Ray`, `X-Forwarded-For`, `X-Forwarded-Host`, `Tailscale-User-Login`, etc.) or non-loopback `Host` with `403`. `/ext/reveal-secrets` requires paired extension origin/token, returns `Cache-Control: no-store`, and writes an audit record.
+- **Physical Kill Switch & Fail-Closed Revoke**: 1-click **Pause Remote Access** blocks all remote `tools/call` invocations; **Revoke All** revokes extension + OAuth tokens, rotates static Bearer, stops the public HTTPS endpoint, and deletes `cloudflared-token.txt`.
+- **Sensitive Path & Env Protection (On by Default)**: Blocks reads/writes against `.ssh` private keys, browser `Login Data`/`Cookies`, `.aws/credentials`, and bridge secrets (`oauth-state.json`, `operator-pin.txt`, `bearer-token.txt`, `cloudflared-token.txt`, `local-control-token.txt`, `extension-tokens.json`, `extension-pairing.json`, `secrets/`), and strips `TUNNEL_*` / `CLOUDFLARED_TOKEN` from child shells (`-WorkspaceOnly -Workspace "D:\MyProject"` optional).
 - **Sanitized Audit Log**: Every call is recorded to `%LOCALAPPDATA%\AgentContinueBridge\audit.jsonl` with secrets redacted.

@@ -8,14 +8,33 @@ const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 const PENDING_FORM_TTL_MS = 10 * 60 * 1000;
 
+const PIN_WINDOW_MS = 10 * 60 * 1000;
+const PIN_LOCKOUT_MS = 10 * 60 * 1000;
+const MAX_PIN_FAILURES = 10;
+
 const ALLOWED_REDIRECT_HOSTS = new Set([
   'chatgpt.com',
   'chat.openai.com',
   'claude.ai',
+  'claude.com',
+  'gemini.google.com',
+  'vertexaisearch.cloud.google.com',
+  'oauth-redirect.googleusercontent.com',
+  'oauth-redirect-sandbox.googleusercontent.com',
   'localhost',
   '127.0.0.1',
   '[::1]',
 ]);
+
+const ALLOWED_REDIRECT_SUFFIXES = [
+  '.openai.com',
+  '.chatgpt.com',
+  '.anthropic.com',
+  '.claude.ai',
+  '.claude.com',
+];
+
+const REDIRECT_HOSTS_FILENAME = 'allowed-redirect-hosts.json';
 
 function generatePin() {
   const bytes = crypto.randomBytes(12);
@@ -63,6 +82,57 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function matchesAllowedHost(host, pattern) {
+  if (typeof pattern !== 'string' || typeof host !== 'string' || host.endsWith('.')) return false;
+  const clean = pattern.trim().toLowerCase();
+  if (!clean || clean.includes('/') || clean.includes(':') || clean.includes('..') || clean.includes('@') || /\s/.test(clean)) return false;
+  const core = clean.startsWith('*.') ? clean.slice(2) : (clean.startsWith('.') ? clean.slice(1) : clean);
+  if (!core || core.startsWith('.') || core.endsWith('.')) return false;
+  if (clean.startsWith('*.')) {
+    const suffix = `.${core}`;
+    return host.endsWith(suffix) && host.length > suffix.length;
+  }
+  if (clean.startsWith('.')) {
+    const suffix = `.${core}`;
+    return host === core || host.endsWith(suffix);
+  }
+  return host === clean;
+}
+
+function nullMap(source) {
+  const out = Object.create(null);
+  if (source && typeof source === 'object') {
+    for (const [key, value] of Object.entries(source)) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function hasOwnKey(obj, key) {
+  return Boolean(obj && typeof key === 'string' && key.length > 0 && Object.hasOwn(obj, key));
+}
+
+function parseBasicAuthHeader(authHeader) {
+  if (typeof authHeader !== 'string' || !/^Basic\s+/i.test(authHeader)) return null;
+  const b64 = authHeader.replace(/^Basic\s+/i, '').trim();
+  if (!b64 || b64.length > 4096) return null;
+  let decoded;
+  try {
+    decoded = Buffer.from(b64, 'base64').toString('utf8');
+  } catch {
+    return null;
+  }
+  const idx = decoded.indexOf(':');
+  if (idx < 0) return null;
+  const rawId = decoded.slice(0, idx);
+  const rawSecret = decoded.slice(idx + 1);
+  const decodeFormComp = s => {
+    try { return decodeURIComponent(s.replace(/\+/g, '%20')); } catch { return s; }
+  };
+  return { clientId: decodeFormComp(rawId), clientSecret: decodeFormComp(rawSecret) };
+}
+
 export function isValidRedirectUri(uri, extraAllowedHosts = []) {
   if (typeof uri !== 'string' || uri.length < 8 || uri.length > 2048) return false;
   let parsed;
@@ -71,17 +141,34 @@ export function isValidRedirectUri(uri, extraAllowedHosts = []) {
   } catch {
     return false;
   }
-  if (parsed.hash) return false;
+  if (parsed.hash || parsed.username || parsed.password) return false;
   const host = parsed.hostname.toLowerCase();
+  if (!host || host.endsWith('.')) return false;
   const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
   if (parsed.protocol === 'http:') return isLoopback;
   if (parsed.protocol !== 'https:') return false;
   if (ALLOWED_REDIRECT_HOSTS.has(host)) return true;
-  if (host.endsWith('.openai.com') || host.endsWith('.chatgpt.com') || host.endsWith('.anthropic.com')) return true;
+  if (ALLOWED_REDIRECT_SUFFIXES.some(suffix => host === suffix.slice(1) || host.endsWith(suffix))) return true;
   for (const extra of extraAllowedHosts) {
-    if (typeof extra === 'string' && extra.toLowerCase() === host) return true;
+    if (matchesAllowedHost(host, extra)) return true;
   }
   return false;
+}
+
+function loadExtraRedirectHosts(dataDir, staticHosts) {
+  const merged = [...staticHosts];
+  try {
+    const file = path.join(dataDir, REDIRECT_HOSTS_FILENAME);
+    if (fs.existsSync(file)) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && item.trim()) merged.push(item.trim());
+        }
+      }
+    }
+  } catch { /* ignore malformed optional override file */ }
+  return merged;
 }
 
 export function createOAuth21Server(options = {}) {
@@ -90,7 +177,8 @@ export function createOAuth21Server(options = {}) {
     throw new Error('oauth_data_dir_required');
   }
   const now = options.now ?? (() => Date.now());
-  const extraAllowedHosts = Array.isArray(options.allowedRedirectHosts) ? options.allowedRedirectHosts : [];
+  const staticAllowedHosts = Array.isArray(options.allowedRedirectHosts) ? options.allowedRedirectHosts : [];
+  const onRejectedRedirect = typeof options.onRejectedRedirect === 'function' ? options.onRejectedRedirect : null;
   const stateFile = path.join(dataDir, 'oauth-state.json');
   const pinFile = path.join(dataDir, 'operator-pin.txt');
   const bearerFile = path.join(dataDir, 'bearer-token.txt');
@@ -115,16 +203,16 @@ export function createOAuth21Server(options = {}) {
     writeAtomic(bearerFile, staticBearerToken + '\n');
   }
 
-  let state = { version: 1, clients: {}, accessTokens: {}, refreshTokens: {} };
+  let state = { version: 1, clients: nullMap(), accessTokens: nullMap(), refreshTokens: nullMap() };
   if (fs.existsSync(stateFile)) {
     try {
       const loaded = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
       if (loaded && typeof loaded === 'object') {
         state = {
           version: 1,
-          clients: loaded.clients && typeof loaded.clients === 'object' ? loaded.clients : {},
-          accessTokens: loaded.accessTokens && typeof loaded.accessTokens === 'object' ? loaded.accessTokens : {},
-          refreshTokens: loaded.refreshTokens && typeof loaded.refreshTokens === 'object' ? loaded.refreshTokens : {},
+          clients: loaded.clients && typeof loaded.clients === 'object' ? nullMap(loaded.clients) : nullMap(),
+          accessTokens: loaded.accessTokens && typeof loaded.accessTokens === 'object' ? nullMap(loaded.accessTokens) : nullMap(),
+          refreshTokens: loaded.refreshTokens && typeof loaded.refreshTokens === 'object' ? nullMap(loaded.refreshTokens) : nullMap(),
         };
       }
     } catch { /* Start clean if corrupted */ }
@@ -182,31 +270,47 @@ export function createOAuth21Server(options = {}) {
       response_types_supported: ['code'],
       response_modes_supported: ['query'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
-      token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+      token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
       code_challenge_methods_supported: ['S256'],
       scopes_supported: ['mcp:tools'],
+      authorization_response_iss_parameter_supported: true,
       service_documentation: 'https://github.com/1235357/agent-continue',
     };
   }
+
+  const pinFailures = { windowStart: 0, count: 0, lockedUntil: 0 };
 
   function handleRegister(body) {
     pruneExpired();
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return { status: 400, body: { error: 'invalid_client_metadata', error_description: 'JSON object required.' } };
     }
+    const allowedHosts = loadExtraRedirectHosts(dataDir, staticAllowedHosts);
     const rawRedirects = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
-    if (!rawRedirects.length || rawRedirects.length > 10 || !rawRedirects.every(u => isValidRedirectUri(u, extraAllowedHosts))) {
+    const invalidRedirects = rawRedirects.filter(u => !isValidRedirectUri(u, allowedHosts));
+    if (!rawRedirects.length || rawRedirects.length > 10 || invalidRedirects.length > 0) {
+      if (onRejectedRedirect) {
+        for (const bad of invalidRedirects) {
+          try {
+            const h = new URL(String(bad)).hostname.toLowerCase();
+            if (h) onRejectedRedirect(h);
+          } catch { /* ignore unparseable URI */ }
+        }
+      }
       return {
         status: 400,
-        body: { error: 'invalid_redirect_uri', error_description: 'At least one valid ChatGPT/Claude/loopback redirect_uri is required.' },
+        body: { error: 'invalid_redirect_uri', error_description: 'At least one valid ChatGPT / Gemini / Claude / loopback redirect_uri is required.' },
       };
     }
     const clientName = typeof body.client_name === 'string' && body.client_name.trim()
       ? body.client_name.trim().slice(0, 120)
       : 'MCP Client';
-    const tokenEndpointAuthMethod = body.token_endpoint_auth_method === 'client_secret_post' ? 'client_secret_post' : 'none';
+    const requestedAuth = body.token_endpoint_auth_method;
+    const tokenEndpointAuthMethod = (requestedAuth === 'client_secret_post' || requestedAuth === 'client_secret_basic')
+      ? requestedAuth
+      : 'none';
     const clientId = 'ac_client_' + generateToken(16);
-    const clientSecret = tokenEndpointAuthMethod === 'client_secret_post' ? 'ac_sec_' + generateToken(24) : undefined;
+    const clientSecret = tokenEndpointAuthMethod !== 'none' ? 'ac_sec_' + generateToken(24) : undefined;
     const issuedAt = Math.floor(now() / 1000);
     const record = {
       client_id: clientId,
@@ -235,7 +339,7 @@ export function createOAuth21Server(options = {}) {
     const scope = params.get('scope') || 'mcp:tools';
     const resource = params.get('resource') || '';
 
-    const client = state.clients[clientId];
+    const client = hasOwnKey(state.clients, clientId) ? state.clients[clientId] : null;
     if (!client) {
       return { ok: false, status: 400, message: 'Unknown client_id. Complete Dynamic Client Registration first.' };
     }
@@ -259,6 +363,10 @@ export function createOAuth21Server(options = {}) {
         contentType: 'text/html; charset=utf-8',
         body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorization Error</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;margin:0}main{max-width:460px;background:#1e293b;border:1px solid #334155;border-radius:14px;padding:24px}h1{margin:0 0 12px;font-size:20px;color:#f87171}</style></head><body><main><h1>Authorization Error</h1><p>${escapeHtml(checked.message)}</p></main></body></html>`,
       };
+    }
+    pruneExpired();
+    if (pendingForms.size >= 256) {
+      pendingForms.delete(pendingForms.keys().next().value);
     }
     const nonce = generateToken(24);
     pendingForms.set(nonce, {
@@ -303,13 +411,14 @@ export function createOAuth21Server(options = {}) {
   <main>
     <span class="badge">Agent Continue Windows Bridge · OAuth 2.1</span>
     <h1>Authorize Remote Windows Control?</h1>
-    <p>An AI client is requesting permission to call your 18-tool local Windows &amp; OpenSSH Bridge on this PC.</p>
+    <p>An AI client is requesting permission to call your local Windows Bridge (PowerShell, files, SSH, and optional Desktop Computer Use) on this PC.</p>
     <div class="meta">
       <div><strong>Client:</strong> ${escapeHtml(checked.client.client_name)}</div>
+      <div><strong>Redirect host:</strong> ${escapeHtml((() => { try { return new URL(checked.redirectUri).host; } catch { return checked.redirectUri; } })())}</div>
       <div><strong>Redirect:</strong> ${escapeHtml(checked.redirectUri)}</div>
       <div><strong>Scope:</strong> ${escapeHtml(checked.scope)}</div>
     </div>
-    <div class="warn">Only approve if you initiated this connection from your own ChatGPT / Dot / Claude account. Enter the local Operator PIN from your Windows system tray or <code>operator-pin.txt</code>.</div>
+    <div class="warn">Only approve if you initiated this connection from your own ChatGPT / Gemini / Claude / MCP account. Enter the local Operator PIN from your Windows system tray or <code>operator-pin.txt</code>.</div>
     ${errorMessage ? `<div class="err">${escapeHtml(errorMessage)}</div>` : ''}
     <form method="POST" action="/oauth/authorize">
       <input type="hidden" name="nonce" value="${escapeHtml(nonce)}">
@@ -326,24 +435,47 @@ export function createOAuth21Server(options = {}) {
     return { status: 200, contentType: 'text/html; charset=utf-8', body: html };
   }
 
-  function handleAuthorizePost(formParams) {
+  function handleAuthorizePost(formParams, publicOrigin = '') {
     pruneExpired();
+    const ts = now();
+    if (ts < pinFailures.lockedUntil) {
+      return {
+        status: 429,
+        contentType: 'text/html; charset=utf-8',
+        body: '<!doctype html><html lang="en"><body><h1>Too many attempts</h1><p>Too many invalid Operator PIN attempts. Try again later.</p></body></html>',
+      };
+    }
     const nonce = formParams.get('nonce') || '';
     const decision = formParams.get('decision') || 'deny';
     const submittedPin = formParams.get('pin') || '';
     const pending = pendingForms.get(nonce);
     if (!pending) {
-      return { status: 400, contentType: 'text/html; charset=utf-8', body: '<h1>Authorization session expired. Please retry from ChatGPT.</h1>' };
+      return { status: 400, contentType: 'text/html; charset=utf-8', body: '<h1>Authorization session expired. Please retry from your assistant.</h1>' };
     }
     pendingForms.delete(nonce);
 
     const redirect = new URL(pending.redirectUri);
+    const cleanIssuer = typeof publicOrigin === 'string' && publicOrigin ? publicOrigin.replace(/\/+$/, '') : '';
     if (decision !== 'approve') {
       redirect.searchParams.set('error', 'access_denied');
       if (pending.stateParam) redirect.searchParams.set('state', pending.stateParam);
+      if (cleanIssuer) redirect.searchParams.set('iss', cleanIssuer);
       return { status: 302, location: redirect.toString() };
     }
     if (!safeEqual(normalizePin(submittedPin), normalizePin(operatorPin))) {
+      if (ts - pinFailures.windowStart >= PIN_WINDOW_MS) {
+        pinFailures.windowStart = ts;
+        pinFailures.count = 0;
+      }
+      pinFailures.count += 1;
+      if (pinFailures.count >= MAX_PIN_FAILURES) {
+        pinFailures.lockedUntil = ts + PIN_LOCKOUT_MS;
+        return {
+          status: 429,
+          contentType: 'text/html; charset=utf-8',
+          body: '<!doctype html><html lang="en"><body><h1>Too many attempts</h1><p>Too many invalid Operator PIN attempts. Try again later.</p></body></html>',
+        };
+      }
       const retryParams = new URLSearchParams({
         client_id: pending.clientId,
         redirect_uri: pending.redirectUri,
@@ -356,6 +488,9 @@ export function createOAuth21Server(options = {}) {
       });
       return renderAuthorizeGet(retryParams, 'Invalid Operator PIN. Check your Windows tray or %LOCALAPPDATA%\\AgentContinueBridge\\operator-pin.txt.');
     }
+    pinFailures.windowStart = 0;
+    pinFailures.count = 0;
+    pinFailures.lockedUntil = 0;
     const code = 'ac_code_' + generateToken(24);
     authCodes.set(code, {
       clientId: pending.clientId,
@@ -363,10 +498,11 @@ export function createOAuth21Server(options = {}) {
       codeChallenge: pending.codeChallenge,
       scope: pending.scope,
       resource: pending.resource,
-      expiresAt: now() + AUTH_CODE_TTL_MS,
+      expiresAt: ts + AUTH_CODE_TTL_MS,
     });
     redirect.searchParams.set('code', code);
     if (pending.stateParam) redirect.searchParams.set('state', pending.stateParam);
+    if (cleanIssuer) redirect.searchParams.set('iss', cleanIssuer);
     return { status: 302, location: redirect.toString() };
   }
 
@@ -396,11 +532,19 @@ export function createOAuth21Server(options = {}) {
     };
   }
 
-  function handleToken(params) {
+  function handleToken(params, authHeader = '') {
     pruneExpired();
     const grantType = params.get('grant_type') || '';
-    const clientId = params.get('client_id') || '';
-    const clientSecret = params.get('client_secret') || '';
+    const basic = parseBasicAuthHeader(authHeader);
+    const paramClientId = params.get('client_id') || '';
+    if (basic && paramClientId && basic.clientId !== paramClientId) {
+      return { status: 401, body: { error: 'invalid_client' } };
+    }
+    if (basic && params.has('client_secret')) {
+      return { status: 400, body: { error: 'invalid_request', error_description: 'Cannot mix HTTP Basic and body client authentication.' } };
+    }
+    const clientId = paramClientId || basic?.clientId || '';
+    const clientSecret = params.get('client_secret') || basic?.clientSecret || '';
 
     if (grantType === 'authorization_code') {
       const code = params.get('code') || '';
@@ -412,9 +556,17 @@ export function createOAuth21Server(options = {}) {
       if (rec.clientId !== clientId || rec.redirectUri !== redirectUri) {
         return { status: 400, body: { error: 'invalid_grant', error_description: 'client_id or redirect_uri mismatch.' } };
       }
-      const client = state.clients[clientId];
+      const client = hasOwnKey(state.clients, clientId) ? state.clients[clientId] : null;
       if (!client) return { status: 400, body: { error: 'invalid_client' } };
-      if (client.token_endpoint_auth_method === 'client_secret_post' && !safeEqual(clientSecret, client.client_secret || '')) {
+      if (client.token_endpoint_auth_method === 'client_secret_basic' && !basic) {
+        return { status: 401, body: { error: 'invalid_client' } };
+      }
+      if (client.token_endpoint_auth_method === 'client_secret_post' && basic) {
+        return { status: 401, body: { error: 'invalid_client' } };
+      }
+      const requiresSecret = client.token_endpoint_auth_method === 'client_secret_post'
+        || client.token_endpoint_auth_method === 'client_secret_basic';
+      if (requiresSecret && !safeEqual(clientSecret, client.client_secret || '')) {
         return { status: 401, body: { error: 'invalid_client' } };
       }
       if (!codeVerifier || !safeEqual(sha256Base64Url(codeVerifier), rec.codeChallenge)) {
@@ -425,15 +577,23 @@ export function createOAuth21Server(options = {}) {
 
     if (grantType === 'refresh_token') {
       const refreshToken = params.get('refresh_token') || '';
-      const rec = state.refreshTokens[refreshToken];
-      if (!rec || rec.expiresAt <= now()) {
+      const rec = hasOwnKey(state.refreshTokens, refreshToken) ? state.refreshTokens[refreshToken] : null;
+      if (!rec || typeof rec !== 'object' || typeof rec.expiresAt !== 'number' || rec.expiresAt <= now() || !hasOwnKey(state.clients, rec.clientId)) {
         return { status: 400, body: { error: 'invalid_grant', error_description: 'Refresh token invalid or expired.' } };
       }
       if (clientId && rec.clientId !== clientId) {
         return { status: 400, body: { error: 'invalid_grant', error_description: 'client_id mismatch.' } };
       }
       const client = state.clients[rec.clientId];
-      if (client?.token_endpoint_auth_method === 'client_secret_post' && !safeEqual(clientSecret, client.client_secret || '')) {
+      if (client.token_endpoint_auth_method === 'client_secret_basic' && !basic) {
+        return { status: 401, body: { error: 'invalid_client' } };
+      }
+      if (client.token_endpoint_auth_method === 'client_secret_post' && basic) {
+        return { status: 401, body: { error: 'invalid_client' } };
+      }
+      const requiresSecret = client.token_endpoint_auth_method === 'client_secret_post'
+        || client.token_endpoint_auth_method === 'client_secret_basic';
+      if (requiresSecret && !safeEqual(clientSecret, client.client_secret || '')) {
         return { status: 401, body: { error: 'invalid_client' } };
       }
       delete state.refreshTokens[refreshToken];
@@ -446,8 +606,8 @@ export function createOAuth21Server(options = {}) {
   function handleRevoke(params) {
     const token = params.get('token') || '';
     let changed = false;
-    if (state.accessTokens[token]) { delete state.accessTokens[token]; changed = true; }
-    if (state.refreshTokens[token]) { delete state.refreshTokens[token]; changed = true; }
+    if (hasOwnKey(state.accessTokens, token)) { delete state.accessTokens[token]; changed = true; }
+    if (hasOwnKey(state.refreshTokens, token)) { delete state.refreshTokens[token]; changed = true; }
     if (changed) persistState();
     return { status: 200, body: { revoked: true } };
   }
@@ -463,7 +623,7 @@ export function createOAuth21Server(options = {}) {
       return { ok: true, principal: 'static-bearer', scope: 'mcp:tools' };
     }
     for (const [storedToken, rec] of Object.entries(state.accessTokens)) {
-      if (safeEqual(token, storedToken) && rec.expiresAt > now()) {
+      if (safeEqual(token, storedToken) && rec && typeof rec.expiresAt === 'number' && rec.expiresAt > now() && hasOwnKey(state.clients, rec.clientId)) {
         const clientName = state.clients[rec.clientId]?.client_name || rec.clientId;
         return { ok: true, principal: `oauth:${clientName}`, clientId: rec.clientId, scope: rec.scope };
       }
@@ -472,8 +632,8 @@ export function createOAuth21Server(options = {}) {
   }
 
   function revokeAll({ rotateStaticBearer = true } = {}) {
-    state.accessTokens = {};
-    state.refreshTokens = {};
+    state.accessTokens = nullMap();
+    state.refreshTokens = nullMap();
     authCodes.clear();
     pendingForms.clear();
     if (rotateStaticBearer) {
