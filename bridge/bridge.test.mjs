@@ -624,7 +624,7 @@ test('Multi-assistant OAuth 2.1: Gemini & Claude redirect URIs, RFC 9207 iss, cl
     assert.equal(asMeta.authorization_response_iss_parameter_supported, true);
     assert.ok(asMeta.token_endpoint_auth_methods_supported.includes('client_secret_basic'));
 
-    // 2. Rejected redirect host records sanitized audit entry & returns 400
+    // 2. Rejected redirect host records sanitized audit entry with host summary & returns 400
     const badDcr = await fetch(`${base}/oauth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -634,9 +634,56 @@ test('Multi-assistant OAuth 2.1: Gemini & Claude redirect URIs, RFC 9207 iss, cl
     const audit = await (await fetch(`${base}/api/audit`, {
       headers: { 'X-Bridge-Local-Token': localControlToken },
     })).json();
-    assert.ok(audit.entries.some(e => e.tool === 'oauth_redirect' && e.outcome === 'blocked'));
+    assert.ok(audit.entries.some(e => e.tool === 'oauth_redirect' && e.outcome === 'blocked' && e.summary.includes('untrusted.example.org')));
 
-    // 3. Gemini, Claude, and custom allowed-redirect-hosts.json clients register cleanly
+    // 3. Gemini (including live 6-URI DCR batch with oauth-redirect-test.googleusercontent.com), Claude, and custom allowlisted clients register cleanly
+    const geminiSixUris = await fetch(`${base}/oauth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Gemini Web App 6-URI DCR',
+        redirect_uris: [
+          'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test',
+          'https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-test',
+          'https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-test',
+          'https://oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-test',
+          'https://oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-test',
+          'https://oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-test',
+        ],
+      }),
+    });
+    assert.equal(geminiSixUris.status, 201, 'Gemini 6-URI DCR batch including oauth-redirect-test.googleusercontent.com must succeed');
+
+    // Dual-origin resolvePublicOrigin: routes active backup Host safely and rejects forged Host header
+    bridge.setPublicEndpoint({
+      enabled: true,
+      provider: 'cloudflare-worker',
+      state: 'running',
+      url: 'https://worker-primary.example.dev',
+      backup: {
+        enabled: true,
+        provider: 'cloudflare-quick',
+        mode: 'dual-active',
+        state: 'running',
+        url: 'https://backup-tunnel.trycloudflare.com',
+      },
+    });
+    const backupMeta = await (await fetch(`${base}/.well-known/oauth-protected-resource`, {
+      headers: { 'X-Forwarded-Host': 'backup-tunnel.trycloudflare.com' },
+    })).json();
+    assert.equal(backupMeta.resource, 'https://backup-tunnel.trycloudflare.com/mcp');
+    const forgedMeta = await (await fetch(`${base}/.well-known/oauth-authorization-server`, {
+      headers: { 'X-Forwarded-Host': 'evil.example' },
+    })).json();
+    assert.equal(forgedMeta.issuer, 'https://worker-primary.example.dev');
+    bridge.setPublicEndpoint({
+      enabled: false,
+      provider: 'cloudflare-quick',
+      state: 'stopped',
+      url: '',
+      backup: { enabled: false, state: 'stopped', url: '' },
+    });
+
     for (const [name, redirectUri] of [
       ['Gemini Custom Connector', 'https://vertexaisearch.cloud.google.com/oauth-redirect'],
       ['Gemini RedirectAlt', 'https://oauth-redirect.googleusercontent.com/r/project1'],

@@ -230,6 +230,34 @@
                 </div>
               </div>
 
+              <div class="field-head">
+                <label for="backupProviderSelect" id="backupProviderLabel">备用 / 自动容灾通道（零配额防断线）</label>
+              </div>
+              <select id="backupProviderSelect" class="select-input">
+                <option id="optBackupNone" value="">不启用备线（仅主通道）</option>
+                <option id="optBackupQuick" value="cloudflare-quick">自动容灾：Cloudflare Quick Tunnel（主线 429 / 断连自动顶上，恢复自动收起）</option>
+                <option id="optBackupTailscale" value="tailscale-funnel">双活永久备线：Tailscale Funnel（零 Cloudflare 配额）</option>
+                <option id="optBackupNamed" value="cloudflare-named">双活永久备线：Cloudflare Named Tunnel（零 Workers 配额）</option>
+              </select>
+
+              <div id="backupNamedFields" class="named-grid" hidden>
+                <div>
+                  <label for="backupHostnameInput" id="lblBackupHostname">备线固定域名 (Hostname)</label>
+                  <input id="backupHostnameInput" type="text" autocomplete="off" spellcheck="false" placeholder="backup-mcp.yourdomain.com">
+                </div>
+                <div>
+                  <label for="backupTokenInput" id="lblBackupToken">备线 Cloudflare Tunnel Token（仅传给本机桥接器，不存入扩展）</label>
+                  <input id="backupTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="eyJhIjoi...">
+                </div>
+              </div>
+
+              <div class="tunnel-display" id="backupStatusRow" hidden>
+                <span class="tunnel-label" id="lblBackupStatus">备线状态：</span>
+                <span class="scope-pill off" id="backupStatePill">待命</span>
+                <code id="backupMcpUrlCode" class="tunnel-code">--</code>
+                <button id="copyBackupMcpUrlBtn" type="button" class="secondary-btn small" disabled>复制备线 URL</button>
+              </div>
+
               <div class="cta-row">
                 <button id="enablePublicEndpointBtn" type="button" class="primary-btn">开启公网 HTTPS MCP</button>
                 <button id="disablePublicEndpointBtn" type="button" class="secondary-btn" disabled>关闭公网端口</button>

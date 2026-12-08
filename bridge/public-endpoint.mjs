@@ -10,6 +10,7 @@ export const PINNED_CLOUDFLARED_VERSION = '2026.12.0';
 export const PINNED_CLOUDFLARED_URL = `https://github.com/cloudflare/cloudflared/releases/download/${PINNED_CLOUDFLARED_VERSION}/cloudflared-windows-amd64.exe`;
 export const PINNED_CLOUDFLARED_SHA256 = 'd0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba';
 export const PUBLIC_ENDPOINT_PROVIDERS = new Set(['cloudflare-quick', 'cloudflare-named', 'cloudflare-worker', 'tailscale-funnel']);
+export const BACKUP_ENDPOINT_PROVIDERS = new Set(['cloudflare-quick', 'cloudflare-named', 'tailscale-funnel']);
 
 const CLOUDFLARE_TOKEN_FILE = 'cloudflared-token.txt';
 const WORKER_SECRET_FILE = 'worker-relay-secret.txt';
@@ -80,6 +81,40 @@ export async function ensureCloudflared(options = {}) {
   }
 }
 
+function createEmptyBackupState() {
+  return {
+    enabled: false,
+    provider: '',
+    mode: '',
+    hostname: '',
+    state: 'stopped',
+    activeFailover: false,
+    url: '',
+    mcpUrl: '',
+    stable: false,
+    urlChangedAt: null,
+    detail: '',
+    error: '',
+  };
+}
+
+function inspectTailscaleDns({ detected, tailscalePath, spawnSync }) {
+  const tsExe = tailscalePath || detected.tailscale?.path;
+  if (!tsExe) throw new Error('tailscale_not_installed: Install Tailscale and sign in to use Tailscale Funnel.');
+  const statusRes = spawnSync(tsExe, ['status', '--json'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+  const dnsName = statusRes.status === 0 ? parseTailscaleDnsName(statusRes.stdout) : null;
+  if (!dnsName) throw new Error('tailscale_not_signed_in: Sign in to Tailscale before enabling Funnel.');
+  return { tsExe, dnsName };
+}
+
+function runTailscaleFunnelOff({ tsExe, spawnSync }) {
+  if (!tsExe) return;
+  const offRes = spawnSync(tsExe, ['funnel', '--https=443', 'off'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+  if (offRes.status !== 0) {
+    spawnSync(tsExe, ['funnel', 'reset'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+  }
+}
+
 export function createPublicEndpointManager(options = {}) {
   const dataDir = options.dataDir;
   if (typeof dataDir !== 'string' || !dataDir) {
@@ -95,29 +130,42 @@ export function createPublicEndpointManager(options = {}) {
   const initialBackoffMs = options.initialBackoffMs ?? 3000;
   const maxBackoffMs = options.maxBackoffMs ?? 30000;
   const quickTunnelTimeoutMs = options.quickTunnelTimeoutMs ?? 30000;
+  const namedStandDownMs = options.namedStandDownMs ?? 5000;
   const onUpdate = typeof options.onUpdate === 'function' ? options.onUpdate : () => {};
 
   const tokenFile = path.join(dataDir, CLOUDFLARE_TOKEN_FILE);
   const workerSecretFile = path.join(dataDir, WORKER_SECRET_FILE);
   let tailscaleExeUsed = '';
+  let backupTailscaleExeUsed = '';
 
   function teardownTailscaleFunnel() {
-    if (state.provider !== 'tailscale-funnel' || !state.enabled) return;
-    const detected = detectAvailableTransports({ env, platform, spawnSync: runSpawnSync });
-    const tsExe = tailscaleExeUsed || options.tailscalePath || detected.tailscale?.path;
-    if (!tsExe) return;
-    const offRes = runSpawnSync(tsExe, ['funnel', '--https=443', 'off'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
-    if (offRes.status !== 0) {
-      runSpawnSync(tsExe, ['funnel', 'reset'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+    if (state.provider === 'tailscale-funnel' && state.enabled) {
+      const detected = detectAvailableTransports({ env, platform, spawnSync: runSpawnSync });
+      runTailscaleFunnelOff({ tsExe: tailscaleExeUsed || options.tailscalePath || detected.tailscale?.path, spawnSync: runSpawnSync });
     }
   }
+
+  function teardownBackupTailscaleFunnel() {
+    if (backupState.provider === 'tailscale-funnel' && backupState.enabled && backupState.state === 'running') {
+      const detected = detectAvailableTransports({ env, platform, spawnSync: runSpawnSync });
+      runTailscaleFunnelOff({ tsExe: backupTailscaleExeUsed || options.tailscalePath || detected.tailscale?.path, spawnSync: runSpawnSync });
+    }
+  }
+
   let restartTimer = null;
+  let backupRestartTimer = null;
+  let namedStandDownTimer = null;
   let runGeneration = 0;
+  let backupGeneration = 0;
   let pendingWorkerSeq = 0;
   let child = null;
+  let backupChild = null;
   let workerRelayClient = null;
+  let failoverThreshold = 3;
+  let backupCloudflaredExe = '';
   const pendingWorkerClients = new Set();
 
+  let backupState = createEmptyBackupState();
   let state = {
     enabled: false,
     provider: 'cloudflare-quick',
@@ -129,12 +177,23 @@ export function createPublicEndpointManager(options = {}) {
     urlChangedAt: null,
     detail: 'Public HTTPS endpoint disabled (loopback & OpenAI tunnel unaffected).',
     error: '',
+    backup: createEmptyBackupState(),
   };
 
+  function snapshotState() {
+    return { ...state, backup: { ...backupState } };
+  }
+
   function emit(next = {}) {
-    state = { ...state, ...next };
-    onUpdate({ ...state });
-    return { ...state };
+    state = { ...state, ...next, backup: { ...backupState } };
+    const snap = snapshotState();
+    onUpdate(snap);
+    return snap;
+  }
+
+  function emitBackup(nextBackup = {}) {
+    backupState = { ...backupState, ...nextBackup };
+    return emit({});
   }
 
   function stopPendingWorkerClients(exceptClient = null) {
@@ -146,6 +205,10 @@ export function createPublicEndpointManager(options = {}) {
   }
 
   function clearRuntimeTimersAndChild() {
+    if (namedStandDownTimer) {
+      clearTimeout(namedStandDownTimer);
+      namedStandDownTimer = null;
+    }
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;
@@ -159,6 +222,18 @@ export function createPublicEndpointManager(options = {}) {
       const client = workerRelayClient;
       workerRelayClient = null;
       try { client.stop(); } catch { /* ignore */ }
+    }
+  }
+
+  function clearBackupRuntimeTimersAndChild() {
+    if (backupRestartTimer) {
+      clearTimeout(backupRestartTimer);
+      backupRestartTimer = null;
+    }
+    if (backupChild) {
+      const proc = backupChild;
+      backupChild = null;
+      try { proc.kill(); } catch { /* ignore */ }
     }
   }
 
@@ -193,26 +268,24 @@ export function createPublicEndpointManager(options = {}) {
     writeSecretFile(tokenFile, token);
   }
 
-  async function spawnQuickTunnel(exePath, gen, backoffMs) {
-    if (gen !== runGeneration) return '';
-    clearRuntimeTimersAndChild();
+  async function spawnQuickProcess(exePath, { isCurrentGen, setChild, clearIfSameChild, setTimer, clearExisting, onRunning, onCrash }, backoffMs) {
+    if (!isCurrentGen()) return '';
+    clearExisting();
 
     const proc = runSpawn(exePath, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       env,
     });
-    child = proc;
+    setChild(proc);
 
     const url = await new Promise((resolve, reject) => {
       let settled = false;
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        if (child === proc) {
-          child = null;
-          try { proc.kill(); } catch { /* ignore */ }
-        }
+        clearIfSameChild(proc);
+        try { proc.kill(); } catch { /* ignore */ }
         reject(new Error('cloudflared_quick_tunnel_timeout'));
       }, quickTunnelTimeoutMs);
       timer.unref?.();
@@ -237,99 +310,282 @@ export function createPublicEndpointManager(options = {}) {
       });
     });
 
-    if (gen !== runGeneration) {
+    if (!isCurrentGen()) {
+      clearIfSameChild(proc);
       try { proc.kill(); } catch { /* ignore */ }
       return '';
     }
 
-    emit({
-      enabled: true,
-      provider: 'cloudflare-quick',
-      hostname: '',
-      state: 'running',
-      url,
-      mcpUrl: `${url}/mcp`,
-      stable: false,
-      urlChangedAt: now(),
-      detail: 'Cloudflare Quick Tunnel active (URL changes on restart; reconnect Gemini/Claude if restarted).',
-      error: '',
-    });
+    onRunning(url);
 
     proc.once('exit', code => {
-      if (gen !== runGeneration) return;
-      if (child === proc) child = null;
+      if (!isCurrentGen()) return;
+      clearIfSameChild(proc);
       const nextDelay = Math.min(maxBackoffMs, Math.round(backoffMs * 1.8));
-      emit({
-        state: 'starting',
-        error: `cloudflared_exited:${code}`,
-        detail: `Cloudflare Quick Tunnel exited (code ${code}); restarting in ${Math.round(backoffMs / 1000)}s...`,
-      });
-      restartTimer = setTimeout(() => {
-        restartTimer = null;
-        if (gen !== runGeneration) return;
-        spawnQuickTunnel(exePath, gen, nextDelay).catch(err => {
-          if (gen !== runGeneration) return;
-          emit({
-            state: 'error',
-            url: '',
-            mcpUrl: '',
-            error: String(err?.message || err),
-            detail: `Cloudflare Quick Tunnel restart failed: ${String(err?.message || err)}`,
-          });
-        });
-      }, backoffMs);
-      restartTimer.unref?.();
+      onCrash(code, backoffMs, nextDelay, timer => setTimer(timer));
     });
 
     return url;
   }
 
-  function spawnNamedTunnel(exePath, cleanHost, token, gen, backoffMs) {
-    if (gen !== runGeneration) return;
-    clearRuntimeTimersAndChild();
+  async function spawnQuickTunnel(exePath, gen, backoffMs) {
+    return spawnQuickProcess(exePath, {
+      isCurrentGen: () => gen === runGeneration,
+      setChild: proc => { child = proc; },
+      clearIfSameChild: proc => { if (child === proc) child = null; },
+      setTimer: t => { restartTimer = t; },
+      clearExisting: clearRuntimeTimersAndChild,
+      onRunning: url => {
+        emit({
+          enabled: true,
+          provider: 'cloudflare-quick',
+          hostname: '',
+          state: 'running',
+          url,
+          mcpUrl: `${url}/mcp`,
+          stable: false,
+          urlChangedAt: now(),
+          detail: 'Cloudflare Quick Tunnel active (URL changes on restart; reconnect Gemini/Claude if restarted).',
+          error: '',
+        });
+      },
+      onCrash: (code, delayMs, nextDelay, registerTimer) => {
+        emit({
+          state: 'starting',
+          error: `cloudflared_exited:${code}`,
+          detail: `Cloudflare Quick Tunnel exited (code ${code}); restarting in ${Math.round(delayMs / 1000)}s...`,
+        });
+        const timer = setTimeout(() => {
+          restartTimer = null;
+          if (gen !== runGeneration) return;
+          spawnQuickTunnel(exePath, gen, nextDelay).catch(err => {
+            if (gen !== runGeneration) return;
+            emit({
+              state: 'error',
+              url: '',
+              mcpUrl: '',
+              error: String(err?.message || err),
+              detail: `Cloudflare Quick Tunnel restart failed: ${String(err?.message || err)}`,
+            });
+          });
+        }, delayMs);
+        timer.unref?.();
+        registerTimer(timer);
+      },
+    }, backoffMs);
+  }
+
+  async function spawnBackupQuickTunnel(exePath, bGen, backoffMs) {
+    if (bGen !== backupGeneration) return '';
+    emitBackup({
+      enabled: true,
+      provider: 'cloudflare-quick',
+      mode: 'auto-failover',
+      state: 'starting',
+      activeFailover: true,
+      error: '',
+      detail: 'Primary relay unavailable; starting automatic Quick Tunnel failover...',
+    });
+    try {
+      return await spawnQuickProcess(exePath, {
+        isCurrentGen: () => bGen === backupGeneration && backupState.enabled && backupState.mode === 'auto-failover',
+        setChild: proc => { backupChild = proc; },
+        clearIfSameChild: proc => { if (backupChild === proc) backupChild = null; },
+        setTimer: t => { backupRestartTimer = t; },
+        clearExisting: clearBackupRuntimeTimersAndChild,
+        onRunning: url => {
+          emitBackup({
+            enabled: true,
+            provider: 'cloudflare-quick',
+            mode: 'auto-failover',
+            hostname: '',
+            state: 'running',
+            activeFailover: true,
+            url,
+            mcpUrl: `${url}/mcp`,
+            stable: false,
+            urlChangedAt: now(),
+            detail: `Auto-failover Quick Tunnel active at ${url} (will stand down automatically when primary recovers).`,
+            error: '',
+          });
+        },
+        onCrash: (code, delayMs, nextDelay, registerTimer) => {
+          emitBackup({
+            state: 'starting',
+            activeFailover: true,
+            error: `cloudflared_exited:${code}`,
+            detail: `Failover Quick Tunnel exited (code ${code}); restarting in ${Math.round(delayMs / 1000)}s...`,
+          });
+          const timer = setTimeout(() => {
+            backupRestartTimer = null;
+            if (bGen !== backupGeneration || !backupState.enabled) return;
+            spawnBackupQuickTunnel(exePath, bGen, nextDelay).catch(() => {});
+          }, delayMs);
+          timer.unref?.();
+          registerTimer(timer);
+        },
+      }, backoffMs);
+    } catch (err) {
+      if (bGen === backupGeneration && backupState.enabled) {
+        emitBackup({
+          state: 'error',
+          activeFailover: true,
+          url: '',
+          mcpUrl: '',
+          error: String(err?.message || err).split(':')[0],
+          detail: `Failover Quick Tunnel failed: ${String(err?.message || err)}`,
+        });
+      }
+      return '';
+    }
+  }
+
+  function spawnNamedProcess(exePath, cleanHost, token, { isCurrentGen, setChild, clearIfSameChild, setTimer, clearExisting, onStart, onExit }, backoffMs, crashCount = 0) {
+    if (!isCurrentGen()) return;
+    clearExisting();
 
     const proc = runSpawn(exePath, ['tunnel', '--no-autoupdate', 'run'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       env: { ...env, TUNNEL_TOKEN: token },
     });
-    child = proc;
+    setChild(proc);
 
     const url = `https://${cleanHost}`;
-    emit({
-      enabled: true,
-      provider: 'cloudflare-named',
-      hostname: cleanHost,
-      state: 'running',
-      url,
-      mcpUrl: `${url}/mcp`,
-      stable: true,
-      urlChangedAt: state.url === url ? state.urlChangedAt : now(),
-      detail: `Cloudflare Named Tunnel active at ${url} (stable URL; token passed via env).`,
-      error: '',
-    });
+    onStart(url, cleanHost);
 
     proc.once('exit', code => {
-      if (gen !== runGeneration) return;
-      if (child === proc) child = null;
+      if (!isCurrentGen()) return;
+      clearIfSameChild(proc);
+      const nextCrash = crashCount + 1;
       const nextDelay = Math.min(maxBackoffMs, Math.round(backoffMs * 1.8));
-      emit({
-        state: 'starting',
-        error: `cloudflared_exited:${code}`,
-        detail: `Cloudflare Named Tunnel exited (code ${code}); restarting in ${Math.round(backoffMs / 1000)}s...`,
-      });
-      restartTimer = setTimeout(() => {
-        restartTimer = null;
-        if (gen !== runGeneration) return;
-        const latestToken = readSavedToken() || token;
-        spawnNamedTunnel(exePath, cleanHost, latestToken, gen, nextDelay);
-      }, backoffMs);
-      restartTimer.unref?.();
+      onExit(code, backoffMs, nextDelay, nextCrash, t => setTimer(t));
     });
   }
 
+  function triggerAutoFailoverIfReady() {
+    if (!backupState.enabled || backupState.mode !== 'auto-failover') return;
+    if (backupState.state === 'starting' || backupState.state === 'running') return;
+    if (!backupCloudflaredExe) return;
+    void spawnBackupQuickTunnel(backupCloudflaredExe, backupGeneration, initialBackoffMs);
+  }
+
+  function standDownAutoFailoverIfActive() {
+    if (!backupState.enabled || backupState.mode !== 'auto-failover') return;
+    if (backupState.state === 'standby' && !backupChild && !backupRestartTimer) return;
+    backupGeneration += 1;
+    clearBackupRuntimeTimersAndChild();
+    emitBackup({
+      state: 'standby',
+      activeFailover: false,
+      url: '',
+      mcpUrl: '',
+      error: '',
+      detail: 'Primary recovered; failover Quick Tunnel returned to standby.',
+    });
+  }
+
+  function spawnNamedTunnel(exePath, cleanHost, token, gen, backoffMs, crashCount = 0) {
+    spawnNamedProcess(exePath, cleanHost, token, {
+      isCurrentGen: () => gen === runGeneration,
+      setChild: proc => { child = proc; },
+      clearIfSameChild: proc => { if (child === proc) child = null; },
+      setTimer: t => { restartTimer = t; },
+      clearExisting: clearRuntimeTimersAndChild,
+      onStart: (url, hostVal) => {
+        emit({
+          enabled: true,
+          provider: 'cloudflare-named',
+          hostname: hostVal,
+          state: 'running',
+          url,
+          mcpUrl: `${url}/mcp`,
+          stable: true,
+          urlChangedAt: state.url === url ? state.urlChangedAt : now(),
+          detail: `Cloudflare Named Tunnel active at ${url} (stable URL; token passed via env).`,
+          error: '',
+        });
+        if (crashCount === 0) {
+          standDownAutoFailoverIfActive();
+        } else {
+          if (namedStandDownTimer) clearTimeout(namedStandDownTimer);
+          namedStandDownTimer = setTimeout(() => {
+            namedStandDownTimer = null;
+            if (gen === runGeneration && child) {
+              standDownAutoFailoverIfActive();
+            }
+          }, namedStandDownMs);
+          namedStandDownTimer.unref?.();
+        }
+      },
+      onExit: (code, delayMs, nextDelay, nextCrash, registerTimer) => {
+        if (namedStandDownTimer) {
+          clearTimeout(namedStandDownTimer);
+          namedStandDownTimer = null;
+        }
+        emit({
+          state: 'starting',
+          error: `cloudflared_exited:${code}`,
+          detail: `Cloudflare Named Tunnel exited (code ${code}); restarting in ${Math.round(delayMs / 1000)}s...`,
+        });
+        if (nextCrash >= failoverThreshold) {
+          triggerAutoFailoverIfReady();
+        }
+        const timer = setTimeout(() => {
+          restartTimer = null;
+          if (gen !== runGeneration) return;
+          const latestToken = readSavedToken() || token;
+          spawnNamedTunnel(exePath, cleanHost, latestToken, gen, nextDelay, nextCrash);
+        }, delayMs);
+        timer.unref?.();
+        registerTimer(timer);
+      },
+    }, backoffMs, crashCount);
+  }
+
+  function spawnBackupNamedTunnel(exePath, cleanHost, token, bGen, backoffMs) {
+    spawnNamedProcess(exePath, cleanHost, token, {
+      isCurrentGen: () => bGen === backupGeneration && backupState.enabled,
+      setChild: proc => { backupChild = proc; },
+      clearIfSameChild: proc => { if (backupChild === proc) backupChild = null; },
+      setTimer: t => { backupRestartTimer = t; },
+      clearExisting: clearBackupRuntimeTimersAndChild,
+      onStart: (url, hostVal) => {
+        emitBackup({
+          enabled: true,
+          provider: 'cloudflare-named',
+          mode: 'dual-active',
+          hostname: hostVal,
+          state: 'running',
+          activeFailover: false,
+          url,
+          mcpUrl: `${url}/mcp`,
+          stable: true,
+          urlChangedAt: backupState.url === url ? backupState.urlChangedAt : now(),
+          detail: `Dual-active backup Named Tunnel online at ${url}.`,
+          error: '',
+        });
+      },
+      onExit: (code, delayMs, nextDelay, _nextCrash, registerTimer) => {
+        emitBackup({
+          state: 'starting',
+          error: `cloudflared_exited:${code}`,
+          detail: `Backup Named Tunnel exited (code ${code}); restarting in ${Math.round(delayMs / 1000)}s...`,
+        });
+        const timer = setTimeout(() => {
+          backupRestartTimer = null;
+          if (bGen !== backupGeneration || !backupState.enabled) return;
+          const latestToken = readSavedToken() || token;
+          spawnBackupNamedTunnel(exePath, cleanHost, latestToken, bGen, nextDelay);
+        }, delayMs);
+        timer.unref?.();
+        registerTimer(timer);
+      },
+    }, backoffMs, 0);
+  }
+
   return {
-    getState: () => ({ ...state }),
+    getState: () => snapshotState(),
 
     async enable(req = {}) {
       const provider = String(req.provider || 'cloudflare-quick').trim();
@@ -337,22 +593,157 @@ export function createPublicEndpointManager(options = {}) {
         throw new Error(`unsupported_public_endpoint_provider:${provider}`);
       }
 
+      const rawBackup = typeof req.backupProvider === 'string' ? req.backupProvider.trim() : '';
+      if (rawBackup && !BACKUP_ENDPOINT_PROVIDERS.has(rawBackup)) {
+        throw new Error(`unsupported_backup_endpoint_provider:${rawBackup}`);
+      }
+      if (rawBackup && rawBackup === provider) {
+        throw new Error('backup_provider_matches_primary: Standby backup tunnel must use a different provider than the primary.');
+      }
+
+      const thresholdVal = Number.isFinite(Number(req.failoverThreshold))
+        ? Math.max(1, Math.min(10, Math.round(Number(req.failoverThreshold))))
+        : 3;
+
+      const allowDownload = req.allowDownload !== false;
+      const detected = detectAvailableTransports({ env, platform, spawnSync: runSpawnSync });
+
+      let backupPrepared = { provider: '', mode: '' };
+      if (rawBackup === 'cloudflare-quick') {
+        const exe = await ensureCloudflared({
+          dataDir, env, platform, fetch: fetchImpl, spawnSync: runSpawnSync,
+          allowDownload, cloudflaredPath: options.cloudflaredPath,
+        });
+        backupPrepared = { provider: 'cloudflare-quick', mode: 'auto-failover', cloudflaredExe: exe };
+      } else if (rawBackup === 'cloudflare-named') {
+        const cleanBackupHost = normalizePublicHostname(req.backupHostname || '');
+        if (!cleanBackupHost) {
+          throw new Error('invalid_public_hostname: Provide a valid HTTPS domain hostname for backup Named Tunnel.');
+        }
+        const suppliedBackupTok = typeof req.backupCloudflareToken === 'string' ? req.backupCloudflareToken.trim() : '';
+        if (suppliedBackupTok.length > 4096) throw new Error('invalid_cloudflare_token');
+        const effectiveBackupTok = suppliedBackupTok || readSavedToken();
+        if (!effectiveBackupTok) {
+          throw new Error('cloudflare_token_required: Enter your Cloudflare Tunnel token for backup Named Tunnel.');
+        }
+        const exe = await ensureCloudflared({
+          dataDir, env, platform, fetch: fetchImpl, spawnSync: runSpawnSync,
+          allowDownload, cloudflaredPath: options.cloudflaredPath,
+        });
+        backupPrepared = {
+          provider: 'cloudflare-named',
+          mode: 'dual-active',
+          hostname: cleanBackupHost,
+          suppliedToken: suppliedBackupTok,
+          token: effectiveBackupTok,
+          cloudflaredExe: exe,
+        };
+      } else if (rawBackup === 'tailscale-funnel') {
+        const tsInfo = inspectTailscaleDns({
+          detected,
+          tailscalePath: options.tailscalePath,
+          spawnSync: runSpawnSync,
+        });
+        backupPrepared = { provider: 'tailscale-funnel', mode: 'dual-active', ...tsInfo };
+      }
+
+      function activatePreparedBackup() {
+        backupGeneration += 1;
+        const bGen = backupGeneration;
+        clearBackupRuntimeTimersAndChild();
+        failoverThreshold = thresholdVal;
+
+        if (!backupPrepared.provider) {
+          backupCloudflaredExe = '';
+          backupState = createEmptyBackupState();
+          return;
+        }
+        if (backupPrepared.provider === 'cloudflare-quick') {
+          backupCloudflaredExe = backupPrepared.cloudflaredExe;
+          backupState = {
+            enabled: true,
+            provider: 'cloudflare-quick',
+            mode: 'auto-failover',
+            hostname: '',
+            state: 'standby',
+            activeFailover: false,
+            url: '',
+            mcpUrl: '',
+            stable: false,
+            urlChangedAt: null,
+            detail: `Auto-failover standby ready (activates on HTTP 429 or ${thresholdVal} consecutive primary disconnects).`,
+            error: '',
+          };
+          return;
+        }
+        if (backupPrepared.provider === 'cloudflare-named') {
+          backupCloudflaredExe = '';
+          if (backupPrepared.suppliedToken) writeSavedToken(backupPrepared.suppliedToken);
+          spawnBackupNamedTunnel(backupPrepared.cloudflaredExe, backupPrepared.hostname, backupPrepared.token, bGen, initialBackoffMs);
+          return;
+        }
+        if (backupPrepared.provider === 'tailscale-funnel') {
+          backupCloudflaredExe = '';
+          backupTailscaleExeUsed = backupPrepared.tsExe;
+          const funnelRes = runSpawnSync(backupPrepared.tsExe, ['funnel', '--bg', `http://127.0.0.1:${port}`], {
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 15000,
+          });
+          if (funnelRes.status !== 0) {
+            backupState = {
+              enabled: true,
+              provider: 'tailscale-funnel',
+              mode: 'dual-active',
+              hostname: backupPrepared.dnsName,
+              state: 'error',
+              activeFailover: false,
+              url: '',
+              mcpUrl: '',
+              stable: true,
+              urlChangedAt: null,
+              error: 'tailscale_funnel_failed',
+              detail: `Backup Tailscale Funnel failed: ${(funnelRes.stderr || funnelRes.stdout || '').trim().slice(0, 200)}`,
+            };
+            return;
+          }
+          const url = `https://${backupPrepared.dnsName}`;
+          backupState = {
+            enabled: true,
+            provider: 'tailscale-funnel',
+            mode: 'dual-active',
+            hostname: backupPrepared.dnsName,
+            state: 'running',
+            activeFailover: false,
+            url,
+            mcpUrl: `${url}/mcp`,
+            stable: true,
+            urlChangedAt: now(),
+            detail: `Dual-active backup Tailscale Funnel online at ${url}.`,
+            error: '',
+          };
+        }
+      }
+
       if (provider === 'tailscale-funnel') {
-        const detected = detectAvailableTransports({ env, platform, spawnSync: runSpawnSync });
-        const tsExe = options.tailscalePath || detected.tailscale?.path;
-        if (!tsExe) throw new Error('tailscale_not_installed: Install Tailscale and sign in to use Tailscale Funnel.');
-        const statusRes = runSpawnSync(tsExe, ['status', '--json'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
-        const dnsName = statusRes.status === 0 ? parseTailscaleDnsName(statusRes.stdout) : null;
-        if (!dnsName) throw new Error('tailscale_not_signed_in: Sign in to Tailscale before enabling Funnel.');
+        const { tsExe, dnsName } = inspectTailscaleDns({
+          detected,
+          tailscalePath: options.tailscalePath,
+          spawnSync: runSpawnSync,
+        });
 
         pendingWorkerSeq += 1;
         runGeneration += 1;
+        backupGeneration += 1;
+        teardownBackupTailscaleFunnel();
         stopPendingWorkerClients();
         clearRuntimeTimersAndChild();
+        clearBackupRuntimeTimersAndChild();
         tailscaleExeUsed = tsExe;
 
         const funnelRes = runSpawnSync(tsExe, ['funnel', '--bg', `http://127.0.0.1:${port}`], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
         if (funnelRes.status !== 0) {
+          backupState = createEmptyBackupState();
           emit({
             enabled: false,
             state: 'error',
@@ -364,6 +755,7 @@ export function createPublicEndpointManager(options = {}) {
           throw new Error(`tailscale_funnel_failed: ${(funnelRes.stderr || funnelRes.stdout || '').trim().slice(0, 240)}`);
         }
         const url = `https://${dnsName}`;
+        activatePreparedBackup();
         return emit({
           enabled: true,
           provider,
@@ -404,6 +796,14 @@ export function createPublicEndpointManager(options = {}) {
           maxBackoffMs: options.maxBackoffMs ?? 30000,
           onState(relayState) {
             if (client !== workerRelayClient) return;
+            if (relayState.state === 'running' && !relayState.error) {
+              standDownAutoFailoverIfActive();
+            } else if (
+              relayState.lastHttpStatus === 429
+              || (relayState.state !== 'running' && (relayState.consecutiveFailures || 0) >= failoverThreshold)
+            ) {
+              triggerAutoFailoverIfReady();
+            }
             emit({
               enabled: true,
               provider: 'cloudflare-worker',
@@ -445,9 +845,11 @@ export function createPublicEndpointManager(options = {}) {
         }
 
         teardownTailscaleFunnel();
+        teardownBackupTailscaleFunnel();
         runGeneration += 1;
         clearRuntimeTimersAndChild();
         workerRelayClient = client;
+        activatePreparedBackup();
         return emit({
           enabled: true,
           provider: 'cloudflare-worker',
@@ -475,27 +877,30 @@ export function createPublicEndpointManager(options = {}) {
         }
         const exe = await ensureCloudflared({
           dataDir, env, platform, fetch: fetchImpl, spawnSync: runSpawnSync,
-          allowDownload: req.allowDownload !== false, cloudflaredPath: options.cloudflaredPath,
+          allowDownload, cloudflaredPath: options.cloudflaredPath,
         });
         if (suppliedToken) writeSavedToken(suppliedToken);
 
         teardownTailscaleFunnel();
+        teardownBackupTailscaleFunnel();
         pendingWorkerSeq += 1;
         runGeneration += 1;
         const gen = runGeneration;
         stopPendingWorkerClients();
         clearRuntimeTimersAndChild();
+        activatePreparedBackup();
         emit({ enabled: true, provider, hostname: cleanHost, state: 'starting', url: '', mcpUrl: '', stable: true, error: '', detail: 'Starting Cloudflare Named Tunnel...' });
         spawnNamedTunnel(exe, cleanHost, effectiveToken, gen, initialBackoffMs);
-        return this.getState();
+        return snapshotState();
       }
 
       const exe = await ensureCloudflared({
         dataDir, env, platform, fetch: fetchImpl, spawnSync: runSpawnSync,
-        allowDownload: req.allowDownload !== false, cloudflaredPath: options.cloudflaredPath,
+        allowDownload, cloudflaredPath: options.cloudflaredPath,
       });
 
       teardownTailscaleFunnel();
+      teardownBackupTailscaleFunnel();
       pendingWorkerSeq += 1;
       runGeneration += 1;
       const gen = runGeneration;
@@ -504,8 +909,15 @@ export function createPublicEndpointManager(options = {}) {
       emit({ enabled: true, provider: 'cloudflare-quick', hostname: '', state: 'starting', url: '', mcpUrl: '', stable: false, error: '', detail: 'Starting Cloudflare Quick Tunnel (ephemeral HTTPS URL)...' });
       try {
         await spawnQuickTunnel(exe, gen, initialBackoffMs);
+        if (gen === runGeneration) {
+          activatePreparedBackup();
+        }
       } catch (err) {
         if (gen === runGeneration) {
+          backupGeneration += 1;
+          clearBackupRuntimeTimersAndChild();
+          backupCloudflaredExe = '';
+          backupState = createEmptyBackupState();
           emit({
             enabled: false,
             state: 'error',
@@ -517,15 +929,20 @@ export function createPublicEndpointManager(options = {}) {
         }
         throw err;
       }
-      return this.getState();
+      return snapshotState();
     },
 
     async disable({ clearSecrets = false } = {}) {
       pendingWorkerSeq += 1;
       runGeneration += 1;
+      backupGeneration += 1;
       teardownTailscaleFunnel();
+      teardownBackupTailscaleFunnel();
       stopPendingWorkerClients();
       clearRuntimeTimersAndChild();
+      clearBackupRuntimeTimersAndChild();
+      backupCloudflaredExe = '';
+      backupState = createEmptyBackupState();
       if (clearSecrets) {
         try { fs.rmSync(tokenFile, { force: true }); } catch { /* ignore */ }
         try { fs.rmSync(workerSecretFile, { force: true }); } catch { /* ignore */ }

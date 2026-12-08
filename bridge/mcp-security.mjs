@@ -306,6 +306,7 @@ export function createSecurityGuard(options = {}) {
     if (toolName === 'ssh_exec' || toolName === 'research_ssh') {
       return sanitizeAuditString(`${args.host || args.target || ''}: ${args.command || ''}`, 120);
     }
+    if (toolName === 'oauth_redirect') return sanitizeAuditString(args.host || '', 120);
     if (typeof args.path === 'string') return sanitizeAuditString(args.path, 120);
     if (typeof args.source === 'string') return sanitizeAuditString(`${args.source} -> ${args.destination || ''}`, 120);
     if (typeof args.command === 'string') return sanitizeAuditString(args.command, 120);

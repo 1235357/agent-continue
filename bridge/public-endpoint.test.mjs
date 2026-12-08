@@ -399,3 +399,186 @@ test('createPublicEndpointManager supports Quick Tunnel auto-restart, Named Tunn
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('createPublicEndpointManager supports auto-failover standby, dual-active zero-quota backups, and fail-closed cleanup', async () => {
+  const dataDir = makeTempDir('ac-public-failover-');
+  const fakeCloudflared = path.join(dataDir, 'fake-cloudflared.exe');
+  fs.writeFileSync(fakeCloudflared, 'stub', 'utf8');
+  const { spawn, children } = makeFakeSpawn();
+  const tsCommands = [];
+  let workerClient = null;
+  let tick = 5000;
+
+  const mgr = createPublicEndpointManager({
+    dataDir,
+    port: 39140,
+    platform: 'win32',
+    cloudflaredPath: fakeCloudflared,
+    tailscalePath: 'fake-tailscale',
+    spawn,
+    spawnSync: (_exe, args) => {
+      if (args[0] === 'status') {
+        return { status: 0, stdout: JSON.stringify({ Self: { DNSName: 'pc-backup.tail99.ts.net.' } }), stderr: '' };
+      }
+      if (args[0] === 'funnel') {
+        tsCommands.push(args);
+        return { status: 0, stdout: 'Funnel OK', stderr: '' };
+      }
+      return { status: 1, stdout: '', stderr: 'unexpected' };
+    },
+    now: () => {
+      tick += 50;
+      return tick;
+    },
+    initialBackoffMs: 15,
+    maxBackoffMs: 40,
+    quickTunnelTimeoutMs: 60,
+    namedStandDownMs: 40,
+    createWorkerRelayClient: opts => {
+      workerClient = {
+        opts,
+        stopped: false,
+        async start() {
+          opts.onState?.({ state: 'running', error: '', consecutiveFailures: 0, lastHttpStatus: null, detail: 'Online' });
+          return { url: opts.relayUrl, mcpUrl: `${opts.relayUrl}/mcp` };
+        },
+        stop() {
+          this.stopped = true;
+        },
+      };
+      return workerClient;
+    },
+  });
+
+  try {
+    // 1. Same backup provider as primary rejects
+    await assert.rejects(
+      () => mgr.enable({ provider: 'cloudflare-quick', backupProvider: 'cloudflare-quick' }),
+      /backup_provider_matches_primary/,
+    );
+    await assert.rejects(
+      () => mgr.enable({ provider: 'tailscale-funnel', backupProvider: 'tailscale-funnel' }),
+      /backup_provider_matches_primary/,
+    );
+
+    // 2. Worker primary + Quick Tunnel auto-failover: immediate trigger on 429 & stand-down on recovery
+    const stInit = await mgr.enable({
+      provider: 'cloudflare-worker',
+      relayUrl: 'https://relay.example.workers.dev',
+      relaySecret: 'failover_test_worker_secret_minimum_32_chars',
+      backupProvider: 'cloudflare-quick',
+      failoverThreshold: 3,
+    });
+    assert.equal(stInit.state, 'running');
+    assert.equal(stInit.backup.enabled, true);
+    assert.equal(stInit.backup.provider, 'cloudflare-quick');
+    assert.equal(stInit.backup.mode, 'auto-failover');
+    assert.equal(stInit.backup.state, 'standby');
+
+    // 1 and 2 non-429 failures keep Quick Tunnel in standby
+    workerClient.opts.onState({ state: 'starting', error: '', consecutiveFailures: 1, lastHttpStatus: null });
+    assert.equal(mgr.getState().backup.state, 'standby');
+    workerClient.opts.onState({ state: 'starting', error: '', consecutiveFailures: 2, lastHttpStatus: null });
+    assert.equal(mgr.getState().backup.state, 'standby');
+
+    // 3rd consecutive failure triggers Quick Tunnel failover
+    workerClient.opts.onState({ state: 'starting', error: '', consecutiveFailures: 3, lastHttpStatus: 502 });
+    await new Promise(r => setTimeout(r, 15));
+    const failoverProc1 = children.at(-1);
+    failoverProc1.stderr.emit('data', Buffer.from('https://standby-1.trycloudflare.com\n'));
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(mgr.getState().backup.state, 'running');
+    assert.equal(mgr.getState().backup.activeFailover, true);
+    assert.equal(mgr.getState().backup.mcpUrl, 'https://standby-1.trycloudflare.com/mcp');
+
+    // Primary recovers -> auto-standdown stops failover child & returns to standby
+    workerClient.opts.onState({ state: 'running', error: '', consecutiveFailures: 0, lastHttpStatus: null });
+    assert.equal(failoverProc1.killed, true);
+    assert.equal(mgr.getState().backup.state, 'standby');
+    assert.equal(mgr.getState().backup.activeFailover, false);
+    assert.equal(mgr.getState().backup.mcpUrl, '');
+
+    // HTTP 429 triggers failover on the very first failure
+    workerClient.opts.onState({ state: 'starting', error: 'worker_relay_quota_exceeded', consecutiveFailures: 1, lastHttpStatus: 429 });
+    await new Promise(r => setTimeout(r, 15));
+    const failoverProc2 = children.at(-1);
+    failoverProc2.stderr.emit('data', Buffer.from('https://quota-backup.trycloudflare.com\n'));
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(mgr.getState().backup.state, 'running');
+    assert.equal(mgr.getState().backup.mcpUrl, 'https://quota-backup.trycloudflare.com/mcp');
+
+    // 3. Dual-active Worker + Tailscale Funnel -> both active, disable({ clearSecrets: true }) turns off Funnel too
+    const stTsDual = await mgr.enable({
+      provider: 'cloudflare-worker',
+      relayUrl: 'https://relay.example.workers.dev',
+      backupProvider: 'tailscale-funnel',
+    });
+    assert.equal(failoverProc2.killed, true);
+    assert.equal(stTsDual.state, 'running');
+    assert.equal(stTsDual.backup.provider, 'tailscale-funnel');
+    assert.equal(stTsDual.backup.mode, 'dual-active');
+    assert.equal(stTsDual.backup.state, 'running');
+    assert.equal(stTsDual.backup.mcpUrl, 'https://pc-backup.tail99.ts.net/mcp');
+
+    // 4. Dual-active Worker + Named Tunnel -> disable({ clearSecrets: true }) cleans everything fail-closed
+    const stNamedDual = await mgr.enable({
+      provider: 'cloudflare-worker',
+      relayUrl: 'https://relay.example.workers.dev',
+      backupProvider: 'cloudflare-named',
+      backupHostname: 'backup.example.com',
+      backupCloudflareToken: 'cf_backup_token_never_exposed',
+    });
+    assert.ok(tsCommands.some(a => a.includes('off')), 'Switching away from Tailscale backup must turn off Funnel');
+    assert.equal(stNamedDual.backup.provider, 'cloudflare-named');
+    assert.equal(stNamedDual.backup.mode, 'dual-active');
+    assert.equal(stNamedDual.backup.state, 'running');
+    assert.equal(stNamedDual.backup.mcpUrl, 'https://backup.example.com/mcp');
+    const namedBackupProc = children.at(-1);
+
+    await mgr.disable({ clearSecrets: true });
+    assert.equal(namedBackupProc.killed, true);
+    assert.equal(fs.existsSync(path.join(dataDir, 'cloudflared-token.txt')), false);
+    assert.equal(fs.existsSync(path.join(dataDir, 'worker-relay-secret.txt')), false);
+    assert.equal(mgr.getState().backup.state, 'stopped');
+
+    // 5. Failed primary Quick Tunnel start must NOT activate backup
+    const failPrimaryP = mgr.enable({
+      provider: 'cloudflare-quick',
+      backupProvider: 'tailscale-funnel',
+    });
+    await new Promise(r => setTimeout(r, 15));
+    children.at(-1).emit('exit', 1);
+    await assert.rejects(failPrimaryP, /cloudflared_exited/);
+    assert.equal(mgr.getState().backup.state, 'stopped');
+
+    // 6. Named Tunnel crash loop activates Quick Tunnel failover and keeps it active across transient restart crashes
+    await mgr.enable({
+      provider: 'cloudflare-named',
+      hostname: 'primary.example.com',
+      cloudflareToken: 'cf_primary_named_tok',
+      backupProvider: 'cloudflare-quick',
+      failoverThreshold: 2,
+    });
+    const named1 = children.at(-1);
+    named1.emit('exit', 1);
+    assert.equal(mgr.getState().backup.state, 'standby');
+    await new Promise(r => setTimeout(r, 25));
+    const named2 = children.at(-1);
+    named2.emit('exit', 1);
+    await new Promise(r => setTimeout(r, 15));
+    const quickOverNamed = children.at(-1);
+    quickOverNamed.stderr.emit('data', Buffer.from('https://over-named.trycloudflare.com\n'));
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(mgr.getState().backup.state, 'running');
+    // Respawned named3 exits right away (< 40ms) -> failover stays running; named4 stays alive > 40ms -> stands down
+    const named3 = children.findLast(p => p._meta.args.includes('run'));
+    named3.emit('exit', 1);
+    assert.equal(mgr.getState().backup.state, 'running');
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(quickOverNamed.killed, true);
+    assert.equal(mgr.getState().backup.state, 'standby');
+  } finally {
+    await mgr.stop({ clearSecrets: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.7.0] - 2026-12-08
+
+### Added
+- **Standby Auto-Failover & Zero-Quota Dual-Active Backup Tunnels (`bridge/public-endpoint.mjs`, `bridge/worker-relay-client.mjs`, `bridge/streamable-http-server.mjs`, `bridge/windows-bridge-cli.mjs`, `connect.html`, `connect.js`)**:
+  - Added `backupProvider` support (`cloudflare-quick` automatic failover, plus zero-Workers-quota dual-active `tailscale-funnel` and `cloudflare-named` backups) alongside primary `cloudflare-worker` / `cloudflare-named` / `tailscale-funnel` / `cloudflare-quick`.
+  - Auto-failover `cloudflare-quick` engages immediately on Cloudflare Workers `HTTP 429` (`worker_relay_quota_exceeded`) or after `failoverThreshold` (`3`) consecutive primary disconnects (or Named Tunnel crash loops), and automatically stands down (`backup.state: "standby"`) once the primary recovers.
+  - Added host-aware `resolvePublicOrigin(req)` matching incoming `Host` / `X-Forwarded-Host` strictly against registered active origins (`publicEndpointUrl`, `backupEndpointUrl`, `publicBaseUrl`) while rejecting forged `Host` headers, plus `backupMcpUrl` / `backupState` in `/readyz`, non-secret `backupProvider` / `backupHostname` boot restore in `bridge-config.json`, fail-closed teardown on `disable({ clearSecrets: true })` / revoke, and interactive backup controls in both `connect.html` Step 3 and local `/ui`.
+  - Documented in `docs/ASSISTANTS.md` & `bridge/README.md` why stateful Streamable HTTP MCP bridges use zero-quota `tailscale-funnel`, `cloudflare-named`, and `cloudflare-quick` auto-failover rather than stateless Vercel Serverless functions.
+
+### Fixed
+- **Google Gemini 6-URI OAuth 2.1 DCR Compatibility (`bridge/oauth-server.mjs`, `bridge/mcp-security.mjs`)**: Added `oauth-redirect-test.googleusercontent.com` to `ALLOWED_REDIRECT_HOSTS`, raised the per-client `redirect_uris` cap from `10` to `16` so Gemini's simultaneous 6-URI Dynamic Client Registration batch (`/r/` + `/a/` across production, sandbox, and test Google redirect hosts) succeeds cleanly, and included sanitized `args.host` in `oauth_redirect` audit log summaries for immediate diagnostics.
+
 ## [4.6.0] - 2026-12-08
 
 ### Added
