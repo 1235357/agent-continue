@@ -213,6 +213,7 @@ async function main() {
           } else if (effectiveMode === 'openai') {
             supervisor = await startTunnelSupervisor({
               mode: 'openai',
+              dataDir: opts.dataDir,
               port: effectivePort,
               openaiProfile: targetProfile,
               tunnelClientPath,
@@ -231,6 +232,7 @@ async function main() {
   try {
     supervisor = await startTunnelSupervisor({
       mode: effectiveMode,
+      dataDir: opts.dataDir,
       port: started.port,
       publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
       cloudflareToken: opts.cloudflareToken || process.env.CLOUDFLARED_TOKEN || '',

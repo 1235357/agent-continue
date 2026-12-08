@@ -51,7 +51,7 @@ const I18N = {
     kbd2Label: '粘贴命令',
     kbd3Label: '回车自动装好并回连本页',
     step2Title: '填入你的 OpenAI API Key',
-    step2Desc: '连接器配对完成后，只需填入你自己的 API Key，即可全自动完成客户端安装、隧道创建、18 工具 MCP 校验与官方 Doctor 体检。',
+    step2Desc: '连接器配对完成后，只需填入你自己的 API Key，即可全自动完成客户端安装、隧道创建、26 工具 MCP（PowerShell + SSH + Computer Use）校验与官方 Doctor 体检。',
     lblApiKey: 'OpenAI API Key',
     adminKeyLink: '获取 Admin Key ↗',
     apiKeyPlaceholder: 'sk-admin-... 或 sk-proj-...',
@@ -89,9 +89,29 @@ const I18N = {
     enterKeyPrompt: '请先输入你的 OpenAI API Key（sk-admin-... 或 sk-proj-...）。',
     pairingSuccess: '本机连接器已自动配对！现在填入 API Key 并点击“一键配置并接通”即可。',
     repairing: '正在执行一键自检与修复…',
-    configuring: '正在全自动安装隧道客户端、配置 18 工具 MCP 并运行官方 Doctor…',
+    configuring: '正在全自动安装隧道客户端、配置 26 工具 MCP（含 Computer Use）并运行官方 Doctor…',
     copiedTunnelId: '已复制 Tunnel ID。',
-    copiedPrompt: '已复制交接提示词，可直接粘贴发送给 Dot / ChatGPT 验证 18 个 Windows 工具。',
+    copiedPrompt: '已复制交接提示词，可直接粘贴发送给 Dot / ChatGPT 验证 26 个 Windows + Computer Use 工具。',
+    statusPaused: '已急停暂停',
+    scopeTitle: '授权范围与本机安全控制',
+    scopeDesc: '严格以当前登录的 Windows 用户身份运行（无静默提权），可随时按类别关闭 Computer Use、急停暂停或立即撤销全部授权。',
+    badgeScopeAuthorized: '已授权',
+    badgeScopePaused: '急停生效中',
+    badgeScopeShell: 'PowerShell & 文件',
+    badgeScopeSsh: 'SSH 跳板',
+    badgeScopeCuOn: '桌面 Computer Use (8 工具)',
+    badgeScopeCuOff: '桌面 Computer Use (已关闭)',
+    badgeScopeHeal: '开机常驻自愈',
+    disableCuBtn: '关闭 Computer Use',
+    enableCuBtn: '开启 Computer Use',
+    pauseBtn: '急停暂停',
+    resumeBtn: '恢复远程访问',
+    revokeBtn: '撤销全部授权',
+    cuDisabledMsg: '已关闭桌面 Computer Use 工具（保留 PowerShell / 文件 / SSH）。',
+    cuEnabledMsg: '已开启桌面 Computer Use 工具（26 工具全部就绪）。',
+    pausedMsg: '已触发急停暂停：所有远程 MCP 调用均已被拦截。',
+    resumedMsg: '已恢复远程 MCP 工具访问。',
+    revokedMsg: '已撤销全部扩展与 OAuth 授权并触发急停暂停，如需使用请重新配对。',
     stepStatus: { pass: '通过', fixed: '已修复', action_needed: '待输入', warn: '注意', fail: '失败' },
   },
   en: {
@@ -113,7 +133,7 @@ const I18N = {
     kbd2Label: 'Paste command',
     kbd3Label: 'Auto-install & pair',
     step2Title: 'Enter your OpenAI API key',
-    step2Desc: 'Once paired, enter your own OpenAI API key to install tunnel-client, auto-create/verify the tunnel, configure 18-tool MCP, and run official Doctor.',
+    step2Desc: 'Once paired, enter your own OpenAI API key to install tunnel-client, auto-create/verify the tunnel, configure 26-tool MCP (Shell + SSH + Computer Use), and run official Doctor.',
     lblApiKey: 'OpenAI API Key',
     adminKeyLink: 'Get Admin Key ↗',
     apiKeyPlaceholder: 'sk-admin-... or sk-proj-...',
@@ -151,18 +171,39 @@ const I18N = {
     enterKeyPrompt: 'Enter your OpenAI API Key first (sk-admin-... or sk-proj-...).',
     pairingSuccess: 'Local connector paired automatically! Enter your API Key and click "One-Click Setup & Connect".',
     repairing: 'Running one-click self-check and repair...',
-    configuring: 'Installing tunnel-client, configuring 18-tool MCP, and running official doctor...',
+    configuring: 'Installing tunnel-client, configuring 26-tool MCP (with Computer Use), and running official doctor...',
     copiedTunnelId: 'Tunnel ID copied.',
-    copiedPrompt: 'Handoff prompt copied — paste into Dot or ChatGPT to verify Windows control.',
+    copiedPrompt: 'Handoff prompt copied — paste into Dot or ChatGPT to verify Windows + Computer Use control.',
+    statusPaused: 'Paused',
+    scopeTitle: 'Authorized Scope & Local Safety Controls',
+    scopeDesc: 'Runs strictly as the current logged-in Windows user (zero silent privilege elevation). Toggle Computer Use, engage Kill Switch pause, or revoke all access anytime.',
+    badgeScopeAuthorized: 'Authorized',
+    badgeScopePaused: 'Kill Switch Active',
+    badgeScopeShell: 'PowerShell & Files',
+    badgeScopeSsh: 'SSH Jump Host',
+    badgeScopeCuOn: 'Desktop Computer Use (8 tools)',
+    badgeScopeCuOff: 'Desktop Computer Use (Off)',
+    badgeScopeHeal: 'Reboot Self-Heal',
+    disableCuBtn: 'Disable Computer Use',
+    enableCuBtn: 'Enable Computer Use',
+    pauseBtn: 'Pause (Kill Switch)',
+    resumeBtn: 'Resume Access',
+    revokeBtn: 'Revoke All Access',
+    cuDisabledMsg: 'Desktop Computer Use tools disabled (PowerShell, files & SSH stay active).',
+    cuEnabledMsg: 'Desktop Computer Use tools enabled (all 26 tools ready).',
+    pausedMsg: 'Kill Switch active: all remote MCP tool calls are blocked.',
+    resumedMsg: 'Remote MCP tool access resumed.',
+    revokedMsg: 'Revoked extension & OAuth tokens and engaged Kill Switch. Re-pair to reconnect.',
     stepStatus: { pass: 'PASS', fixed: 'FIXED', action_needed: 'INPUT', warn: 'WARN', fail: 'FAIL' },
   },
 };
 
 const DEFAULT_DOT_PROMPT = [
-  'Please verify our Agent Continue Windows Bridge MCP connection right now:',
+  'Please verify our Agent Continue Windows Bridge MCP connection right now (26-tool Windows + SSH + Computer Use):',
   '1. Call `windows_status` to confirm hostname, current Windows username, and PowerShell availability.',
   '2. Call `windows_powershell` with `$PSVersionTable.PSVersion; Get-Location`.',
   '3. Verify OpenSSH availability via `windows_powershell` (`Get-Command ssh`).',
+  '4. When enabled by the user, verify Computer Use (`desktop_list_windows`, `desktop_screenshot`, `desktop_ui_tree`, `desktop_browser_open`) in the interactive Windows session.',
 ].join('\n');
 
 function initConnectPage() {
@@ -200,6 +241,7 @@ function initConnectPage() {
       'step2Title', 'step2Desc', 'lblApiKey', 'adminKeyLink', 'configureBtn', 'apiKeyHint',
       'lblTunnelId', 'tunnelsLink', 'tunnelIdHint', 'step3Title', 'step3Desc',
       'lblCurrentTunnel', 'copyTunnelIdBtn', 'openChatGptBtn', 'copyDotPromptBtn',
+      'scopeTitle', 'scopeDesc', 'badgeScopeShell', 'badgeScopeSsh', 'badgeScopeHeal', 'revokeBtn',
     ];
     for (const id of textIds) {
       const el = $(id);
@@ -280,14 +322,23 @@ function initConnectPage() {
     const connected = Boolean(extToken && lastStatus?.ok);
     const oc = lastStatus?.oneClick || null;
     const prof = lastStatus?.officialProfile || null;
+    const cap = lastStatus?.capabilities || null;
+    const sec = lastStatus?.security || null;
+    const isPaused = Boolean(cap?.paused ?? sec?.paused);
+    const cuEnabled = cap ? cap.computerUseEnabled !== false : (sec?.computerUseEnabled !== false);
     const tunnelId = oc?.tunnelId || prof?.tunnelId || '';
-    const toolsCount = oc?.mcpTools || (prof?.hasFullMcp ? 18 : 0);
-    const tunnelOk = connected && isBridgeStatusReady(lastStatus);
+    const toolsCount = isPaused
+      ? 0
+      : (Number.isInteger(cap?.activeTools) ? cap.activeTools : (oc?.mcpTools || (prof?.hasFullMcp ? (cuEnabled ? 26 : 18) : 0)));
+    const tunnelOk = connected && !isPaused && isBridgeStatusReady(lastStatus);
 
     // Status bar
     if (unreachable) {
       setDot('dotConnector', extToken ? 'amber' : 'muted');
       $('valConnector').textContent = t('statusOffline');
+    } else if (connected && isPaused) {
+      setDot('dotConnector', 'amber');
+      $('valConnector').textContent = t('statusPaused');
     } else if (connected) {
       setDot('dotConnector', 'green');
       $('valConnector').textContent = t('statusOnline');
@@ -299,7 +350,10 @@ function initConnectPage() {
       $('valConnector').textContent = t('badgePending');
     }
 
-    if (tunnelOk) {
+    if (connected && isPaused) {
+      setDot('dotTunnel', 'amber');
+      $('valTunnel').textContent = t('statusPaused');
+    } else if (tunnelOk) {
       setDot('dotTunnel', 'green');
       $('valTunnel').textContent = t('statusReady');
     } else if (connected && oc && oc.ok === false) {
@@ -310,8 +364,8 @@ function initConnectPage() {
       $('valTunnel').textContent = t('statusNeedKey');
     }
 
-    setDot('dotTools', toolsCount >= 18 ? 'green' : 'muted');
-    $('valTools').textContent = toolsCount ? t('toolsUnit', toolsCount) : '--';
+    setDot('dotTools', toolsCount >= 26 ? 'green' : (toolsCount >= 18 ? 'amber' : 'muted'));
+    $('valTools').textContent = connected || toolsCount ? t('toolsUnit', toolsCount) : '--';
 
     const persistActive = Boolean(oc?.persistenceState && !/Missing|Unknown|Skipped/i.test(oc.persistenceState)) || Boolean(connected && prof?.valid);
     setDot('dotPersist', persistActive ? 'green' : 'muted');
@@ -337,6 +391,23 @@ function initConnectPage() {
     $('copyTunnelIdBtn').disabled = !tunnelId;
     $('badgeStep3').className = `step-badge ${tunnelId ? 'done' : 'pending'}`;
     $('badgeStep3').textContent = tunnelId ? t('badgeWaitAuth') : t('badgePending');
+
+    // Authorized Scope & Safety Controls
+    const scopePanel = $('scopePanel');
+    if (scopePanel) {
+      scopePanel.hidden = !connected;
+      $('badgeScopeStatus').className = `step-badge ${isPaused ? 'warn' : 'done'}`;
+      $('badgeScopeStatus').textContent = isPaused ? t('badgeScopePaused') : t('badgeScopeAuthorized');
+      $('badgeScopeShell').className = `scope-pill ${isPaused ? 'paused' : 'active'}`;
+      $('badgeScopeSsh').className = `scope-pill ${isPaused ? 'paused' : 'active'}`;
+      $('badgeScopeCu').className = `scope-pill ${isPaused ? 'paused' : (cuEnabled ? 'active' : 'off')}`;
+      $('badgeScopeCu').textContent = cuEnabled ? t('badgeScopeCuOn') : t('badgeScopeCuOff');
+      $('toggleComputerUseBtn').textContent = cuEnabled ? t('disableCuBtn') : t('enableCuBtn');
+      $('toggleComputerUseBtn').disabled = !connected || busy;
+      $('togglePauseBtn').textContent = isPaused ? t('resumeBtn') : t('pauseBtn');
+      $('togglePauseBtn').disabled = !connected || busy;
+      $('revokeBtn').disabled = !connected || busy;
+    }
 
     if (oc) renderOneClick(oc);
   }
@@ -481,6 +552,52 @@ function initConnectPage() {
       renderState();
     }
   }
+
+  async function runControlAction(pathname, body, successMsg) {
+    if (!extToken || busy) return;
+    busy = true;
+    renderState();
+    try {
+      const res = await fetchBridge(pathname, { method: 'POST', token: extToken, body });
+      if (!res.ok || !res.data?.ok) {
+        showToast(res.data?.error || `HTTP ${res.status}`, true);
+        return;
+      }
+      if (res.data.revoked) {
+        extToken = '';
+        lastStatus = null;
+        await chrome.storage.local.remove(['acExtToken', 'acBridgeHealth']).catch(() => undefined);
+        showToast(successMsg);
+        await refreshBridgeState();
+        return;
+      }
+      lastStatus = {
+        ...(lastStatus || { ok: true }),
+        ...(res.data.security ? { security: res.data.security } : {}),
+        ...(res.data.capabilities ? { capabilities: res.data.capabilities } : {}),
+      };
+      showToast(successMsg);
+      await refreshBridgeState();
+    } catch (err) {
+      showToast(String(err?.message || err), true);
+    } finally {
+      busy = false;
+      renderState();
+    }
+  }
+
+  $('toggleComputerUseBtn')?.addEventListener('click', () => {
+    const cur = (lastStatus?.capabilities?.computerUseEnabled ?? lastStatus?.security?.computerUseEnabled) !== false;
+    const next = !cur;
+    void runControlAction('/ext/scope', { computerUseEnabled: next }, next ? t('cuEnabledMsg') : t('cuDisabledMsg'));
+  });
+  $('togglePauseBtn')?.addEventListener('click', () => {
+    const isPaused = Boolean(lastStatus?.capabilities?.paused ?? lastStatus?.security?.paused);
+    void runControlAction(isPaused ? '/ext/resume' : '/ext/pause', undefined, isPaused ? t('resumedMsg') : t('pausedMsg'));
+  });
+  $('revokeBtn')?.addEventListener('click', () => {
+    void runControlAction('/ext/revoke', undefined, t('revokedMsg'));
+  });
 
   $('langToggle').addEventListener('click', async () => {
     lang = lang === 'zh_CN' ? 'en' : 'zh_CN';

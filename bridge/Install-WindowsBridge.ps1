@@ -268,12 +268,12 @@ if (-not $NoStart) {
     } catch { }
   }
 
-  # 3. Auto-run unified One-Click Setup, Official tunnel-client v0.0.22 Upgrade, 18-Tool MCP & Doctor!
+  # 3. Auto-run unified One-Click Setup, Official tunnel-client v0.0.22 Upgrade, 26-Tool MCP & Doctor!
   if (-not $SkipOneClick) {
     $ocArgs = @($cliEntry, 'one-click', '--port', "$Port", '--data-dir', $InstallDir, '--profile', $OpenAIProfile, '--skip-persistence')
     if ($TunnelId) { $ocArgs += @('--tunnel-id', $TunnelId) }
     if ($ApiKey) { $ocArgs += @('--api-key', $ApiKey) }
-    Write-Host 'Running integrated One-Click Setup, Official tunnel-client check, 18-tool MCP & Doctor...'
+    Write-Host 'Running integrated One-Click Setup, Official tunnel-client check, 26-tool MCP & Doctor...'
     & $nodeExe @ocArgs
   }
 

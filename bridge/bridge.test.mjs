@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createStreamableHttpBridge } from './streamable-http-server.mjs';
+import { createSecurityGuard } from './mcp-security.mjs';
 import { parseQuickTunnelUrl, parseTailscaleDnsName, startTunnelSupervisor } from './tunnel-supervisor.mjs';
 import {
   compareSemver,
@@ -172,28 +173,60 @@ test('OAuth 2.1 + PKCE S256 full flow, token refresh, reboot persistence, and re
       });
       assert.equal(listRes.status, 200);
       const listJson = await listRes.json();
-      assert.equal(listJson.result.tools.length, 18);
+      assert.equal(listJson.result.tools.length, 26);
       const readFileTool = listJson.result.tools.find(t => t.name === 'read_file');
       const psTool = listJson.result.tools.find(t => t.name === 'windows_powershell');
+      const shotTool = listJson.result.tools.find(t => t.name === 'desktop_screenshot');
+      const browserTool = listJson.result.tools.find(t => t.name === 'desktop_browser_open');
       assert.equal(readFileTool.annotations.readOnlyHint, true);
       assert.equal(psTool.annotations.destructiveHint, true);
       assert.equal(psTool.annotations.openWorldHint, true);
+      assert.equal(shotTool.annotations.readOnlyHint, true);
+      assert.equal(browserTool.annotations.openWorldHint, true);
 
-      // Revoke all via local API invalidates persisted token
-      const revokeRes = await fetch(`http://127.0.0.1:${port2}/api/revoke-all`, {
+      // Toggle Computer Use off -> persisted across restart in bridge-policy.json and enforced via /mcp
+      restarted.security.setPolicy({ computerUseEnabled: false });
+      const list18 = await (await fetch(`http://127.0.0.1:${port2}/mcp`, {
         method: 'POST',
-        headers: { 'X-Bridge-Local-Token': restarted.localControlToken },
-      });
-      assert.equal(revokeRes.status, 200);
-      const afterRevoke = await fetch(`http://127.0.0.1:${port2}/mcp`, {
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${rotated.access_token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 20, method: 'tools/list' }),
+      })).json();
+      assert.equal(list18.result.tools.length, 18);
+
+      const cuBlocked = await (await fetch(`http://127.0.0.1:${port2}/mcp`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${rotated.access_token}`,
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
-      });
-      assert.equal(afterRevoke.status, 401);
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${rotated.access_token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'desktop_screenshot', arguments: {} } }),
+      })).json();
+      assert.equal(cuBlocked.result.isError, true);
+      assert.match(cuBlocked.result.content[0].text, /disabled by the local Windows operator/);
+
+      await restarted.stop();
+      const restarted2 = createStreamableHttpBridge({ dataDir: dir, port: 0, publicBaseUrl: 'https://mypc.example.ts.net' });
+      const { port: port3 } = await restarted2.start();
+      try {
+        assert.equal(restarted2.security.getState().computerUseEnabled, false, 'bridge-policy.json must persist across restart');
+        restarted2.security.setPolicy({ computerUseEnabled: true });
+
+        // Revoke all via local API invalidates persisted token
+        const revokeRes = await fetch(`http://127.0.0.1:${port3}/api/revoke-all`, {
+          method: 'POST',
+          headers: { 'X-Bridge-Local-Token': restarted2.localControlToken },
+        });
+        assert.equal(revokeRes.status, 200);
+        const afterRevoke = await fetch(`http://127.0.0.1:${port3}/mcp`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${rotated.access_token}`,
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+        });
+        assert.equal(afterRevoke.status, 401);
+      } finally {
+        await restarted2.stop();
+      }
+      return;
     } finally {
       await restarted.stop();
     }
@@ -461,7 +494,7 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
     });
     assert.equal(full.ok, true, JSON.stringify(full));
     assert.equal(full.needsInput, false);
-    assert.equal(full.mcpTools, 18);
+    assert.equal(full.mcpTools, 26);
     assert.equal(full.doctor.passed, 3);
     assert.equal(full.doctor.failed, 0);
     const savedProfile = JSON.parse(fs.readFileSync(path.join(profileDir, 'demo-workstation.yaml'), 'utf8'));
@@ -469,19 +502,22 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
     assert.ok(savedProfile.control_plane.api_key.startsWith('file:'));
     assert.ok(!JSON.stringify(full).includes('sk-synthetic-demo-key-value'));
 
-    // 3. OpenAI watchdog automatically respawns tunnel-client on unexpected crash exit
+    // 3. OpenAI watchdog automatically respawns tunnel-client on unexpected crash exit and passes AC_BRIDGE_POLICY_FILE
     let spawns = 0;
     const spawned = [];
+    const spawnEnvs = [];
     const oaSup = await startTunnelSupervisor({
       mode: 'openai',
+      dataDir,
       port: 39140,
       openaiProfile: 'demo-workstation',
       profileDir,
       tunnelClientPath: fakeBin,
       initialBackoffMs: 25,
       healthIntervalMs: 0,
-      spawn() {
+      spawn(_exe, _args, opts) {
         spawns += 1;
+        spawnEnvs.push(opts?.env || {});
         const c = new EventEmitter();
         c.stdout = new EventEmitter();
         c.stderr = new EventEmitter();
@@ -491,6 +527,7 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
       },
     });
     assert.equal(spawns, 1);
+    assert.equal(spawnEnvs[0].AC_BRIDGE_POLICY_FILE, path.join(dataDir, 'bridge-policy.json'));
     spawned[0].emit('exit', 1);
     await new Promise(r => setTimeout(r, 80));
     assert.equal(spawns, 2, 'Watchdog must automatically respawn OpenAI tunnel-client after crash');
@@ -521,12 +558,49 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
       assert.equal(okRes.status, 200);
       const payload = await okRes.json();
       assert.equal(payload.ok, true);
-      assert.equal(payload.mcpTools, 18);
+      assert.equal(payload.mcpTools, 26);
     } finally {
       await bridge.stop();
     }
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});
+
+test('createSecurityGuard live-reloads bridge-policy.json, fails closed on disk corruption, and redacts audit secrets', () => {
+  const dir = makeTempDir('ac-sec-sync-');
+  const policyFile = path.join(dir, 'bridge-policy.json');
+  try {
+    const guard = createSecurityGuard({ policyFilePath: policyFile });
+    assert.equal(guard.evaluateToolCall({ toolName: 'desktop_screenshot', args: {} }).allowed, true);
+
+    // External modification on disk must take effect immediately without restart
+    fs.writeFileSync(policyFile, JSON.stringify({ paused: false, computerUseEnabled: false, updatedAt: Date.now() + 1000 }), 'utf8');
+    const stat1 = fs.statSync(policyFile);
+    fs.utimesSync(policyFile, stat1.atime, new Date(Date.now() + 5000));
+    const blockedCu = guard.evaluateToolCall({ toolName: 'desktop_screenshot', args: {} });
+    assert.equal(blockedCu.allowed, false);
+    assert.equal(blockedCu.code, 'computer_use_disabled');
+
+    // Malformed disk JSON fails closed
+    fs.writeFileSync(policyFile, '{corrupt', 'utf8');
+    const stat2 = fs.statSync(policyFile);
+    fs.utimesSync(policyFile, stat2.atime, new Date(Date.now() + 10000));
+    assert.equal(guard.isPaused(), true);
+    assert.equal(guard.evaluateToolCall({ toolName: 'echo', args: {} }).code, 'bridge_paused');
+
+    const auditEntry = guard.recordAudit({
+      toolName: 'desktop_browser_open',
+      args: { url: 'https://user:superpass@example.com/cb?token=secret123&code=abc' },
+      reason: 'Bearer verysecrettoken999 acb_secretbridge01',
+      outcome: 'blocked',
+    });
+    assert.equal(auditEntry.summary.includes('superpass'), false);
+    assert.equal(auditEntry.summary.includes('secret123'), false);
+    assert.equal(auditEntry.reason.includes('verysecrettoken999'), false);
+    assert.equal(auditEntry.reason.includes('acb_secretbridge01'), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -471,11 +471,15 @@ export function createOAuth21Server(options = {}) {
     return { ok: false };
   }
 
-  function revokeAll() {
+  function revokeAll({ rotateStaticBearer = true } = {}) {
     state.accessTokens = {};
     state.refreshTokens = {};
     authCodes.clear();
     pendingForms.clear();
+    if (rotateStaticBearer) {
+      staticBearerToken = 'acb_' + generateToken(36);
+      writeAtomic(bearerFile, staticBearerToken + '\n');
+    }
     persistState();
   }
 

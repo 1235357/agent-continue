@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const SERVER_SCRIPT = fileURLToPath(new URL('./windows-full-mcp.mjs', import.meta.url));
 
-function spawnMcpServer(extraEnv = {}) {
-  const child = spawn(process.execPath, [SERVER_SCRIPT], {
+function spawnMcpServer(extraEnv = {}, scriptPath = SERVER_SCRIPT) {
+  const child = spawn(process.execPath, [scriptPath], {
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
     env: {
@@ -100,7 +100,7 @@ function spawnMcpServer(extraEnv = {}) {
   return { child, waitFor, sendContentLength, sendNdjson, close };
 }
 
-test('dual framing: Content-Length (\\n\\n ahead of \\r\\n\\r\\n), NDJSON, multibyte UTF-8, initialize, server/discover, and 18 tools', async t => {
+test('dual framing: Content-Length (\\n\\n ahead of \\r\\n\\r\\n), NDJSON, multibyte UTF-8, initialize, server/discover, and 26 tools', async t => {
   const mcp = spawnMcpServer();
   t.after(() => mcp.close());
 
@@ -130,17 +130,19 @@ test('dual framing: Content-Length (\\n\\n ahead of \\r\\n\\r\\n), NDJSON, multi
   const r3 = await mcp.waitFor(m => m.body?.id === 3);
   assert.equal(r3.framing, 'ndjson');
   assert.equal(r3.body.result.protocolVersion, '2026-07-28');
-  assert.equal(r3.body.result.tools.length, 18);
+  assert.equal(r3.body.result.tools.length, 26);
 
   mcp.sendNdjson({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
   const r4 = await mcp.waitFor(m => m.body?.id === 4);
   const names = r4.body.result.tools.map(tool => tool.name);
-  assert.equal(names.length, 18);
+  assert.equal(names.length, 26);
   for (const expected of [
     'echo', 'windows_status', 'windows_powershell',
     'start_process', 'interact_with_process', 'read_process_output', 'list_processes', 'kill_process',
     'read_file', 'write_file', 'edit_file', 'create_directory', 'list_directory', 'move_file', 'stat_file', 'search_files',
     'ssh_exec', 'research_ssh',
+    'desktop_screenshot', 'desktop_list_windows', 'desktop_focus_window', 'desktop_ui_tree',
+    'desktop_mouse', 'desktop_keyboard', 'desktop_clipboard', 'desktop_browser_open',
   ]) {
     assert.ok(names.includes(expected), `Missing tool ${expected}`);
   }
@@ -351,4 +353,100 @@ test('Win32 windows_powershell preserves UTF-8 Chinese, multiline try/catch bloc
   assert.equal(exitRes.structuredContent.exitCode, 7);
   assert.equal(exitRes.structuredContent.outcome, 'failed');
   assert.match(exitRes.structuredContent.stdout, /BEFORE_EXIT/);
+});
+
+test('Computer Use validation, live bridge-policy.json gating, and Win32 GUI/screenshot checks', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-cu-policy-'));
+  const policyFile = path.join(tmp, 'bridge-policy.json');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const mcp = spawnMcpServer({ AC_BRIDGE_POLICY_FILE: policyFile });
+  t.after(() => mcp.close());
+
+  let nextId = 400;
+  async function rpc(method, params = {}) {
+    const id = nextId++;
+    mcp.sendNdjson({ jsonrpc: '2.0', id, method, params });
+    return (await mcp.waitFor(m => m.body?.id === id, 25000)).body.result;
+  }
+
+  // 1. desktop_browser_open strictly allows only http/https and enforces max length
+  for (const badUrl of ['file:///C:/Windows/win.ini', 'javascript:alert(1)', 'ms-edge:https://example.com', 'https://example.com/' + 'a'.repeat(4100)]) {
+    const blocked = await rpc('tools/call', { name: 'desktop_browser_open', arguments: { url: badUrl } });
+    assert.equal(blocked.isError, true, `Must block invalid/oversized URL: ${badUrl.slice(0, 64)}`);
+    assert.match(blocked.structuredContent.error, /only permits http:\/\/ and https:\/\/|exceeds maximum length/);
+  }
+
+  // 2. Live bridge-policy.json gating: computerUseEnabled=false -> 18 tools and desktop_* blocked
+  fs.writeFileSync(policyFile, JSON.stringify({ paused: false, computerUseEnabled: false }), 'utf8');
+  const list18 = await rpc('tools/list');
+  assert.equal(list18.tools.length, 18);
+  assert.equal(list18.tools.some(x => x.name === 'desktop_screenshot'), false);
+  const cuDisabled = await rpc('tools/call', { name: 'desktop_list_windows', arguments: {} });
+  assert.equal(cuDisabled.isError, true);
+  assert.match(cuDisabled.structuredContent.error, /disabled by the local Windows operator/);
+
+  // 3. Kill Switch paused=true blocks all tools including echo
+  fs.writeFileSync(policyFile, JSON.stringify({ paused: true, computerUseEnabled: true }), 'utf8');
+  const pausedEcho = await rpc('tools/call', { name: 'echo', arguments: { message: 'blocked' } });
+  assert.equal(pausedEcho.isError, true);
+  assert.match(pausedEcho.structuredContent.error, /Kill Switch active/);
+
+  // 3b. Malformed bridge-policy.json on disk fails closed (paused=true, computerUseEnabled=false)
+  fs.writeFileSync(policyFile, '{not valid json', 'utf8');
+  const corruptList = await rpc('tools/list');
+  assert.equal(corruptList.tools.length, 18);
+  const corruptEcho = await rpc('tools/call', { name: 'echo', arguments: { message: 'fail-closed' } });
+  assert.equal(corruptEcho.isError, true);
+  assert.match(corruptEcho.structuredContent.error, /Kill Switch active/);
+
+  // 4. Restored policy returns all 26 tools
+  fs.writeFileSync(policyFile, JSON.stringify({ paused: false, computerUseEnabled: true }), 'utf8');
+  const list26 = await rpc('tools/list');
+  assert.equal(list26.tools.length, 26);
+
+  if (process.platform === 'win32') {
+    const wins = await rpc('tools/call', { name: 'desktop_list_windows', arguments: { maxResults: 10 } });
+    assert.equal(wins.isError, false);
+    assert.ok(Array.isArray(wins.structuredContent.windows));
+
+    const clip = await rpc('tools/call', { name: 'desktop_clipboard', arguments: { action: 'get' } });
+    assert.equal(clip.isError, false);
+
+    const shot = await rpc('tools/call', { name: 'desktop_screenshot', arguments: { maxWidth: 640 } });
+    if (shot.isError) {
+      const errMsg = String(shot.structuredContent?.error || '');
+      assert.equal(errMsg.includes('ScriptContainedMaliciousContent'), false, `AMSI blocked screenshot: ${errMsg}`);
+      assert.match(errMsg, /The handle is invalid|zero area/i);
+    } else {
+      assert.equal(shot.content[0].type, 'image');
+      assert.equal(shot.content[0].mimeType, 'image/png');
+      const pngBytes = Buffer.from(shot.content[0].data, 'base64');
+      assert.deepEqual([...pngBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    }
+  }
+
+  // 5. Auto-discovery from installed app/native/desktop-commander path (including Windows 8.3 short dir paths)
+  const installRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-install-space test-'));
+  t.after(() => fs.rmSync(installRoot, { recursive: true, force: true }));
+  const installedMcpDir = path.join(installRoot, 'app', 'native', 'desktop-commander');
+  fs.mkdirSync(installedMcpDir, { recursive: true });
+  const installedMcpScript = path.join(installedMcpDir, 'windows-full-mcp.mjs');
+  fs.copyFileSync(SERVER_SCRIPT, installedMcpScript);
+  fs.writeFileSync(path.join(installRoot, 'bridge-policy.json'), JSON.stringify({ paused: true, computerUseEnabled: false }), 'utf8');
+
+  let launchScript = installedMcpScript;
+  if (process.platform === 'win32') {
+    const shortRes = spawnSync('cmd.exe', ['/d', '/c', `for %I in ("${installedMcpDir}") do @echo %~sI`], { encoding: 'utf8', windowsHide: true });
+    const shortDir = String(shortRes.stdout || '').trim().split(/\r?\n/)[0]?.trim();
+    if (shortDir && fs.existsSync(path.join(shortDir, 'windows-full-mcp.mjs'))) {
+      launchScript = path.join(shortDir, 'windows-full-mcp.mjs');
+    }
+  }
+  const autoMcp = spawnMcpServer({}, launchScript);
+  t.after(() => autoMcp.close());
+  autoMcp.sendNdjson({ jsonrpc: '2.0', id: 501, method: 'tools/call', params: { name: 'echo', arguments: { message: 'auto-policy' } } });
+  const autoRes = (await autoMcp.waitFor(m => m.body?.id === 501, 15000)).body.result;
+  assert.equal(autoRes.isError, true, 'Installed layout (including 8.3 short path) must auto-discover bridge-policy.json');
+  assert.match(autoRes.structuredContent.error, /Kill Switch active/);
 });

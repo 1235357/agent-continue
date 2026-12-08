@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.2.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.3.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
   <a href="PRIVACY.md">隐私政策</a> ·
@@ -33,9 +33,9 @@
 ---
 
 > [!TIP]
-> **v4.2.0 — 扩展内 3 步全自动配对安装、Admin Key 自动新建隧道、免 UAC 便携 Node 与后台持续自愈：**
-> 1. **Product A · Chrome 扩展（含商店版）**：零 `nativeMessaging` 权限，仅按需申请 `http://127.0.0.1:39140` 本机连接器权限；点击**「连接这台电脑」**打开全屏标签页向导（[`connect.html`](connect.html)），并在 Chrome 运行期间后台定时巡检自愈。
-> 2. **Product B · 独立 Windows 守护服务（`bridge/`）**：无 Git / 无管理员 UAC 便携安装 Node LTS，支持 **Admin Key 自动发现 Org 并创建 OpenAI 隧道**、自动下载校验 `tunnel-client v0.0.22`、18 工具 Windows/SSH MCP 配置、官方 `doctor` 与开机任务计划常驻自愈。
+> **v4.3.0 — 新增受用户授权约束的 26 工具 Windows + SSH + 桌面 Computer Use MCP 与一键权限/急停/撤销控制：**
+> 1. **Product A · Chrome 扩展（含商店版）**：零 `nativeMessaging` 权限，仅按需申请 `http://127.0.0.1:39140` 本机连接器权限；点击**「连接这台电脑」**打开全屏标签页向导（[`connect.html`](connect.html)），提供**授权范围展示、Computer Use 独立开关、物理急停与一键撤销**，并在 Chrome 运行期间后台定时巡检自愈。
+> 2. **Product B · 独立 Windows 守护服务（`bridge/`）**：严格以当前登录 Windows 用户身份运行（绝不静默 UAC 提权），支持无 Git / 免管理员便携 Node LTS、**Admin Key 自动新建 OpenAI 隧道**、官方 `tunnel-client v0.0.22` + `doctor`、**26 工具 Windows/SSH/Desktop Computer Use MCP**、`bridge-policy.json` 实时生效与开机任务计划自愈。
 
 ---
 
@@ -76,7 +76,7 @@ flowchart LR
   subgraph Windows["Product B · 独立 Windows 守护桥（系统级常驻）"]
     SVC["Windows 计划任务 + 系统托盘急停<br/>电脑重启无浏览器自启 · 断网/崩溃自愈"]
     OC["一键自愈引擎 + 集成官方 Doctor<br/>自动下载校验 tunnel-client v0.0.22"]
-    MCP["内置 18 工具 Windows + OpenSSH MCP<br/>PowerShell · 全盘文件 · 交互进程 · SSH 跳板"]
+    MCP["内置 26 工具 Windows + SSH + Computer Use MCP<br/>PowerShell · 全盘文件 · 交互进程 · 桌面 GUI/UIA · SSH 跳板"]
     SVC --> OC
     SVC <-->|"持续看门狗 + 急停 + 审计"| OAI
     OAI <-->|"stdio / Streamable HTTP"| MCP
@@ -89,12 +89,12 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-4.2.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.2.0.zip` |
+| **交付产物** | `agent-continue-4.3.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.3.0.zip` |
 | **ChatGPT / Your Dot 后台定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |
 | **默认 OpenAI 官方托管隧道（`v0.0.22`）** | — | ✅ 自动下载校验与看门狗守护 | ✅ 支持 |
-| **字面一键：环境+安装+18 工具 MCP+官方 Doctor** | — | ✅ 唯一主按钮全自动完成 | ✅ 集成快速通道 |
+| **字面一键：环境+安装+26 工具 MCP+官方 Doctor** | — | ✅ 唯一主按钮全自动完成 | ✅ 集成快速通道 |
 | **电脑重启不开 Chrome 仍自动恢复连接** | — | ✅ Windows 计划任务常驻 | 配合守护桥 / 登录恢复 |
 | **无组织个人 ChatGPT 直连（OAuth 2.1 PKCE）** | — | ✅ Tailscale / Cloudflare | — |
 | **物理急停开关（Kill Switch）与脱敏审计** | — | ✅ 系统托盘 + `/ui` | 配合守护桥 |
@@ -108,11 +108,11 @@ flowchart LR
 打开 Chrome / Edge 中的 **Agent Continue**（首次安装会自动弹出完整页面 [`connect.html`](https://github.com/1235357/agent-continue/blob/main/connect.html)；或点击插件顶部**「连接这台电脑」**）：
 
 1. **复制命令并唤醒本机连接器** — 点击**「一键复制安装命令」**授予本机 `http://127.0.0.1:39140` 权限，随后按 <kbd>Win</kbd>+<kbd>R</kbd> → <kbd>Ctrl</kbd>+<kbd>V</kbd> → <kbd>Enter</kbd>（免 Git、无 UAC 弹窗、装好自动回连配对）。
-2. **仅填入你自己的 OpenAI API Key** — 粘贴 **Admin Key**（`sk-admin-...`）即可全自动新建隧道、安装 `tunnel-client v0.0.22`、配置 18 工具 MCP、注册开机常驻并完成官方 `doctor` 体检 *(普通 Project Key 会在需要时自动展开 Tunnel ID 输入框；密钥绝不写入扩展存储)*。
-3. **在 ChatGPT 完成一次授权** — 点击**「打开 ChatGPT 连接器设置」**（开发者模式 → Create → Tunnel），选择对应 Tunnel ID 保存即可。
+2. **仅填入你自己的 OpenAI API Key** — 粘贴 **Admin Key**（`sk-admin-...`）即可全自动新建隧道、安装 `tunnel-client v0.0.22`、配置 26 工具 MCP（含桌面 Computer Use）、注册开机常驻并完成官方 `doctor` 体检 *(普通 Project Key 会在需要时自动展开 Tunnel ID 输入框；密钥绝不写入扩展存储)*。
+3. **在 ChatGPT 完成一次授权** — 点击**「打开 ChatGPT 连接器设置」**（开发者模式 → Create → Tunnel），选择对应 Tunnel ID 保存即可；随时可在 [`connect.html`](https://github.com/1235357/agent-continue/blob/main/connect.html) 开关 Computer Use、急停暂停或一键撤销。
 
 ### 1. 安装定时续发扩展（Chrome / Edge）
-- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.2.0-cws-store.zip` / `agent-continue-4.2.0.zip` 解压加载。
+- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.3.0-cws-store.zip` / `agent-continue-4.3.0.zip` 解压加载。
 - 打开任意 `chatgpt.com` 对话或 Your Dot 标签页，输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
 
 ### 2. 全新 Windows 电脑免 Git 一行直装（默认 OpenAI 官方托管）
@@ -128,24 +128,25 @@ irm https://github.com/1235357/agent-continue/releases/latest/download/install-b
 **约 4 秒内全自动完成全部配置：**
 1. 自动检查本机 Node.js（`>= 20`，缺失时自动通过 `winget` 安装）、PowerShell 与 OpenSSH（`ssh.exe`）。
 2. 自动下载并通过 **SHA-256 校验**最新官方 `openai/tunnel-client v0.0.22` 至 `%LOCALAPPDATA%\AgentContinueBridge\bin\tunnel-client.exe`。
-3. 自动创建或升级 OpenAI 官方配置，切换为内置 **18 工具 Windows + OpenSSH MCP** 并开启 `mcp.stdio_send_initialized_notification: true`（根除 HTTP 409 初始化拦截）。
+3. 自动创建或升级 OpenAI 官方配置，切换为内置 **26 工具 Windows + OpenSSH + Computer Use MCP** 并开启 `mcp.stdio_send_initialized_notification: true`（根除 HTTP 409 初始化拦截）。
 4. 注册 **`AgentContinue Bridge Daemon`** Windows 计划任务（`AtLogOn` + 管理员模式附带 `AtStartup` + 失败无限重启）以及系统托盘急停图标。
-5. 自动执行集成版官方 **`tunnel-client doctor --json`** 与 18 工具 MCP 实时握手校验。
+5. 自动执行集成版官方 **`tunnel-client doctor --json`** 与 26 工具 MCP 实时握手校验。
 6. 打开本机统一控制台 `http://127.0.0.1:39140/ui` —— 全新电脑只需填入 **OpenAI Tunnel ID** 与 **API Key**，点击 **⚡ 一键全自动配置、诊断与自愈** 即可全绿就绪。
 
 > [!IMPORTANT]
 > **没有 OpenAI Organization 的独立个人 ChatGPT Plus/Pro 账号怎么连？**
-> 安装时加上 `-Mode tailscale`（免域名，复用原生 Tailscale Windows 系统服务）或 `-Mode cloudflare`，即可通过标准 **MCP `2025-11-25` Streamable HTTP + OAuth 2.1 PKCE (`S256`)** 直接接入。详见 [`bridge/README.md`](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)。
+> 安装时加上 `-Mode tailscale`（免域名，复用原生 Tailscale Windows 系统服务）或 `-Mode cloudflare`，即可通过标准 **MCP `2025-11-25` Streamable HTTP + OAuth 2.1 PKCE (`S256`)** 直接接入 26 工具服务。详见 [`bridge/README.md`](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)。
 
 ---
 
-## 内置 18 工具 Windows + OpenSSH MCP 能力一览
+## 内置 26 工具 Windows + OpenSSH + Computer Use MCP 能力一览
 
 | 分类 | 工具清单 | 核心能力 |
 | --- | --- | --- |
 | **PowerShell 与状态** | `echo`、`windows_status`、`windows_powershell` | UTF-8 多行安全 PowerShell 执行（最长 3600 秒超时），原生当前用户环境。 |
 | **持久化交互进程** | `start_process`、`interact_with_process`、`read_process_output`、`list_processes`、`kill_process` | 支持长时编译、科研训练、交互式终端跨轮次保活。 |
 | **全盘文件操作** | `read_file`、`write_file`、`edit_file`、`create_directory`、`list_directory`、`move_file`、`stat_file`、`search_files` | 跨盘符精准读写编辑，内置敏感凭证路径护栏与可选工作区白名单。 |
+| **桌面 Computer Use（需用户授权）** | `desktop_screenshot`、`desktop_list_windows`、`desktop_focus_window`、`desktop_ui_tree`、`desktop_mouse`、`desktop_keyboard`、`desktop_clipboard`、`desktop_browser_open` | 返回原生 MCP `ImageContent` 屏幕截图、UIA 无障碍控件树（屏蔽密码框值）、Win32 `SendInput` 键鼠、剪贴板及已登录本地 Chrome/Edge/默认浏览器打开（仅限 `http/https`）。可在 `connect.html` 随时开关。 |
 | **OpenSSH 跳板机** | `ssh_exec`、`research_ssh` | 以本地 Windows 为安全跳板，通过 `~/.ssh/config` 远程操控多台 Linux / GPU 服务器，服务器无需暴露公网。 |
 
 > [!CAUTION]

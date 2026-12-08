@@ -2,7 +2,7 @@
 
 # Agent Continue Windows Bridge (Product B)
 
-**Zero-Browser-Dependency · OpenAI Official Tunnel Default (`v0.0.22`) · 18-Tool Windows + OpenSSH MCP · OS-Level Reboot Watchdog**
+**Zero-Browser-Dependency · OpenAI Official Tunnel Default (`v0.0.22`) · 26-Tool Windows + SSH + Computer Use MCP · OS-Level Reboot Watchdog**
 
 [![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25_Streamable_HTTP-06b6d4?style=flat-square)](https://modelcontextprotocol.io/)
 [![OAuth 2.1 PKCE](https://img.shields.io/badge/Auth-OAuth_2.1_+_PKCE_S256-10b981?style=flat-square)](#connect-any-personal-chatgpt--your-dot-account)
@@ -10,10 +10,10 @@
 
 </div>
 
-Standalone Windows companion daemon that supervises your **OpenAI Official Tunnel (`tunnel-client v0.0.22`)** and exposes the full **18-tool current-user Windows + OpenSSH jump-host MCP engine** (`windows-full-mcp.mjs`) with OS-level Windows Task Scheduler persistence, crash/network auto-healing, integrated official `doctor`, a System Tray Kill Switch, and optional direct OAuth 2.1 Streamable HTTP tunneling.
+Standalone Windows companion daemon that supervises your **OpenAI Official Tunnel (`tunnel-client v0.0.22`)** and exposes the full **26-tool current-user Windows + OpenSSH jump-host + consent-gated Desktop Computer Use MCP engine** (`windows-full-mcp.mjs`) with OS-level Windows Task Scheduler persistence, crash/network auto-healing, integrated official `doctor`, a System Tray Kill Switch, live `bridge-policy.json` scope controls, and optional direct OAuth 2.1 Streamable HTTP tunneling.
 
 > [!TIP]
-> **Why standalone?** Decoupling Windows OS control & tunnel persistence from the Chrome Web Store extension eliminates Chrome Web Store `nativeMessaging` rejection risk, keeps your tunnel alive across reboots **even before Chrome is opened**, and unifies environment checking, official binary installation, 18-tool MCP setup, and `tunnel-client doctor` into **one single click**.
+> **Why standalone?** Decoupling Windows OS control & tunnel persistence from the Chrome Web Store extension eliminates Chrome Web Store `nativeMessaging` rejection risk, keeps your tunnel alive across reboots **even before Chrome is opened**, and unifies environment checking, official binary installation, 26-tool MCP setup, and `tunnel-client doctor` into **one single click**.
 
 ---
 
@@ -31,9 +31,9 @@ This single command automatically:
 1. **Environment Check** — verifies Node.js (`>= 20`, prefers zero-UAC portable Node.js LTS ZIP into `%LOCALAPPDATA%\AgentContinueBridge\node`, falling back to `winget` if needed), PowerShell, and OpenSSH (`ssh.exe`).
 2. **Official Binary Auto-Install** — downloads & **SHA-256 verifies** official `openai/tunnel-client v0.0.22` into `%LOCALAPPDATA%\AgentContinueBridge\bin\tunnel-client.exe`.
 3. **Extension Pairing (`/ext/*`) & Auto Tunnel Setup** — supports origin-allowlisted browser extension pairing (`connect.html`, single-use 30-minute pair codes) and automatic OpenAI Tunnel creation when an Admin API Key (`sk-admin-...`) is supplied.
-4. **18-Tool MCP Profile Upgrade** — configures your `%APPDATA%\tunnel-client\<profile>.yaml` with `windows-full-mcp.mjs` and `mcp.stdio_send_initialized_notification: true` (auto-backing up prior profiles to `.yaml.bak`).
-5. **OS-Level Persistent Watchdog** — registers **`AgentContinue Bridge Daemon`** in Windows Task Scheduler (`AtLogOn` + `AtStartup` when elevated + infinite `RestartOnFailure`), consolidates legacy one-shot Startup shortcuts, and installs the System Tray Kill Switch.
-6. **Integrated Official Doctor & Auto-Heal** — runs `tunnel-client doctor --json`, verifies the 18-tool MCP stdio handshake, and starts/heals the live tunnel.
+4. **26-Tool MCP Profile Upgrade** — configures your `%APPDATA%\tunnel-client\<profile>.yaml` with `windows-full-mcp.mjs` and `mcp.stdio_send_initialized_notification: true` (auto-backing up prior profiles to `.yaml.bak`).
+5. **OS-Level Persistent Watchdog & Live Policy Gate** — registers **`AgentContinue Bridge Daemon`** in Windows Task Scheduler (`AtLogOn` + `AtStartup` when elevated + infinite `RestartOnFailure`), installs the System Tray Kill Switch, and shares `bridge-policy.json` (`paused` + `computerUseEnabled`) live between Streamable HTTP and `tunnel-client` stdio.
+6. **Integrated Official Doctor & Auto-Heal** — runs `tunnel-client doctor --json`, verifies the 26-tool MCP stdio handshake, and starts/heals the live tunnel.
 
 Open the extension's **Connect this computer** full-tab flow (or `http://127.0.0.1:39140/ui`) anytime — just paste your **OpenAI API Key** and click one button!
 
