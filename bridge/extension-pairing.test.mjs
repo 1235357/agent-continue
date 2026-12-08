@@ -100,7 +100,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '4.6.0',
+      version: '4.7.0',
       paired: false,
       pairingOpen: false,
       port,
@@ -471,10 +471,23 @@ test('Bridge /ext/public-endpoint and /ext/reveal-secrets enforce Origin/Token a
       provider: req.provider,
       hostname: req.hostname || '',
       state: 'running',
-      url: 'https://gemini-bridge.trycloudflare.com',
-      mcpUrl: 'https://gemini-bridge.trycloudflare.com/mcp',
+      url: req.provider === 'cloudflare-worker' ? (req.relayUrl || 'https://worker.example.dev') : 'https://gemini-bridge.trycloudflare.com',
+      mcpUrl: `${req.provider === 'cloudflare-worker' ? (req.relayUrl || 'https://worker.example.dev') : 'https://gemini-bridge.trycloudflare.com'}/mcp`,
       stable: req.provider !== 'cloudflare-quick',
       error: '',
+      backup: req.backupProvider
+        ? {
+            enabled: true,
+            provider: req.backupProvider,
+            mode: req.backupProvider === 'cloudflare-quick' ? 'auto-failover' : 'dual-active',
+            state: req.backupProvider === 'cloudflare-quick' ? 'running' : 'running',
+            activeFailover: req.backupProvider === 'cloudflare-quick',
+            url: 'https://standby-backup.trycloudflare.com',
+            mcpUrl: 'https://standby-backup.trycloudflare.com/mcp',
+            stable: req.backupProvider !== 'cloudflare-quick',
+            error: '',
+          }
+        : undefined,
     }),
     onDisablePublicEndpoint: async ({ clearSecrets }) => {
       disableCalls += 1;
@@ -529,18 +542,35 @@ test('Bridge /ext/public-endpoint and /ext/reveal-secrets enforce Origin/Token a
     });
     assert.equal(badProvider.status, 400);
 
-    // Enable public endpoint & confirm setTunnelInfo does not overwrite publicEndpoint url
+    const sameBackup = await fetch(`${base}/ext/public-endpoint`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, provider: 'cloudflare-quick', backupProvider: 'cloudflare-quick' }),
+    });
+    assert.equal(sameBackup.status, 400);
+    assert.equal((await sameBackup.json()).code, 'backup_provider_matches_primary');
+
+    // Enable public endpoint with backup & confirm setTunnelInfo does not overwrite publicEndpoint url and /readyz surfaces backupMcpUrl
     const enableRes = await fetch(`${base}/ext/public-endpoint`, {
       method: 'POST',
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true, provider: 'cloudflare-quick' }),
+      body: JSON.stringify({
+        enabled: true,
+        provider: 'cloudflare-worker',
+        relayUrl: 'https://worker.example.dev',
+        relaySecret: 'secret_value_minimum_32_characters_long',
+        backupProvider: 'cloudflare-quick',
+      }),
     });
     assert.equal(enableRes.status, 200);
     const enableJson = await enableRes.json();
-    assert.equal(enableJson.publicEndpoint.mcpUrl, 'https://gemini-bridge.trycloudflare.com/mcp');
+    assert.equal(enableJson.publicEndpoint.mcpUrl, 'https://worker.example.dev/mcp');
+    assert.equal(enableJson.publicEndpoint.backup.provider, 'cloudflare-quick');
+    assert.equal(enableJson.publicEndpoint.backup.mcpUrl, 'https://standby-backup.trycloudflare.com/mcp');
     bridge.setTunnelInfo({ mode: 'openai', baseUrl: 'https://openai-must-not-override.example' });
     const readyJson = await (await fetch(`${base}/readyz`)).json();
-    assert.equal(readyJson.mcpUrl, 'https://gemini-bridge.trycloudflare.com/mcp');
+    assert.equal(readyJson.mcpUrl, 'https://worker.example.dev/mcp');
+    assert.equal(readyJson.backupMcpUrl, 'https://standby-backup.trycloudflare.com/mcp');
 
     // /ext/reveal-secrets returns secrets with Cache-Control: no-store and logs audit event
     const revealRes = await fetch(`${base}/ext/reveal-secrets`, {

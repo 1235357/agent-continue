@@ -106,6 +106,23 @@ const I18N = {
     enablePublicEndpointBtn: '开启公网 HTTPS MCP',
     restartPublicEndpointBtn: '重启 / 切换公网通道',
     disablePublicEndpointBtn: '关闭公网端口',
+    backupProviderLabel: '备用 / 自动容灾通道（零配额防断线）',
+    optBackupNone: '不启用备线（仅主通道）',
+    optBackupQuick: '自动容灾：Cloudflare Quick Tunnel（主线 429 / 断连自动顶上，恢复自动收起）',
+    optBackupTailscale: '双活永久备线：Tailscale Funnel（零 Cloudflare 配额）',
+    optBackupNamed: '双活永久备线：Cloudflare Named Tunnel（零 Workers 配额）',
+    lblBackupHostname: '备线固定域名 (Hostname)',
+    backupHostnamePlaceholder: 'backup-mcp.yourdomain.com',
+    lblBackupToken: '备线 Cloudflare Tunnel Token（仅传给本机桥接器，不存入扩展）',
+    lblBackupStatus: '备线状态：',
+    copyBackupMcpUrlBtn: '复制备线 URL',
+    backupStateStandby: '已待命',
+    backupStateStarting: '切换启动中…',
+    backupStateRunning: '已激活在线',
+    backupStateFailoverActive: '自动容灾已接管',
+    backupStateError: '备线异常',
+    backupStateStopped: '未启用',
+    copiedBackupUrl: '已复制备线 MCP URL。',
     publicStateStopped: '已停止',
     publicStateStarting: '启动中…',
     publicStateRunning: '已在线',
@@ -151,6 +168,8 @@ const I18N = {
     publicErrorWorkerUrl: '请填写有效的 https:// Cloudflare Worker 地址，例如 https://agent-continue-relay.subdomain.workers.dev。',
     publicErrorWorkerSecret: '请填写至少 32 位的 Worker RELAY_SECRET（与 Cloudflare Dashboard Secret 一致）。',
     publicErrorWorkerAuth: 'Worker 拒绝了 RELAY_SECRET（HTTP 401），请核对与 Cloudflare 变量中一致后重试。',
+    publicErrorWorkerQuota: 'Cloudflare Workers 达到免费限额 / 限流（HTTP 429），已尝试或建议切换自动容灾备线。',
+    publicErrorBackupSame: '备用隧道不能与主隧道选择相同的穿透方式，请更换另一条零配额备线。',
     publicErrorTailscale: '本机未安装或未登录 Tailscale，可安装并登录 Tailscale，或改选 Cloudflare Quick Tunnel。',
     statusChecking: '检测中',
     statusOnline: '已在线',
@@ -256,6 +275,23 @@ const I18N = {
     enablePublicEndpointBtn: 'Enable Public HTTPS MCP',
     restartPublicEndpointBtn: 'Restart / Apply Provider',
     disablePublicEndpointBtn: 'Disable Public Endpoint',
+    backupProviderLabel: 'Standby / Auto-Failover Backup Tunnel (zero-quota resilience)',
+    optBackupNone: 'None (Primary only)',
+    optBackupQuick: 'Auto-Failover: Cloudflare Quick Tunnel (engages on HTTP 429 / drops)',
+    optBackupTailscale: 'Dual-Active Permanent: Tailscale Funnel (zero Cloudflare quota)',
+    optBackupNamed: 'Dual-Active Permanent: Cloudflare Named Tunnel (zero Workers quota)',
+    lblBackupHostname: 'Backup Hostname',
+    backupHostnamePlaceholder: 'backup-mcp.yourdomain.com',
+    lblBackupToken: 'Backup Tunnel Token (forwarded locally only, never saved in extension)',
+    lblBackupStatus: 'Backup Status:',
+    copyBackupMcpUrlBtn: 'Copy Backup URL',
+    backupStateStandby: 'Standby Ready',
+    backupStateStarting: 'Failover Starting...',
+    backupStateRunning: 'Online (Dual-Active)',
+    backupStateFailoverActive: 'Failover Active',
+    backupStateError: 'Backup Error',
+    backupStateStopped: 'Disabled',
+    copiedBackupUrl: 'Backup MCP URL copied.',
     publicStateStopped: 'Stopped',
     publicStateStarting: 'Starting...',
     publicStateRunning: 'Online',
@@ -301,6 +337,8 @@ const I18N = {
     publicErrorWorkerUrl: 'Enter a valid https:// Cloudflare Worker URL such as https://agent-continue-relay.subdomain.workers.dev.',
     publicErrorWorkerSecret: 'Enter a Worker RELAY_SECRET of at least 32 characters (matching your Cloudflare Secret).',
     publicErrorWorkerAuth: 'Worker rejected RELAY_SECRET (HTTP 401). Double-check the secret configured on Cloudflare.',
+    publicErrorWorkerQuota: 'Cloudflare Workers hit a quota/rate limit (HTTP 429). Auto-failover or an independent zero-quota backup is recommended.',
+    publicErrorBackupSame: 'Backup tunnel must use a different provider than the primary tunnel.',
     publicErrorTailscale: 'Tailscale is not installed or signed in. Install & log in to Tailscale, or switch to Cloudflare Quick Tunnel.',
     statusChecking: 'Checking',
     statusOnline: 'Online',
@@ -368,6 +406,7 @@ function initConnectPage() {
   let revealedSecrets = null;
   let lastPublicError = '';
   let userSelectedProvider = false;
+  let userSelectedBackup = false;
 
   const t = (key, ...args) => {
     const table = I18N[lang] || I18N.en;
@@ -399,6 +438,8 @@ function initConnectPage() {
       'lblPublicStatus', 'lblPublicMcpUrl', 'copyPublicMcpUrlBtn', 'publicProviderLabel',
       'optCloudflareQuick', 'optCloudflareWorker', 'optCloudflareNamed', 'optTailscaleFunnel',
       'publicEphemeralWarn', 'lblPublicWorkerUrl', 'lblPublicWorkerSecret', 'lblPublicHostname', 'lblPublicToken',
+      'backupProviderLabel', 'optBackupNone', 'optBackupQuick', 'optBackupTailscale', 'optBackupNamed',
+      'lblBackupHostname', 'lblBackupToken', 'lblBackupStatus', 'copyBackupMcpUrlBtn',
       'disablePublicEndpointBtn', 'geminiChecklistTitle', 'openGeminiBtn',
       'claudeChecklistTitle', 'openClaudeBtn', 'customMcpHonestTitle', 'customMcpHonestDesc',
       'lblLocalMcpUrl', 'copyLocalMcpUrlBtn', 'secretsTitle', 'secretsHint',
@@ -420,6 +461,8 @@ function initConnectPage() {
     if (hostInput) hostInput.placeholder = t('publicHostnamePlaceholder');
     const workerUrlInput = $('publicWorkerUrlInput');
     if (workerUrlInput) workerUrlInput.placeholder = t('publicWorkerUrlPlaceholder');
+    const backupHostInput = $('backupHostnameInput');
+    if (backupHostInput) backupHostInput.placeholder = t('backupHostnamePlaceholder');
     renderState();
   }
 
@@ -578,18 +621,52 @@ function initConnectPage() {
     if ($('guideCustomMcp')) $('guideCustomMcp').hidden = activeAssistant !== 'custom-mcp';
 
     const pe = lastStatus?.publicEndpoint || {};
+    const bk = pe.backup || {};
     const peState = String(pe.state || (pe.enabled ? 'starting' : 'stopped'));
     const peRunning = Boolean(pe.enabled && peState === 'running' && pe.mcpUrl);
     if (pe.provider && $('publicProviderSelect') && !userSelectedProvider && pe.enabled) {
       $('publicProviderSelect').value = pe.provider;
     }
+    if ($('backupProviderSelect') && !userSelectedBackup && pe.enabled) {
+      $('backupProviderSelect').value = bk.enabled ? (bk.provider || '') : '';
+    }
     const activeProvider = $('publicProviderSelect')?.value || 'cloudflare-quick';
+    const selectedBackup = $('backupProviderSelect')?.value || '';
     if ($('publicEphemeralWarn')) $('publicEphemeralWarn').hidden = activeProvider !== 'cloudflare-quick';
     if ($('publicWorkerFields')) $('publicWorkerFields').hidden = activeProvider !== 'cloudflare-worker';
     if ($('publicNamedFields')) $('publicNamedFields').hidden = activeProvider !== 'cloudflare-named';
+    if ($('backupNamedFields')) $('backupNamedFields').hidden = selectedBackup !== 'cloudflare-named';
     if (pe.provider === 'cloudflare-worker' && pe.url && $('publicWorkerUrlInput') && $('publicWorkerUrlInput') !== document.activeElement && !$('publicWorkerUrlInput').value) {
       $('publicWorkerUrlInput').value = pe.url;
     }
+    if (bk.provider === 'cloudflare-named' && bk.hostname && $('backupHostnameInput') && $('backupHostnameInput') !== document.activeElement && !$('backupHostnameInput').value) {
+      $('backupHostnameInput').value = bk.hostname;
+    }
+
+    const bkState = String(bk.state || 'stopped');
+    const bkActive = Boolean(bk.enabled || bkState === 'error');
+    if ($('backupStatusRow')) $('backupStatusRow').hidden = !bkActive;
+    if ($('backupStatePill')) {
+      let bkLabel = t('backupStateStopped');
+      let bkCls = 'scope-pill off';
+      if (bkState === 'running') {
+        bkLabel = bk.activeFailover ? t('backupStateFailoverActive') : t('backupStateRunning');
+        bkCls = bk.activeFailover ? 'scope-pill paused' : 'scope-pill active';
+      } else if (bkState === 'starting') {
+        bkLabel = t('backupStateStarting');
+        bkCls = 'scope-pill paused';
+      } else if (bkState === 'standby') {
+        bkLabel = t('backupStateStandby');
+        bkCls = 'scope-pill active';
+      } else if (bkState === 'error') {
+        bkLabel = t('backupStateError');
+        bkCls = 'scope-pill paused';
+      }
+      $('backupStatePill').textContent = bkLabel;
+      $('backupStatePill').className = bkCls;
+    }
+    if ($('backupMcpUrlCode')) $('backupMcpUrlCode').textContent = bk.mcpUrl || '--';
+    if ($('copyBackupMcpUrlBtn')) $('copyBackupMcpUrlBtn').disabled = !bk.mcpUrl;
 
     setDot('dotPublicEndpoint', peRunning ? 'green' : ((pe.enabled || peState === 'error' || lastPublicError) ? 'amber' : 'muted'));
     if ($('valPublicEndpoint')) {
@@ -828,8 +905,10 @@ function initConnectPage() {
         revealedSecrets = null;
         lastPublicError = '';
         userSelectedProvider = false;
+        userSelectedBackup = false;
         if ($('publicWorkerSecretInput')) $('publicWorkerSecretInput').value = '';
         if ($('publicTokenInput')) $('publicTokenInput').value = '';
+        if ($('backupTokenInput')) $('backupTokenInput').value = '';
         if ($('apiKeyInput')) $('apiKeyInput').value = '';
         await chrome.storage.local.remove(['acExtToken', 'acBridgeHealth']).catch(() => undefined);
         showToast(successMsg);
@@ -857,6 +936,8 @@ function initConnectPage() {
     if (code === 'invalid_worker_relay_url') return t('publicErrorWorkerUrl');
     if (code === 'worker_relay_secret_required' || code === 'invalid_worker_relay_secret') return t('publicErrorWorkerSecret');
     if (code === 'worker_relay_auth_failed') return t('publicErrorWorkerAuth');
+    if (code === 'worker_relay_quota_exceeded') return t('publicErrorWorkerQuota');
+    if (code === 'backup_provider_matches_primary') return t('publicErrorBackupSame');
     if (code === 'tailscale_not_installed' || code === 'tailscale_not_signed_in') return t('publicErrorTailscale');
     return String(rawError || code || 'Failed');
   }
@@ -868,6 +949,9 @@ function initConnectPage() {
     const tokenVal = $('publicTokenInput')?.value?.trim() || '';
     const workerUrl = $('publicWorkerUrlInput')?.value?.trim() || '';
     const workerSecret = $('publicWorkerSecretInput')?.value?.trim() || '';
+    const backupProvider = $('backupProviderSelect')?.value || '';
+    const backupHostname = $('backupHostnameInput')?.value?.trim() || '';
+    const backupCloudflareToken = $('backupTokenInput')?.value?.trim() || '';
     lastPublicError = '';
     if (provider === 'cloudflare-named' && !hostname) {
       lastPublicError = t('publicErrorNamedHostname');
@@ -881,13 +965,25 @@ function initConnectPage() {
       $('publicWorkerUrlInput')?.focus();
       return;
     }
+    if (backupProvider && backupProvider === provider) {
+      lastPublicError = t('publicErrorBackupSame');
+      renderState();
+      $('backupProviderSelect')?.focus();
+      return;
+    }
+    if (backupProvider === 'cloudflare-named' && !backupHostname) {
+      lastPublicError = t('publicErrorNamedHostname');
+      renderState();
+      $('backupHostnameInput')?.focus();
+      return;
+    }
     busy = true;
     renderState();
     showToast(t('publicStartingMsg'));
     try {
       const payload = provider === 'cloudflare-worker'
-        ? { enabled: true, provider, relayUrl: workerUrl, relaySecret: workerSecret }
-        : { enabled: true, provider, hostname, cloudflareToken: tokenVal };
+        ? { enabled: true, provider, relayUrl: workerUrl, relaySecret: workerSecret, backupProvider, backupHostname, backupCloudflareToken }
+        : { enabled: true, provider, hostname, cloudflareToken: tokenVal, backupProvider, backupHostname, backupCloudflareToken };
       const res = await fetchBridge('/ext/public-endpoint', {
         method: 'POST',
         token: extToken,
@@ -904,6 +1000,7 @@ function initConnectPage() {
       }
       lastStatus = res.data;
       userSelectedProvider = false;
+      userSelectedBackup = false;
       const pe = res.data.publicEndpoint || {};
       if (pe.mcpUrl) {
         showToast(t('publicEnabledMsg', pe.mcpUrl));
@@ -920,6 +1017,7 @@ function initConnectPage() {
     } finally {
       if ($('publicTokenInput')) $('publicTokenInput').value = '';
       if ($('publicWorkerSecretInput')) $('publicWorkerSecretInput').value = '';
+      if ($('backupTokenInput')) $('backupTokenInput').value = '';
       busy = false;
       renderState();
     }
@@ -942,6 +1040,7 @@ function initConnectPage() {
       }
       lastStatus = res.data;
       userSelectedProvider = false;
+      userSelectedBackup = false;
       revealedSecrets = null;
       showToast(t('publicDisabledMsg'));
     } catch (err) {
@@ -949,6 +1048,7 @@ function initConnectPage() {
     } finally {
       if ($('publicWorkerSecretInput')) $('publicWorkerSecretInput').value = '';
       if ($('publicTokenInput')) $('publicTokenInput').value = '';
+      if ($('backupTokenInput')) $('backupTokenInput').value = '';
       if ($('apiKeyInput')) $('apiKeyInput').value = '';
       busy = false;
       renderState();
@@ -992,6 +1092,11 @@ function initConnectPage() {
     lastPublicError = '';
     renderState();
   });
+  $('backupProviderSelect')?.addEventListener('change', () => {
+    userSelectedBackup = true;
+    lastPublicError = '';
+    renderState();
+  });
   $('enablePublicEndpointBtn')?.addEventListener('click', () => { void enablePublicEndpoint(); });
   $('disablePublicEndpointBtn')?.addEventListener('click', () => { void disablePublicEndpoint(); });
   $('copyPublicMcpUrlBtn')?.addEventListener('click', async () => {
@@ -999,6 +1104,12 @@ function initConnectPage() {
     if (!val || val === '--') return;
     await navigator.clipboard.writeText(val).catch(() => undefined);
     showToast(t('copiedPublicUrl'));
+  });
+  $('copyBackupMcpUrlBtn')?.addEventListener('click', async () => {
+    const val = $('backupMcpUrlCode')?.textContent?.trim();
+    if (!val || val === '--') return;
+    await navigator.clipboard.writeText(val).catch(() => undefined);
+    showToast(t('copiedBackupUrl'));
   });
   $('copyLocalMcpUrlBtn')?.addEventListener('click', async () => {
     const val = $('localMcpUrlCode')?.textContent?.trim();

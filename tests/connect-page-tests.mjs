@@ -221,6 +221,20 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
             mcpUrl: `${url}/mcp`,
             stable: body.provider !== 'cloudflare-quick',
             error: '',
+            backup: body.backupProvider
+              ? {
+                  enabled: true,
+                  provider: body.backupProvider,
+                  mode: body.backupProvider === 'cloudflare-quick' ? 'auto-failover' : 'dual-active',
+                  hostname: body.backupHostname || '',
+                  state: body.backupProvider === 'cloudflare-quick' ? 'standby' : 'running',
+                  activeFailover: false,
+                  url: body.backupProvider === 'cloudflare-named' ? `https://${body.backupHostname || 'backup.example.com'}` : '',
+                  mcpUrl: body.backupProvider === 'cloudflare-named' ? `https://${body.backupHostname || 'backup.example.com'}/mcp` : '',
+                  stable: body.backupProvider !== 'cloudflare-quick',
+                  error: '',
+                }
+              : { enabled: false, provider: '', mode: '', hostname: '', state: 'stopped', activeFailover: false, url: '', mcpUrl: '', stable: false, error: '' },
           };
           statusState.mcpUrl = `${url}/mcp`;
         } else {
@@ -323,16 +337,26 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.waitForSelector('#publicNamedFields:not([hidden])', { timeout: 5000 });
     await page.selectOption('#publicProviderSelect', 'cloudflare-worker');
     await page.waitForSelector('#publicWorkerFields:not([hidden])', { timeout: 5000 });
+    await page.selectOption('#backupProviderSelect', 'cloudflare-named');
+    await page.waitForSelector('#backupNamedFields:not([hidden])', { timeout: 5000 });
+    await page.fill('#backupHostnameInput', 'backup-mcp.example.com');
+    await page.fill('#backupTokenInput', 'cf_backup_token_never_saved_in_ext');
+    await page.selectOption('#backupProviderSelect', 'cloudflare-quick');
+    assert.equal(await page.locator('#backupNamedFields').isHidden(), true);
     await page.fill('#publicWorkerUrlInput', 'https://agent-continue-relay.example.workers.dev/mcp');
     await page.fill('#publicWorkerSecretInput', 'worker_secret_never_saved_in_ext_123456');
     await page.click('#enablePublicEndpointBtn');
     await page.waitForFunction(() => (document.getElementById('publicMcpUrlCode')?.textContent || '').includes('agent-continue-relay.example.workers.dev/mcp'), null, { timeout: 5000 });
+    await page.waitForSelector('#backupStatusRow:not([hidden])', { timeout: 5000 });
     assert.equal(await page.inputValue('#publicWorkerSecretInput'), '', 'RELAY_SECRET input must clear after enable');
+    assert.equal(await page.inputValue('#backupTokenInput'), '', 'Backup tunnel token must clear after enable');
     const storageAfterWorker = JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null)));
     assert.equal(storageAfterWorker.includes('worker_secret_never_saved_in_ext_123456'), false, 'RELAY_SECRET must never be saved in chrome.storage');
+    assert.equal(storageAfterWorker.includes('cf_backup_token_never_saved_in_ext'), false, 'Backup tunnel token must never be saved in chrome.storage');
     assert.equal(storageAfterWorker.includes('relaySecret'), false, 'relaySecret key must never be saved in chrome.storage');
 
     await page.selectOption('#publicProviderSelect', 'cloudflare-quick');
+    await page.selectOption('#backupProviderSelect', '');
     await page.click('#enablePublicEndpointBtn');
     await page.waitForFunction(() => (document.getElementById('publicMcpUrlCode')?.textContent || '').includes('demo-public.trycloudflare.com/mcp'), null, { timeout: 5000 });
     assert.ok((await page.locator('#badgeScopePublic').getAttribute('class')).includes('active'));

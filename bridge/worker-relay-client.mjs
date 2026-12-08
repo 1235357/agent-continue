@@ -150,7 +150,14 @@ export function createWorkerRelayClient(options = {}) {
   let reconnectTimer = null;
   let missedPongs = 0;
   let backoffMs = initialBackoffMs;
+  let consecutiveFailures = 0;
+  let lastHttpStatus = null;
   const activeReqs = new Map();
+
+  function extractHttpStatus(text) {
+    const m = /\b(401|403|429|500|502|503|504)\b/.exec(String(text || ''));
+    return m ? Number(m[1]) : null;
+  }
 
   function clearTimers() {
     if (pingTimer) {
@@ -391,16 +398,45 @@ export function createWorkerRelayClient(options = {}) {
     }
   }
 
-  function scheduleReconnect(gen) {
+  function scheduleReconnect(gen, statusHint = null) {
     if (stopped || gen !== generation) return;
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    consecutiveFailures += 1;
+    if (Number.isInteger(statusHint)) {
+      lastHttpStatus = statusHint;
+    }
     const delay = backoffMs;
     backoffMs = Math.min(maxBackoffMs, Math.round(backoffMs * 1.8));
+    const currentStatus = lastHttpStatus;
     onState({
       state: 'starting',
-      error: '',
-      detail: `Cloudflare Workers Relay reconnecting in ${Math.round(delay / 1000)}s...`,
+      error: currentStatus === 429 ? 'worker_relay_quota_exceeded' : '',
+      detail: currentStatus === 429
+        ? `Cloudflare Workers Relay quota/rate limit (HTTP 429); retrying in ${Math.round(delay / 1000)}s...`
+        : `Cloudflare Workers Relay reconnecting in ${Math.round(delay / 1000)}s...`,
+      consecutiveFailures,
+      lastHttpStatus: currentStatus,
     });
+    if (!Number.isInteger(statusHint) && !stopped && gen === generation) {
+      void Promise.resolve(probeUpgradeStatus(cleanUrl, relaySecret)).then(probe => {
+        if (stopped || gen !== generation || socket?.readyState === 1) return;
+        const probedStatus = probe?.status;
+        if (Number.isInteger(probedStatus) && probedStatus !== 101) {
+          lastHttpStatus = probedStatus;
+          onState({
+            state: 'starting',
+            error: probedStatus === 429
+              ? 'worker_relay_quota_exceeded'
+              : (probedStatus === 401 ? 'worker_relay_auth_failed' : `http_${probedStatus}`),
+            detail: probedStatus === 429
+              ? `Cloudflare Workers Relay quota/rate limit (HTTP 429); retrying in ${Math.round(delay / 1000)}s...`
+              : `Cloudflare Workers Relay HTTP ${probedStatus}; retrying in ${Math.round(delay / 1000)}s...`,
+            consecutiveFailures,
+            lastHttpStatus: probedStatus,
+          });
+        }
+      }).catch(() => {});
+    }
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       if (stopped || gen !== generation) return;
@@ -471,6 +507,10 @@ export function createWorkerRelayClient(options = {}) {
             reject(new Error('worker_relay_auth_failed: Worker rejected RELAY_SECRET (HTTP 401).'));
             return;
           }
+          if (/\b429\b|too many requests|quota|rate limit/i.test(reasonText)) {
+            reject(new Error('worker_relay_quota_exceeded: Worker returned HTTP 429 (quota/rate limit).'));
+            return;
+          }
           if (/\b503\b|not_configured/i.test(reasonText)) {
             reject(new Error('worker_relay_not_configured: Worker RELAY_SECRET is missing (HTTP 503).'));
             return;
@@ -478,6 +518,8 @@ export function createWorkerRelayClient(options = {}) {
           void Promise.resolve(probeUpgradeStatus(cleanUrl, relaySecret)).then(probe => {
             if (probe?.status === 401) {
               reject(new Error('worker_relay_auth_failed: Worker rejected RELAY_SECRET (HTTP 401).'));
+            } else if (probe?.status === 429) {
+              reject(new Error('worker_relay_quota_exceeded: Worker returned HTTP 429 (quota/rate limit).'));
             } else if (probe?.status === 503) {
               reject(new Error('worker_relay_not_configured: Worker RELAY_SECRET is missing (HTTP 503).'));
             } else {
@@ -498,11 +540,14 @@ export function createWorkerRelayClient(options = {}) {
             state: 'error',
             error: 'bridge_replaced',
             detail: 'Replaced by a newer bridge connection using the same RELAY_SECRET.',
+            consecutiveFailures,
+            lastHttpStatus,
           });
           return;
         }
 
-        scheduleReconnect(gen);
+        const detectedStatus = extractHttpStatus(`${lastWsErrorMsg} ${evt?.reason || ''}`);
+        scheduleReconnect(gen, detectedStatus);
       };
 
       const openTimer = setTimeout(() => {
@@ -538,6 +583,8 @@ export function createWorkerRelayClient(options = {}) {
         clearConnTimers();
         missedPongs = 0;
         backoffMs = initialBackoffMs;
+        consecutiveFailures = 0;
+        lastHttpStatus = null;
         pingTimer = setInterval(() => {
           if (ws !== socket || stopped || gen !== generation) return;
           if (missedPongs >= 2) {
@@ -553,6 +600,8 @@ export function createWorkerRelayClient(options = {}) {
           state: 'running',
           error: '',
           detail: `Cloudflare Workers Relay active at ${cleanUrl} (permanent HTTPS URL).`,
+          consecutiveFailures: 0,
+          lastHttpStatus: null,
         });
 
         if (!settledInitial) {

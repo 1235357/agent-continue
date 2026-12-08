@@ -199,6 +199,12 @@ async function main() {
     const relayUrl = provider === 'cloudflare-worker'
       ? String(pe.url || pe.relayUrl || (!publicEndpointInitialized ? savedConfig.publicEndpoint?.relayUrl : '') || '')
       : '';
+    const backupProvider = publicEndpointInitialized
+      ? String(pe.backup?.provider || '')
+      : String(savedConfig.publicEndpoint?.backupProvider || '');
+    const backupHostname = publicEndpointInitialized
+      ? String(pe.backup?.hostname || '')
+      : String(savedConfig.publicEndpoint?.backupHostname || '');
     return {
       version: 2,
       port: portNum,
@@ -213,6 +219,8 @@ async function main() {
         provider,
         hostname: String(pe.hostname || ''),
         relayUrl,
+        backupProvider,
+        backupHostname,
       },
     };
   }
@@ -250,6 +258,14 @@ async function main() {
           hostname: String(savedConfig.publicEndpoint.hostname || ''),
           url: String(savedConfig.publicEndpoint.relayUrl || ''),
           state: (savedConfig.publicEndpoint.enabled && !opts.paused) ? 'starting' : 'stopped',
+          backup: savedConfig.publicEndpoint.backupProvider
+            ? {
+                enabled: Boolean(savedConfig.publicEndpoint.enabled) && !opts.paused,
+                provider: String(savedConfig.publicEndpoint.backupProvider || ''),
+                hostname: String(savedConfig.publicEndpoint.backupHostname || ''),
+                state: (savedConfig.publicEndpoint.enabled && !opts.paused) ? 'standby' : 'stopped',
+              }
+            : undefined,
         }
       : undefined,
     fullAccess: opts.fullAccess,
@@ -352,6 +368,8 @@ async function main() {
           provider: savedPe.provider || 'cloudflare-quick',
           hostname: savedPe.hostname || '',
           relayUrl: savedPe.relayUrl || '',
+          backupProvider: savedPe.backupProvider || '',
+          backupHostname: savedPe.backupHostname || '',
           allowDownload: true,
         })
         .then(next => {

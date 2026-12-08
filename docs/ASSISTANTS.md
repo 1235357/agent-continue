@@ -1,6 +1,6 @@
-# Multi-Assistant Connector Hub (`v4.6.0`)
+# Multi-Assistant Connector Hub (`v4.7.0`)
 
-Agent Continue (`v4.6.0`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot**, while adding an opt-in **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`) Hub** in the extension's full-tab setup flow ([`connect.html`](../connect.html)) and local Control Center (`/ui`) — featuring **`cloudflare-worker`** (permanent `https://<worker>.workers.dev/mcp` over Cloudflare Workers + WebSocket Hibernation Durable Objects) alongside `cloudflare-quick`, `cloudflare-named`, and `tailscale-funnel` — so you can connect **Google Gemini**, **Anthropic Claude**, and **DeepSeek / Kimi / GLM / MiniMax** CLI/API/agent clients to the exact same 26-tool current-user Windows + SSH + Computer Use MCP engine.
+Agent Continue (`v4.7.0`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot**, while adding an opt-in **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`) Hub** with **Standby Auto-Failover & Dual-Active Zero-Quota Backups** in the extension's full-tab setup flow ([`connect.html`](../connect.html)) and local Control Center (`/ui`) — featuring **`cloudflare-worker`** (permanent `https://<worker>.workers.dev/mcp` over Cloudflare Workers + WebSocket Hibernation Durable Objects) plus `cloudflare-quick` auto-failover and dual-active `tailscale-funnel` / `cloudflare-named` backups — so you can reliably connect **Google Gemini**, **Anthropic Claude**, and **DeepSeek / Kimi / GLM / MiniMax** CLI/API/agent clients to the exact same 26-tool current-user Windows + SSH + Computer Use MCP engine.
 
 ---
 
@@ -15,7 +15,7 @@ Agent Continue (`v4.6.0`) keeps **OpenAI Official Managed Tunnel** as the zero-U
 | **External Agent Workstations / Linux Servers** | Local Windows Bridge + `ssh_exec` / `research_ssh` or `https://.../mcp` | `~/.ssh/config` + GitHub + Bearer MCP | Agents running locally or on remote hosts can invoke your Windows tools via Bearer MCP or reach your Linux/GPU nodes through `ssh_exec` without exposing SSH to the internet. |
 
 > [!NOTE]
-> **Browser Auto-Continue Scheduler Scope (Issue #12):** In `v4.6.0`, the Chrome extension's DOM auto-continue / Smart Auto-Allow content script continues to target `chatgpt.com/*` only (requiring zero new Chrome Web Store host permissions). Extending browser scheduler content scripts to `gemini.google.com`, `claude.ai`, and other web chats via runtime optional host permissions is tracked separately in [Issue #12](https://github.com/1235357/agent-continue/issues/12).
+> **Browser Auto-Continue Scheduler Scope (Issue #12):** In `v4.7.0`, the Chrome extension's DOM auto-continue / Smart Auto-Allow content script continues to target `chatgpt.com/*` only (requiring zero new Chrome Web Store host permissions). Extending browser scheduler content scripts to `gemini.google.com`, `claude.ai`, and other web chats via runtime optional host permissions is tracked separately in [Issue #12](https://github.com/1235357/agent-continue/issues/12).
 
 ---
 
@@ -28,7 +28,13 @@ Public exposure is **disabled by default** — fresh installs stay on loopback (
 | **`cloudflare-worker`** *(Recommended Permanent URL)* | **Permanent** (`https://<worker>.workers.dev/mcp`, e.g. `1235357/agent-continue-relay`) | Your Cloudflare Worker URL + shared `RELAY_SECRET` (>= 32 chars) | Zero custom domain purchase required; Free-tier Cloudflare Workers + SQLite Durable Objects (`WebSocket` Hibernation API) stays pinned across reboots via outbound `wss://<worker>/relay/connect` with auto-reconnect. Forces `Host`/`X-Forwarded-*`/`X-Agent-Continue-Relay: 1` headers so `/ui`, `/api/*`, and `/ext/*` stay isolated (`403`). Free plan is subject to Cloudflare daily request/duration quotas. |
 | **`cloudflare-quick`** *(Zero-Account Default)* | Ephemeral (`*.trycloudflare.com`) | Zero account, zero token; downloads SHA-256-verified `cloudflared v2026.12.0` automatically | **URL changes on every restart.** You must re-add the updated `https://.../mcp` URL in Gemini or Claude after a reboot or tunnel restart. |
 | **`cloudflare-named`** | **Permanent** custom HTTPS domain | Cloudflare Tunnel token + DNS hostname (e.g. `mcp.yourdomain.com`) | Token is saved to `%LOCALAPPDATA%\AgentContinueBridge\cloudflared-token.txt` with current-user ACL (`0o600` + `icacls`) and passed via `TUNNEL_TOKEN` env only (never CLI argv). Never saved in extension storage. |
-| **`tailscale-funnel`** | **Permanent** `https://<node>.ts.net` | Tailscale installed & signed in | Native Tailscale daemon TLS ingress. Disabling or revoking runs `tailscale funnel --https=443 off` (with reset fallback) so Funnel does not stay exposed. |
+| **`tailscale-funnel`** | **Permanent** `https://<node>.ts.net` | Tailscale installed & signed in | Native Tailscale daemon TLS ingress with zero Cloudflare quotas. Disabling or revoking runs `tailscale funnel --https=443 off` (with reset fallback) so Funnel does not stay exposed. |
+
+### Standby Auto-Failover & Why Vercel Is Not Used
+
+- **Standby Auto-Failover (`backupProvider: "cloudflare-quick"`):** When `cloudflare-worker` hits a Cloudflare Free quota/rate limit (`HTTP 429`) or `>= 3` consecutive disconnects (or `cloudflare-named` crash-loops), the bridge automatically spins up an ephemeral `trycloudflare.com` tunnel (`state: "running"`, `activeFailover: true`) and stands it back down cleanly once the primary recovers.
+- **Dual-Active Zero-Quota Permanent Backups (`tailscale-funnel` / `cloudflare-named`):** Run a zero-Workers-quota permanent HTTPS backup alongside `cloudflare-worker`. `resolvePublicOrigin(req)` validates incoming `Host` / `X-Forwarded-Host` against active primary & backup origins (while rejecting forged hosts) so OAuth 2.1 metadata (`issuer`, `resource`) works on whichever active endpoint receives the request.
+- **Why Vercel Is Not Used as a Relay Tunnel:** Vercel Serverless Functions enforce strict execution-duration timeouts and route incoming HTTP requests statelessly across ephemeral isolates rather than pinning a persistent inbound outbound-reverse WebSocket bridge (`bridge <-> edge`) with Stateful Hibernation — making Vercel unsuitable for stateful Streamable HTTP MCP sessions and long-running SSE/PowerShell/SSH calls. Zero-quota `tailscale-funnel`, `cloudflare-named`, and built-in `cloudflare-quick` auto-failover bypass Cloudflare Workers request/DO duration limits cleanly.
 
 ---
 
@@ -36,7 +42,7 @@ Public exposure is **disabled by default** — fresh installs stay on loopback (
 
 By default, `POST /oauth/register` only accepts:
 - Loopback HTTP (`http://127.0.0.1`, `http://localhost`, `http://[::1]`)
-- HTTPS redirects for **ChatGPT** (`chatgpt.com`, `chat.openai.com`, `*.openai.com`, `*.chatgpt.com`), **Google Gemini** (`gemini.google.com`, `vertexaisearch.cloud.google.com`, `oauth-redirect.googleusercontent.com`, `oauth-redirect-sandbox.googleusercontent.com`), and **Anthropic Claude** (`claude.ai`, `claude.com`, `*.anthropic.com`, `*.claude.ai`, `*.claude.com`).
+- HTTPS redirects for **ChatGPT** (`chatgpt.com`, `chat.openai.com`, `*.openai.com`, `*.chatgpt.com`), **Google Gemini** (`gemini.google.com`, `vertexaisearch.cloud.google.com`, `oauth-redirect.googleusercontent.com`, `oauth-redirect-sandbox.googleusercontent.com`, `oauth-redirect-test.googleusercontent.com`), and **Anthropic Claude** (`claude.ai`, `claude.com`, `*.anthropic.com`, `*.claude.ai`, `*.claude.com`).
 
 Wildcard domains for third-party web chats are intentionally **not** enabled globally. If an enterprise gateway or self-hosted MCP host needs OAuth DCR with its own redirect hostname, add it locally to:
 

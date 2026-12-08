@@ -544,3 +544,68 @@ test('createWorkerRelayClient against real StreamableHttpServer fails closed 403
     fs.rmSync(profileDir, { recursive: true, force: true });
   }
 });
+
+test('createWorkerRelayClient tracks consecutiveFailures, maps initial & reconnect HTTP 429, and resets on reopen', async () => {
+  const sockets = [];
+  const states = [];
+  let nextProbeStatus = 429;
+  const client = createWorkerRelayClient({
+    relayUrl: 'https://relay.example.workers.dev',
+    relaySecret: 'secret_value_minimum_32_characters_long_4290',
+    localPort: 39140,
+    initialBackoffMs: 25,
+    maxBackoffMs: 50,
+    pingIntervalMs: 60000,
+    probeUpgradeStatus: async () => ({ status: nextProbeStatus }),
+    WebSocket: function MockWs(url, opts) {
+      const ws = new FakeWebSocket(url, opts);
+      sockets.push(ws);
+      return ws;
+    },
+    onState: s => states.push(s),
+  });
+
+  // 1. Initial 429 from reason text & from probeUpgradeStatus
+  const pReason429 = client.start();
+  sockets[0].simulateError('Unexpected server response: 429');
+  sockets[0].simulateClose(1006, 'Too Many Requests');
+  await assert.rejects(pReason429, /worker_relay_quota_exceeded/);
+
+  const pProbe429 = client.start();
+  sockets[1].simulateError('handshake rejected');
+  sockets[1].simulateClose(1006, '');
+  await assert.rejects(pProbe429, /worker_relay_quota_exceeded/);
+
+  // 2. Post-open drop -> tracks consecutiveFailures & 429 -> resets on reopen
+  const pOpen = client.start();
+  sockets[2].simulateOpen();
+  await pOpen;
+  assert.equal(states.at(-1).consecutiveFailures, 0);
+  assert.equal(states.at(-1).lastHttpStatus, null);
+
+  sockets[2].simulateError('Unexpected server response: 429');
+  sockets[2].simulateClose(1006, '429');
+  const afterDrop1 = states.at(-1);
+  assert.equal(afterDrop1.consecutiveFailures, 1);
+  assert.equal(afterDrop1.lastHttpStatus, 429);
+  assert.equal(afterDrop1.error, 'worker_relay_quota_exceeded');
+
+  await new Promise(r => setTimeout(r, 45));
+  assert.ok(sockets.length >= 4);
+  nextProbeStatus = 502;
+  const countBeforeDrop2 = sockets.length;
+  sockets[3].simulateClose(1006, 'opaque_disconnect');
+  await new Promise(r => setTimeout(r, 75));
+  const afterDrop2 = states.findLast(s => s.consecutiveFailures === 2);
+  assert.ok(afterDrop2, 'Expected consecutiveFailures to increment to 2');
+  assert.ok(sockets.length > countBeforeDrop2, 'Expected reconnect socket after 2nd drop');
+
+  nextProbeStatus = 429;
+  sockets.at(-1).simulateOpen();
+  assert.equal(states.at(-1).state, 'running');
+  assert.equal(states.at(-1).consecutiveFailures, 0);
+  assert.equal(states.at(-1).lastHttpStatus, null);
+  assert.equal(states.at(-1).error, '');
+
+  client.stop();
+});

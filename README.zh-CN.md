@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.6.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.7.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -34,9 +34,9 @@
 ---
 
 > [!TIP]
-> **v4.6.0 — 智能 Dot 授权选项识别 + 永久自托管 Cloudflare Workers 中继 + 多助手连接中心：**
-> 1. **Product A · Chrome 扩展（含商店版）**：零 `nativeMessaging` 权限，仅按需申请 `http://127.0.0.1:39140` 本机连接器权限；[`connect.html`](connect.html) 第 3 步内置 **4 标签页 AI 助手中心**（`ChatGPT / Dot`、`Google Gemini`、`Anthropic Claude`、`DeepSeek · Kimi · GLM · MiniMax` CLI/API/Agent），新增**Cloudflare Workers 自托管永久中继（`workers.dev/mcp`，无需购买域名）**与按需公网 HTTPS 开关、仅内存临时显示的 **Operator PIN / Bearer JSON**，以及授权范围、Computer Use 开关、物理急停与一键撤销。
-> 2. **Product B · 独立 Windows 守护服务（`bridge/`）**：严格以当前登录 Windows 用户身份运行（绝不静默 UAC 提权），默认保持 **OpenAI 官方隧道（`v0.0.22`）**，同时支持按需一键开启 **公网 HTTPS MCP 通道**（推荐 **`cloudflare-worker` 永久网址中继**，另有 `cloudflare-quick` SHA-256 校验 `v2026.12.0`、`cloudflare-named` 固定域名、`tailscale-funnel`），电脑重启或守护进程重启后全自动重连原固定网址，并配合 OAuth 2.1（`PKCE S256` + RFC 9207 `iss`）安全连接 Gemini、Claude 与各类 Agent 客户端。
+> **v4.7.0 — Google Gemini 6-URI OAuth DCR 打通 + 备用自动容灾与零配额双活备线 + 智能 Dot 授权选项识别：**
+> 1. **Product A · Chrome 扩展（含商店版）**：零 `nativeMessaging` 权限，仅按需申请 `http://127.0.0.1:39140` 本机连接器权限；[`connect.html`](connect.html) 第 3 步内置 **4 标签页 AI 助手中心**，在 `cloudflare-worker` 永久网址旁新增**「备用 / 自动容灾通道」**选择器（支持 `cloudflare-quick` 主线 `429`/断连自动顶上、或 `tailscale-funnel` / `cloudflare-named` 零 Cloudflare 配额双活备线），所有密钥与 Operator PIN 仅内存临时展示、绝不写入扩展存储。
+> 2. **Product B · 独立 Windows 守护服务（`bridge/`）**：严格以当前登录 Windows 用户身份运行（绝不静默 UAC 提权），默认保持 **OpenAI 官方隧道（`v0.0.22`）**，按需公网 HTTPS 通道新增 **Google Gemini 全量 6 URI OAuth DCR 允许（含 `oauth-redirect-test.googleusercontent.com`）**、多源 Host 感知 OAuth 元数据解析（防 Host 头欺骗）、主备重启自动恢复与 HTTP `429` 自动容灾切换（不采用无法保活长连接 MCP 的无状态 Vercel Serverless 函数作为隧道）。
 
 ---
 
@@ -90,7 +90,7 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-4.6.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.6.0.zip` |
+| **交付产物** | `agent-continue-4.7.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.7.0.zip` |
 | **ChatGPT / Your Dot 后台定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |
@@ -113,7 +113,7 @@ flowchart LR
 3. **在 AI 助手完成连接** — 默认保留在 **ChatGPT / Dot**（开发者模式 → Create → Tunnel 保存即可），也可切换到 **Google Gemini**（Connectors → + Custom → Connect to an MCP server，Additional settings 留空直接 Next 并输入 Operator PIN）、**Anthropic Claude** 或 **DeepSeek · Kimi · GLM · MiniMax**（CLI/API/Agent 客户端 `mcpServers` Bearer JSON 配置；其网页版聊天框通常不提供自定义远程 MCP 弹窗）。详见 [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md)。
 
 ### 1. 安装定时续发扩展（Chrome / Edge）
-- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.6.0-cws-store.zip` / `agent-continue-4.6.0.zip` 解压加载。
+- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.7.0-cws-store.zip` / `agent-continue-4.7.0.zip` 解压加载。
 - 打开任意 `chatgpt.com` 对话或 Your Dot 标签页，输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
 
 ### 2. 全新 Windows 电脑免 Git 一行直装（默认 OpenAI 官方托管）

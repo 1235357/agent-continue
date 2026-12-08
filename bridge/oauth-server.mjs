@@ -21,6 +21,7 @@ const ALLOWED_REDIRECT_HOSTS = new Set([
   'vertexaisearch.cloud.google.com',
   'oauth-redirect.googleusercontent.com',
   'oauth-redirect-sandbox.googleusercontent.com',
+  'oauth-redirect-test.googleusercontent.com',
   'localhost',
   '127.0.0.1',
   '[::1]',
@@ -288,7 +289,7 @@ export function createOAuth21Server(options = {}) {
     const allowedHosts = loadExtraRedirectHosts(dataDir, staticAllowedHosts);
     const rawRedirects = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
     const invalidRedirects = rawRedirects.filter(u => !isValidRedirectUri(u, allowedHosts));
-    if (!rawRedirects.length || rawRedirects.length > 10 || invalidRedirects.length > 0) {
+    if (!rawRedirects.length || rawRedirects.length > 16 || invalidRedirects.length > 0) {
       if (onRejectedRedirect) {
         for (const bad of invalidRedirects) {
           try {

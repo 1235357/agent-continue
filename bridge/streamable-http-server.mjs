@@ -8,7 +8,7 @@ import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '4.6.0';
+const BRIDGE_VERSION = '4.7.0';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
@@ -94,6 +94,28 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
+function normalizeBackupPayload(raw) {
+  const b = raw && typeof raw === 'object' ? raw : {};
+  const cleanUrl = typeof b.url === 'string' ? b.url.trim().replace(/\/+$/, '') : '';
+  const cleanMcpUrl = typeof b.mcpUrl === 'string' && b.mcpUrl.trim()
+    ? b.mcpUrl.trim().replace(/\/+$/, '')
+    : (cleanUrl ? `${cleanUrl}/mcp` : '');
+  return {
+    enabled: Boolean(b.enabled),
+    provider: String(b.provider || ''),
+    mode: String(b.mode || ''),
+    hostname: String(b.hostname || ''),
+    state: String(b.state || 'stopped'),
+    activeFailover: Boolean(b.activeFailover),
+    url: cleanUrl,
+    mcpUrl: cleanMcpUrl,
+    stable: Boolean(b.stable),
+    urlChangedAt: b.urlChangedAt ?? null,
+    detail: String(b.detail || ''),
+    error: String(b.error || ''),
+  };
+}
+
 export function createStreamableHttpBridge(options = {}) {
   const dataDir = options.dataDir;
   if (typeof dataDir !== 'string' || !dataDir) {
@@ -106,7 +128,10 @@ export function createStreamableHttpBridge(options = {}) {
   let tunnelMode = typeof options.tunnelMode === 'string' ? options.tunnelMode : 'openai';
   let tunnelDetail = typeof options.tunnelDetail === 'string' ? options.tunnelDetail : '';
   let publicEndpointState = options.initialPublicEndpoint && typeof options.initialPublicEndpoint === 'object'
-    ? { ...options.initialPublicEndpoint }
+    ? {
+        ...options.initialPublicEndpoint,
+        backup: normalizeBackupPayload(options.initialPublicEndpoint.backup),
+      }
     : {
         enabled: false,
         provider: 'cloudflare-quick',
@@ -118,9 +143,18 @@ export function createStreamableHttpBridge(options = {}) {
         urlChangedAt: null,
         detail: 'Public HTTPS endpoint disabled (loopback & OpenAI tunnel unaffected).',
         error: '',
+        backup: normalizeBackupPayload(null),
       };
   let publicEndpointUrl = typeof (publicEndpointState.url ?? publicEndpointState.publicUrl) === 'string'
     ? String(publicEndpointState.url ?? publicEndpointState.publicUrl).replace(/\/+$/, '')
+    : '';
+  let backupEndpointUrl = (
+    publicEndpointState.enabled
+    && publicEndpointState.backup?.enabled
+    && publicEndpointState.backup?.state === 'running'
+    && publicEndpointState.backup?.url
+  )
+    ? publicEndpointState.backup.url
     : '';
   const openaiProfile = typeof options.openaiProfile === 'string' && options.openaiProfile.trim()
     ? options.openaiProfile.trim()
@@ -178,17 +212,40 @@ export function createStreamableHttpBridge(options = {}) {
   let boundPort = port;
 
   function resolvePublicOrigin(req) {
-    if (publicEndpointUrl) return publicEndpointUrl;
-    if (publicBaseUrl && !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(publicBaseUrl)) {
-      return publicBaseUrl;
-    }
-    const reqHost = typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
-    const forwardedProto = typeof req.headers['x-forwarded-proto'] === 'string'
-      ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
+    const nonLoopbackBase = (publicBaseUrl && !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(publicBaseUrl))
+      ? publicBaseUrl
       : '';
-    if (reqHost && !isLoopbackHostHeader(reqHost)) {
+    const knownOrigins = [publicEndpointUrl, backupEndpointUrl, nonLoopbackBase].filter(Boolean);
+    const rawForwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : '';
+    const rawHost = typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
+    const candidateHost = (rawForwardedHost || rawHost).toLowerCase();
+    if (candidateHost) {
+      for (const origin of knownOrigins) {
+        try {
+          if (new URL(origin).host.toLowerCase() === candidateHost) {
+            return origin;
+          }
+        } catch { /* ignore */ }
+      }
+    }
+    if (publicEndpointState.enabled) {
+      if (publicEndpointState.state !== 'running' && backupEndpointUrl) {
+        return backupEndpointUrl;
+      }
+      if (publicEndpointUrl) return publicEndpointUrl;
+      if (backupEndpointUrl) return backupEndpointUrl;
+    } else if (publicEndpointUrl) {
+      return publicEndpointUrl;
+    }
+    if (nonLoopbackBase) return nonLoopbackBase;
+    if (rawHost && !isLoopbackHostHeader(rawHost)) {
+      const forwardedProto = typeof req.headers['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
+        : '';
       const proto = forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : 'https';
-      return `${proto}://${reqHost}`;
+      return `${proto}://${rawHost}`;
     }
     return `http://127.0.0.1:${boundPort}`;
   }
@@ -230,14 +287,21 @@ export function createStreamableHttpBridge(options = {}) {
       : (typeof nextState.publicUrl === 'string' ? nextState.publicUrl : '');
     const cleanUrl = rawUrl.trim().replace(/\/+$/, '');
     const stateVal = String(nextState.state || nextState.status || (nextState.enabled ? 'starting' : 'stopped'));
+    const nextBackup = nextState.backup !== undefined
+      ? normalizeBackupPayload(nextState.backup)
+      : normalizeBackupPayload(publicEndpointState.backup);
     publicEndpointState = {
       ...publicEndpointState,
       ...nextState,
       state: stateVal,
       url: cleanUrl,
       mcpUrl: cleanUrl ? `${cleanUrl}/mcp` : '',
+      backup: nextBackup,
     };
     publicEndpointUrl = publicEndpointState.enabled && cleanUrl ? cleanUrl : '';
+    backupEndpointUrl = (publicEndpointState.enabled && nextBackup.enabled && nextBackup.state === 'running' && nextBackup.url)
+      ? nextBackup.url
+      : '';
   }
 
   function getPublicEndpointPayload() {
@@ -260,6 +324,7 @@ export function createStreamableHttpBridge(options = {}) {
       urlChangedAt: publicEndpointState.urlChangedAt ?? null,
       detail: String(publicEndpointState.detail || ''),
       error: String(publicEndpointState.error || publicEndpointState.lastError || ''),
+      backup: normalizeBackupPayload(publicEndpointState.backup),
     };
   }
 
@@ -417,6 +482,13 @@ export function createStreamableHttpBridge(options = {}) {
     if (!['cloudflare-quick', 'cloudflare-named', 'cloudflare-worker', 'tailscale-funnel'].includes(provider)) {
       return sendJson(res, 400, { ok: false, error: 'invalid_public_endpoint_provider' }, extraHeaders);
     }
+    const backupProvider = typeof body?.backupProvider === 'string' ? body.backupProvider.trim() : '';
+    if (backupProvider && !['cloudflare-quick', 'cloudflare-named', 'tailscale-funnel'].includes(backupProvider)) {
+      return sendJson(res, 400, { ok: false, error: 'unsupported_backup_endpoint_provider', code: 'unsupported_backup_endpoint_provider' }, extraHeaders);
+    }
+    if (backupProvider && backupProvider === provider) {
+      return sendJson(res, 400, { ok: false, error: 'backup_provider_matches_primary', code: 'backup_provider_matches_primary' }, extraHeaders);
+    }
     if (typeof options.onPublicEndpoint !== 'function') {
       return sendJson(res, 501, { ok: false, error: 'public_endpoint_not_supported' }, extraHeaders);
     }
@@ -424,6 +496,9 @@ export function createStreamableHttpBridge(options = {}) {
     const cloudflareToken = typeof body?.cloudflareToken === 'string' ? body.cloudflareToken.trim() : '';
     const relayUrl = typeof body?.relayUrl === 'string' ? body.relayUrl.trim() : '';
     const relaySecret = typeof body?.relaySecret === 'string' ? body.relaySecret.trim() : '';
+    const backupHostname = typeof body?.backupHostname === 'string' ? body.backupHostname.trim() : '';
+    const backupCloudflareToken = typeof body?.backupCloudflareToken === 'string' ? body.backupCloudflareToken.trim() : '';
+    const failoverThreshold = body?.failoverThreshold;
     const allowDownload = body?.allowDownload !== false;
     let next = null;
     try {
@@ -434,6 +509,10 @@ export function createStreamableHttpBridge(options = {}) {
         hostname,
         relayUrl,
         relaySecret,
+        backupProvider,
+        backupHostname,
+        backupCloudflareToken,
+        failoverThreshold,
         allowDownload,
       });
     } catch (err) {
@@ -457,7 +536,7 @@ export function createStreamableHttpBridge(options = {}) {
       security.recordAudit({
         principal,
         toolName: 'public_endpoint_enable',
-        args: { provider, hostname, relayUrl, hasToken: Boolean(cloudflareToken || relaySecret) },
+        args: { provider, hostname, relayUrl, backupProvider, hasToken: Boolean(cloudflareToken || relaySecret || backupCloudflareToken) },
         outcome: 'error',
         reason: code,
         durationMs: 0,
@@ -470,9 +549,12 @@ export function createStreamableHttpBridge(options = {}) {
         'invalid_worker_relay_secret',
         'worker_relay_secret_required',
         'unsupported_public_endpoint_provider',
+        'unsupported_backup_endpoint_provider',
+        'backup_provider_matches_primary',
       ].includes(code);
       const authErr = code === 'worker_relay_auth_failed';
-      return sendJson(res, clientErr ? 400 : (authErr ? 401 : 502), {
+      const quotaErr = code === 'worker_relay_quota_exceeded';
+      return sendJson(res, clientErr ? 400 : (authErr ? 401 : (quotaErr ? 429 : 502)), {
         ok: false,
         error: msg,
         code,
@@ -484,7 +566,7 @@ export function createStreamableHttpBridge(options = {}) {
     security.recordAudit({
       principal,
       toolName: 'public_endpoint_enable',
-      args: { provider, hostname, relayUrl, hasToken: Boolean(cloudflareToken || relaySecret) },
+      args: { provider, hostname, relayUrl, backupProvider, hasToken: Boolean(cloudflareToken || relaySecret || backupCloudflareToken) },
       outcome: failed ? 'error' : 'ok',
       reason: failed ? String(next?.error || next?.lastError || 'public_endpoint_failed') : '',
       durationMs: 0,
@@ -496,9 +578,11 @@ export function createStreamableHttpBridge(options = {}) {
         'cloudflare_token_required',
         'invalid_worker_relay_url',
         'worker_relay_secret_required',
+        'unsupported_backup_endpoint_provider',
+        'backup_provider_matches_primary',
       ].includes(errCode)
         ? 400
-        : (errCode === 'worker_relay_auth_failed' ? 401 : 502);
+        : (errCode === 'worker_relay_auth_failed' ? 401 : (errCode === 'worker_relay_quota_exceeded' ? 429 : 502));
       return sendJson(res, statusCode, {
         ok: false,
         error: errCode,
@@ -827,6 +911,7 @@ export function createStreamableHttpBridge(options = {}) {
         <div class="subcard">
           <h3 id="publicTitleHeading">多助手公网 HTTPS 通道（Gemini / Claude / DeepSeek · Kimi · GLM · MiniMax）</h3>
           <p class="kv"><strong>Status:</strong> <span id="publicEndpointStatus">stopped</span> · <code><span id="publicMcpUrl">-</span></code></p>
+          <p class="kv"><strong>Backup Failover:</strong> <span id="publicBackupStatus">stopped</span> · <code><span id="publicBackupUrl">-</span></code></p>
           <div class="field-grid">
             <div class="field">
               <label for="publicProviderSelect">Provider</label>
@@ -844,6 +929,23 @@ export function createStreamableHttpBridge(options = {}) {
             <div class="field">
               <label for="publicTokenInput">Tunnel Token / Worker RELAY_SECRET</label>
               <input id="publicTokenInput" type="password" placeholder="Secret / Token (saved locally with ACL)" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="backupProviderSelect">Standby / Auto-Failover Backup</label>
+              <select id="backupProviderSelect">
+                <option value="">None (Primary only)</option>
+                <option value="cloudflare-quick">Auto-Failover Cloudflare Quick Tunnel (zero-quota standby)</option>
+                <option value="tailscale-funnel">Dual-Active Tailscale Funnel (zero Cloudflare quota)</option>
+                <option value="cloudflare-named">Dual-Active Cloudflare Named Tunnel (zero Workers quota)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="backupHostnameInput">Backup Named Hostname (optional)</label>
+              <input id="backupHostnameInput" type="text" placeholder="backup-mcp.example.com" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="backupTokenInput">Backup Named Token (optional)</label>
+              <input id="backupTokenInput" type="password" placeholder="Backup Tunnel Token (ACL protected)" autocomplete="off" spellcheck="false">
             </div>
           </div>
           <div class="cta-row">
@@ -895,6 +997,7 @@ export function createStreamableHttpBridge(options = {}) {
     let currentStatus = null;
     let pinVisible = false;
     let userSelectedProvider = false;
+    let userSelectedBackup = false;
     let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 
     const I18N = {
@@ -1081,9 +1184,16 @@ export function createStreamableHttpBridge(options = {}) {
       const peStatusEl = document.getElementById('publicEndpointStatus');
       const peUrlEl = document.getElementById('publicMcpUrl');
       const peSelect = document.getElementById('publicProviderSelect');
+      const bkStatusEl = document.getElementById('publicBackupStatus');
+      const bkUrlEl = document.getElementById('publicBackupUrl');
+      const bkSelect = document.getElementById('backupProviderSelect');
+      const bk = pe.backup || {};
       if (peStatusEl) peStatusEl.textContent = (pe.enabled ? (pe.state || 'starting') : (pe.state === 'error' ? 'error' : 'stopped')) + (pe.error ? (' · ' + pe.error) : '');
       if (peUrlEl) peUrlEl.textContent = pe.mcpUrl || (lang === 'zh' ? '未启用（需为 Gemini / Claude 开启公网 HTTPS）' : 'Disabled (enable for Gemini / Claude)');
       if (peSelect && pe.provider && !userSelectedProvider && peSelect !== document.activeElement) peSelect.value = pe.provider;
+      if (bkStatusEl) bkStatusEl.textContent = (bk.enabled ? (bk.state || 'standby') : 'stopped') + (bk.activeFailover ? ' [FAILOVER ACTIVE]' : '') + (bk.error ? (' · ' + bk.error) : '');
+      if (bkUrlEl) bkUrlEl.textContent = bk.mcpUrl || (bk.enabled && bk.provider ? (bk.provider + ' (' + (bk.state || 'standby') + ')') : '-');
+      if (bkSelect && !userSelectedBackup && bkSelect !== document.activeElement) bkSelect.value = bk.enabled ? (bk.provider || '') : '';
     }
 
     async function refresh() {
@@ -1139,34 +1249,44 @@ export function createStreamableHttpBridge(options = {}) {
     document.getElementById('publicProviderSelect').addEventListener('change', () => {
       userSelectedProvider = true;
     });
+    document.getElementById('backupProviderSelect').addEventListener('change', () => {
+      userSelectedBackup = true;
+    });
     document.getElementById('enablePublicBtn').addEventListener('click', async () => {
       try {
         const provider = document.getElementById('publicProviderSelect').value;
         const hostOrUrl = document.getElementById('publicHostnameInput').value.trim();
         const secretOrToken = document.getElementById('publicTokenInput').value.trim();
+        const backupProvider = document.getElementById('backupProviderSelect').value;
+        const backupHostname = document.getElementById('backupHostnameInput').value.trim();
+        const backupCloudflareToken = document.getElementById('backupTokenInput').value.trim();
         const payload = provider === 'cloudflare-worker'
-          ? { enabled: true, provider, relayUrl: hostOrUrl, relaySecret: secretOrToken }
-          : { enabled: true, provider, hostname: hostOrUrl, cloudflareToken: secretOrToken };
+          ? { enabled: true, provider, relayUrl: hostOrUrl, relaySecret: secretOrToken, backupProvider, backupHostname, backupCloudflareToken }
+          : { enabled: true, provider, hostname: hostOrUrl, cloudflareToken: secretOrToken, backupProvider, backupHostname, backupCloudflareToken };
         const res = await api('POST', '/api/public-endpoint', payload);
         userSelectedProvider = false;
+        userSelectedBackup = false;
         setFeedback('Public HTTPS MCP: ' + (res.publicEndpoint?.mcpUrl || res.publicEndpoint?.state || 'enabled'));
         await refresh();
       } catch (err) {
         setFeedback('Public endpoint error: ' + err.message);
       } finally {
         document.getElementById('publicTokenInput').value = '';
+        document.getElementById('backupTokenInput').value = '';
       }
     });
     document.getElementById('disablePublicBtn').addEventListener('click', async () => {
       try {
         await api('POST', '/api/public-endpoint', { enabled: false });
         userSelectedProvider = false;
+        userSelectedBackup = false;
         setFeedback('Public HTTPS MCP stopped.');
         await refresh();
       } catch (err) {
         setFeedback('Disable error: ' + err.message);
       } finally {
         document.getElementById('publicTokenInput').value = '';
+        document.getElementById('backupTokenInput').value = '';
       }
     });
     document.getElementById('togglePauseBtn').addEventListener('click', async () => {
@@ -1192,6 +1312,7 @@ export function createStreamableHttpBridge(options = {}) {
     });
     document.getElementById('revokeAllBtn').addEventListener('click', async () => {
       document.getElementById('publicTokenInput').value = '';
+      document.getElementById('backupTokenInput').value = '';
       await api('POST', '/api/revoke-all');
       setFeedback(lang === 'zh' ? '已撤销全部 OAuth 会话。' : 'All OAuth tokens revoked.');
       await refresh();
@@ -1334,6 +1455,7 @@ export function createStreamableHttpBridge(options = {}) {
             mcpUrl: '',
             pid: null,
             lastError: '',
+            backup: normalizeBackupPayload(null),
           });
           extPairing.revokeAll();
           oauth.revokeAll({ rotateStaticBearer: true });
@@ -1375,6 +1497,8 @@ export function createStreamableHttpBridge(options = {}) {
           tools: security.isPaused() ? 0 : (security.getState().computerUseEnabled ? 26 : 18),
           tunnelMode,
           mcpUrl: `${resolvePublicOrigin(req)}/mcp`,
+          backupMcpUrl: backupEndpointUrl ? `${backupEndpointUrl}/mcp` : '',
+          backupState: publicEndpointState.backup?.state || 'stopped',
         }, cors);
       }
 
@@ -1538,6 +1662,7 @@ export function createStreamableHttpBridge(options = {}) {
             mcpUrl: '',
             pid: null,
             lastError: '',
+            backup: normalizeBackupPayload(null),
           });
           oauth.revokeAll({ rotateStaticBearer: true });
           sessions.clear();
