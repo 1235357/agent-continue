@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v4.2.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v4.3.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/PRIVACY.md">Privacy</a> ·
@@ -33,10 +33,10 @@
 ---
 
 > [!TIP]
-> **v4.2.0 — Browser-Driven 3-Step Full-Tab Setup, Automatic Tunnel Creation & Zero-UAC Portable Node:**
+> **v4.3.0 — 26-Tool Windows + SSH + Consent-Gated Desktop Computer Use MCP & Authorized Scope Controls:**
 > Agent Continue cleanly decouples into two purpose-built products that pair automatically in one click:
-> 1. **Chrome Web Store Extension (`--cws-pure`)** — zero `nativeMessaging`, optional `http://127.0.0.1:39140` local connector permission only, full-tab **Connect this computer** wizard (`connect.html`), and background self-heal monitoring alongside reliable background prompt scheduling.
-> 2. **Standalone Windows Companion Bridge (`bridge/`)** — zero browser dependency after pairing, portable zero-UAC Node.js LTS fallback, automatic OpenAI Tunnel creation from an Admin Key (`sk-admin-...`), integrated official `tunnel-client v0.0.22` + `doctor`, 18-tool Windows/SSH MCP, and OS-level Windows Task Scheduler watchdog across reboots.
+> 1. **Chrome Web Store Extension (`--cws-pure`)** — zero `nativeMessaging`, optional `http://127.0.0.1:39140` local connector permission only, full-tab **Connect this computer** wizard (`connect.html`) with live **Authorized Scope**, **Computer Use Toggle**, **Kill Switch Pause/Resume**, **Revoke All**, and background self-heal monitoring alongside reliable background prompt scheduling.
+> 2. **Standalone Windows Companion Bridge (`bridge/`)** — runs strictly as the current logged-in Windows user (zero silent admin escalation), zero-UAC portable Node.js LTS fallback, automatic OpenAI Tunnel creation from an Admin Key (`sk-admin-...`), integrated official `tunnel-client v0.0.22` + `doctor`, **26-tool Windows/SSH/Desktop Computer Use MCP**, live `bridge-policy.json` enforcement, and OS-level Windows Task Scheduler watchdog across reboots.
 
 ---
 
@@ -77,7 +77,7 @@ flowchart LR
   subgraph Windows["Product B · Standalone Windows Bridge (OS-Persistent Watchdog)"]
     SVC["Windows Task Scheduler + System Tray<br/>Survives Reboots · Crash & Network Auto-Heal"]
     OC["One-Click Engine + Official Doctor<br/>Auto-Installs tunnel-client v0.0.22 (SHA-256)"]
-    MCP["18-Tool Windows + OpenSSH MCP<br/>PowerShell · Filesystem · Processes · SSH Jump-Host"]
+    MCP["26-Tool Windows + SSH + Computer Use MCP<br/>PowerShell · Filesystem · Processes · GUI/UIA · SSH Jump-Host"]
     SVC --> OC
     SVC <-->|"Watchdog + Kill Switch + Audit"| OAI
     OAI <-->|"stdio / Streamable HTTP"| MCP
@@ -90,12 +90,12 @@ flowchart LR
 
 | Capability | Product A · Chrome Web Store Pure | Product B · Standalone Windows Bridge | GitHub Full Edition |
 | --- | :---: | :---: | :---: |
-| **Target Package** | `agent-continue-4.2.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.2.0.zip` |
+| **Target Package** | `agent-continue-4.3.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.3.0.zip` |
 | **ChatGPT & Your Dot Background Scheduler** | ✅ | — *(OS Daemon)* | ✅ |
 | **Local PDF / DOCX / Markdown / HTML Import** | ✅ | — | ✅ |
 | **`nativeMessaging` Permission** | ❌ Zero *(CWS Pure)* | ❌ Zero *(No Browser Needed)* | Optional |
 | **Default OpenAI Official Tunnel (`v0.0.22`)** | — | ✅ Auto-Installed & Watched | ✅ Supported |
-| **1-Click Env + Binary + 18-Tool MCP + Doctor** | — | ✅ Unified Single Button | ✅ Integrated Hero |
+| **1-Click Env + Binary + 26-Tool MCP + Doctor** | — | ✅ Unified Single Button | ✅ Integrated Hero |
 | **Survives PC Reboot Without Chrome Open** | — | ✅ Windows Task Scheduler | via Bridge / Startup |
 | **Personal ChatGPT Direct OAuth 2.1 (`S256`)** | — | ✅ Tailscale / Cloudflare | — |
 | **Physical Kill Switch & Audit Log** | — | ✅ System Tray + `/ui` | via Bridge |
@@ -109,11 +109,11 @@ flowchart LR
 Open **Agent Continue** in Chrome or Edge (fresh installs open [`connect.html`](https://github.com/1235357/agent-continue/blob/main/connect.html) automatically; or click **Connect this computer** in the popup):
 
 1. **Copy & Wake Local Connector** — click **Copy Install Command** (grants optional local `http://127.0.0.1:39140` permission), then press <kbd>Win</kbd>+<kbd>R</kbd> → <kbd>Ctrl</kbd>+<kbd>V</kbd> → <kbd>Enter</kbd>. Zero Git, zero UAC admin prompt, auto-pairs back to the browser tab.
-2. **Paste Your Own OpenAI API Key** — paste your OpenAI **Admin Key** (`sk-admin-...`) to auto-create the tunnel, install `tunnel-client v0.0.22`, configure the 18-tool Windows/SSH MCP, register Windows Task Scheduler persistence, and run official `doctor` in one click *(a regular Project Key reveals an optional Tunnel ID field on demand; your key is never stored in extension storage)*.
-3. **Authorize in ChatGPT** — click **Open ChatGPT Connector Settings** (`Developer mode` → `Create` → `Tunnel`), select your Tunnel ID, and click **Save**.
+2. **Paste Your Own OpenAI API Key** — paste your OpenAI **Admin Key** (`sk-admin-...`) to auto-create the tunnel, install `tunnel-client v0.0.22`, configure the 26-tool Windows/SSH/Computer Use MCP, register Windows Task Scheduler persistence, and run official `doctor` in one click *(a regular Project Key reveals an optional Tunnel ID field on demand; your key is never stored in extension storage)*.
+3. **Authorize in ChatGPT** — click **Open ChatGPT Connector Settings** (`Developer mode` → `Create` → `Tunnel`), select your Tunnel ID, and click **Save**. Manage Computer Use scope, Kill Switch pause/resume, and instant revocation anytime inside [`connect.html`](https://github.com/1235357/agent-continue/blob/main/connect.html).
 
 ### 1. Install the Scheduler Extension (Chrome / Edge)
-- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download `agent-continue-4.2.0-cws-store.zip` / `agent-continue-4.2.0.zip` from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)**.
+- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download `agent-continue-4.3.0-cws-store.zip` / `agent-continue-4.3.0.zip` from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)**.
 - Open any ChatGPT or Your Dot tab on `chatgpt.com`, enter a prompt (or import local PDF/DOCX/MD), bind the target, and start. Pause anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd>.
 
 ### 2. Zero-Git One-Command Windows + OpenSSH MCP Bridge (OpenAI Official Default)
@@ -129,24 +129,25 @@ irm https://github.com/1235357/agent-continue/releases/latest/download/install-b
 What happens automatically in **~4 seconds**:
 1. Checks Node.js (`>= 20`, auto-installs via `winget` if absent), PowerShell, and OpenSSH (`ssh.exe`).
 2. Auto-downloads and **SHA-256 verifies** official `openai/tunnel-client v0.0.22` into `%LOCALAPPDATA%\AgentContinueBridge\bin\tunnel-client.exe`.
-3. Upgrades or configures your OpenAI Official profile with the built-in **18-tool Windows + OpenSSH MCP** and `mcp.stdio_send_initialized_notification: true` (eliminating HTTP 409 init errors).
+3. Upgrades or configures your OpenAI Official profile with the built-in **26-tool Windows + OpenSSH + Computer Use MCP** and `mcp.stdio_send_initialized_notification: true` (eliminating HTTP 409 init errors).
 4. Registers **`AgentContinue Bridge Daemon`** in Windows Task Scheduler (`AtLogOn` + `AtStartup` when elevated + `RestartOnFailure` infinite recovery) plus the System Tray Kill Switch.
-5. Runs integrated official **`tunnel-client doctor --json`** and live 18-tool MCP handshake verification.
+5. Runs integrated official **`tunnel-client doctor --json`** and live 26-tool MCP handshake verification.
 6. Opens your local unified Control Center at `http://127.0.0.1:39140/ui` — on a brand-new PC, simply paste your **OpenAI Tunnel ID** & **API Key** and click **⚡ One-Click Auto-Setup, Doctor & Heal**.
 
 > [!IMPORTANT]
 > **Need to connect a personal ChatGPT Plus/Pro account without an OpenAI Platform Organization?**
-> Pass `-Mode tailscale` (zero domain needed, native Tailscale Funnel HTTPS service) or `-Mode cloudflare` to expose the exact same 18-tool MCP server over **MCP `2025-11-25` Streamable HTTP + OAuth 2.1 PKCE (`S256`)**. See [`bridge/README.md`](https://github.com/1235357/agent-continue/blob/main/bridge/README.md).
+> Pass `-Mode tailscale` (zero domain needed, native Tailscale Funnel HTTPS service) or `-Mode cloudflare` to expose the exact same 26-tool MCP server over **MCP `2025-11-25` Streamable HTTP + OAuth 2.1 PKCE (`S256`)**. See [`bridge/README.md`](https://github.com/1235357/agent-continue/blob/main/bridge/README.md).
 
 ---
 
-## Built-In 18-Tool Windows + OpenSSH MCP Engine
+## Built-In 26-Tool Windows + OpenSSH + Computer Use MCP Engine
 
 | Category | Tools | Highlights |
 | --- | --- | --- |
 | **PowerShell & Status** | `echo`, `windows_status`, `windows_powershell` | UTF-8 multiline-safe PowerShell execution (up to 3600s timeout), full current-user environment. |
 | **Interactive Processes** | `start_process`, `interact_with_process`, `read_process_output`, `list_processes`, `kill_process` | Long-running REPLs, builds, training scripts, and live terminal sessions across turns. |
 | **Full Filesystem** | `read_file`, `write_file`, `edit_file`, `create_directory`, `list_directory`, `move_file`, `stat_file`, `search_files` | Cross-drive file management with built-in sensitive path guard & optional workspace allowlist. |
+| **Desktop Computer Use (Consent-Gated)** | `desktop_screenshot`, `desktop_list_windows`, `desktop_focus_window`, `desktop_ui_tree`, `desktop_mouse`, `desktop_keyboard`, `desktop_clipboard`, `desktop_browser_open` | Current logged-in desktop screenshots (MCP `ImageContent`), UIA accessibility tree with password redaction, Win32 `SendInput`, clipboard, and authenticated local browser opening (`http`/`https` only). Toggleable live via `connect.html` + `bridge-policy.json`. |
 | **OpenSSH Jump-Host** | `ssh_exec`, `research_ssh` | Connects cleanly from your local Windows PC to remote Linux/GPU clusters via `~/.ssh/config` without exposing servers to the public internet. |
 
 > [!CAUTION]

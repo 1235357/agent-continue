@@ -107,7 +107,7 @@
         <span class="step-num">2</span>
         <div class="step-title-group">
           <h2 id="step2Title">填入你的 OpenAI API Key</h2>
-          <p id="step2Desc">连接器配对完成后，只需填入你自己的 API Key，即可全自动完成客户端安装、隧道创建、18 工具 MCP 校验与官方 Doctor 体检。</p>
+          <p id="step2Desc">连接器配对完成后，只需填入你自己的 API Key，即可全自动完成客户端安装、隧道创建、26 工具 MCP 校验与官方 Doctor 体检。</p>
         </div>
         <span class="step-badge pending" id="badgeStep2">待配置</span>
       </div>
@@ -168,6 +168,30 @@
           <button id="openChatGptBtn" type="button" class="primary-btn">打开 ChatGPT 连接器设置</button>
           <button id="copyDotPromptBtn" type="button" class="secondary-btn">复制交接提示词给 Dot/ChatGPT</button>
         </div>
+      </div>
+    </section>
+
+    <!-- Authorized Scope & Safety Controls (shown once paired) -->
+    <section class="scope-card" id="scopePanel" aria-labelledby="scopeTitle" hidden>
+      <div class="step-head">
+        <div class="step-title-group">
+          <h2 id="scopeTitle">授权范围与本机安全控制</h2>
+          <p id="scopeDesc">严格以当前登录的 Windows 用户身份运行（无静默提权），可随时按类别关闭 Computer Use、急停暂停或立即撤销全部授权。</p>
+        </div>
+        <span class="step-badge done" id="badgeScopeStatus">已授权</span>
+      </div>
+
+      <div class="scope-badges" id="scopeBadges">
+        <span class="scope-pill active" id="badgeScopeShell">PowerShell &amp; 文件</span>
+        <span class="scope-pill active" id="badgeScopeSsh">SSH 跳板</span>
+        <span class="scope-pill active" id="badgeScopeCu">桌面 Computer Use (8 工具)</span>
+        <span class="scope-pill active" id="badgeScopeHeal">开机常驻自愈</span>
+      </div>
+
+      <div class="cta-row">
+        <button id="toggleComputerUseBtn" type="button" class="secondary-btn">关闭 Computer Use</button>
+        <button id="togglePauseBtn" type="button" class="secondary-btn">急停暂停</button>
+        <button id="revokeBtn" type="button" class="danger-btn">撤销全部授权</button>
       </div>
     </section>
   </main>

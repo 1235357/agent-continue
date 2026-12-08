@@ -1,5 +1,20 @@
 # Changelog
 
+## [4.3.0] - 2026-12-08
+
+### Added
+- **Consent-Gated Windows Computer Use MCP (`native/desktop-commander/windows-full-mcp.mjs`, Issue #9)**: Expanded the single-file current-user MCP server (`SERVER_VERSION = 4.3.0`) from 18 to **26 tools**, adding 8 interactive desktop GUI & local browser tools using built-in Windows STA PowerShell / `.NET` / Win32 APIs (zero external dependencies, zero silent UAC escalation):
+  - `desktop_screenshot`: virtual multi-monitor, custom region, or `hwnd` capture returning native MCP `ImageContent` (`image/png` or `image/jpeg`) + DPI-aware bounds metadata.
+  - `desktop_list_windows` & `desktop_focus_window`: enumerate visible top-level desktop windows (`hwnd`, PID, process name, bounds, foreground/minimized state) and restore/focus target windows.
+  - `desktop_ui_tree`: Windows UI Automation (`UIAutomationClient`) accessibility tree inspector with `IsPassword` detection (`[REDACTED_PASSWORD]`) that never reads password values.
+  - `desktop_mouse` & `desktop_keyboard`: DPI-aware virtual-desktop Win32 `SendInput` mouse (`move`, `click`, `double_click`, `right_click`, `middle_click`, `drag`, `scroll`) and Unicode / hotkey keyboard dispatch.
+  - `desktop_clipboard`: plain-text STA clipboard read/write (`get` / `set`).
+  - `desktop_browser_open`: strict `http://` / `https://` URL opener supporting the current user's default browser, Chrome, or Edge with existing logged-in browser profiles preserved.
+- **Shared Live Security Policy, Scope Toggle & Instant Revocation (`bridge/mcp-security.mjs`, `bridge/extension-pairing.mjs`, `bridge/streamable-http-server.mjs`)**:
+  - Atomic `bridge-policy.json` (`0o600`) persisted across daemon restarts and honored live by both Streamable HTTP `/mcp` and stdio `tunnel-client` sessions (including physical Kill Switch pause and `computerUseEnabled` category gating with sanitized audit logs that never store typed text or clipboard content).
+  - Extension endpoints `POST /ext/scope` (toggle Desktop Computer Use `26 <-> 18` tools live) and `POST /ext/revoke` (`revokeOrigin` + `oauth.revokeAll()` + Kill Switch pause).
+- **Authorized Scope & Safety Controls in Full-Tab Setup (`connect.html`, `connect.css`, `connect.js`)**: Once paired, displays explicit current-user authorization badges (`PowerShell & Files`, `SSH Jump Host`, `Desktop Computer Use`, `Reboot Self-Heal`) plus one-click **Toggle Computer Use**, **Kill Switch Pause/Resume**, and **Revoke All Access** buttons.
+
 ## [4.2.0] - 2026-12-07
 
 ### Added

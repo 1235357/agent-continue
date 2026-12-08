@@ -15,6 +15,7 @@ import {
   classifyOpenAIKey,
   discoverOrganizationId,
   ensureTunnelForKey,
+  resolveShortPathIfSpaced,
   runOneClickSetupAndHeal,
 } from './one-click-engine.mjs';
 import { createStreamableHttpBridge } from './streamable-http-server.mjs';
@@ -52,7 +53,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
         ok: true,
         needsInput: false,
         tunnelId: opts.tunnelId || 'tunnel_mocked_12345',
-        mcpTools: 18,
+        mcpTools: 26,
         tunnelReady: true,
         persistenceState: 'Running',
         doctor: { ok: true, passed: 12, failed: 0, skipped: 3 },
@@ -99,7 +100,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '4.2.0',
+      version: '4.3.0',
       paired: false,
       pairingOpen: false,
       port,
@@ -166,6 +167,9 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(statusJson.ok, true);
     assert.equal('operatorPin' in statusJson, false);
     assert.equal('clients' in statusJson, false);
+    assert.equal(statusJson.capabilities.totalTools, 26);
+    assert.equal(statusJson.capabilities.activeTools, 26);
+    assert.equal(statusJson.capabilities.computerUseEnabled, true);
     assert.ok(statusJson.dotPrompt.includes('windows_powershell'));
 
     // 6. /ext/one-click, /ext/repair (empty payload), /ext/pause, /ext/resume
@@ -214,6 +218,71 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
     });
     assert.equal((await resumeRes.json()).paused, false);
+
+    // 7. /ext/scope toggles Computer Use category cleanly, invalid payload rejected
+    const badScope = await fetch(`${base}/ext/scope`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ computerUseEnabled: 'yes' }),
+    });
+    assert.equal(badScope.status, 400);
+
+    const disableCuRes = await fetch(`${base}/ext/scope`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ computerUseEnabled: false }),
+    });
+    assert.equal(disableCuRes.status, 200);
+    const disableCuJson = await disableCuRes.json();
+    assert.equal(disableCuJson.capabilities.computerUseEnabled, false);
+    assert.equal(disableCuJson.capabilities.activeTools, 18);
+
+    const enableCuRes = await fetch(`${base}/ext/scope`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ computerUseEnabled: true }),
+    });
+    assert.equal((await enableCuRes.json()).capabilities.activeTools, 26);
+
+    // 8. /ext/revoke revokes ALL paired extension origins, rotates static bearer token, and engages Kill Switch
+    const secondOrigin = `chrome-extension://${CWS_EXTENSION_ID}`;
+    writePairCodeFile(dataDir, 'pair-second-origin-987654', clock);
+    const secondPair = await (await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: secondOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode: 'pair-second-origin-987654' }),
+    })).json();
+    assert.equal(secondPair.ok, true);
+    const oldStaticBearer = bridge.oauth.getStaticBearerToken();
+
+    const revokeRes = await fetch(`${base}/ext/revoke`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    });
+    assert.equal(revokeRes.status, 200);
+    const revokeJson = await revokeRes.json();
+    assert.equal(revokeJson.revoked, true);
+    assert.equal(revokeJson.paused, true);
+    assert.equal(revokeJson.revokedAll, true);
+    assert.notEqual(bridge.oauth.getStaticBearerToken(), oldStaticBearer, 'Static bearer token must rotate on revoke');
+
+    const afterRevokeStatus = await fetch(`${base}/ext/status`, {
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    });
+    assert.equal(afterRevokeStatus.status, 403);
+    const afterRevokeSecond = await fetch(`${base}/ext/status`, {
+      headers: { Origin: secondOrigin, 'X-Agent-Continue-Ext-Token': secondPair.token },
+    });
+    assert.equal(afterRevokeSecond.status, 403, 'Secondary paired origin must also be revoked');
+
+    // Old static bearer remains 401 even after resuming
+    await bridge.security.setPaused(false);
+    const oldBearerMcp = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${oldStaticBearer}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/list' }),
+    });
+    assert.equal(oldBearerMcp.status, 401);
   } finally {
     await bridge.stop();
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -225,6 +294,19 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
   assert.equal(classifyOpenAIKey('sk-admin-123'), 'admin');
   assert.equal(classifyOpenAIKey('sk-proj-456'), 'project');
   assert.equal(classifyOpenAIKey('sk-legacy'), 'other');
+
+  // resolveShortPathIfSpaced shortens spaced directory prefix while preserving windows-full-mcp.mjs literal leaf name
+  let capturedCmd = '';
+  const shortened = resolveShortPathIfSpaced(
+    'C:\\Users\\First Last\\AppData\\Local\\AgentContinueBridge\\app\\native\\desktop-commander\\windows-full-mcp.mjs',
+    'win32',
+    (_exe, args) => {
+      capturedCmd = String(args?.[2] || '');
+      return { status: 0, stdout: 'C:\\Users\\FIRSTL~1\\AppData\\Local\\AgentContinueBridge\\app\\native\\DESKTO~1\r\n', stderr: '' };
+    },
+  );
+  assert.ok(!capturedCmd.includes('windows-full-mcp.mjs'), '8.3 lookup must target directory only');
+  assert.ok(shortened.endsWith('/windows-full-mcp.mjs'), `Must preserve literal filename: ${shortened}`);
 
   // discoverOrganizationId prefers owner org in /v1/me, then falls back to /v1/organization/projects
   const ownerOrg = await discoverOrganizationId({

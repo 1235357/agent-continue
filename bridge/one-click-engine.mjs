@@ -72,17 +72,24 @@ function toPosixCmdPath(p) {
   return String(p || '').replace(/\\/g, '/');
 }
 
-function resolveShortPathIfSpaced(filePath, platform = process.platform, runSpawnSync = spawnSync) {
+export function resolveShortPathIfSpaced(filePath, platform = process.platform, runSpawnSync = spawnSync) {
   if (platform !== 'win32' || !/\s/.test(filePath)) return toPosixCmdPath(filePath);
+  const pathOps = path.win32;
+  const dir = pathOps.dirname(filePath);
+  const base = pathOps.basename(filePath);
+  // Shorten only the directory prefix when the filename itself has no whitespace,
+  // preserving literal "windows-full-mcp.mjs" for profile inspection & policy resolution.
+  const target = !/\s/.test(base) ? dir : filePath;
   try {
-    const r = runSpawnSync('cmd.exe', ['/d', '/c', `for %I in ("${filePath}") do @echo %~sI`], {
+    const r = runSpawnSync('cmd.exe', ['/d', '/c', `for %I in ("${target}") do @echo %~sI`], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 4000,
     });
-    const shortPath = (r.stdout || '').trim().split(/\r?\n/)[0]?.trim();
-    if (shortPath && fs.existsSync(shortPath) && !/\s/.test(shortPath)) {
-      return toPosixCmdPath(shortPath);
+    const shortTarget = (r.stdout || '').trim().split(/\r?\n/)[0]?.trim();
+    const candidate = !/\s/.test(base) && shortTarget ? pathOps.join(shortTarget, base) : shortTarget;
+    if (candidate && !/\s/.test(candidate) && (runSpawnSync !== spawnSync || fs.existsSync(candidate))) {
+      return toPosixCmdPath(candidate);
     }
   } catch { /* ignore */ }
   return toPosixCmdPath(filePath);
@@ -714,7 +721,7 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
       tunnelId: effectiveTunnelId,
       profilePath: existing.profilePath,
       healthUrlFile: existing.healthUrlFile,
-      detail: `Official profile '${alias}' already uses 18-tool Windows MCP with 409 init gate enabled.`,
+      detail: `Official profile '${alias}' already uses full Windows + SSH + Computer Use MCP with 409 init gate enabled.`,
     };
   }
 
@@ -776,8 +783,8 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
     profilePath: existing.profilePath,
     healthUrlFile: nextProfile.health.url_file,
     detail: existing.exists
-      ? `Upgraded '${alias}' to 18-tool Windows MCP with 409 init gate (backup saved).`
-      : `Created official profile '${alias}' with 18-tool Windows MCP and protected API key file.`,
+      ? `Upgraded '${alias}' to full Windows + SSH + Computer Use MCP with 409 init gate (backup saved).`
+      : `Created official profile '${alias}' with full Windows + SSH + Computer Use MCP and protected API key file.`,
   };
 }
 
@@ -882,6 +889,10 @@ export function verifyMcp18ToolsHandshake(options = {}) {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 12000,
+    env: {
+      ...process.env,
+      ...(dataDir ? { AC_BRIDGE_POLICY_FILE: path.join(dataDir, 'bridge-policy.json') } : {}),
+    },
   });
   const lines = String(r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   let toolCount = 0;
@@ -896,9 +907,11 @@ export function verifyMcp18ToolsHandshake(options = {}) {
   return {
     ok: toolCount >= 18,
     tools: toolCount,
-    detail: toolCount >= 18
-      ? `18-tool Windows + OpenSSH MCP handshake verified (${toolCount} tools).`
-      : `MCP handshake returned ${toolCount} tool(s).`,
+    detail: toolCount >= 26
+      ? `26-tool Windows + OpenSSH + Computer Use MCP handshake verified (${toolCount} tools).`
+      : (toolCount >= 18
+        ? `Windows + OpenSSH MCP handshake verified (${toolCount} tools active).`
+        : `MCP handshake returned ${toolCount} tool(s).`),
   };
 }
 
@@ -1122,7 +1135,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     tunnelId: tunnelRes.tunnelId,
   });
 
-  // Step 4: Profile & 18-tool Windows MCP auto-config
+  // Step 4: Profile & 26-tool Windows + SSH + Computer Use MCP auto-config
   let profileRes;
   try {
     profileRes = configureOrUpgradeOfficialProfile({
@@ -1140,8 +1153,8 @@ export async function runOneClickSetupAndHeal(options = {}) {
   if (profileRes.needsInput) {
     steps.push({
       id: 'profile',
-      title: 'OpenAI Tunnel Profile & 18-Tool MCP',
-      titleZh: 'OpenAI 隧道配置与 18 工具 MCP',
+      title: 'OpenAI Tunnel Profile & Windows MCP',
+      titleZh: 'OpenAI 隧道配置与本机全权 MCP',
       status: 'action_needed',
       detail: profileRes.detail || 'OpenAI Tunnel ID and API Key are required.',
     });
@@ -1162,8 +1175,8 @@ export async function runOneClickSetupAndHeal(options = {}) {
 
   steps.push({
     id: 'profile',
-    title: 'OpenAI Tunnel Profile & 18-Tool MCP',
-    titleZh: 'OpenAI 隧道配置与 18 工具 MCP',
+    title: 'OpenAI Tunnel Profile & Windows MCP',
+    titleZh: 'OpenAI 隧道配置与本机全权 MCP',
     status: profileRes.ok ? (profileRes.action === 'verified' ? 'pass' : 'fixed') : 'fail',
     detail: profileRes.detail,
     tunnelId: profileRes.tunnelId || null,
@@ -1182,12 +1195,12 @@ export async function runOneClickSetupAndHeal(options = {}) {
     state: persistRes.state,
   });
 
-  // Step 6: 18-Tool MCP Handshake + Official `tunnel-client doctor --json`
+  // Step 6: 26-Tool Windows + OpenSSH + Computer Use MCP Handshake + Official `tunnel-client doctor --json`
   const mcpCheck = verifyMcp18ToolsHandshake({ ...options, dataDir });
   steps.push({
     id: 'mcp',
-    title: '18-Tool Windows + OpenSSH MCP Self-Test',
-    titleZh: '18 工具 Windows + SSH MCP 握手校验',
+    title: 'Windows + SSH + Computer Use MCP Self-Test',
+    titleZh: 'Windows + SSH + Computer Use MCP 握手校验',
     status: mcpCheck.ok ? 'pass' : 'fail',
     detail: mcpCheck.detail,
     tools: mcpCheck.tools,

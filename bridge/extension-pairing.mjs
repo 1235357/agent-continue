@@ -180,11 +180,28 @@ export function createExtensionPairing(options = {}) {
     return matched;
   }
 
+  function revokeOrigin(origin) {
+    const cleanOrigin = typeof origin === 'string' ? origin.trim() : '';
+    const existing = readTokenRecords();
+    const kept = existing.filter(item => item.origin !== cleanOrigin);
+    const revokedCount = existing.length - kept.length;
+    atomicWritePrivateJson(tokensPath, kept);
+    return { revokedCount };
+  }
+
+  function revokeAll() {
+    try { fs.unlinkSync(tokensPath); } catch { /* ignore */ }
+    try { fs.unlinkSync(pairingPath); } catch { /* ignore */ }
+    return { ok: true };
+  }
+
   return {
     isAllowedOrigin,
     getHelloState,
     pair,
     verifyToken,
+    revokeOrigin,
+    revokeAll,
     files: { pairingPath, tokensPath },
   };
 }

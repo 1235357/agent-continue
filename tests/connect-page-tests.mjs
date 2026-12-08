@@ -113,6 +113,8 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           mcpUrl: `${BRIDGE_ORIGIN}/mcp`,
           tunnelMode: 'openai',
           officialProfile: { exists: false, valid: false, tunnelId: null, hasApiKeyRef: false },
+          security: { paused: false, computerUseEnabled: true },
+          capabilities: { shellAndFiles: true, sshJumpHost: true, computerUse: true, computerUseEnabled: true, paused: false, activeTools: 26, totalTools: 26 },
           oneClick: null,
           dotPrompt: 'Call windows_status now.',
         };
@@ -149,7 +151,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           needsInput: false,
           needs: [],
           tunnelId: tid,
-          mcpTools: 18,
+          mcpTools: 26,
           tunnelReady: true,
           persistenceState: 'Running',
           doctor: { ok: true, passed: 12, failed: 0, skipped: 3 },
@@ -157,12 +159,54 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
             { id: 'env', title: 'Environment Check', titleZh: '本机环境检查', status: 'pass', detail: 'OK' },
             { id: 'doctor', title: 'Official Doctor', titleZh: '官方 Doctor', status: 'pass', detail: '12 PASS' },
           ],
-          summary: 'All green: OpenAI Official Tunnel + 18-tool Windows MCP ready.',
-          summaryZh: '全部就绪：OpenAI 官方隧道 + 18 工具 MCP 已打通。',
+          summary: 'All green: OpenAI Official Tunnel + 26-tool Windows/Computer Use MCP ready.',
+          summaryZh: '全部就绪：OpenAI 官方隧道 + 26 工具 MCP 已打通。',
         };
         statusState.officialProfile = { exists: true, valid: true, tunnelId: tid, hasApiKeyRef: true, hasFullMcp: true };
         statusState.oneClick = resp;
         return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify(resp) });
+      }
+      if (pathname === '/ext/scope') {
+        const body = JSON.parse(req.postData() || '{}');
+        const cu = body.computerUseEnabled !== false;
+        statusState.security = { ...(statusState.security || {}), computerUseEnabled: cu };
+        statusState.capabilities = {
+          ...statusState.capabilities,
+          computerUseEnabled: cu,
+          computerUse: !statusState.capabilities.paused && cu,
+          activeTools: statusState.capabilities.paused ? 0 : (cu ? 26 : 18),
+        };
+        return route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, security: statusState.security, capabilities: statusState.capabilities }),
+        });
+      }
+      if (pathname === '/ext/pause' || pathname === '/ext/resume') {
+        const paused = pathname === '/ext/pause';
+        statusState.security = { ...(statusState.security || {}), paused };
+        statusState.capabilities = {
+          ...statusState.capabilities,
+          paused,
+          computerUse: !paused && statusState.capabilities.computerUseEnabled,
+          activeTools: paused ? 0 : (statusState.capabilities.computerUseEnabled ? 26 : 18),
+        };
+        return route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, paused, security: statusState.security, capabilities: statusState.capabilities }),
+        });
+      }
+      if (pathname === '/ext/revoke') {
+        pairedToken = '';
+        return route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, revoked: true, paused: true }),
+        });
       }
       return route.fulfill({ status: 404, headers: corsHeaders, contentType: 'application/json', body: '{}' });
     });
@@ -212,6 +256,20 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     assert.equal(await page.locator('#step3TunnelId').textContent(), 'tunnel_e2e_12345678');
     const allStorage = JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null)));
     assert.equal(allStorage.includes('sk-proj-test-never-stored'), false, 'API key must NEVER be in chrome.storage.local');
+
+    // Authorized Scope & Safety Controls panel
+    await page.waitForSelector('#scopePanel:not([hidden])', { timeout: 5000 });
+    assert.ok((await page.locator('#valTools').textContent()).includes('26'));
+    await page.click('#toggleComputerUseBtn');
+    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), { timeout: 5000 });
+    await page.click('#togglePauseBtn');
+    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('0'), { timeout: 5000 });
+    await page.click('#togglePauseBtn');
+    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), { timeout: 5000 });
+    await page.click('#revokeBtn');
+    await page.waitForFunction(() => document.getElementById('scopePanel')?.hidden === true, { timeout: 5000 });
+    const afterRevoke = await page.evaluate(() => chrome.storage.local.get(['acExtToken']));
+    assert.equal(afterRevoke.acExtToken, undefined, 'Revoke must clear acExtToken');
     assert.deepEqual(errors, []);
   } finally {
     if (context) await context.close().catch(() => {});

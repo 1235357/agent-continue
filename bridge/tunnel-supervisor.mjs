@@ -210,6 +210,7 @@ export async function startTunnelSupervisor(options = {}) {
     const profileDir = options.profileDir || (platform === 'win32' && env.APPDATA
       ? path.join(env.APPDATA, 'tunnel-client')
       : path.join(env.HOME || '', '.config', 'tunnel-client'));
+    const policyFilePath = options.policyFilePath || (options.dataDir ? path.join(options.dataDir, 'bridge-policy.json') : null);
     let activeExe = options.tunnelClientPath || detected.openai?.path || null;
 
     const readHealthUrlFile = () => {
@@ -265,9 +266,11 @@ export async function startTunnelSupervisor(options = {}) {
         return;
       }
       if (child) return;
+      const spawnEnv = policyFilePath ? { ...env, AC_BRIDGE_POLICY_FILE: policyFilePath } : env;
       child = runSpawn(activeExe, ['run', '--profile-dir', profileDir, '--profile', profile, '--log.file', ''], {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
+        env: spawnEnv,
       });
       emitState(`OpenAI Official Secure MCP Tunnel active (profile: ${profile}, OS watchdog supervised).`, { healthy: true });
       child.once('exit', code => {

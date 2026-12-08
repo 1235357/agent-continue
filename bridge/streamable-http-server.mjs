@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createWindowsFullMcpRuntime } from '../native/desktop-commander/windows-full-mcp.mjs';
-import { annotateToolDefinition, createSecurityGuard } from './mcp-security.mjs';
+import { COMPUTER_USE_TOOLS, annotateToolDefinition, createSecurityGuard } from './mcp-security.mjs';
 import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '4.2.0';
+const BRIDGE_VERSION = '4.3.0';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'cf-connecting-ip', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user'];
@@ -76,11 +76,12 @@ function sendCorsHeaders(req) {
 
 function buildDotMaintenancePrompt(mcpUrl) {
   return [
-    'Please verify our Agent Continue Windows Bridge MCP connection right now:',
+    'Please verify our Agent Continue Windows Bridge MCP connection right now (26-tool Windows + SSH + Computer Use):',
     '1. Call `windows_status` to confirm hostname, current Windows username, and PowerShell availability.',
     '2. Call `windows_powershell` with `$PSVersionTable.PSVersion; Get-Location` to confirm full PowerShell execution.',
     '3. Verify OpenSSH availability via `windows_powershell` (`Get-Command ssh`) so you can use `ssh_exec` / `research_ssh` whenever I give you a Linux server alias.',
-    '4. Report back the verified 18-tool Windows + OpenSSH bridge readiness concisely.',
+    '4. When enabled by the user, test Computer Use tools (`desktop_list_windows`, `desktop_screenshot`, `desktop_ui_tree`, `desktop_browser_open`) in the current logged-in Windows session.',
+    '5. Report back the verified 26-tool Windows + SSH + Computer Use bridge readiness concisely.',
     mcpUrl ? `(Connected via ${mcpUrl})` : '',
   ].filter(Boolean).join('\n');
 }
@@ -127,6 +128,7 @@ export function createStreamableHttpBridge(options = {}) {
     allowedExtensionOrigins: options.allowedExtensionOrigins,
   });
 
+  const policyFilePath = path.join(dataDir, 'bridge-policy.json');
   const security = createSecurityGuard({
     platform: options.platform ?? process.platform,
     homedir: options.homedir,
@@ -134,11 +136,16 @@ export function createStreamableHttpBridge(options = {}) {
     protectSensitivePaths: options.protectSensitivePaths !== false,
     workspaceRoots: options.workspaceRoots,
     paused: options.paused === true,
+    computerUseEnabled: typeof options.computerUseEnabled === 'boolean' ? options.computerUseEnabled : undefined,
+    policyFilePath,
     auditLogPath: path.join(dataDir, 'audit.jsonl'),
     now,
   });
 
-  const mcpRuntime = createWindowsFullMcpRuntime(options.mcpRuntimeOptions || {});
+  const mcpRuntime = createWindowsFullMcpRuntime({
+    ...(options.mcpRuntimeOptions || {}),
+    policyFilePath,
+  });
   const sessions = new Map();
   let boundPort = port;
 
@@ -172,6 +179,19 @@ export function createStreamableHttpBridge(options = {}) {
     };
   }
 
+  function buildCapabilitiesPayload() {
+    const sec = security.getState();
+    return {
+      shellAndFiles: !sec.paused,
+      sshJumpHost: !sec.paused,
+      computerUse: !sec.paused && Boolean(sec.computerUseEnabled),
+      computerUseEnabled: Boolean(sec.computerUseEnabled),
+      paused: Boolean(sec.paused),
+      activeTools: sec.paused ? 0 : (sec.computerUseEnabled ? 26 : 18),
+      totalTools: 26,
+    };
+  }
+
   function buildStatusPayload({ includeSecrets = false } = {}) {
     const origin = publicBaseUrl || `http://127.0.0.1:${boundPort}`;
     const prof = inspectOfficialProfile({ profile: openaiProfile, profileDir: options.profileDir });
@@ -195,6 +215,7 @@ export function createStreamableHttpBridge(options = {}) {
       officialProfile: safeProfile,
       oneClick: latestOc,
       security: security.getState(),
+      capabilities: buildCapabilitiesPayload(),
       dotPrompt: buildDotMaintenancePrompt(`${origin}/mcp`),
     };
     if (includeSecrets) {
@@ -268,11 +289,15 @@ export function createStreamableHttpBridge(options = {}) {
 
     const reply = await mcpRuntime.handleParsedPayload(msg);
     if ((method === 'tools/list' || method === 'server/discover') && Array.isArray(reply?.result?.tools)) {
+      const cuEnabled = security.getState().computerUseEnabled;
+      const filteredTools = cuEnabled
+        ? reply.result.tools
+        : reply.result.tools.filter(tool => !COMPUTER_USE_TOOLS.has(tool.name));
       return {
         ...reply,
         result: {
           ...reply.result,
-          tools: reply.result.tools.map(annotateToolDefinition),
+          tools: filteredTools.map(annotateToolDefinition),
         },
       };
     }
@@ -455,11 +480,11 @@ export function createStreamableHttpBridge(options = {}) {
         <div class="mark">AC</div>
         <div>
           <h1 data-i18n="title">Agent Continue · Windows 统一控制台</h1>
-          <p class="sub" data-i18n="subtitle">默认 OpenAI 官方托管隧道 · 18 工具 Windows/SSH MCP · 系统级开机常驻自愈</p>
+          <p class="sub" data-i18n="subtitle">默认 OpenAI 官方托管隧道 · 26 工具 Windows/SSH/Computer Use MCP · 系统级开机常驻自愈</p>
         </div>
       </div>
       <div class="header-right">
-        <span id="statusPill" class="pill ok"><span class="dot"></span><span id="statusPillText">在线 · 18 工具就绪</span></span>
+        <span id="statusPill" class="pill ok"><span class="dot"></span><span id="statusPillText">在线 · 26 工具就绪</span></span>
         <button id="langToggle" class="lang-btn" type="button">EN</button>
       </div>
     </header>
@@ -468,14 +493,14 @@ export function createStreamableHttpBridge(options = {}) {
       <div class="hero-head">
         <div>
           <h2 data-i18n="heroTitle">字面意义的一键打通、安装、诊断与自愈</h2>
-          <p class="hero-desc" data-i18n="heroDesc">自动完成环境检测、OpenAI 官方 tunnel-client 安装升级、18 工具 MCP 配置、开机计划任务注册、官方 doctor 体检与隧道自愈。</p>
+          <p class="hero-desc" data-i18n="heroDesc">自动完成环境检测、OpenAI 官方 tunnel-client 安装升级、26 工具 MCP 配置、开机计划任务注册、官方 doctor 体检与隧道自愈。</p>
         </div>
       </div>
 
       <div class="meta-strip">
         <span class="chip"><strong data-i18n="chipMode">托管模式</strong>: <span id="tunnelMode">${escapeHtml(tunnelMode)}</span></span>
         <span class="chip"><strong data-i18n="chipProfile">官方配置</strong>: <span id="profileChip">${escapeHtml(openaiProfile)}</span></span>
-        <span class="chip"><strong data-i18n="chipTools">MCP 工具</strong>: <span id="toolsChip">18</span></span>
+        <span class="chip"><strong data-i18n="chipTools">MCP 工具</strong>: <span id="toolsChip">26</span></span>
         <span class="chip"><strong data-i18n="chipPersist">系统常驻</strong>: <span id="persistChip">Windows Task Scheduler</span></span>
       </div>
 
@@ -560,9 +585,9 @@ export function createStreamableHttpBridge(options = {}) {
     const I18N = {
       zh: {
         title: 'Agent Continue · Windows 统一控制台',
-        subtitle: '默认 OpenAI 官方托管隧道 · 18 工具 Windows/SSH MCP · 系统级开机常驻自愈',
+        subtitle: '默认 OpenAI 官方托管隧道 · 26 工具 Windows/SSH/Computer Use MCP · 系统级开机常驻自愈',
         heroTitle: '字面意义的一键打通、安装、诊断与自愈',
-        heroDesc: '自动完成环境检测、OpenAI 官方 tunnel-client 安装升级、18 工具 MCP 配置、开机计划任务注册、官方 doctor 体检与隧道自愈。',
+        heroDesc: '自动完成环境检测、OpenAI 官方 tunnel-client 安装升级、26 工具 MCP 配置、开机计划任务注册、官方 doctor 体检与隧道自愈。',
         chipMode: '托管模式', chipProfile: '官方配置', chipTools: 'MCP 工具', chipPersist: '系统常驻',
         oneClickBtn: '⚡ 一键全自动配置、诊断与自愈',
         oneClickBusy: '⏳ 正在全自动检测、安装、运行官方 doctor 与自愈…',
@@ -584,14 +609,14 @@ export function createStreamableHttpBridge(options = {}) {
         copyUrlBtn: '复制 MCP URL', revealPinBtn: '显示 PIN', hidePinBtn: '隐藏 PIN',
         copyPinBtn: '复制 PIN', rotatePinBtn: '轮换 PIN', revokeBtn: '撤销全部 OAuth 会话',
         auditTitle: '最近工具调用审计（已脱敏）',
-        onlinePill: '在线 · 18 工具就绪', pausedPill: '已暂停（急停生效）', needInputPill: '待填入 Tunnel ID & Key',
+        onlinePill: '在线 · 26 工具就绪', pausedPill: '已暂停（急停生效）', needInputPill: '待填入 Tunnel ID & Key',
         langNext: 'EN',
       },
       en: {
         title: 'Agent Continue · Windows Control Center',
-        subtitle: 'OpenAI Official Tunnel Default · 18-Tool Windows/SSH MCP · OS-Level Reboot Watchdog',
+        subtitle: 'OpenAI Official Tunnel Default · 26-Tool Windows/SSH/Computer Use MCP · OS-Level Reboot Watchdog',
         heroTitle: 'Literal One-Click Setup, Doctor & Auto-Heal',
-        heroDesc: 'Automatically verifies environment, installs/upgrades official tunnel-client, configures 18-tool MCP, registers OS Task Scheduler watchdog, runs official doctor, and heals the tunnel.',
+        heroDesc: 'Automatically verifies environment, installs/upgrades official tunnel-client, configures 26-tool MCP, registers OS Task Scheduler watchdog, runs official doctor, and heals the tunnel.',
         chipMode: 'Mode', chipProfile: 'Profile', chipTools: 'MCP Tools', chipPersist: 'OS Service',
         oneClickBtn: '⚡ One-Click Auto-Setup, Doctor & Heal',
         oneClickBusy: '⏳ Running environment check, official tunnel-client, doctor & auto-heal...',
@@ -613,7 +638,7 @@ export function createStreamableHttpBridge(options = {}) {
         copyUrlBtn: 'Copy MCP URL', revealPinBtn: 'Reveal PIN', hidePinBtn: 'Hide PIN',
         copyPinBtn: 'Copy PIN', rotatePinBtn: 'Rotate PIN', revokeBtn: 'Revoke All OAuth Sessions',
         auditTitle: 'Recent Tool Audit Log (Sanitized)',
-        onlinePill: 'Online · 18 Tools Ready', pausedPill: 'Paused (Kill Switch)', needInputPill: 'Needs Tunnel ID & Key',
+        onlinePill: 'Online · 26 Tools Ready', pausedPill: 'Paused (Kill Switch)', needInputPill: 'Needs Tunnel ID & Key',
         langNext: '中文',
       },
     };
@@ -687,6 +712,7 @@ export function createStreamableHttpBridge(options = {}) {
       const pillText = document.getElementById('statusPillText');
       const pauseBtn = document.getElementById('togglePauseBtn');
       const prof = status.officialProfile || {};
+      const activeCount = status.capabilities?.activeTools ?? (status.security?.computerUseEnabled === false ? 18 : 26);
 
       if (status.security.paused) {
         pill.className = 'pill paused';
@@ -699,7 +725,9 @@ export function createStreamableHttpBridge(options = {}) {
         document.getElementById('credBox').hidden = false;
       } else {
         pill.className = 'pill ok';
-        pillText.textContent = t('onlinePill');
+        pillText.textContent = lang === 'zh'
+          ? ('在线 · ' + activeCount + ' 工具就绪')
+          : ('Online · ' + activeCount + ' Tools Ready');
         pauseBtn.textContent = t('pauseBtn');
       }
 
@@ -709,6 +737,7 @@ export function createStreamableHttpBridge(options = {}) {
       document.getElementById('profileChip').textContent = prof.tunnelId
         ? (prof.alias + ' (' + prof.tunnelId.slice(0, 14) + '…)')
         : (prof.alias || 'private-research');
+      document.getElementById('toolsChip').textContent = String(status.capabilities?.activeTools ?? 26);
       document.getElementById('mcpUrl').textContent = status.mcpUrl;
       document.getElementById('tunnelDetail').textContent = status.tunnelDetail || '';
       document.getElementById('pinValue').textContent = pinVisible ? status.operatorPin : '••••-••••-••••';
@@ -880,11 +909,39 @@ export function createStreamableHttpBridge(options = {}) {
         }
         if (req.method === 'POST' && pathname === '/ext/pause') {
           security.setPaused(true);
-          return sendJson(res, 200, { ok: true, paused: true }, extCors);
+          return sendJson(res, 200, { ok: true, paused: true, security: security.getState(), capabilities: buildCapabilitiesPayload() }, extCors);
         }
         if (req.method === 'POST' && pathname === '/ext/resume') {
           security.setPaused(false);
-          return sendJson(res, 200, { ok: true, paused: false }, extCors);
+          return sendJson(res, 200, { ok: true, paused: false, security: security.getState(), capabilities: buildCapabilitiesPayload() }, extCors);
+        }
+        if (req.method === 'POST' && pathname === '/ext/scope') {
+          let body = {};
+          try {
+            const raw = await readBody(req, 16384);
+            if (raw && raw.trim()) body = JSON.parse(raw);
+          } catch {
+            return sendJson(res, 400, { ok: false, error: 'invalid_json_body' }, extCors);
+          }
+          if (typeof body?.computerUseEnabled !== 'boolean') {
+            return sendJson(res, 400, { ok: false, error: 'invalid_scope_payload' }, extCors);
+          }
+          const nextSecurity = security.setPolicy({ computerUseEnabled: body.computerUseEnabled });
+          return sendJson(res, 200, { ok: true, security: nextSecurity, capabilities: buildCapabilitiesPayload() }, extCors);
+        }
+        if (req.method === 'POST' && pathname === '/ext/revoke') {
+          extPairing.revokeAll();
+          oauth.revokeAll({ rotateStaticBearer: true });
+          sessions.clear();
+          security.setPaused(true);
+          return sendJson(res, 200, {
+            ok: true,
+            revoked: true,
+            paused: true,
+            revokedAll: true,
+            security: security.getState(),
+            capabilities: buildCapabilitiesPayload(),
+          }, extCors);
         }
         return sendJson(res, 404, { ok: false, error: 'not_found' }, extCors);
       }
@@ -905,7 +962,7 @@ export function createStreamableHttpBridge(options = {}) {
           ok: true,
           ready: true,
           paused: security.isPaused(),
-          tools: 18,
+          tools: security.isPaused() ? 0 : (security.getState().computerUseEnabled ? 26 : 18),
           tunnelMode,
           mcpUrl: `${resolvePublicOrigin(req)}/mcp`,
         }, cors);

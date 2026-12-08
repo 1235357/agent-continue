@@ -1,6 +1,18 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+export const COMPUTER_USE_TOOLS = new Set([
+  'desktop_screenshot',
+  'desktop_list_windows',
+  'desktop_focus_window',
+  'desktop_ui_tree',
+  'desktop_mouse',
+  'desktop_keyboard',
+  'desktop_clipboard',
+  'desktop_browser_open',
+]);
 
 export const READ_ONLY_TOOLS = new Set([
   'echo',
@@ -11,6 +23,9 @@ export const READ_ONLY_TOOLS = new Set([
   'list_directory',
   'stat_file',
   'search_files',
+  'desktop_screenshot',
+  'desktop_list_windows',
+  'desktop_ui_tree',
 ]);
 
 export const DESTRUCTIVE_TOOLS = new Set([
@@ -24,6 +39,11 @@ export const DESTRUCTIVE_TOOLS = new Set([
   'move_file',
   'ssh_exec',
   'research_ssh',
+  'desktop_focus_window',
+  'desktop_mouse',
+  'desktop_keyboard',
+  'desktop_clipboard',
+  'desktop_browser_open',
 ]);
 
 export const FILESYSTEM_PATH_ARGS = new Map([
@@ -98,7 +118,11 @@ function isWithinRoot(candidate, root, platform) {
 function sanitizeAuditString(value, maxLen = 160) {
   if (typeof value !== 'string') return '';
   const redacted = value
-    .replace(/(?:Bearer|sk-[a-zA-Z0-9_-]{8,}|ghp_[a-zA-Z0-9]{10,}|eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)/g, '[REDACTED]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, 'Bearer [REDACTED]')
+    .replace(/\b(?:acb|ac_at|ac_rt)_[A-Za-z0-9._-]{6,}/gi, '[REDACTED]')
+    .replace(/(?:sk-[a-zA-Z0-9_-]{8,}|ghp_[a-zA-Z0-9]{10,}|eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)/g, '[REDACTED]')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]+)@/gi, '$1[REDACTED]@')
+    .replace(/([?&](?:token|access_token|refresh_token|api_key|key|code|secret|auth)=)[^&\s#]+/gi, '$1[REDACTED]')
     .replace(/[\r\n\t]+/g, ' ')
     .trim();
   return redacted.length > maxLen ? redacted.slice(0, maxLen) + '...' : redacted;
@@ -114,7 +138,7 @@ export function annotateToolDefinition(tool) {
       readOnlyHint: readOnly,
       destructiveHint: destructive,
       idempotentHint: readOnly,
-      openWorldHint: tool.name === 'windows_powershell' || tool.name === 'ssh_exec' || tool.name === 'research_ssh',
+      openWorldHint: tool.name === 'windows_powershell' || tool.name === 'ssh_exec' || tool.name === 'research_ssh' || tool.name === 'desktop_browser_open',
     },
   };
 }
@@ -123,15 +147,93 @@ export function createSecurityGuard(options = {}) {
   const platform = options.platform ?? process.platform;
   const homedir = options.homedir ?? os.homedir();
   const auditLogPath = options.auditLogPath ?? null;
+  const policyFilePath = typeof options.policyFilePath === 'string' && options.policyFilePath.trim()
+    ? options.policyFilePath.trim()
+    : null;
   const now = options.now ?? (() => Date.now());
   const maxAuditMemory = Number.isInteger(options.maxAuditMemory) && options.maxAuditMemory > 0 ? options.maxAuditMemory : 200;
 
-  let paused = options.paused === true;
+  let persistedPolicy = null;
+  let lastLoadedMtimeMs = null;
+  let lastLoadedSize = null;
+  let policyReadFailed = false;
+  if (policyFilePath) {
+    try {
+      if (fs.existsSync(policyFilePath)) {
+        const st = fs.statSync(policyFilePath);
+        const parsed = JSON.parse(fs.readFileSync(policyFilePath, 'utf8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          persistedPolicy = parsed;
+          lastLoadedMtimeMs = st.mtimeMs;
+          lastLoadedSize = st.size;
+        } else {
+          policyReadFailed = true;
+        }
+      }
+    } catch {
+      persistedPolicy = null;
+      policyReadFailed = true;
+    }
+  }
+
+  let paused = policyReadFailed ? true : (persistedPolicy?.paused === true);
+  if (options.paused === true) paused = true;
+  let computerUseEnabled = policyReadFailed ? false : (persistedPolicy?.computerUseEnabled !== false);
+  if (!policyReadFailed && typeof options.computerUseEnabled === 'boolean') computerUseEnabled = options.computerUseEnabled;
+
   let fullAccess = options.fullAccess !== false;
   let protectSensitivePaths = options.protectSensitivePaths !== false;
   let workspaceRoots = Array.isArray(options.workspaceRoots)
     ? options.workspaceRoots.filter(r => typeof r === 'string' && r.trim()).map(r => expandUserPath(r, homedir))
     : [];
+
+  function syncPolicyFromDisk() {
+    if (!policyFilePath) return;
+    try {
+      if (!fs.existsSync(policyFilePath)) return;
+      const st = fs.statSync(policyFilePath);
+      if (st.mtimeMs === lastLoadedMtimeMs && st.size === lastLoadedSize) return;
+      const parsed = JSON.parse(fs.readFileSync(policyFilePath, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        paused = true;
+        computerUseEnabled = false;
+        return;
+      }
+      paused = parsed.paused === true;
+      computerUseEnabled = parsed.computerUseEnabled !== false;
+      lastLoadedMtimeMs = st.mtimeMs;
+      lastLoadedSize = st.size;
+    } catch {
+      // Fail closed when a policy file exists on disk but cannot be read/parsed cleanly.
+      paused = true;
+      computerUseEnabled = false;
+    }
+  }
+
+  function persistPolicy() {
+    if (!policyFilePath) return;
+    const tmp = `${policyFilePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+    try {
+      fs.mkdirSync(path.dirname(policyFilePath), { recursive: true });
+      const body = JSON.stringify({ paused, computerUseEnabled, updatedAt: now() }, null, 2) + '\n';
+      fs.writeFileSync(tmp, body, { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, policyFilePath);
+      if (process.platform !== 'win32') {
+        try { fs.chmodSync(policyFilePath, 0o600); } catch { /* ignore */ }
+      }
+      try {
+        const st = fs.statSync(policyFilePath);
+        lastLoadedMtimeMs = st.mtimeMs;
+        lastLoadedSize = st.size;
+      } catch { /* ignore */ }
+    } catch {
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    }
+  }
+
+  if (policyFilePath && !persistedPolicy && !policyReadFailed) {
+    persistPolicy();
+  }
 
   const recentAudit = [];
   let totalCalls = 0;
@@ -143,11 +245,15 @@ export function createSecurityGuard(options = {}) {
   }
 
   function evaluateToolCall({ toolName, args = {}, principal = 'unknown' } = {}) {
+    syncPolicyFromDisk();
     if (paused) {
       return { allowed: false, code: 'bridge_paused', message: 'Bridge is currently paused by the local Windows operator (Kill Switch active).' };
     }
     if (typeof toolName !== 'string' || !toolName) {
       return { allowed: false, code: 'invalid_tool', message: 'Tool name is required.' };
+    }
+    if (!computerUseEnabled && COMPUTER_USE_TOOLS.has(toolName)) {
+      return { allowed: false, code: 'computer_use_disabled', message: 'Desktop Computer Use tools are currently disabled by the local Windows operator.' };
     }
 
     const pathFields = FILESYSTEM_PATH_ARGS.get(toolName);
@@ -191,6 +297,11 @@ export function createSecurityGuard(options = {}) {
 
   function summarizeArgs(toolName, args) {
     if (!args || typeof args !== 'object') return '';
+    if (toolName === 'desktop_browser_open') return sanitizeAuditString(args.url, 120);
+    if (toolName === 'desktop_focus_window') return sanitizeAuditString(args.titleContains || args.processName || (args.hwnd ? `hwnd:${args.hwnd}` : ''), 80);
+    if (toolName === 'desktop_mouse' || toolName === 'desktop_keyboard' || toolName === 'desktop_clipboard') {
+      return sanitizeAuditString(`action:${args.action || ''}`, 48);
+    }
     if (toolName === 'windows_powershell') return sanitizeAuditString(args.script, 120);
     if (toolName === 'ssh_exec' || toolName === 'research_ssh') {
       return sanitizeAuditString(`${args.host || args.target || ''}: ${args.command || ''}`, 120);
@@ -229,8 +340,10 @@ export function createSecurityGuard(options = {}) {
     evaluateToolCall,
     recordAudit,
     getState() {
+      syncPolicyFromDisk();
       return {
         paused,
+        computerUseEnabled,
         fullAccess,
         protectSensitivePaths,
         workspaceRoots: [...workspaceRoots],
@@ -238,17 +351,29 @@ export function createSecurityGuard(options = {}) {
         blockedCalls,
       };
     },
-    isPaused: () => paused,
+    isPaused() {
+      syncPolicyFromDisk();
+      return paused;
+    },
     setPaused(next) {
+      syncPolicyFromDisk();
       paused = Boolean(next);
+      persistPolicy();
       return paused;
     },
     setPolicy(next = {}) {
+      syncPolicyFromDisk();
+      let policyChanged = false;
+      if (typeof next.computerUseEnabled === 'boolean' && next.computerUseEnabled !== computerUseEnabled) {
+        computerUseEnabled = next.computerUseEnabled;
+        policyChanged = true;
+      }
       if (typeof next.fullAccess === 'boolean') fullAccess = next.fullAccess;
       if (typeof next.protectSensitivePaths === 'boolean') protectSensitivePaths = next.protectSensitivePaths;
       if (Array.isArray(next.workspaceRoots)) {
         workspaceRoots = next.workspaceRoots.filter(r => typeof r === 'string' && r.trim()).map(r => expandUserPath(r, homedir));
       }
+      if (policyChanged) persistPolicy();
       return this.getState();
     },
     getRecentAudit(limit = 50) {
