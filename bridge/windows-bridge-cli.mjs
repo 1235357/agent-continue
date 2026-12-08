@@ -186,10 +186,19 @@ async function main() {
   let supervisor = null;
   let lastOneClick = null;
   let publicEndpointManager = null;
+  let publicEndpointInitialized = false;
+  let bootRestoreToken = 0;
+  let bootRetryTimer = null;
   let boundPort = effectivePort;
 
   function buildNonSecretConfig(portNum = boundPort) {
-    const pe = publicEndpointManager?.getState?.() || savedConfig.publicEndpoint || {};
+    const pe = publicEndpointInitialized
+      ? (publicEndpointManager?.getState?.() || {})
+      : (savedConfig.publicEndpoint || {});
+    const provider = String(pe.provider || 'cloudflare-quick');
+    const relayUrl = provider === 'cloudflare-worker'
+      ? String(pe.url || pe.relayUrl || (!publicEndpointInitialized ? savedConfig.publicEndpoint?.relayUrl : '') || '')
+      : '';
     return {
       version: 2,
       port: portNum,
@@ -201,8 +210,9 @@ async function main() {
       workspaceRoots: opts.workspaceRoots.length ? opts.workspaceRoots : (savedConfig.workspaceRoots || []),
       publicEndpoint: {
         enabled: Boolean(pe.enabled),
-        provider: String(pe.provider || 'cloudflare-quick'),
+        provider,
         hostname: String(pe.hostname || ''),
+        relayUrl,
       },
     };
   }
@@ -238,6 +248,7 @@ async function main() {
           enabled: Boolean(savedConfig.publicEndpoint.enabled) && !opts.paused,
           provider: String(savedConfig.publicEndpoint.provider || 'cloudflare-quick'),
           hostname: String(savedConfig.publicEndpoint.hostname || ''),
+          url: String(savedConfig.publicEndpoint.relayUrl || ''),
           state: (savedConfig.publicEndpoint.enabled && !opts.paused) ? 'starting' : 'stopped',
         }
       : undefined,
@@ -275,18 +286,31 @@ async function main() {
       return result;
     },
     getLastOneClick: () => lastOneClick,
+    getPublicEndpointState: () => publicEndpointManager?.getState?.() || null,
     onPublicEndpoint: async reqOpts => {
+      bootRestoreToken += 1;
+      if (bootRetryTimer) {
+        clearTimeout(bootRetryTimer);
+        bootRetryTimer = null;
+      }
       const mgr = ensurePublicEndpointManager();
       const next = reqOpts?.enabled === false
         ? await mgr.disable({ clearSecrets: Boolean(reqOpts.clearSecrets) })
         : await mgr.enable(reqOpts);
+      publicEndpointInitialized = true;
       bridge.setPublicEndpoint(next);
       writeNonSecretConfig(boundPort);
       return next;
     },
     onDisablePublicEndpoint: async reqOpts => {
+      bootRestoreToken += 1;
+      if (bootRetryTimer) {
+        clearTimeout(bootRetryTimer);
+        bootRetryTimer = null;
+      }
       const mgr = ensurePublicEndpointManager();
       const next = await mgr.disable({ clearSecrets: Boolean(reqOpts?.clearSecrets) });
+      publicEndpointInitialized = true;
       bridge.setPublicEndpoint(next);
       writeNonSecretConfig(boundPort);
       return next;
@@ -321,27 +345,49 @@ async function main() {
 
   if (savedConfig.publicEndpoint?.enabled && !opts.paused) {
     const savedPe = savedConfig.publicEndpoint;
-    ensurePublicEndpointManager()
-      .enable({
-        provider: savedPe.provider || 'cloudflare-quick',
-        hostname: savedPe.hostname || '',
-        allowDownload: true,
-      })
-      .then(next => {
-        bridge.setPublicEndpoint(next);
-      })
-      .catch(err => {
-        bridge.setPublicEndpoint({
-          enabled: true,
+    const restorePublicEndpoint = (backoffMs = 10000) => {
+      const token = bootRestoreToken;
+      ensurePublicEndpointManager()
+        .enable({
           provider: savedPe.provider || 'cloudflare-quick',
           hostname: savedPe.hostname || '',
-          state: 'error',
-          url: '',
-          mcpUrl: '',
-          error: String(err?.message || err).split(':')[0],
-          detail: String(err?.message || err),
+          relayUrl: savedPe.relayUrl || '',
+          allowDownload: true,
+        })
+        .then(next => {
+          if (token !== bootRestoreToken) return;
+          publicEndpointInitialized = true;
+          bridge.setPublicEndpoint(next);
+          writeNonSecretConfig(boundPort);
+        })
+        .catch(err => {
+          if (token !== bootRestoreToken) return;
+          const msg = String(err?.message || err);
+          const code = msg.split(':')[0];
+          bridge.setPublicEndpoint({
+            enabled: true,
+            provider: savedPe.provider || 'cloudflare-quick',
+            hostname: savedPe.hostname || '',
+            url: savedPe.relayUrl || '',
+            state: 'error',
+            error: code,
+            detail: msg,
+          });
+          if (
+            savedPe.provider === 'cloudflare-worker'
+            && !['worker_relay_auth_failed', 'worker_relay_secret_required', 'invalid_worker_relay_url', 'public_endpoint_superseded'].includes(code)
+          ) {
+            bootRetryTimer = setTimeout(() => {
+              bootRetryTimer = null;
+              if (token !== bootRestoreToken) return;
+              if (ensurePublicEndpointManager().getState().enabled) return;
+              restorePublicEndpoint(Math.min(30000, Math.round(backoffMs * 1.5)));
+            }, backoffMs);
+            bootRetryTimer.unref?.();
+          }
         });
-      });
+    };
+    restorePublicEndpoint();
   }
 
   const readyInfo = {
@@ -354,6 +400,11 @@ async function main() {
   console.log(JSON.stringify(readyInfo));
 
   const shutdown = async () => {
+    bootRestoreToken += 1;
+    if (bootRetryTimer) {
+      clearTimeout(bootRetryTimer);
+      bootRetryTimer = null;
+    }
     try { await publicEndpointManager?.stop({ clearSecrets: false }); } catch { /* ignore */ }
     try { await supervisor?.stop(); } catch { /* ignore */ }
     try { await bridge.stop(); } catch { /* ignore */ }

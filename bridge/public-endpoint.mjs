@@ -4,13 +4,15 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { detectAvailableTransports, parseQuickTunnelUrl, parseTailscaleDnsName } from './tunnel-supervisor.mjs';
 import { protectSecretFileWindows } from './one-click-engine.mjs';
+import { createWorkerRelayClient, normalizeWorkerRelayUrl } from './worker-relay-client.mjs';
 
 export const PINNED_CLOUDFLARED_VERSION = '2026.12.0';
 export const PINNED_CLOUDFLARED_URL = `https://github.com/cloudflare/cloudflared/releases/download/${PINNED_CLOUDFLARED_VERSION}/cloudflared-windows-amd64.exe`;
 export const PINNED_CLOUDFLARED_SHA256 = 'd0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba';
-export const PUBLIC_ENDPOINT_PROVIDERS = new Set(['cloudflare-quick', 'cloudflare-named', 'tailscale-funnel']);
+export const PUBLIC_ENDPOINT_PROVIDERS = new Set(['cloudflare-quick', 'cloudflare-named', 'cloudflare-worker', 'tailscale-funnel']);
 
 const CLOUDFLARE_TOKEN_FILE = 'cloudflared-token.txt';
+const WORKER_SECRET_FILE = 'worker-relay-secret.txt';
 const HOSTNAME_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
 export function normalizePublicHostname(input) {
@@ -96,6 +98,7 @@ export function createPublicEndpointManager(options = {}) {
   const onUpdate = typeof options.onUpdate === 'function' ? options.onUpdate : () => {};
 
   const tokenFile = path.join(dataDir, CLOUDFLARE_TOKEN_FILE);
+  const workerSecretFile = path.join(dataDir, WORKER_SECRET_FILE);
   let tailscaleExeUsed = '';
 
   function teardownTailscaleFunnel() {
@@ -110,7 +113,10 @@ export function createPublicEndpointManager(options = {}) {
   }
   let restartTimer = null;
   let runGeneration = 0;
+  let pendingWorkerSeq = 0;
   let child = null;
+  let workerRelayClient = null;
+  const pendingWorkerClients = new Set();
 
   let state = {
     enabled: false,
@@ -131,6 +137,14 @@ export function createPublicEndpointManager(options = {}) {
     return { ...state };
   }
 
+  function stopPendingWorkerClients(exceptClient = null) {
+    for (const pending of [...pendingWorkerClients]) {
+      if (pending === exceptClient) continue;
+      pendingWorkerClients.delete(pending);
+      try { pending.stop(); } catch { /* ignore */ }
+    }
+  }
+
   function clearRuntimeTimersAndChild() {
     if (restartTimer) {
       clearTimeout(restartTimer);
@@ -141,28 +155,42 @@ export function createPublicEndpointManager(options = {}) {
       child = null;
       try { proc.kill(); } catch { /* ignore */ }
     }
+    if (workerRelayClient) {
+      const client = workerRelayClient;
+      workerRelayClient = null;
+      try { client.stop(); } catch { /* ignore */ }
+    }
   }
 
-  function readSavedToken() {
+  function readSecretFile(filePath) {
     try {
-      if (!fs.existsSync(tokenFile)) return '';
-      return fs.readFileSync(tokenFile, 'utf8').trim();
+      if (!fs.existsSync(filePath)) return '';
+      return fs.readFileSync(filePath, 'utf8').trim();
     } catch {
       return '';
     }
   }
 
-  function writeSavedToken(token) {
+  function writeSecretFile(filePath, secretValue) {
     fs.mkdirSync(dataDir, { recursive: true });
-    const tmp = `${tokenFile}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+    const tmp = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
     try {
-      fs.writeFileSync(tmp, String(token).trim() + '\n', { encoding: 'utf8', mode: 0o600 });
-      fs.renameSync(tmp, tokenFile);
-      protectSecretFileWindows(tokenFile, runSpawnSync);
+      fs.writeFileSync(tmp, String(secretValue).trim() + '\n', { encoding: 'utf8', mode: 0o600 });
+      protectSecretFileWindows(tmp, runSpawnSync);
+      fs.renameSync(tmp, filePath);
+      protectSecretFileWindows(filePath, runSpawnSync);
     } catch (err) {
       try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
       throw err;
     }
+  }
+
+  function readSavedToken() {
+    return readSecretFile(tokenFile);
+  }
+
+  function writeSavedToken(token) {
+    writeSecretFile(tokenFile, token);
   }
 
   async function spawnQuickTunnel(exePath, gen, backoffMs) {
@@ -317,7 +345,9 @@ export function createPublicEndpointManager(options = {}) {
         const dnsName = statusRes.status === 0 ? parseTailscaleDnsName(statusRes.stdout) : null;
         if (!dnsName) throw new Error('tailscale_not_signed_in: Sign in to Tailscale before enabling Funnel.');
 
+        pendingWorkerSeq += 1;
         runGeneration += 1;
+        stopPendingWorkerClients();
         clearRuntimeTimersAndChild();
         tailscaleExeUsed = tsExe;
 
@@ -348,6 +378,90 @@ export function createPublicEndpointManager(options = {}) {
         });
       }
 
+      if (provider === 'cloudflare-worker') {
+        const cleanUrl = normalizeWorkerRelayUrl(req.relayUrl || req.url || '');
+        if (!cleanUrl) {
+          throw new Error('invalid_worker_relay_url: Provide a valid https:// Cloudflare Workers URL.');
+        }
+        const suppliedSecret = typeof req.relaySecret === 'string' ? req.relaySecret.trim() : '';
+        if (suppliedSecret.length > 4096) throw new Error('invalid_worker_relay_secret');
+        const effectiveSecret = suppliedSecret || readSecretFile(workerSecretFile);
+        if (!effectiveSecret || effectiveSecret.length < 32) {
+          throw new Error('worker_relay_secret_required: Enter your Cloudflare Worker RELAY_SECRET (at least 32 characters).');
+        }
+
+        const seq = ++pendingWorkerSeq;
+        const genAtStart = runGeneration;
+        stopPendingWorkerClients();
+        const makeRelay = options.createWorkerRelayClient ?? createWorkerRelayClient;
+        let client;
+        client = makeRelay({
+          relayUrl: cleanUrl,
+          relaySecret: effectiveSecret,
+          localPort: port,
+          WebSocket: options.WebSocket,
+          initialBackoffMs: options.initialBackoffMs ?? 2000,
+          maxBackoffMs: options.maxBackoffMs ?? 30000,
+          onState(relayState) {
+            if (client !== workerRelayClient) return;
+            emit({
+              enabled: true,
+              provider: 'cloudflare-worker',
+              hostname: new URL(cleanUrl).hostname,
+              url: cleanUrl,
+              mcpUrl: `${cleanUrl}/mcp`,
+              stable: true,
+              state: relayState.state || 'running',
+              error: relayState.error || '',
+              detail: relayState.detail || `Cloudflare Workers Relay (${cleanUrl})`,
+            });
+          },
+        });
+
+        pendingWorkerClients.add(client);
+        try {
+          await client.start();
+        } catch (err) {
+          try { client.stop(); } catch { /* ignore */ }
+          if (seq !== pendingWorkerSeq || genAtStart !== runGeneration) {
+            throw new Error('public_endpoint_superseded: Public endpoint configuration changed while connecting.');
+          }
+          throw err;
+        } finally {
+          pendingWorkerClients.delete(client);
+        }
+        if (seq !== pendingWorkerSeq || genAtStart !== runGeneration) {
+          try { client.stop(); } catch { /* ignore */ }
+          throw new Error('public_endpoint_superseded: Public endpoint configuration changed while connecting.');
+        }
+
+        if (suppliedSecret) {
+          try {
+            writeSecretFile(workerSecretFile, suppliedSecret);
+          } catch (err) {
+            try { client.stop(); } catch { /* ignore */ }
+            throw err;
+          }
+        }
+
+        teardownTailscaleFunnel();
+        runGeneration += 1;
+        clearRuntimeTimersAndChild();
+        workerRelayClient = client;
+        return emit({
+          enabled: true,
+          provider: 'cloudflare-worker',
+          hostname: new URL(cleanUrl).hostname,
+          state: 'running',
+          url: cleanUrl,
+          mcpUrl: `${cleanUrl}/mcp`,
+          stable: true,
+          urlChangedAt: state.url === cleanUrl ? state.urlChangedAt : now(),
+          detail: `Cloudflare Workers Relay active at ${cleanUrl} (permanent HTTPS URL).`,
+          error: '',
+        });
+      }
+
       if (provider === 'cloudflare-named') {
         const cleanHost = normalizePublicHostname(req.hostname || '');
         if (!cleanHost) {
@@ -366,8 +480,10 @@ export function createPublicEndpointManager(options = {}) {
         if (suppliedToken) writeSavedToken(suppliedToken);
 
         teardownTailscaleFunnel();
+        pendingWorkerSeq += 1;
         runGeneration += 1;
         const gen = runGeneration;
+        stopPendingWorkerClients();
         clearRuntimeTimersAndChild();
         emit({ enabled: true, provider, hostname: cleanHost, state: 'starting', url: '', mcpUrl: '', stable: true, error: '', detail: 'Starting Cloudflare Named Tunnel...' });
         spawnNamedTunnel(exe, cleanHost, effectiveToken, gen, initialBackoffMs);
@@ -380,8 +496,10 @@ export function createPublicEndpointManager(options = {}) {
       });
 
       teardownTailscaleFunnel();
+      pendingWorkerSeq += 1;
       runGeneration += 1;
       const gen = runGeneration;
+      stopPendingWorkerClients();
       clearRuntimeTimersAndChild();
       emit({ enabled: true, provider: 'cloudflare-quick', hostname: '', state: 'starting', url: '', mcpUrl: '', stable: false, error: '', detail: 'Starting Cloudflare Quick Tunnel (ephemeral HTTPS URL)...' });
       try {
@@ -403,11 +521,14 @@ export function createPublicEndpointManager(options = {}) {
     },
 
     async disable({ clearSecrets = false } = {}) {
+      pendingWorkerSeq += 1;
       runGeneration += 1;
       teardownTailscaleFunnel();
+      stopPendingWorkerClients();
       clearRuntimeTimersAndChild();
       if (clearSecrets) {
         try { fs.rmSync(tokenFile, { force: true }); } catch { /* ignore */ }
+        try { fs.rmSync(workerSecretFile, { force: true }); } catch { /* ignore */ }
       }
       return emit({
         enabled: false,

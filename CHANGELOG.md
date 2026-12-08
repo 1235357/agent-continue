@@ -1,5 +1,18 @@
 # Changelog
 
+## [4.5.0] - 2026-12-08
+
+### Added
+- **Self-Hosted Permanent Cloudflare Workers Relay (`bridge/worker-relay-client.mjs`, `bridge/public-endpoint.mjs`, `1235357/agent-continue-relay`, Issue #14)**: Added `'cloudflare-worker'` as a permanent-URL `publicEndpoint` provider alongside OpenAI Official Managed Tunnel (`tunnelMode: 'openai'`), giving users a fixed `https://<worker>.workers.dev/mcp` URL (powered by Cloudflare Workers Free plan + SQLite Durable Objects WebSocket Hibernation API in private repo `1235357/agent-continue-relay`) without purchasing a custom domain.
+  - Connects outbound over `wss://<worker>/relay/connect` with Bearer `RELAY_SECRET`, `25s` keepalive ping/pong, exponential backoff (`2s -> 30s`), `256 KiB` base64 chunked request/response streaming (handling large `desktop_screenshot` payloads & SSE events), and `req_cancel` teardown.
+  - Persists non-secret `{ enabled, provider, hostname, relayUrl }` in `bridge-config.json` and automatically re-attaches the same permanent URL after Windows / daemon restarts (`bridge/windows-bridge-cli.mjs`) with transient startup retry that yields to manual control mutations.
+  - Updated `connect.html`, `connect.js`, and `/ui` (`bridge/streamable-http-server.mjs`) with `#optCloudflareWorker`, `#publicWorkerUrlInput`, and memory-only `#publicWorkerSecretInput` (never written to `chrome.storage`).
+- **Release Packaging & Docs**: Included `bridge/worker-relay-client.mjs` in `bridge/Install-WindowsBridge.ps1` (`InstallFiles`) and `.github/workflows/release.yml`, and updated `README.md`, `README.zh-CN.md`, `bridge/README.md`, `docs/ASSISTANTS.md`, and `docs/STORE-LISTING.en.md` (`4.5.0`).
+
+### Security
+- Forced proxy/`Host`/`X-Agent-Continue-Relay: 1` headers and scrubbed `x-bridge-local-token` / `x-agent-continue-ext-token` on every loopback request forwarded by `bridge/worker-relay-client.mjs`, ensuring `/ui`, `/api/*`, and `/ext/*` fail closed with `403` (`PROXY_HEADERS` updated in `bridge/streamable-http-server.mjs`).
+- Stored `RELAY_SECRET` exclusively in ACL-protected `%LOCALAPPDATA%\AgentContinueBridge\worker-relay-secret.txt` (`0o600` + Windows `icacls`), added `worker-relay-secret.txt` to `SENSITIVE_PATH_PATTERNS` / `SENSITIVE_SHELL_PATTERNS` (`bridge/mcp-security.mjs`), deleted it on `disable({ clearSecrets: true })` / revoke, and stripped `RELAY_SECRET|AC_RELAY_SECRET` from child shells (`native/desktop-commander/windows-full-mcp.mjs`).
+
 ## [4.4.0] - 2026-12-08
 
 ### Added

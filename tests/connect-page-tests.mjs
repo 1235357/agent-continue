@@ -35,7 +35,7 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   const connectJs = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
   const connectHtml = fs.readFileSync(path.join(root, 'connect.html'), 'utf8');
   assert.equal(/window\.open\s*\(|windows\.create/.test(connectJs + connectHtml), false, 'connect page must never open popups');
-  assert.equal(/chrome\.storage\.(?:local|session)\.set\([^)]*(?:apiKey|cloudflareToken|operatorPin|staticBearerToken)/.test(connectJs), false, 'Secrets must never be stored in extension storage');
+  assert.equal(/chrome\.storage\.(?:local|session)\.set\([^)]*(?:apiKey|cloudflareToken|operatorPin|staticBearerToken|relaySecret)/.test(connectJs), false, 'Secrets must never be stored in extension storage');
   for (const banned of ['nativeMessaging', 'install.ps1', 'install-administrator.ps1', 'devices.html', 'setup.html']) {
     if (banned === 'install.ps1') {
       // install-bridge.ps1 is allowed; bare install.ps1 is banned
@@ -205,13 +205,17 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
       if (pathname === '/ext/public-endpoint') {
         const body = JSON.parse(req.postData() || '{}');
         if (body.enabled) {
-          const url = body.provider === 'cloudflare-named'
-            ? `https://${body.hostname || 'fixed.example.com'}`
-            : 'https://demo-public.trycloudflare.com';
+          let url = 'https://demo-public.trycloudflare.com';
+          if (body.provider === 'cloudflare-named') {
+            url = `https://${body.hostname || 'fixed.example.com'}`;
+          } else if (body.provider === 'cloudflare-worker') {
+            url = String(body.relayUrl || 'https://agent-continue-relay.example.workers.dev').replace(/\/mcp\/?$/i, '').replace(/\/+$/, '');
+          }
           statusState.publicEndpoint = {
             enabled: true,
             provider: body.provider || 'cloudflare-quick',
             hostname: body.hostname || '',
+            relayUrl: body.provider === 'cloudflare-worker' ? url : '',
             state: 'running',
             url,
             mcpUrl: `${url}/mcp`,
@@ -224,6 +228,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
             enabled: false,
             provider: statusState.publicEndpoint?.provider || 'cloudflare-quick',
             hostname: '',
+            relayUrl: '',
             state: 'stopped',
             url: '',
             mcpUrl: '',
@@ -310,12 +315,23 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     assert.equal(await page.inputValue('#apiKeyInput'), '', 'API key input must clear on success');
     assert.equal(await page.locator('#step3TunnelId').textContent(), 'tunnel_e2e_12345678');
 
-    // Multi-Assistant Connector Hub: Gemini, Claude, DeepSeek/Kimi/GLM/MiniMax, Public HTTPS MCP, Reveal Secrets, Responsive Check
+    // Multi-Assistant Connector Hub: Gemini, Cloudflare Worker Relay, Claude, DeepSeek/Kimi/GLM/MiniMax, Reveal Secrets, Responsive Check
     await page.click('#tabGemini');
     await page.waitForSelector('#guideGemini:not([hidden])', { timeout: 5000 });
     assert.equal(await page.locator('#panelChatgpt').isHidden(), true);
     await page.selectOption('#publicProviderSelect', 'cloudflare-named');
     await page.waitForSelector('#publicNamedFields:not([hidden])', { timeout: 5000 });
+    await page.selectOption('#publicProviderSelect', 'cloudflare-worker');
+    await page.waitForSelector('#publicWorkerFields:not([hidden])', { timeout: 5000 });
+    await page.fill('#publicWorkerUrlInput', 'https://agent-continue-relay.example.workers.dev/mcp');
+    await page.fill('#publicWorkerSecretInput', 'worker_secret_never_saved_in_ext_123456');
+    await page.click('#enablePublicEndpointBtn');
+    await page.waitForFunction(() => (document.getElementById('publicMcpUrlCode')?.textContent || '').includes('agent-continue-relay.example.workers.dev/mcp'), null, { timeout: 5000 });
+    assert.equal(await page.inputValue('#publicWorkerSecretInput'), '', 'RELAY_SECRET input must clear after enable');
+    const storageAfterWorker = JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null)));
+    assert.equal(storageAfterWorker.includes('worker_secret_never_saved_in_ext_123456'), false, 'RELAY_SECRET must never be saved in chrome.storage');
+    assert.equal(storageAfterWorker.includes('relaySecret'), false, 'relaySecret key must never be saved in chrome.storage');
+
     await page.selectOption('#publicProviderSelect', 'cloudflare-quick');
     await page.click('#enablePublicEndpointBtn');
     await page.waitForFunction(() => (document.getElementById('publicMcpUrlCode')?.textContent || '').includes('demo-public.trycloudflare.com/mcp'), null, { timeout: 5000 });

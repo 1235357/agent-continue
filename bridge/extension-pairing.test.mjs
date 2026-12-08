@@ -100,7 +100,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '4.4.0',
+      version: '4.5.0',
       paired: false,
       pairingOpen: false,
       port,

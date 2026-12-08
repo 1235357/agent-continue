@@ -201,11 +201,23 @@
               </div>
               <select id="publicProviderSelect" class="select-input">
                 <option id="optCloudflareQuick" value="cloudflare-quick">Cloudflare Quick Tunnel（零配置 · trycloudflare.com 临时地址）</option>
+                <option id="optCloudflareWorker" value="cloudflare-worker">Cloudflare Workers 自建中转（推荐 · 永久固定 HTTPS 网址）</option>
                 <option id="optCloudflareNamed" value="cloudflare-named">Cloudflare Named Tunnel（固定域名 · 填入 Token 与域名）</option>
                 <option id="optTailscaleFunnel" value="tailscale-funnel">Tailscale Funnel（固定 *.ts.net · 需已登录 Tailscale）</option>
               </select>
 
-              <p id="publicEphemeralWarn" class="warn-note">提示：Quick Tunnel 在每次重启后会生成新域名，需在 Gemini / Claude 重新添加连接器；如需固定地址请选用 Cloudflare Named Tunnel 或 Tailscale Funnel。</p>
+              <p id="publicEphemeralWarn" class="warn-note">提示：Quick Tunnel 在每次重启后会生成新域名，需在 Gemini / Claude 重新添加连接器；如需固定地址请选用 Cloudflare Workers 自建中转、Cloudflare Named Tunnel 或 Tailscale Funnel。</p>
+
+              <div id="publicWorkerFields" class="named-grid" hidden>
+                <div>
+                  <label for="publicWorkerUrlInput" id="lblPublicWorkerUrl">Cloudflare Worker 固定地址 (URL)</label>
+                  <input id="publicWorkerUrlInput" type="text" autocomplete="off" spellcheck="false" placeholder="https://agent-continue-relay.subdomain.workers.dev">
+                </div>
+                <div>
+                  <label for="publicWorkerSecretInput" id="lblPublicWorkerSecret">Worker RELAY_SECRET（仅本机 ACL 保存，不存入扩展）</label>
+                  <input id="publicWorkerSecretInput" type="password" autocomplete="off" spellcheck="false" placeholder="32+ char RELAY_SECRET (已保存可留空)">
+                </div>
+              </div>
 
               <div id="publicNamedFields" class="named-grid" hidden>
                 <div>

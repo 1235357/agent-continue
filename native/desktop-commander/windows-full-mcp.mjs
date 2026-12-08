@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SERVER_NAME = 'agent-continue-windows-full-mcp';
-export const SERVER_VERSION = '4.4.0';
+export const SERVER_VERSION = '4.5.0';
 export const COMPUTER_USE_TOOL_NAMES = Object.freeze([
   'desktop_screenshot',
   'desktop_list_windows',
@@ -33,7 +33,7 @@ const DEFAULT_READ_BYTES = 1024 * 1024;
 const MAX_HASH_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024;
 const VPN_ADAPTER_PATTERN = 'Cisco AnyConnect|Cisco Secure Client|Sangfor SSL VPN|Sangfor VPN|EasyConnect';
-const STRIPPED_ENV_PATTERN = /^(?:OPENAI_ADMIN_KEY|CLOUDFLARED_TOKEN|TUNNEL_|CONTROL_PLANE_|MCP_STDIO_SEND_INITIALIZED_NOTIFICATION$)/i;
+const STRIPPED_ENV_PATTERN = /^(?:OPENAI_ADMIN_KEY|CLOUDFLARED_TOKEN|RELAY_SECRET|AC_RELAY_SECRET|TUNNEL_|CONTROL_PLANE_|MCP_STDIO_SEND_INITIALIZED_NOTIFICATION$)/i;
 
 // Fixed ASCII bootstrap that reads UTF-8 script bytes directly from raw stdin and executes via ScriptBlock::Create,
 // avoiding powershell.exe `-Command -` OEM codepage corruption and multiline if/try/catch REPL truncation.

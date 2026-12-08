@@ -38,13 +38,13 @@ if ($Uninstall) {
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptRoot
 
-# 1. Environment auto-check (Node.js >= 20; prefer zero-UAC portable Node LTS ZIP, fallback to winget)
+# 1. Environment auto-check (Node.js >= 22; prefer zero-UAC portable Node LTS ZIP, fallback to winget)
 function Test-NodeBinaryVersion {
   param([string]$ExePath)
   if (-not $ExePath -or -not (Test-Path -LiteralPath $ExePath)) { return $false }
   try {
     $verStr = (& $ExePath -p "process.versions.node.split('.')[0]" 2>$null | Select-Object -First 1)
-    return ([int]$verStr -ge 20)
+    return ([int]$verStr -ge 22)
   } catch { return $false }
 }
 
@@ -138,6 +138,7 @@ $bridgeFiles = @(
   'public-endpoint.mjs',
   'streamable-http-server.mjs',
   'tunnel-supervisor.mjs',
+  'worker-relay-client.mjs',
   'windows-bridge-cli.mjs',
   'AgentContinueBridgeTray.ps1',
   'Install-WindowsBridge.ps1',
