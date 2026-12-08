@@ -135,6 +135,7 @@ $bridgeFiles = @(
   'mcp-security.mjs',
   'oauth-server.mjs',
   'one-click-engine.mjs',
+  'public-endpoint.mjs',
   'streamable-http-server.mjs',
   'tunnel-supervisor.mjs',
   'windows-bridge-cli.mjs',

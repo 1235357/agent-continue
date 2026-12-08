@@ -7,6 +7,7 @@ import { createStreamableHttpBridge } from './streamable-http-server.mjs';
 import { detectAvailableTransports, startTunnelSupervisor } from './tunnel-supervisor.mjs';
 import { writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, runOneClickSetupAndHeal } from './one-click-engine.mjs';
+import { createPublicEndpointManager } from './public-endpoint.mjs';
 
 function defaultDataDir() {
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
@@ -184,6 +185,46 @@ async function main() {
 
   let supervisor = null;
   let lastOneClick = null;
+  let publicEndpointManager = null;
+  let boundPort = effectivePort;
+
+  function buildNonSecretConfig(portNum = boundPort) {
+    const pe = publicEndpointManager?.getState?.() || savedConfig.publicEndpoint || {};
+    return {
+      version: 2,
+      port: portNum,
+      mode: effectiveMode,
+      openaiProfile: effectiveProfile,
+      publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
+      fullAccess: opts.fullAccess,
+      protectSensitivePaths: opts.protectSensitivePaths,
+      workspaceRoots: opts.workspaceRoots.length ? opts.workspaceRoots : (savedConfig.workspaceRoots || []),
+      publicEndpoint: {
+        enabled: Boolean(pe.enabled),
+        provider: String(pe.provider || 'cloudflare-quick'),
+        hostname: String(pe.hostname || ''),
+      },
+    };
+  }
+
+  function writeNonSecretConfig(portNum = boundPort) {
+    try {
+      fs.writeFileSync(configFile, JSON.stringify(buildNonSecretConfig(portNum), null, 2) + '\n', 'utf8');
+    } catch { /* ignore */ }
+  }
+
+  function ensurePublicEndpointManager() {
+    if (!publicEndpointManager) {
+      publicEndpointManager = createPublicEndpointManager({
+        dataDir: opts.dataDir,
+        port: boundPort,
+        onUpdate(info) {
+          bridge.setPublicEndpoint(info);
+        },
+      });
+    }
+    return publicEndpointManager;
+  }
 
   const bridge = createStreamableHttpBridge({
     dataDir: opts.dataDir,
@@ -192,6 +233,14 @@ async function main() {
     publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
     tunnelMode: effectiveMode,
     openaiProfile: effectiveProfile,
+    initialPublicEndpoint: savedConfig.publicEndpoint && typeof savedConfig.publicEndpoint === 'object'
+      ? {
+          enabled: Boolean(savedConfig.publicEndpoint.enabled) && !opts.paused,
+          provider: String(savedConfig.publicEndpoint.provider || 'cloudflare-quick'),
+          hostname: String(savedConfig.publicEndpoint.hostname || ''),
+          state: (savedConfig.publicEndpoint.enabled && !opts.paused) ? 'starting' : 'stopped',
+        }
+      : undefined,
     fullAccess: opts.fullAccess,
     protectSensitivePaths: opts.protectSensitivePaths,
     workspaceRoots: opts.workspaceRoots.length ? opts.workspaceRoots : (savedConfig.workspaceRoots || []),
@@ -226,9 +275,27 @@ async function main() {
       return result;
     },
     getLastOneClick: () => lastOneClick,
+    onPublicEndpoint: async reqOpts => {
+      const mgr = ensurePublicEndpointManager();
+      const next = reqOpts?.enabled === false
+        ? await mgr.disable({ clearSecrets: Boolean(reqOpts.clearSecrets) })
+        : await mgr.enable(reqOpts);
+      bridge.setPublicEndpoint(next);
+      writeNonSecretConfig(boundPort);
+      return next;
+    },
+    onDisablePublicEndpoint: async reqOpts => {
+      const mgr = ensurePublicEndpointManager();
+      const next = await mgr.disable({ clearSecrets: Boolean(reqOpts?.clearSecrets) });
+      bridge.setPublicEndpoint(next);
+      writeNonSecretConfig(boundPort);
+      return next;
+    },
   });
 
   const started = await bridge.start();
+  boundPort = started.port;
+  ensurePublicEndpointManager();
   try {
     supervisor = await startTunnelSupervisor({
       mode: effectiveMode,
@@ -250,17 +317,32 @@ async function main() {
     });
   }
 
-  const nonSecretConfig = {
-    version: 2,
-    port: started.port,
-    mode: effectiveMode,
-    openaiProfile: effectiveProfile,
-    publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
-    fullAccess: opts.fullAccess,
-    protectSensitivePaths: opts.protectSensitivePaths,
-    workspaceRoots: opts.workspaceRoots.length ? opts.workspaceRoots : (savedConfig.workspaceRoots || []),
-  };
-  fs.writeFileSync(configFile, JSON.stringify(nonSecretConfig, null, 2) + '\n', 'utf8');
+  writeNonSecretConfig(started.port);
+
+  if (savedConfig.publicEndpoint?.enabled && !opts.paused) {
+    const savedPe = savedConfig.publicEndpoint;
+    ensurePublicEndpointManager()
+      .enable({
+        provider: savedPe.provider || 'cloudflare-quick',
+        hostname: savedPe.hostname || '',
+        allowDownload: true,
+      })
+      .then(next => {
+        bridge.setPublicEndpoint(next);
+      })
+      .catch(err => {
+        bridge.setPublicEndpoint({
+          enabled: true,
+          provider: savedPe.provider || 'cloudflare-quick',
+          hostname: savedPe.hostname || '',
+          state: 'error',
+          url: '',
+          mcpUrl: '',
+          error: String(err?.message || err).split(':')[0],
+          detail: String(err?.message || err),
+        });
+      });
+  }
 
   const readyInfo = {
     ok: true,
@@ -272,6 +354,7 @@ async function main() {
   console.log(JSON.stringify(readyInfo));
 
   const shutdown = async () => {
+    try { await publicEndpointManager?.stop({ clearSecrets: false }); } catch { /* ignore */ }
     try { await supervisor?.stop(); } catch { /* ignore */ }
     try { await bridge.stop(); } catch { /* ignore */ }
     process.exit(0);

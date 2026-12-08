@@ -100,7 +100,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '4.3.0',
+      version: '4.4.0',
       paired: false,
       pairingOpen: false,
       port,
@@ -451,6 +451,120 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
     assert.equal(authNeeded.tunnelId, 'tunnel_auto_987654');
     assert.equal(authNeeded.steps.find(s => s.id === 'doctor')?.status, 'action_needed');
   } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});
+
+test('Bridge /ext/public-endpoint and /ext/reveal-secrets enforce Origin/Token allowlist, audit logging, and fail-closed revoke', async () => {
+  const dataDir = makeTempDir('ac-ext-pe-data-');
+  const profileDir = makeTempDir('ac-ext-pe-prof-');
+  let disableCalls = 0;
+  let clock = 1_700_000_000_000;
+  const bridge = createStreamableHttpBridge({
+    dataDir,
+    profileDir,
+    port: 0,
+    now: () => clock,
+    onPublicEndpoint: async req => ({
+      enabled: true,
+      provider: req.provider,
+      hostname: req.hostname || '',
+      state: 'running',
+      url: 'https://gemini-bridge.trycloudflare.com',
+      mcpUrl: 'https://gemini-bridge.trycloudflare.com/mcp',
+      stable: req.provider !== 'cloudflare-quick',
+      error: '',
+    }),
+    onDisablePublicEndpoint: async ({ clearSecrets }) => {
+      disableCalls += 1;
+      assert.equal(clearSecrets, true);
+      return {
+        enabled: false,
+        provider: 'cloudflare-quick',
+        hostname: '',
+        state: 'stopped',
+        url: '',
+        mcpUrl: '',
+        stable: false,
+        error: '',
+      };
+    },
+  });
+  const { port } = await bridge.start();
+  const base = `http://127.0.0.1:${port}`;
+  const devOrigin = `chrome-extension://${DEV_EXTENSION_ID}`;
+  try {
+    writePairCodeFile(dataDir, 'pair-public-endpoint-test-1234', clock);
+    const pairJson = await (await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode: 'pair-public-endpoint-test-1234' }),
+    })).json();
+    const token = pairJson.token;
+    assert.ok(token);
+
+    // /ext/status hides secrets while exposing publicEndpoint + localMcpUrl + assistants
+    const initStatus = await (await fetch(`${base}/ext/status`, {
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    })).json();
+    assert.equal(initStatus.publicEndpoint.enabled, false);
+    assert.equal(initStatus.operatorPin, undefined);
+    assert.equal(initStatus.staticBearerToken, undefined);
+    assert.equal(initStatus.localMcpUrl, `${base}/mcp`);
+    assert.ok(initStatus.assistants?.gemini && initStatus.assistants?.claude && initStatus.assistants?.customMcp);
+
+    // Non-allowlisted origin or missing token rejected 403
+    const badOrigin = await fetch(`${base}/ext/public-endpoint`, {
+      method: 'POST',
+      headers: { Origin: 'https://gemini.google.com', 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, provider: 'cloudflare-quick' }),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    const badProvider = await fetch(`${base}/ext/public-endpoint`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, provider: 'bogus-provider' }),
+    });
+    assert.equal(badProvider.status, 400);
+
+    // Enable public endpoint & confirm setTunnelInfo does not overwrite publicEndpoint url
+    const enableRes = await fetch(`${base}/ext/public-endpoint`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, provider: 'cloudflare-quick' }),
+    });
+    assert.equal(enableRes.status, 200);
+    const enableJson = await enableRes.json();
+    assert.equal(enableJson.publicEndpoint.mcpUrl, 'https://gemini-bridge.trycloudflare.com/mcp');
+    bridge.setTunnelInfo({ mode: 'openai', baseUrl: 'https://openai-must-not-override.example' });
+    const readyJson = await (await fetch(`${base}/readyz`)).json();
+    assert.equal(readyJson.mcpUrl, 'https://gemini-bridge.trycloudflare.com/mcp');
+
+    // /ext/reveal-secrets returns secrets with Cache-Control: no-store and logs audit event
+    const revealRes = await fetch(`${base}/ext/reveal-secrets`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    });
+    assert.equal(revealRes.status, 200);
+    assert.equal(revealRes.headers.get('cache-control'), 'no-store');
+    const revealJson = await revealRes.json();
+    assert.equal(revealJson.operatorPin, bridge.oauth.getOperatorPin());
+    assert.equal(revealJson.staticBearerToken, bridge.oauth.getStaticBearerToken());
+    assert.ok(bridge.security.getRecentAudit(20).some(e => e.tool === 'reveal_secrets' && e.outcome === 'ok'));
+
+    // /ext/revoke disables public endpoint cleanly with clearSecrets: true
+    const revokeRes = await fetch(`${base}/ext/revoke`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    });
+    assert.equal(revokeRes.status, 200);
+    const revokeJson = await revokeRes.json();
+    assert.equal(revokeJson.publicEndpoint.enabled, false);
+    assert.equal(disableCalls, 1);
+  } finally {
+    await bridge.stop();
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.rmSync(profileDir, { recursive: true, force: true });
   }

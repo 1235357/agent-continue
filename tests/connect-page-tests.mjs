@@ -11,6 +11,7 @@ import {
   generatePairCode,
   isBridgeStatusReady,
   resolveConnectLocale,
+  buildBearerMcpSnippet,
 } from '../connect.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,7 +35,7 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   const connectJs = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
   const connectHtml = fs.readFileSync(path.join(root, 'connect.html'), 'utf8');
   assert.equal(/window\.open\s*\(|windows\.create/.test(connectJs + connectHtml), false, 'connect page must never open popups');
-  assert.equal(/chrome\.storage\.(?:local|session)\.set\([^)]*apiKey/.test(connectJs), false, 'API key must never be stored in extension storage');
+  assert.equal(/chrome\.storage\.(?:local|session)\.set\([^)]*(?:apiKey|cloudflareToken|operatorPin|staticBearerToken)/.test(connectJs), false, 'Secrets must never be stored in extension storage');
   for (const banned of ['nativeMessaging', 'install.ps1', 'install-administrator.ps1', 'devices.html', 'setup.html']) {
     if (banned === 'install.ps1') {
       // install-bridge.ps1 is allowed; bare install.ps1 is banned
@@ -117,6 +118,8 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           capabilities: { shellAndFiles: true, sshJumpHost: true, computerUse: true, computerUseEnabled: true, paused: false, activeTools: 26, totalTools: 26 },
           oneClick: null,
           dotPrompt: 'Call windows_status now.',
+          publicEndpoint: { enabled: false, provider: 'cloudflare-quick', hostname: '', state: 'stopped', url: '', mcpUrl: '', stable: false, error: '' },
+          localMcpUrl: `${BRIDGE_ORIGIN}/mcp`,
         };
         return route.fulfill({
           status: 200,
@@ -199,8 +202,60 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           body: JSON.stringify({ ok: true, paused, security: statusState.security, capabilities: statusState.capabilities }),
         });
       }
+      if (pathname === '/ext/public-endpoint') {
+        const body = JSON.parse(req.postData() || '{}');
+        if (body.enabled) {
+          const url = body.provider === 'cloudflare-named'
+            ? `https://${body.hostname || 'fixed.example.com'}`
+            : 'https://demo-public.trycloudflare.com';
+          statusState.publicEndpoint = {
+            enabled: true,
+            provider: body.provider || 'cloudflare-quick',
+            hostname: body.hostname || '',
+            state: 'running',
+            url,
+            mcpUrl: `${url}/mcp`,
+            stable: body.provider !== 'cloudflare-quick',
+            error: '',
+          };
+          statusState.mcpUrl = `${url}/mcp`;
+        } else {
+          statusState.publicEndpoint = {
+            enabled: false,
+            provider: statusState.publicEndpoint?.provider || 'cloudflare-quick',
+            hostname: '',
+            state: 'stopped',
+            url: '',
+            mcpUrl: '',
+            stable: false,
+            error: '',
+          };
+          statusState.mcpUrl = `${BRIDGE_ORIGIN}/mcp`;
+        }
+        return route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: 'application/json',
+          body: JSON.stringify({ ...statusState, ok: true }),
+        });
+      }
+      if (pathname === '/ext/reveal-secrets') {
+        return route.fulfill({
+          status: 200,
+          headers: { ...corsHeaders, 'Cache-Control': 'no-store' },
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            operatorPin: '8421-9930-5512',
+            staticBearerToken: 'acb_synthetic_bearer_token_for_test',
+            mcpUrl: statusState.mcpUrl,
+            localMcpUrl: statusState.localMcpUrl,
+          }),
+        });
+      }
       if (pathname === '/ext/revoke') {
         pairedToken = '';
+        statusState.publicEndpoint = { enabled: false, provider: 'cloudflare-quick', hostname: '', state: 'stopped', url: '', mcpUrl: '', stable: false, error: '' };
         return route.fulfill({
           status: 200,
           headers: corsHeaders,
@@ -254,6 +309,44 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
 
     assert.equal(await page.inputValue('#apiKeyInput'), '', 'API key input must clear on success');
     assert.equal(await page.locator('#step3TunnelId').textContent(), 'tunnel_e2e_12345678');
+
+    // Multi-Assistant Connector Hub: Gemini, Claude, DeepSeek/Kimi/GLM/MiniMax, Public HTTPS MCP, Reveal Secrets, Responsive Check
+    await page.click('#tabGemini');
+    await page.waitForSelector('#guideGemini:not([hidden])', { timeout: 5000 });
+    assert.equal(await page.locator('#panelChatgpt').isHidden(), true);
+    await page.selectOption('#publicProviderSelect', 'cloudflare-named');
+    await page.waitForSelector('#publicNamedFields:not([hidden])', { timeout: 5000 });
+    await page.selectOption('#publicProviderSelect', 'cloudflare-quick');
+    await page.click('#enablePublicEndpointBtn');
+    await page.waitForFunction(() => (document.getElementById('publicMcpUrlCode')?.textContent || '').includes('demo-public.trycloudflare.com/mcp'), null, { timeout: 5000 });
+    assert.ok((await page.locator('#badgeScopePublic').getAttribute('class')).includes('active'));
+
+    await page.click('#revealSecretsBtn');
+    await page.waitForSelector('#secretsBody:not([hidden])', { timeout: 5000 });
+    assert.equal(await page.locator('#revealedPinCode').textContent(), '8421-9930-5512');
+    assert.ok((await page.locator('#bearerConfigSnippet').textContent()).includes('acb_synthetic_bearer_token_for_test'));
+    const midStorage = JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null)));
+    assert.equal(midStorage.includes('8421-9930-5512'), false, 'Operator PIN must never be saved in chrome.storage');
+    assert.equal(midStorage.includes('acb_synthetic_bearer_token_for_test'), false, 'Bearer token must never be saved in chrome.storage');
+
+    await page.click('#tabClaude');
+    await page.waitForSelector('#guideClaude:not([hidden])', { timeout: 5000 });
+    await page.click('#tabCustomMcp');
+    await page.waitForSelector('#guideCustomMcp:not([hidden])', { timeout: 5000 });
+    assert.ok((await page.locator('#localMcpUrlCode').textContent()).includes('127.0.0.1:39140/mcp'));
+
+    for (const width of [1280, 380]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      assert.equal(overflow, false, `Unexpected horizontal overflow at ${width}px`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    await page.click('#disablePublicEndpointBtn');
+    await page.waitForFunction(() => document.getElementById('publicMcpUrlCode')?.textContent === '--', null, { timeout: 5000 });
+    assert.equal(await page.locator('#secretsBody').isHidden(), true, 'Revealed secrets must hide and clear on disable');
+    await page.click('#tabChatgpt');
+
     const allStorage = JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null)));
     assert.equal(allStorage.includes('sk-proj-test-never-stored'), false, 'API key must NEVER be in chrome.storage.local');
 

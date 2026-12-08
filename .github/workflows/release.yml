@@ -456,6 +456,7 @@ jobs:
               ("bridge/mcp-security.mjs", "bridge/mcp-security.mjs"),
               ("bridge/oauth-server.mjs", "bridge/oauth-server.mjs"),
               ("bridge/one-click-engine.mjs", "bridge/one-click-engine.mjs"),
+              ("bridge/public-endpoint.mjs", "bridge/public-endpoint.mjs"),
               ("bridge/streamable-http-server.mjs", "bridge/streamable-http-server.mjs"),
               ("bridge/tunnel-supervisor.mjs", "bridge/tunnel-supervisor.mjs"),
               ("bridge/windows-bridge-cli.mjs", "bridge/windows-bridge-cli.mjs"),

@@ -31,12 +31,26 @@ export function isBridgeStatusReady(status) {
   return Boolean(status.officialProfile?.valid && status.tunnelMode);
 }
 
+export function buildBearerMcpSnippet(mcpUrl, bearerToken = '') {
+  return JSON.stringify({
+    mcpServers: {
+      'windows-bridge': {
+        type: 'http',
+        url: mcpUrl || `${BRIDGE_ORIGIN}/mcp`,
+        headers: {
+          Authorization: `Bearer ${bearerToken || '<TOKEN>'}`,
+        },
+      },
+    },
+  }, null, 2);
+}
+
 const I18N = {
   zh_CN: {
-    pageSubtitle: '3 步从浏览器一键打通本地 Windows · 只需填入你自己的 OpenAI API Key',
+    pageSubtitle: '3 步从浏览器一键打通本地 Windows · 支持 ChatGPT、Gemini、Claude 与 CLI / Agent',
     langToggle: 'English',
     lblConnector: '连接器',
-    lblTunnel: 'OpenAI 隧道',
+    lblTunnel: '隧道 / 通道',
     lblTools: 'MCP 工具',
     lblPersist: '开机常驻',
     repairBtn: '一键修复',
@@ -60,8 +74,12 @@ const I18N = {
     lblTunnelId: 'OpenAI Tunnel ID',
     tunnelsLink: '打开 OpenAI Tunnels ↗',
     tunnelIdHint: '填入已有 Tunnel ID 后再次点击“一键配置并接通”。',
-    step3Title: '在 ChatGPT 完成授权',
-    step3Desc: '将你的新隧道绑定到 ChatGPT / Dot 连接器后，即可直接在对话里操控当前 Windows 电脑并远程管理服务器。',
+    step3Title: '在 AI 助手完成连接与授权',
+    step3Desc: '支持 ChatGPT / Dot（OpenAI 官方托管隧道）、Google Gemini、Anthropic Claude，以及 DeepSeek / Kimi / GLM / MiniMax CLI 与 Agent 客户端。',
+    tabChatgpt: 'ChatGPT / Dot',
+    tabGemini: 'Google Gemini',
+    tabClaude: 'Anthropic Claude',
+    tabCustomMcp: 'DeepSeek · Kimi · GLM · MiniMax',
     lblCurrentTunnel: '当前 Tunnel ID：',
     copyTunnelIdBtn: '复制',
     chk1: '打开 ChatGPT 设置 → <strong>Connectors（连接器）</strong> → 开启 <strong>Developer mode（开发者模式）</strong>',
@@ -70,6 +88,63 @@ const I18N = {
     chk4: '点击 <strong>Save（保存）</strong> 完成授权',
     openChatGptBtn: '打开 ChatGPT 连接器设置',
     copyDotPromptBtn: '复制交接提示词给 Dot/ChatGPT',
+    lblPublicStatus: '公网 HTTPS MCP 状态',
+    lblPublicMcpUrl: '公网 MCP 地址：',
+    copyPublicMcpUrlBtn: '复制 URL',
+    publicProviderLabel: '公网穿透方式（不开启则默认仅本机回环 + OpenAI 官方隧道）',
+    optCloudflareQuick: 'Cloudflare Quick Tunnel（零配置 · trycloudflare.com 临时地址）',
+    optCloudflareNamed: 'Cloudflare Named Tunnel（固定域名 · 填入 Token 与域名）',
+    optTailscaleFunnel: 'Tailscale Funnel（固定 *.ts.net · 需已登录 Tailscale）',
+    publicEphemeralWarn: '提示：Quick Tunnel 在每次重启后会生成新域名，需在 Gemini / Claude 重新添加连接器；如需固定地址请选用 Cloudflare Named Tunnel 或 Tailscale Funnel。',
+    lblPublicHostname: '固定域名 (Hostname)',
+    publicHostnamePlaceholder: 'mcp.yourdomain.com',
+    lblPublicToken: 'Cloudflare Tunnel Token（仅传给本机桥接器，不存入扩展）',
+    enablePublicEndpointBtn: '开启公网 HTTPS MCP',
+    restartPublicEndpointBtn: '重启 / 切换公网通道',
+    disablePublicEndpointBtn: '关闭公网端口',
+    publicStateStopped: '已停止',
+    publicStateStarting: '启动中…',
+    publicStateRunning: '已在线',
+    publicStateError: '启动失败',
+    publicStableOn: '固定 HTTPS URL',
+    publicStableOff: '临时链接（重启会变化）',
+    geminiChecklistTitle: 'Google Gemini 连接步骤（Connectors → + Custom → Connect to an MCP server）',
+    gemChk1: '上方开启公网 HTTPS MCP，等待出现 <code>https://.../mcp</code> 并点击 <strong>复制 URL</strong>。',
+    gemChk2: '打开 Gemini → <strong>Connectors → + Custom → Connect to an MCP server</strong>，粘贴到 <strong>MCP Server URL</strong>。',
+    gemChk3: '<strong>Additional settings</strong>（Client ID / Secret）留空即可，直接点击 <strong>Next</strong>（自动使用 OAuth 2.1 DCR + PKCE）。',
+    gemChk4: '在弹出的本机授权页中输入下方显示的 <strong>Operator PIN</strong> 完成授权。',
+    openGeminiBtn: '打开 Google Gemini ↗',
+    claudeChecklistTitle: 'Anthropic Claude 连接步骤（Settings → Connectors → Add custom connector）',
+    cldChk1: '上方开启公网 HTTPS MCP，复制生成的 <code>https://.../mcp</code> 地址。',
+    cldChk2: '打开 Claude → <strong>Settings → Connectors → Add custom connector</strong>，粘贴 <strong>MCP Server URL</strong>（已内置允许回调 <code>https://claude.ai/api/mcp/auth_callback</code>）。',
+    cldChk3: '点击连接并完成 OAuth 2.1 DCR（无需手动填写 Client Secret）。',
+    cldChk4: '在弹出的授权页输入下方 <strong>Operator PIN</strong> 允许 Claude 访问你的 Windows 工具。',
+    openClaudeBtn: '打开 Claude 连接器设置 ↗',
+    customMcpHonestTitle: 'DeepSeek · Kimi · GLM (Z.ai) · MiniMax（CLI / API / Agent 客户端接入）',
+    customMcpHonestDesc: '说明：DeepSeek / Kimi / GLM / MiniMax 的大众网页聊天框目前并不统一提供自定义远程 MCP 弹窗。请通过其官方 CLI、API、Agent 宿主或兼容 MCP 客户端（Claude Code / OpenCode / Cursor / Cherry Studio 等）接入下方 Streamable HTTP 地址。',
+    lblLocalMcpUrl: '本机回环地址（同一台电脑 CLI/Agent 直连，无需开公网）：',
+    copyLocalMcpUrlBtn: '复制',
+    secretsTitle: '授权凭据（仅内存临时显示，不写入扩展存储）',
+    secretsHint: '连接 Gemini / Claude 弹窗需要输入 Operator PIN；CLI / Agent 客户端则可使用 Bearer Token JSON 配置。',
+    revealSecretsBtn: '显示 PIN / Bearer 配置',
+    hideSecretsBtn: '隐藏并清除',
+    lblOperatorPin: 'Operator PIN：',
+    copyOperatorPinBtn: '复制 PIN',
+    lblBearerSnippet: '标准 mcpServers JSON 片段（Bearer 认证）：',
+    copyBearerSnippetBtn: '复制 JSON',
+    publicEnabledMsg: '公网 HTTPS MCP 已就绪：{0}',
+    publicStartingMsg: '正在启动公网 HTTPS 通道…',
+    publicDisabledMsg: '公网 HTTPS 通道已关闭（本机回环与 OpenAI 隧道不受影响）。',
+    copiedPublicUrl: '已复制公网 MCP URL。',
+    copiedLocalUrl: '已复制本机 MCP URL。',
+    copiedPin: '已复制 Operator PIN。',
+    copiedSnippet: '已复制 Bearer mcpServers JSON 配置。',
+    badgeHttpsReady: '公网已就绪',
+    badgeScopePublicOn: '公网 HTTPS 已开启',
+    badgeScopePublicOff: '公网 HTTPS 未开启',
+    publicErrorNamedHostname: '请填写有效的固定域名，例如 mcp.yourdomain.com。',
+    publicErrorNamedToken: '请填入你的 Cloudflare Tunnel Token（不会保存进扩展存储）。',
+    publicErrorTailscale: '本机未安装或未登录 Tailscale，可安装并登录 Tailscale，或改选 Cloudflare Quick Tunnel。',
     statusChecking: '检测中',
     statusOnline: '已在线',
     statusPairing: '等待运行命令',
@@ -115,10 +190,10 @@ const I18N = {
     stepStatus: { pass: '通过', fixed: '已修复', action_needed: '待输入', warn: '注意', fail: '失败' },
   },
   en: {
-    pageSubtitle: '3-step browser-guided Windows setup — just enter your own OpenAI API Key',
+    pageSubtitle: '3-step browser-guided Windows setup — ChatGPT, Gemini, Claude & MCP clients',
     langToggle: '简体中文',
     lblConnector: 'Connector',
-    lblTunnel: 'OpenAI Tunnel',
+    lblTunnel: 'Tunnel / Channel',
     lblTools: 'MCP Tools',
     lblPersist: 'Reboot Service',
     repairBtn: 'One-Click Repair',
@@ -142,8 +217,12 @@ const I18N = {
     lblTunnelId: 'OpenAI Tunnel ID',
     tunnelsLink: 'Open OpenAI Tunnels ↗',
     tunnelIdHint: 'Enter an existing Tunnel ID, then click "One-Click Setup & Connect" again.',
-    step3Title: 'Authorize in ChatGPT',
-    step3Desc: 'Attach this tunnel in ChatGPT Connector settings to grant your conversation Windows & OpenSSH control.',
+    step3Title: 'Connect AI assistants & authorize',
+    step3Desc: 'Attach ChatGPT / Dot (OpenAI Managed Tunnel), Google Gemini, Anthropic Claude, or DeepSeek / Kimi / GLM / MiniMax CLI & MCP hosts.',
+    tabChatgpt: 'ChatGPT / Dot',
+    tabGemini: 'Google Gemini',
+    tabClaude: 'Anthropic Claude',
+    tabCustomMcp: 'DeepSeek · Kimi · GLM · MiniMax',
     lblCurrentTunnel: 'Tunnel ID:',
     copyTunnelIdBtn: 'Copy',
     chk1: 'Open ChatGPT Settings → <strong>Connectors</strong> → enable <strong>Developer mode</strong>',
@@ -152,6 +231,63 @@ const I18N = {
     chk4: 'Click <strong>Save</strong> to finish authorization',
     openChatGptBtn: 'Open ChatGPT Connector Settings',
     copyDotPromptBtn: 'Copy Handoff Prompt for Dot / ChatGPT',
+    lblPublicStatus: 'Public HTTPS MCP Status',
+    lblPublicMcpUrl: 'Public MCP URL:',
+    copyPublicMcpUrlBtn: 'Copy URL',
+    publicProviderLabel: 'Public HTTPS provider (off by default; loopback + OpenAI tunnel only)',
+    optCloudflareQuick: 'Cloudflare Quick Tunnel (Zero-config · Ephemeral trycloudflare.com URL)',
+    optCloudflareNamed: 'Cloudflare Named Tunnel (Fixed hostname + Tunnel token)',
+    optTailscaleFunnel: 'Tailscale Funnel (Fixed *.ts.net · Requires Tailscale login)',
+    publicEphemeralWarn: 'Heads up: Quick Tunnel URLs change on every restart, so you must re-add the connector in Gemini/Claude after a reboot. Choose Cloudflare Named Tunnel or Tailscale Funnel for a permanent URL.',
+    lblPublicHostname: 'Fixed Hostname',
+    publicHostnamePlaceholder: 'mcp.yourdomain.com',
+    lblPublicToken: 'Cloudflare Tunnel Token (forwarded to local bridge only, never saved in extension)',
+    enablePublicEndpointBtn: 'Enable Public HTTPS MCP',
+    restartPublicEndpointBtn: 'Restart / Apply Provider',
+    disablePublicEndpointBtn: 'Disable Public Endpoint',
+    publicStateStopped: 'Stopped',
+    publicStateStarting: 'Starting...',
+    publicStateRunning: 'Online',
+    publicStateError: 'Error',
+    publicStableOn: 'Permanent HTTPS URL',
+    publicStableOff: 'Ephemeral URL (changes on restart)',
+    geminiChecklistTitle: 'Google Gemini Setup (Connectors → + Custom → Connect to an MCP server)',
+    gemChk1: 'Enable Public HTTPS MCP above, wait for <code>https://.../mcp</code>, and click <strong>Copy URL</strong>.',
+    gemChk2: 'Open Gemini → <strong>Connectors → + Custom → Connect to an MCP server</strong>, and paste into <strong>MCP Server URL</strong>.',
+    gemChk3: 'Leave <strong>Additional settings</strong> (Client ID / Client secret) blank and click <strong>Next</strong> (automatic OAuth 2.1 DCR + PKCE).',
+    gemChk4: 'Enter the <strong>Operator PIN</strong> revealed below in the consent popup to finish connecting.',
+    openGeminiBtn: 'Open Google Gemini ↗',
+    claudeChecklistTitle: 'Anthropic Claude Setup (Settings → Connectors → Add custom connector)',
+    cldChk1: 'Enable Public HTTPS MCP above and copy the generated <code>https://.../mcp</code> URL.',
+    cldChk2: 'Open Claude → <strong>Settings → Connectors → Add custom connector</strong> and paste <strong>MCP Server URL</strong> (<code>https://claude.ai/api/mcp/auth_callback</code> is pre-allowlisted).',
+    cldChk3: 'Click Connect to complete OAuth 2.1 DCR + PKCE (no manual Client Secret needed).',
+    cldChk4: 'Enter your <strong>Operator PIN</strong> in the local consent prompt to authorize.',
+    openClaudeBtn: 'Open Claude Connector Settings ↗',
+    customMcpHonestTitle: 'DeepSeek · Kimi · GLM (Z.ai) · MiniMax (CLI / API / Agent Hosts)',
+    customMcpHonestDesc: 'Honest note: Consumer web chats for DeepSeek, Kimi, GLM, and MiniMax do not uniformly offer custom remote MCP dialogs. Connect their official CLIs, APIs, or compatible MCP agent hosts (Claude Code, OpenCode, Cursor, Cherry Studio, etc.) using the Streamable HTTP URL below.',
+    lblLocalMcpUrl: 'Local loopback URL (same-PC CLI/agent, no public tunnel needed):',
+    copyLocalMcpUrlBtn: 'Copy',
+    secretsTitle: 'Operator Credentials (Memory-Only, Never Saved in Extension)',
+    secretsHint: 'Use the Operator PIN in Gemini/Claude OAuth prompts, or copy the Bearer mcpServers JSON snippet for CLI/agent hosts.',
+    revealSecretsBtn: 'Reveal PIN / Bearer JSON',
+    hideSecretsBtn: 'Hide & Clear',
+    lblOperatorPin: 'Operator PIN:',
+    copyOperatorPinBtn: 'Copy PIN',
+    lblBearerSnippet: 'Standard mcpServers JSON Snippet (Bearer Auth):',
+    copyBearerSnippetBtn: 'Copy JSON',
+    publicEnabledMsg: 'Public HTTPS MCP ready: {0}',
+    publicStartingMsg: 'Starting public HTTPS MCP endpoint...',
+    publicDisabledMsg: 'Public HTTPS endpoint disabled (loopback & OpenAI tunnel unaffected).',
+    copiedPublicUrl: 'Public MCP URL copied.',
+    copiedLocalUrl: 'Local MCP URL copied.',
+    copiedPin: 'Operator PIN copied.',
+    copiedSnippet: 'Bearer mcpServers JSON snippet copied.',
+    badgeHttpsReady: 'HTTPS Ready',
+    badgeScopePublicOn: 'Public Endpoint On',
+    badgeScopePublicOff: 'Public Endpoint Off',
+    publicErrorNamedHostname: 'Enter a valid hostname such as mcp.yourdomain.com.',
+    publicErrorNamedToken: 'Enter your Cloudflare Tunnel Token (never stored in extension storage).',
+    publicErrorTailscale: 'Tailscale is not installed or signed in. Install & log in to Tailscale, or switch to Cloudflare Quick Tunnel.',
     statusChecking: 'Checking',
     statusOnline: 'Online',
     statusPairing: 'Waiting for command',
@@ -214,6 +350,9 @@ function initConnectPage() {
   let pollTimer = null;
   let pairingInFlight = false;
   let busy = false;
+  let activeAssistant = 'chatgpt';
+  let revealedSecrets = null;
+  let lastPublicError = '';
 
   const t = (key, ...args) => {
     const table = I18N[lang] || I18N.en;
@@ -240,19 +379,30 @@ function initConnectPage() {
       'copyInstallBtn', 'zipFallbackLink', 'kbd1Label', 'kbd2Label', 'kbd3Label',
       'step2Title', 'step2Desc', 'lblApiKey', 'adminKeyLink', 'configureBtn', 'apiKeyHint',
       'lblTunnelId', 'tunnelsLink', 'tunnelIdHint', 'step3Title', 'step3Desc',
+      'tabChatgpt', 'tabGemini', 'tabClaude', 'tabCustomMcp',
       'lblCurrentTunnel', 'copyTunnelIdBtn', 'openChatGptBtn', 'copyDotPromptBtn',
+      'lblPublicStatus', 'lblPublicMcpUrl', 'copyPublicMcpUrlBtn', 'publicProviderLabel',
+      'optCloudflareQuick', 'optCloudflareNamed', 'optTailscaleFunnel',
+      'publicEphemeralWarn', 'lblPublicHostname', 'lblPublicToken',
+      'disablePublicEndpointBtn', 'geminiChecklistTitle', 'openGeminiBtn',
+      'claudeChecklistTitle', 'openClaudeBtn', 'customMcpHonestTitle', 'customMcpHonestDesc',
+      'lblLocalMcpUrl', 'copyLocalMcpUrlBtn', 'secretsTitle', 'secretsHint',
+      'revealSecretsBtn', 'hideSecretsBtn', 'lblOperatorPin', 'copyOperatorPinBtn',
+      'lblBearerSnippet', 'copyBearerSnippetBtn',
       'scopeTitle', 'scopeDesc', 'badgeScopeShell', 'badgeScopeSsh', 'badgeScopeHeal', 'revokeBtn',
     ];
     for (const id of textIds) {
       const el = $(id);
       if (el) el.textContent = t(id);
     }
-    for (const id of ['chk1', 'chk2', 'chk3', 'chk4']) {
+    for (const id of ['chk1', 'chk2', 'chk3', 'chk4', 'gemChk1', 'gemChk2', 'gemChk3', 'gemChk4', 'cldChk1', 'cldChk2', 'cldChk3', 'cldChk4']) {
       const el = $(id);
       if (el) el.innerHTML = t(id);
     }
     const keyInput = $('apiKeyInput');
     if (keyInput) keyInput.placeholder = t('apiKeyPlaceholder');
+    const hostInput = $('publicHostnameInput');
+    if (hostInput) hostInput.placeholder = t('publicHostnamePlaceholder');
     renderState();
   }
 
@@ -274,11 +424,15 @@ function initConnectPage() {
     const headers = {};
     if (token) headers['X-Agent-Continue-Ext-Token'] = token;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(`${BRIDGE_ORIGIN}${pathname}`, {
+      const res = await fetch(`${BRIDGE_ORIGIN}${pathname}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(pathname.includes('one-click') || pathname.includes('repair') ? 90000 : 6000),
+      signal: AbortSignal.timeout(
+        pathname.includes('one-click') || pathname.includes('repair') || pathname.includes('public-endpoint')
+          ? 90000
+          : 6000
+      ),
     });
     const data = await res.json().catch(() => ({}));
     return { status: res.status, ok: res.ok, data };
@@ -386,11 +540,86 @@ function initConnectPage() {
     $('configureBtn').disabled = !connected || busy;
     $('repairBtn').disabled = !connected || busy;
 
-    // Step 3
+    // Step 3 Tabs & Multi-Assistant Hub
+    const tabMap = {
+      chatgpt: $('tabChatgpt'),
+      gemini: $('tabGemini'),
+      claude: $('tabClaude'),
+      'custom-mcp': $('tabCustomMcp'),
+    };
+    for (const [key, btn] of Object.entries(tabMap)) {
+      if (!btn) continue;
+      const isSelected = activeAssistant === key;
+      btn.classList.toggle('active', isSelected);
+      btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+    }
+    const isChatgptTab = activeAssistant === 'chatgpt';
+    if ($('panelChatgpt')) $('panelChatgpt').hidden = !isChatgptTab;
+    if ($('panelPublicHub')) $('panelPublicHub').hidden = isChatgptTab;
+    if ($('guideGemini')) $('guideGemini').hidden = activeAssistant !== 'gemini';
+    if ($('guideClaude')) $('guideClaude').hidden = activeAssistant !== 'claude';
+    if ($('guideCustomMcp')) $('guideCustomMcp').hidden = activeAssistant !== 'custom-mcp';
+
+    const pe = lastStatus?.publicEndpoint || {};
+    const peState = String(pe.state || (pe.enabled ? 'starting' : 'stopped'));
+    const peRunning = Boolean(pe.enabled && peState === 'running' && pe.mcpUrl);
+    const selectedProvider = $('publicProviderSelect')?.value || pe.provider || 'cloudflare-quick';
+    if (pe.provider && $('publicProviderSelect') && $('publicProviderSelect') !== document.activeElement && pe.enabled) {
+      $('publicProviderSelect').value = pe.provider;
+    }
+    const activeProvider = $('publicProviderSelect')?.value || 'cloudflare-quick';
+    if ($('publicEphemeralWarn')) $('publicEphemeralWarn').hidden = activeProvider !== 'cloudflare-quick';
+    if ($('publicNamedFields')) $('publicNamedFields').hidden = activeProvider !== 'cloudflare-named';
+
+    setDot('dotPublicEndpoint', peRunning ? 'green' : ((pe.enabled || peState === 'error' || lastPublicError) ? 'amber' : 'muted'));
+    if ($('valPublicEndpoint')) {
+      $('valPublicEndpoint').textContent = peState === 'running'
+        ? t('publicStateRunning')
+        : (peState === 'starting' ? t('publicStateStarting') : (peState === 'error' ? t('publicStateError') : t('publicStateStopped')));
+    }
+    const isStable = pe.enabled ? Boolean(pe.stable) : (activeProvider !== 'cloudflare-quick');
+    if ($('publicStablePill')) {
+      $('publicStablePill').textContent = isStable ? t('publicStableOn') : t('publicStableOff');
+      $('publicStablePill').className = `scope-pill ${isStable ? 'active' : 'off'}`;
+    }
+    if ($('publicMcpUrlCode')) $('publicMcpUrlCode').textContent = pe.mcpUrl || '--';
+    if ($('copyPublicMcpUrlBtn')) $('copyPublicMcpUrlBtn').disabled = !pe.mcpUrl;
+    if ($('localMcpUrlCode')) $('localMcpUrlCode').textContent = lastStatus?.localMcpUrl || `${BRIDGE_ORIGIN}/mcp`;
+    if ($('enablePublicEndpointBtn')) {
+      $('enablePublicEndpointBtn').disabled = !connected || busy;
+      $('enablePublicEndpointBtn').textContent = pe.enabled ? t('restartPublicEndpointBtn') : t('enablePublicEndpointBtn');
+    }
+    if ($('disablePublicEndpointBtn')) $('disablePublicEndpointBtn').disabled = !connected || busy || !pe.enabled;
+    const errText = lastPublicError || pe.error || '';
+    if ($('publicEndpointError')) {
+      $('publicEndpointError').hidden = !errText;
+      $('publicEndpointError').textContent = errText;
+    }
+
+    // Step 3 ChatGPT panel & badge
     $('step3TunnelId').textContent = tunnelId || '--';
     $('copyTunnelIdBtn').disabled = !tunnelId;
-    $('badgeStep3').className = `step-badge ${tunnelId ? 'done' : 'pending'}`;
-    $('badgeStep3').textContent = tunnelId ? t('badgeWaitAuth') : t('badgePending');
+    if (peRunning && !isChatgptTab) {
+      $('badgeStep3').className = 'step-badge done';
+      $('badgeStep3').textContent = t('badgeHttpsReady');
+    } else {
+      $('badgeStep3').className = `step-badge ${tunnelId ? 'done' : 'pending'}`;
+      $('badgeStep3').textContent = tunnelId ? t('badgeWaitAuth') : t('badgePending');
+    }
+
+    // Secrets reveal box (memory-only)
+    if ($('revealSecretsBtn')) $('revealSecretsBtn').disabled = !connected || busy;
+    if ($('secretsBody')) {
+      const hasSecrets = Boolean(connected && revealedSecrets);
+      $('secretsBody').hidden = !hasSecrets;
+      if ($('hideSecretsBtn')) $('hideSecretsBtn').hidden = !hasSecrets;
+      if ($('revealedPinCode')) $('revealedPinCode').textContent = hasSecrets ? (revealedSecrets.operatorPin || '••••') : '••••';
+      if ($('bearerConfigSnippet')) {
+        $('bearerConfigSnippet').textContent = hasSecrets
+          ? buildBearerMcpSnippet(revealedSecrets.mcpUrl || pe.mcpUrl || lastStatus?.localMcpUrl || `${BRIDGE_ORIGIN}/mcp`, revealedSecrets.staticBearerToken)
+          : '';
+      }
+    }
 
     // Authorized Scope & Safety Controls
     const scopePanel = $('scopePanel');
@@ -402,6 +631,10 @@ function initConnectPage() {
       $('badgeScopeSsh').className = `scope-pill ${isPaused ? 'paused' : 'active'}`;
       $('badgeScopeCu').className = `scope-pill ${isPaused ? 'paused' : (cuEnabled ? 'active' : 'off')}`;
       $('badgeScopeCu').textContent = cuEnabled ? t('badgeScopeCuOn') : t('badgeScopeCuOff');
+      if ($('badgeScopePublic')) {
+        $('badgeScopePublic').className = `scope-pill ${isPaused ? 'paused' : (peRunning ? 'active' : 'off')}`;
+        $('badgeScopePublic').textContent = peRunning ? t('badgeScopePublicOn') : t('badgeScopePublicOff');
+      }
       $('toggleComputerUseBtn').textContent = cuEnabled ? t('disableCuBtn') : t('enableCuBtn');
       $('toggleComputerUseBtn').disabled = !connected || busy;
       $('togglePauseBtn').textContent = isPaused ? t('resumeBtn') : t('pauseBtn');
@@ -456,12 +689,18 @@ function initConnectPage() {
         const statusRes = await fetchBridge('/ext/status', { token: extToken });
         if (statusRes.ok && statusRes.data?.ok) {
           lastStatus = statusRes.data;
-          stopPolling();
+          const pe = statusRes.data.publicEndpoint;
+          if (pe?.enabled && pe.state === 'starting') {
+            startPolling();
+          } else {
+            stopPolling();
+          }
           renderState({ hello: helloRes.data, unreachable: false });
           return;
         }
         if (statusRes.status === 403) {
           lastStatus = null;
+          revealedSecrets = null;
           renderState({ hello: helloRes.data, unreachable: false });
           return;
         }
@@ -566,6 +805,8 @@ function initConnectPage() {
       if (res.data.revoked) {
         extToken = '';
         lastStatus = null;
+        revealedSecrets = null;
+        lastPublicError = '';
         await chrome.storage.local.remove(['acExtToken', 'acBridgeHealth']).catch(() => undefined);
         showToast(successMsg);
         await refreshBridgeState();
@@ -585,6 +826,157 @@ function initConnectPage() {
       renderState();
     }
   }
+
+  function formatPublicEndpointError(code, rawError) {
+    if (code === 'invalid_public_hostname') return t('publicErrorNamedHostname');
+    if (code === 'cloudflare_token_required') return t('publicErrorNamedToken');
+    if (code === 'tailscale_not_installed' || code === 'tailscale_not_signed_in') return t('publicErrorTailscale');
+    return String(rawError || code || 'Failed');
+  }
+
+  async function enablePublicEndpoint() {
+    if (!extToken || busy) return;
+    const provider = $('publicProviderSelect')?.value || 'cloudflare-quick';
+    const hostname = $('publicHostnameInput')?.value?.trim() || '';
+    const tokenVal = $('publicTokenInput')?.value?.trim() || '';
+    lastPublicError = '';
+    if (provider === 'cloudflare-named' && !hostname) {
+      lastPublicError = t('publicErrorNamedHostname');
+      renderState();
+      $('publicHostnameInput')?.focus();
+      return;
+    }
+    busy = true;
+    renderState();
+    showToast(t('publicStartingMsg'));
+    try {
+      const res = await fetchBridge('/ext/public-endpoint', {
+        method: 'POST',
+        token: extToken,
+        body: { enabled: true, provider, hostname, cloudflareToken: tokenVal },
+      });
+      if (!res.ok || !res.data?.ok) {
+        const msg = formatPublicEndpointError(res.data?.code, res.data?.error || `HTTP ${res.status}`);
+        lastPublicError = msg;
+        if (res.data?.publicEndpoint) {
+          lastStatus = { ...(lastStatus || { ok: true }), publicEndpoint: res.data.publicEndpoint };
+        }
+        showToast(msg, true);
+        return;
+      }
+      lastStatus = res.data;
+      const pe = res.data.publicEndpoint || {};
+      if (pe.mcpUrl) {
+        showToast(t('publicEnabledMsg', pe.mcpUrl));
+      } else {
+        showToast(t('publicStartingMsg'));
+        startPolling();
+      }
+      if (revealedSecrets) {
+        revealedSecrets = { ...revealedSecrets, mcpUrl: pe.mcpUrl || lastStatus.mcpUrl };
+      }
+    } catch (err) {
+      lastPublicError = String(err?.message || err);
+      showToast(lastPublicError, true);
+    } finally {
+      if ($('publicTokenInput')) $('publicTokenInput').value = '';
+      busy = false;
+      renderState();
+    }
+  }
+
+  async function disablePublicEndpoint() {
+    if (!extToken || busy) return;
+    busy = true;
+    lastPublicError = '';
+    renderState();
+    try {
+      const res = await fetchBridge('/ext/public-endpoint', {
+        method: 'POST',
+        token: extToken,
+        body: { enabled: false },
+      });
+      if (!res.ok || !res.data?.ok) {
+        showToast(res.data?.error || `HTTP ${res.status}`, true);
+        return;
+      }
+      lastStatus = res.data;
+      revealedSecrets = null;
+      showToast(t('publicDisabledMsg'));
+    } catch (err) {
+      showToast(String(err?.message || err), true);
+    } finally {
+      busy = false;
+      renderState();
+    }
+  }
+
+  async function revealOperatorSecrets() {
+    if (!extToken || busy) return;
+    busy = true;
+    renderState();
+    try {
+      const res = await fetchBridge('/ext/reveal-secrets', { method: 'POST', token: extToken });
+      if (!res.ok || !res.data?.ok) {
+        showToast(res.data?.error || `HTTP ${res.status}`, true);
+        return;
+      }
+      revealedSecrets = {
+        operatorPin: res.data.operatorPin || '',
+        staticBearerToken: res.data.staticBearerToken || '',
+        mcpUrl: res.data.mcpUrl || '',
+        localMcpUrl: res.data.localMcpUrl || '',
+      };
+    } catch (err) {
+      showToast(String(err?.message || err), true);
+    } finally {
+      busy = false;
+      renderState();
+    }
+  }
+
+  for (const btnId of ['tabChatgpt', 'tabGemini', 'tabClaude', 'tabCustomMcp']) {
+    $(btnId)?.addEventListener('click', () => {
+      const next = $(btnId)?.dataset?.assistant;
+      if (!next) return;
+      activeAssistant = next;
+      renderState();
+    });
+  }
+  $('publicProviderSelect')?.addEventListener('change', () => {
+    lastPublicError = '';
+    renderState();
+  });
+  $('enablePublicEndpointBtn')?.addEventListener('click', () => { void enablePublicEndpoint(); });
+  $('disablePublicEndpointBtn')?.addEventListener('click', () => { void disablePublicEndpoint(); });
+  $('copyPublicMcpUrlBtn')?.addEventListener('click', async () => {
+    const val = $('publicMcpUrlCode')?.textContent?.trim();
+    if (!val || val === '--') return;
+    await navigator.clipboard.writeText(val).catch(() => undefined);
+    showToast(t('copiedPublicUrl'));
+  });
+  $('copyLocalMcpUrlBtn')?.addEventListener('click', async () => {
+    const val = $('localMcpUrlCode')?.textContent?.trim();
+    if (!val || val === '--') return;
+    await navigator.clipboard.writeText(val).catch(() => undefined);
+    showToast(t('copiedLocalUrl'));
+  });
+  $('revealSecretsBtn')?.addEventListener('click', () => { void revealOperatorSecrets(); });
+  $('hideSecretsBtn')?.addEventListener('click', () => {
+    revealedSecrets = null;
+    renderState();
+  });
+  $('copyOperatorPinBtn')?.addEventListener('click', async () => {
+    if (!revealedSecrets?.operatorPin) return;
+    await navigator.clipboard.writeText(revealedSecrets.operatorPin).catch(() => undefined);
+    showToast(t('copiedPin'));
+  });
+  $('copyBearerSnippetBtn')?.addEventListener('click', async () => {
+    const snippet = $('bearerConfigSnippet')?.textContent;
+    if (!snippet) return;
+    await navigator.clipboard.writeText(snippet).catch(() => undefined);
+    showToast(t('copiedSnippet'));
+  });
 
   $('toggleComputerUseBtn')?.addEventListener('click', () => {
     const cur = (lastStatus?.capabilities?.computerUseEnabled ?? lastStatus?.security?.computerUseEnabled) !== false;

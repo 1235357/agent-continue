@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.4.0] - 2026-12-08
+
+### Added
+- **Multi-Assistant Public HTTPS MCP Manager (`bridge/public-endpoint.mjs`, `bridge/windows-bridge-cli.mjs`, Issue #11)**: Keeps **OpenAI Official Managed Tunnel** untouched as the zero-URL default while allowing opt-in public HTTPS exposure of `/mcp` and OAuth 2.1 endpoints via `cloudflare-quick` (auto-downloads SHA-256-verified `cloudflared v2026.12.0` with exponential-backoff restart), `cloudflare-named` (`TUNNEL_TOKEN` passed via env only, `cloudflared-token.txt` secured with current-user ACL), or `tailscale-funnel` (cleanly shut down on disable/revoke). Persists non-secret `{ enabled, provider, hostname }` across restarts in `bridge-config.json`.
+- **OAuth 2.1 Multi-Assistant & Standards Hardening (`bridge/oauth-server.mjs`)**: Added official redirect allowlists for **Google Gemini** (`gemini.google.com`, `vertexaisearch.cloud.google.com`, `oauth-redirect.googleusercontent.com`, `oauth-redirect-sandbox.googleusercontent.com`) and **Anthropic Claude** (`claude.ai`, `claude.com`, `*.anthropic.com`, `*.claude.ai`, `*.claude.com`) plus optional local `allowed-redirect-hosts.json` overrides, RFC 9207 `iss` parameter on authorization redirects (`authorization_response_iss_parameter_supported: true`), `client_secret_basic` HTTP Basic authentication, 10-attempt `429` Operator PIN brute-force lockout, and rejected-redirect audit callback.
+- **Bridge Hub & Secret Reveal APIs (`bridge/streamable-http-server.mjs`)**: Added `POST /ext/public-endpoint`, `POST /api/public-endpoint`, `POST /ext/reveal-secrets` (`Cache-Control: no-store` + audit logging), assistant compatibility metadata in `/ext/status`, Public HTTPS controls in `/ui`, and `POST /ext/revoke` / `/api/revoke-all` fail-closed teardown of the public endpoint.
+- **4-Tab Multi-Assistant Connector Hub (`connect.html`, `connect.css`, `connect.js`, `manifest.json` 4.4.0)**: Upgraded Step 3 without adding any new Chrome Web Store permissions — preserving the ChatGPT / Dot flow while adding **Google Gemini** (matching Gemini's Custom MCP modal with empty Additional settings for DCR + Operator PIN), **Anthropic Claude**, and **DeepSeek / Kimi / GLM / MiniMax** CLI/API/agent `mcpServers` guides (honestly disclosing that consumer web chats lack universal custom MCP dialogs), memory-only Operator PIN / Bearer JSON reveal, public endpoint Scope pill, and full bilingual `zh_CN`/`en` UI.
+- **Documentation (`docs/ASSISTANTS.md`, `README.md`, `README.zh-CN.md`, `bridge/README.md`)**: Documented the multi-assistant compatibility matrix, Cloudflare Quick/Named vs Tailscale Funnel tradeoffs, `allowed-redirect-hosts.json`, and security boundaries (browser scheduler multi-site expansion tracked separately in Issue #12).
+
+### Security
+- Eliminated `Object.prototype` lookup in `bridge/oauth-server.mjs` (`refresh_token` / `authorization_code` / `verifyBearerToken` / `handleRevoke`) using null-prototype maps and `Object.hasOwn` checks; rejected userinfo URLs and broad third-party wildcard suffixes; isolated `/ui` and `/api/*` preflight `OPTIONS` behind `isStrictlyLocalRequest`; expanded `SENSITIVE_PATH_PATTERNS` (`bridge/mcp-security.mjs`) and `STRIPPED_ENV_PATTERN` (`native/desktop-commander/windows-full-mcp.mjs`) for `cloudflared-token.txt`, `local-control-token.txt`, `extension-tokens.json`, `extension-pairing.json`, `secrets/`, and `CLOUDFLARED_TOKEN`.
+
 ## [4.3.0] - 2026-12-08
 
 ### Added

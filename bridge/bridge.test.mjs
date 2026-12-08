@@ -604,3 +604,161 @@ test('createSecurityGuard live-reloads bridge-policy.json, fails closed on disk 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Multi-assistant OAuth 2.1: Gemini & Claude redirect URIs, RFC 9207 iss, client_secret_basic, PIN lockout, and custom host allowlist', async () => {
+  const dir = makeTempDir('ac-oauth-multi-');
+  fs.writeFileSync(path.join(dir, 'allowed-redirect-hosts.json'), JSON.stringify(['custom-agent.example.com']), 'utf8');
+  let nowMs = 1_700_000_000_000;
+  const bridge = createStreamableHttpBridge({
+    dataDir: dir,
+    port: 0,
+    publicBaseUrl: 'https://hub.example.trycloudflare.com',
+    tunnelMode: 'openai',
+    now: () => nowMs,
+  });
+  const { port, localControlToken } = await bridge.start();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    // 1. Metadata advertises RFC 9207 iss support & client_secret_basic
+    const asMeta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
+    assert.equal(asMeta.authorization_response_iss_parameter_supported, true);
+    assert.ok(asMeta.token_endpoint_auth_methods_supported.includes('client_secret_basic'));
+
+    // 2. Rejected redirect host records sanitized audit entry & returns 400
+    const badDcr = await fetch(`${base}/oauth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Blocked Client', redirect_uris: ['https://untrusted.example.org/cb'] }),
+    });
+    assert.equal(badDcr.status, 400);
+    const audit = await (await fetch(`${base}/api/audit`, {
+      headers: { 'X-Bridge-Local-Token': localControlToken },
+    })).json();
+    assert.ok(audit.entries.some(e => e.tool === 'oauth_redirect' && e.outcome === 'blocked'));
+
+    // 3. Gemini, Claude, and custom allowed-redirect-hosts.json clients register cleanly
+    for (const [name, redirectUri] of [
+      ['Gemini Custom Connector', 'https://vertexaisearch.cloud.google.com/oauth-redirect'],
+      ['Gemini RedirectAlt', 'https://oauth-redirect.googleusercontent.com/r/project1'],
+      ['Claude Custom Connector', 'https://claude.ai/api/mcp/auth_callback'],
+      ['Custom Agent Host', 'https://custom-agent.example.com/oauth/cb'],
+    ]) {
+      const reg = await fetch(`${base}/oauth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_name: name, redirect_uris: [redirectUri] }),
+      });
+      assert.equal(reg.status, 201, `Expected 201 for ${redirectUri}`);
+    }
+
+    // 4. client_secret_basic DCR + RFC 9207 iss on 302 redirect + Basic auth token exchange
+    const basicRegRes = await fetch(`${base}/oauth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Gemini Basic Auth',
+        redirect_uris: ['https://vertexaisearch.cloud.google.com/oauth-redirect'],
+        token_endpoint_auth_method: 'client_secret_basic',
+      }),
+    });
+    assert.equal(basicRegRes.status, 201);
+    const basicClient = await basicRegRes.json();
+    assert.ok(basicClient.client_secret);
+
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = sha256Base64Url(verifier);
+    const authUrl = new URL(`${base}/oauth/authorize`);
+    authUrl.searchParams.set('client_id', basicClient.client_id);
+    authUrl.searchParams.set('redirect_uri', 'https://vertexaisearch.cloud.google.com/oauth-redirect');
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('code_challenge', challenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('state', 'gem-state-1');
+
+    const getAuthHtml = await (await fetch(authUrl)).text();
+    const nonce = /name="nonce" value="([^"]+)"/.exec(getAuthHtml)?.[1];
+    assert.ok(nonce);
+    const approveRes = await fetch(`${base}/oauth/authorize`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ nonce, decision: 'approve', pin: bridge.oauth.getOperatorPin() }),
+    });
+    assert.equal(approveRes.status, 302);
+    const loc = new URL(approveRes.headers.get('location'));
+    assert.equal(loc.searchParams.get('iss'), 'https://hub.example.trycloudflare.com');
+    const code = loc.searchParams.get('code');
+    assert.ok(code);
+
+    const basicHeader = 'Basic ' + Buffer.from(`${encodeURIComponent(basicClient.client_id)}:${encodeURIComponent(basicClient.client_secret)}`).toString('base64');
+    const tokenRes = await fetch(`${base}/oauth/token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: basicHeader,
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: 'https://vertexaisearch.cloud.google.com/oauth-redirect',
+        code_verifier: verifier,
+      }),
+    });
+    assert.equal(tokenRes.status, 200);
+    const tokens = await tokenRes.json();
+    assert.ok(tokens.access_token.startsWith('ac_at_'));
+
+    // 5. Security regressions: prototype-key refresh_token attack, overbroad suffix, userinfo URL, and sensitive bridge files blocked
+    for (const protoKey of ['constructor', 'toString', 'valueOf', '__proto__']) {
+      const protoAttack = await fetch(`${base}/oauth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: protoKey }),
+      });
+      assert.equal(protoAttack.status, 400, `Expected 400 on prototype lookup ${protoKey}`);
+    }
+    const protoAuth = await fetch(`${base}/oauth/authorize?client_id=toString&redirect_uri=https://chatgpt.com/cb&response_type=code&code_challenge=abc&code_challenge_method=S256`);
+    assert.equal(protoAuth.status, 400);
+
+    for (const blockedRedirect of ['https://evil.deepseek.com/cb', 'https://evil.kimi.com/cb', 'https://attacker.com@chatgpt.com/cb', 'https://chatgpt.com./cb']) {
+      const rej = await fetch(`${base}/oauth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_name: 'Rejected', redirect_uris: [blockedRedirect] }),
+      });
+      assert.equal(rej.status, 400, `Expected 400 for ${blockedRedirect}`);
+    }
+
+    const proxyUiOpt = await fetch(`${base}/ui`, { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Cf-Connecting-Ip': '198.51.100.2' } });
+    assert.equal(proxyUiOpt.status, 403);
+
+    const guard = createSecurityGuard();
+    for (const secFile of ['cloudflared-token.txt', 'local-control-token.txt', 'extension-tokens.json', 'extension-pairing.json']) {
+      const res = guard.evaluateToolCall({ toolName: 'read_file', args: { path: `C:\\Users\\demo\\AppData\\Local\\AgentContinueBridge\\${secFile}` } });
+      assert.equal(res.allowed, false, `Expected read_file blocked for ${secFile}`);
+    }
+
+    // 6. Operator PIN brute-force lockout after 10 invalid attempts returns 429
+    let nextHtml = await (await fetch(authUrl)).text();
+    for (let i = 1; i <= 10; i++) {
+      const formNonce = /name="nonce" value="([^"]+)"/.exec(nextHtml)?.[1];
+      assert.ok(formNonce, `Expected retry nonce at attempt ${i}`);
+      const badRes = await fetch(`${base}/oauth/authorize`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ nonce: formNonce, decision: 'approve', pin: '0000-0000-0000' }),
+      });
+      if (i < 10) {
+        assert.equal(badRes.status, 200);
+        nextHtml = await badRes.text();
+      } else {
+        assert.equal(badRes.status, 429);
+      }
+    }
+    nowMs += 11 * 60 * 1000;
+  } finally {
+    await bridge.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
