@@ -40,13 +40,40 @@ export function normalizeUrl(value) {
   } catch { return ''; }
 }
 
-export function validateTarget(value) {
+export const OPTIONAL_SITE_ORIGIN_MAP = Object.freeze({
+  gemini: 'https://gemini.google.com/*',
+  claude: 'https://claude.ai/*',
+});
+export const OPTIONAL_ASSISTANT_ORIGINS = Object.freeze(Object.values(OPTIONAL_SITE_ORIGIN_MAP));
+
+export function siteKindFromUrl(value) {
   try {
     const url = new URL(value);
-    if (url.protocol !== 'https:' || url.hostname !== 'chatgpt.com' || url.port) return false;
-    return /^\/(?:g\/[^/]+\/)?c\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)
-      || /^\/dots\/(?:home|[A-Za-z0-9_-]+(?:~[A-Za-z0-9_-]+)?)\/?$/.test(url.pathname);
+    if (url.protocol !== 'https:' || url.port) return null;
+    if (url.hostname === 'chatgpt.com') {
+      if (/^\/dots\/(?:home|[A-Za-z0-9_-]+(?:~[A-Za-z0-9_-]+)?)\/?$/.test(url.pathname)) return 'dot';
+      if (/^\/(?:g\/[^/]+\/)?c\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) return 'chatgpt';
+      return null;
+    }
+    if (url.hostname === 'gemini.google.com') {
+      return /^\/(?:u\/\d+\/)?app\/[A-Za-z0-9_-]+\/?$/.test(url.pathname) ? 'gemini' : null;
+    }
+    if (url.hostname === 'claude.ai') {
+      return /^\/chat\/[A-Za-z0-9_-]+\/?$/.test(url.pathname) ? 'claude' : null;
+    }
+    return null;
+  } catch { return null; }
+}
+
+export function isSupportedSiteOrigin(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.port && ['chatgpt.com', 'gemini.google.com', 'claude.ai'].includes(url.hostname);
   } catch { return false; }
+}
+
+export function validateTarget(value) {
+  return Boolean(siteKindFromUrl(value));
 }
 
 export function readConfig(value = {}, { allowEmpty = false } = {}) {

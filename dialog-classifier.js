@@ -93,7 +93,7 @@
     return false;
   }
 
-  const excludedDialogAncestorSelector = 'article.message-row, [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"], nav, aside, header, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
+  const excludedDialogAncestorSelector = 'article.message-row, [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"], model-response, [data-is-streaming], .font-claude-response, .font-claude-message, nav, aside, header, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
 
   function isVisibleBlockingDialog(dialog, styleCache = null) {
     if (!dialog || dialog.isConnected === false) return false;
@@ -276,7 +276,7 @@
 
     const composerEl = typeof document !== 'undefined'
       ? (document.getElementById?.('prompt-textarea')
-        || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]'))
+        || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"], rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], div.ProseMirror[contenteditable="true"], [data-testid="chat-input"][contenteditable="true"]'))
       : null;
     const hasComposer = Boolean(composerEl);
     const loginEl = (typeof document !== 'undefined' && (!composerEl || evidence.length > 0))
@@ -309,7 +309,7 @@
       ? hasComposerHint
       : Boolean(typeof document !== 'undefined'
         && (document.getElementById?.('prompt-textarea')
-          || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]')));
+          || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"], rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], div.ProseMirror[contenteditable="true"], [data-testid="chat-input"][contenteditable="true"]')));
 
     if (/(?:accounts\.google\.com|login\.microsoftonline\.com|github\.com|appleid\.apple\.com)$/i.test(hostname)) {
       evidence.push(`navigated-to-oauth-host:${hostname}`);
@@ -326,9 +326,11 @@
         hasComposer ? 'composer-present' : 'no-composer',
       ];
       const text = dialog.textContent || '';
-      if (/sign\s*in\s+with\s+(?:google|microsoft|apple|github|facebook)/i.test(text)
-          || /使用\s*(?:Google|Apple|Microsoft|GitHub)\s*登录/i.test(text)
-          || /(?:通过|使用)\s*.+\s*账号登录/i.test(text)) {
+      if (/sign\s*in\s+with\s+(?:google|microsoft|apple|github|facebook|anthropic|openai)/i.test(text)
+          || /continue\s+with\s+(?:google|microsoft|apple|github|anthropic|sso|email)/i.test(text)
+          || /requires?\s+account[\s-]?linking|link\s+(?:your\s+)?accounts?|account[\s-]?linking/i.test(text)
+          || /使用\s*(?:Google|Apple|Microsoft|GitHub|Anthropic)\s*登录/i.test(text)
+          || /(?:通过|使用)\s*.+\s*账号登录|关联账号|绑定账号|连接账号/i.test(text)) {
         evidence.push('dialog-contains-oauth-provider-text');
         return { safe: false, kind: 'oauth-popup', evidence, evidenceFlags: [...new Set([...dialogFlags, 'oauth-text'])], surface: 'modal', composerPresent: hasComposer, confidence: 0.85 };
       }
@@ -352,8 +354,10 @@
     const hasComposer = hasComposerHint !== undefined
       ? hasComposerHint
       : Boolean(document.getElementById?.('prompt-textarea')
-        || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"]'));
-    const isDot = typeof window !== 'undefined' && typeof window.location?.pathname === 'string' && window.location.pathname.includes('/dots/');
+        || document.querySelector?.('[data-composer-markdown], [role="textbox"][contenteditable="true"], rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], div.ProseMirror[contenteditable="true"], [data-testid="chat-input"][contenteditable="true"]'));
+    const isDot = typeof window !== 'undefined'
+      && !['gemini.google.com', 'claude.ai'].includes(String(window.location?.hostname || ''))
+      && typeof window.location?.pathname === 'string' && window.location.pathname.startsWith('/dots/');
     const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
     let recheckAfterMs = Infinity;
 
@@ -398,7 +402,7 @@
       // must never be misclassified as unknown-modal, even with longer MCP payloads.
       const visibleDlgText = extractButtonText(dialog, 4000);
       if (visibleDlgText
-          && /(?:\balways\s+allow\s+(?:this\s+(?:tool|action|command|server)|future\s+calls)\b|\ballow\s+future\s+calls\s+to\s+(?:this|the)\s+tool\b|\ballow\s+(?:chatgpt|dot)\s+to\b|\ballow\s+(?:upload|download)\s+(?:to|from)\b|\bwants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|\bpermission\s+to\s+(?:use|run|access|connect|read|write|execute)\b|\bconfirm\s+(?:this\s+)?(?:tool|command|action)\b|允许未来调用(?:此|该)?工具|始终允许(?:此|该)?(?:工具|操作|命令)|允许\s*(?:chatgpt|dot)\s*(?:使用|访问|调用|运行|执行))/i.test(visibleDlgText)
+          && /(?:\balways\s+allow\s+(?:this\s+(?:tool|action|command|server)|future\s+calls)\b|\ballow\s+future\s+calls\s+to\s+(?:this|the)\s+tool\b|\b(?:allow|let)\s+(?:chatgpt|dot|gemini|claude)\s+(?:to|use)\b|\ballow\s+(?:upload|download)\s+(?:to|from)\b|\bwants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|\bpermission\s+to\s+(?:use|run|access|connect|read|write|execute)\b|\bconfirm\s+(?:this\s+)?(?:tool|command|action)\b|允许未来调用(?:此|该)?工具|始终允许(?:此|该)?(?:工具|操作|命令)|(?:允许|让)\s*(?:chatgpt|dot|gemini|claude)\s*(?:使用|访问|调用|运行|执行))/i.test(visibleDlgText)
           && !hasCaptchaOrSessionText && !hasSensitiveWidget) {
         firstSeenMap.delete(dialog);
         continue;
@@ -411,7 +415,7 @@
           continue;
         }
       }
-      if (dialog.querySelector?.('[data-composer-input], [data-composer-markdown], #prompt-textarea, [role="textbox"][contenteditable="true"]')
+      if (dialog.querySelector?.('[data-composer-input], [data-composer-markdown], #prompt-textarea, [role="textbox"][contenteditable="true"], rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"], div.ProseMirror[contenteditable="true"], [data-testid="chat-input"][contenteditable="true"]')
           && !/(?:sign\s*in|log\s*in|session\s*expired|oauth|recaptcha|hcaptcha|turnstile|captcha|verify\s+you\s+are\s+human|登录|会话已过期|人机验证)/i.test(dialog.textContent || '')) {
         firstSeenMap.delete(dialog);
         continue;

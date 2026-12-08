@@ -27,10 +27,10 @@
     window.addEventListener('wheel', markScrollActive, { passive: true, capture: true });
   } catch {}
 
-  const authOrLoginCardPattern = /\b(?:sign[\s-]?in|log[\s-]?in|login|oauth|re-?authorize|authorize\s+(?:this\s+)?(?:app|account|connector|integration|workspace|repo|repository|github|google|microsoft|apple|vercel|gitlab|stripe|okta|slack|notion|linear|jira|figma|dropbox|with)|continue\s+with\s+\S+|connect\s+(?:account|your|to|with)|link\s+(?:your\s+)?(?:account|repo|repository)|allow\s+connection|api[\s-]?key|access[\s-]?token|password|2fa|two-factor)\b|登录|授权登录|同意登录|去授权|重新授权|授权给\s*\S+|授予权限|连接账号|关联账号|绑定账号|允许连接|连接仓库|密码/i;
+  const authOrLoginCardPattern = /\b(?:sign[\s-]?in|log[\s-]?in|login|oauth|re-?authorize|account[\s-]?linking|requires?\s+account[\s-]?linking|authorize\s+(?:this\s+)?(?:app|account|connector|integration|workspace|repo|repository|github|google|microsoft|apple|vercel|gitlab|stripe|okta|slack|notion|linear|jira|figma|dropbox|with)|continue\s+with\s+\S+|connect\s+(?:account|your|to|with)|link\s+(?:your\s+)?(?:account|accounts|repo|repository)|allow\s+connection|api[\s-]?key|access[\s-]?token|password|2fa|two-factor)\b|登录|授权登录|同意登录|去授权|重新授权|授权给\s*\S+|授予权限|连接账号|关联账号|绑定账号|允许连接|连接仓库|密码/i;
   const routineNonAuthAuthorizePattern = /^(?:(?:yes,?\s+)?authorize\s+(?:(?:and|&|to)\s+)?(?:merge|deploy|publish|release|push|commit|run|fix|apply|pr\b)|(?:授权|确认授权|同意授权|再授权)(?:我)?(?:合并|发布|上线|部署|执行|继续|提交|推送|处理|运行|修改|更新|修复|并(?:合并|发布|上线|部署|执行|继续|提交|推送|修复)))/i;
   const oauthKeywordPattern = /\b(?:oauth|sign[\s-]?in|log[\s-]?in|login|account|sso|app|connector|integration|workspace|repo|repository|api[\s-]?key|access[\s-]?token|oauth[\s-]?token|pat|github|google|microsoft|apple|vercel|gitlab|stripe|okta|slack|notion|linear|jira|figma|dropbox|box|drive|gmail|calendar)\b|账号|账户|登录|绑定|关联|应用|工作区|仓库|密钥|令牌|凭证/i;
-  const toolPromptPattern = /\b(?:always\s+allow|allow\s+once|allow\s+this\s+(?:time|action)|allow\s+(?:this\s+(?:tool|action)\s+)?(?:for|in)\s+(?:this\s+)?(?:conversation|chat|session|thread)|allow\s+for\s+(?:this|all)\s+(?:site|domain)s?|allow\s+(?:chatgpt|dot)\s+to|allow\s+(?:upload|download)|allow\s+future\s+calls|wants\s+to\s+(?:use|call|run|access|read|write|execute|connect)|permission\s+to\s+(?:use|run|access|connect|read|write|execute)|confirm\s+(?:this\s+)?(?:tool|command|action))\b|始终允许|总是允许|允许一次|本次允许|仅允许一次|允许\s*(?:chatgpt|dot)|允许(?:使用|访问|调用|运行|执行|上传|下载|此工具|此网站)|允许未来调用(?:此|该)?工具|本(?:会话|对话)允许|此(?:对话|会话|聊天)允许/i;
+  const toolPromptPattern = /\b(?:always\s+allow|allow\s+once|allow\s+this\s+(?:time|action)|allow\s+(?:this\s+(?:tool|action)\s+)?(?:for|in)\s+(?:this\s+)?(?:conversation|chat|session|thread)|allow\s+for\s+(?:this|all)\s+(?:site|domain)s?|(?:allow|let)\s+(?:chatgpt|dot|gemini|claude)\s+(?:to|use)|allow\s+(?:upload|download)|allow\s+future\s+calls|wants\s+to\s+(?:use|call|run|access|read|write|execute|connect)|permission\s+to\s+(?:use|run|access|connect|read|write|execute)|confirm\s+(?:this\s+)?(?:tool|command|action))\b|始终允许|总是允许|允许一次|本次允许|仅允许一次|(?:允许|让)\s*(?:chatgpt|dot|gemini|claude)|允许(?:使用|访问|调用|运行|执行|上传|下载|此工具|此网站)|允许未来调用(?:此|该)?工具|本(?:会话|对话)允许|此(?:对话|会话|聊天)允许/i;
   const decisionPromptPattern = /是否(?:授权|允许|同意|确认|继续|合并|发布|上线|部署|执行|推进|提交|推送|处理)|请(?:你|您)?(?:授权|确认|决定|选择)|需要(?:你|您)?(?:授权|确认|决定|选择)|要我.{0,40}吗[？?]?|\b(?:should\s+i|would\s+you\s+like\s+me\s+to|do\s+you\s+(?:authorize|approve|want\s+me\s+to)|may\s+i|shall\s+i|ready\s+to\s+(?:merge|deploy|publish|release|proceed))\b/i;
   const bindingConsentPattern = /\b(?:legally binding|(?:electronic|digital) signature|signature required|(?:sign|e-sign) (?:this|the) (?:agreement|document|contract)|(?:accept|agree\s+to|agree\s+and|consent\s+to|review\s+and\s+accept)\b.{0,40}\b(?:terms\s*(?:of\s+service|(?:and|&)\s*conditions|of\s+use)|licen[cs]e\s+agreement|privacy\s+policy|eula))\b|电子签名|必须签署|具有法律约束力|签署(?:此|该)?(?:合同|协议|文件)|(?:同意|接受|签署)(?:.{0,12})(?:服务条款|许可协议|隐私政策|用户协议|使用条款)/i;
   const chromeButtonPattern = /^(?:copy(?:\s+code)?|good(?:\s+response)?|bad(?:\s+response)?|thumbs?\s+(?:up|down)|share|retry|try\s+again|regenerate(?:\s+response)?|edit(?:\s+message)?|read\s+aloud|speak|more(?:\s+actions)?|branch(?:\s+in\s+new\s+chat)?|switch\s+model|(?:show|hide)\s+thinking|sources?|citations?|reply|replies|view\s+repl(?:y|ies)|\d+\s+repl(?:y|ies)|\d+\s*条回复|stop|pause|resume|send|attach|upload|voice|continue\s+generating|继续生成|复制|赞|踩|分享|重试|重新生成|编辑|朗读|更多|引用|来源|回复|思考过程|停止|暂停|发送)$/i;
@@ -51,17 +51,26 @@
   const captchaPattern = /\b(?:captcha|recaptcha|hcaptcha|turnstile|altcha|verify\s+you\s+are\s+human)\b|人机验证|图形验证码/i;
   const overlaySelector = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
   const sidebarSelector = 'nav, aside, [role="navigation"], [data-testid*="sidebar"]';
-  const stopControlSelector = 'button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="停止" i]';
+  const stopControlSelector = 'button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="停止" i], button.stop-button';
   const pauseControlSelector = 'button[aria-label*="Resume" i], button[aria-label*="Pause" i], button[aria-label*="继续" i], button[aria-label*="暂停" i], [data-testid*="resume" i], [data-testid*="pause" i], [data-testid*="paused" i]';
   const takeoverIdleSendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="fruitjuice-send-button"], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="发送提示"], button[aria-label="发送消息"], button[aria-label="发送"], button[type="submit"]:not([aria-label*="feedback" i]):not([aria-label*="反馈"])';
-  const isDotPage = () => typeof window !== 'undefined' && typeof window.location?.pathname === 'string' && window.location.pathname.startsWith('/dots/');
-  const getEditorSelector = () => (isDotPage()
-    ? '[data-composer-input] [contenteditable="true"][role="textbox"][aria-label="Message"], [contenteditable="true"][role="textbox"][data-composer-markdown], [data-composer-input] [contenteditable="true"], [data-composer-markdown][contenteditable="true"]'
-    : '#prompt-textarea, form[data-chatgpt-composer] .ProseMirror[contenteditable="true"], .ProseMirror[contenteditable="true"]');
+  const isGeminiSite = () => typeof window !== 'undefined' && window.location?.hostname === 'gemini.google.com';
+  const isClaudeSite = () => typeof window !== 'undefined' && window.location?.hostname === 'claude.ai';
+  const isDotPage = () => typeof window !== 'undefined'
+    && !isGeminiSite() && !isClaudeSite()
+    && typeof window.location?.pathname === 'string' && window.location.pathname.startsWith('/dots/');
+  const getEditorSelector = () => {
+    if (isDotPage()) return '[data-composer-input] [contenteditable="true"][role="textbox"][aria-label="Message"], [contenteditable="true"][role="textbox"][data-composer-markdown], [data-composer-input] [contenteditable="true"], [data-composer-markdown][contenteditable="true"]';
+    if (isGeminiSite()) return 'rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"][role="textbox"], div[contenteditable="true"][aria-label*="Gemini" i]';
+    if (isClaudeSite()) return 'div.ProseMirror[contenteditable="true"], [data-testid="chat-input"][contenteditable="true"], [contenteditable="true"][role="textbox"]';
+    return '#prompt-textarea, form[data-chatgpt-composer] .ProseMirror[contenteditable="true"], .ProseMirror[contenteditable="true"]';
+  };
   const dotCardTokenMap = new WeakMap();
   const trackedDotCardNodes = new Set();
 
-  const userTurnSelector = 'article.message-row.self, [data-message-author-role="user"], article.self, [data-chatgpt-search-unit-key$=":user"]';
+  const userTurnSelector = 'article.message-row.self, [data-message-author-role="user"], article.self, [data-chatgpt-search-unit-key$=":user"], user-query, user-query-content, [data-testid="user-message"]';
+  const allTurnRootSelector = 'article.message-row, [data-message-author-role], model-response, user-query, [data-is-streaming], .font-claude-response, [data-testid="user-message"], [data-testid="assistant-message"]';
+  const assistantTurnScanSelector = 'article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"][data-chatgpt-search-message-ids], model-response, model-response-content, [data-is-streaming], .font-claude-response, .font-claude-message, [data-testid="assistant-message"]';
 
   function getCachedStyle(node, styleCache) {
     if (!node || typeof getComputedStyle !== 'function') return null;
@@ -222,13 +231,15 @@
 
   function getDedupedUserTurns(overlayRoots) {
     const raw = document.querySelectorAll(userTurnSelector);
+    const geminiOrClaude = isGeminiSite() || isClaudeSite();
     const nodes = [];
     const seen = new Set();
     const skipSelector = sidebarSelector + ', [hidden], [inert]';
     for (let i = 0; i < raw.length; i++) {
       const el = raw[i];
       if (el.closest?.(skipSelector) || isInOverlay(el, overlayRoots)) continue;
-      const target = el.querySelector?.('.message-body') || el;
+      const target = geminiOrClaude ? el : (el.querySelector?.('.message-body') || el);
+      if (geminiOrClaude && nodes.some(prev => prev === target || prev.contains?.(target))) continue;
       if (!seen.has(target) && !target.closest?.(skipSelector) && !isInOverlay(target, overlayRoots)) {
         seen.add(target);
         nodes.push(target);
@@ -238,6 +249,7 @@
   }
 
   function getLastUserTurn(overlayRoots) {
+    if (isGeminiSite() || isClaudeSite()) return getDedupedUserTurns(overlayRoots).at(-1) || null;
     const raw = document.querySelectorAll(userTurnSelector);
     const skipSelector = sidebarSelector + ', [hidden], [inert]';
     for (let i = raw.length - 1; i >= 0; i--) {
@@ -314,20 +326,40 @@
       if (isVisibleNonOverlay(d, { allowOverlay: true, overlayRoots, styleCache })) dialogs.push(d);
     }
     const dialogSet = new Set(dialogs);
-    const rawTurns = document.querySelectorAll('article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"][data-chatgpt-search-message-ids]');
-    const recentTurns = [];
-    for (let i = rawTurns.length - 1; i >= 0 && recentTurns.length < 2; i--) {
-      const el = rawTurns[i];
-      if (isVisibleNonOverlay(el, { overlayRoots, styleCache })) recentTurns.unshift(el);
+    const rawTurns = document.querySelectorAll(assistantTurnScanSelector);
+    const visibleTurns = [];
+    const geminiOrClaude = isGeminiSite() || isClaudeSite();
+    if (geminiOrClaude) {
+      for (let i = 0; i < rawTurns.length; i++) {
+        const el = rawTurns[i];
+        if (visibleTurns.some(prev => prev === el || prev.contains?.(el))) continue;
+        if (isVisibleNonOverlay(el, { overlayRoots, styleCache })) visibleTurns.push(el);
+      }
+    } else {
+      for (let i = rawTurns.length - 1; i >= 0 && visibleTurns.length < 2; i--) {
+        const el = rawTurns[i];
+        if (isVisibleNonOverlay(el, { overlayRoots, styleCache })) visibleTurns.unshift(el);
+      }
     }
+    const recentTurns = visibleTurns.slice(-2);
     const latestTurn = recentTurns.at(-1) || null;
     const inlineRoots = [];
     const controlSel = 'button, [role="button"], [role="option"], [role="radio"]';
-    const excludedRoot = '[data-message-author-role="user"], article.message-row.self, article.self, pre, code, nav, header, aside, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
+    const excludedRoot = '[data-message-author-role="user"], article.message-row.self, article.self, user-query, [data-testid="user-message"], pre, code, nav, header, aside, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
     const allButtons = document.querySelectorAll(controlSel);
+    const isMdcDisabled = el => {
+      if (!el) return false;
+      if (el.classList?.contains?.('mat-mdc-button-disabled') || el.classList?.contains?.('gem-button-disabled')) return true;
+      const ancestor = el.closest?.('.mat-mdc-button-disabled, .gem-button-disabled');
+      return Boolean(ancestor && (ancestor.classList?.contains?.('mat-mdc-button-disabled') || ancestor.classList?.contains?.('gem-button-disabled')));
+    };
     for (let i = 0; i < allButtons.length; i++) {
       const btn = allButtons[i];
-      if (!btn?.isConnected || btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.childElementCount > 4) continue;
+      const maxKids = btn?.matches?.('button, [role="button"], gem-button') ? 10 : 4;
+      if (!btn?.isConnected || btn.disabled || btn.getAttribute('aria-disabled') === 'true'
+          || isMdcDisabled(btn)
+          || btn.closest?.('[inert], [aria-disabled="true"]')
+          || btn.childElementCount > maxKids) continue;
       const rawTxt = btn.textContent;
       if (rawTxt && rawTxt.length > 180) continue;
       const t = (rawTxt ? readButtonText(btn) : '') || String(btn.getAttribute?.('aria-label') || '').trim();
@@ -348,12 +380,23 @@
         const len = (curr.textContent || '').length;
         if (len > 4000) break;
         if (!isVisibleNonOverlay(curr, { overlayRoots, styleCache })) break;
-        if (curr.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) break;
+        if (curr.querySelectorAll(allTurnRootSelector).length > 1) break;
         if (inlineRoots.includes(curr)) break;
         const cardBtns = curr.querySelectorAll(controlSel);
         if (toolPromptPattern.test(curr.textContent?.slice(0, 4000) || '') || (dotPage && cardBtns.length >= 2 && cardBtns.length <= 6)) {
           inlineRoots.push(curr);
           break;
+        }
+      }
+    }
+    if (geminiOrClaude) {
+      const cardNodes = document.querySelectorAll('remy-confirmation-card-v2, action-card, [data-testid="tool-use-approval"]');
+      for (let i = cardNodes.length - 1; i >= 0; i--) {
+        const card = cardNodes[i];
+        if (!card?.isConnected || card.closest?.(excludedRoot) || !isVisibleNonOverlay(card, { overlayRoots, styleCache })) continue;
+        if (lastUserTurn && isStrictlyBefore(card, lastUserTurn)) continue;
+        if (!recentTurns.some(r => r === card || r.contains?.(card)) && !inlineRoots.some(r => r === card || r.contains?.(card))) {
+          inlineRoots.push(card);
         }
       }
     }
@@ -378,11 +421,11 @@
         if (lastUserTurn && isStrictlyBefore(root, lastUserTurn)) continue;
         if (latestTurn && !recentTurns.includes(root) && isStrictlyBefore(root, latestTurn)) continue;
       }
-      const turnArticle = !fromDialog && root.closest?.('article.message-row, [data-message-author-role]');
+      const turnArticle = !fromDialog && root.closest?.(allTurnRootSelector);
       const safeParent = !fromDialog && !turnArticle && root.parentElement
         && root.parentElement !== document.body && root.parentElement !== document.documentElement
         && root.parentElement.tagName !== 'MAIN'
-        && root.parentElement.querySelectorAll('article.message-row, [data-message-author-role]').length <= 1
+        && root.parentElement.querySelectorAll(allTurnRootSelector).length <= 1
         ? root.parentElement
         : null;
       const turnOrCardRoot = turnArticle || safeParent || root;
@@ -420,8 +463,11 @@
       for (let i = 0; i < buttons.length; i++) {
         const el = buttons[i];
         // O(1) fast rejection before visibility/layout work.
-        if (el.childElementCount > 4) continue;
-        if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+        const maxElKids = el?.matches?.('button, [role="button"], gem-button') ? 10 : 4;
+        if (el.childElementCount > maxElKids) continue;
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true'
+            || isMdcDisabled(el)
+            || el.closest?.('[inert], [aria-disabled="true"]')) continue;
         const rawTxt = String(el.textContent || '');
         if (rawTxt.length > 180) continue;
         let txt = readButtonText(el);
@@ -479,7 +525,7 @@
       if (sawAuth || sawCompleted) continue;
       nonDenyRanks.sort((a, b) => b - a);
       const isAmbiguousTie = !fromDialog && !hasToolText && nonDenyRanks.length >= 2 && nonDenyRanks[0] === nonDenyRanks[1];
-      if (!isAmbiguousTie && sawAllow && ((sawDeny && (!fromDialog || sawNonDenyChoice >= 1)) || (hasToolText && (sawExplicitAllow || fromDialog)))) {
+      if (!isAmbiguousTie && sawAllow && ((sawDeny && (dotPage || hasToolText || fromDialog) && (!fromDialog || sawNonDenyChoice >= 1)) || (hasToolText && (sawExplicitAllow || fromDialog)))) {
         return { found: true };
       }
       if (dotPage && !fromDialog && !isAmbiguousTie) {
@@ -535,7 +581,7 @@
   }
 
   function findDotSignInCardToken(overlayRoots, styleCache) {
-    if (!document.body) return null;
+    if (!document.body || !isDotPage()) return null;
     pruneTrackedCardTokens(overlayRoots, styleCache);
     const dotPage = isDotPage();
     let cachedUserStats = null;
@@ -657,7 +703,7 @@
   }
 
   function observeIdleTakeoverPrompt(overlayCtx, styleCache) {
-    if (!document.body) return null;
+    if (!document.body || !isDotPage()) return null;
     const { overlayRoots, mainEditor } = overlayCtx;
     const cardToken = findDotSignInCardToken(overlayRoots, styleCache);
     if (cardToken) return cardToken;
@@ -927,10 +973,19 @@
   });
 
   if (typeof MutationObserver !== 'undefined' && document.body) {
-    const noiseContainerSelector = '[contenteditable="true"], textarea, #prompt-textarea, .typing-indicator, [aria-busy="true"], svg, nav, aside, [role="navigation"], [data-testid*="sidebar"]';
+    const noiseContainerSelector = '[contenteditable="true"], textarea, #prompt-textarea, rich-textarea, .typing-indicator, [aria-busy="true"], [data-is-streaming="true"], svg, nav, aside, [role="navigation"], [data-testid*="sidebar"]';
+    const approvalExemptSelector = '[data-testid="tool-use-approval"], remy-confirmation-card-v2, action-card, button, [role="button"], [role="dialog"], [role="alertdialog"]';
+    const isExemptNode = node => node?.nodeType === 1
+      && Boolean(node.closest?.(approvalExemptSelector) || node.matches?.(approvalExemptSelector) || node.querySelector?.(approvalExemptSelector));
     new MutationObserver(records => {
       if (Array.isArray(records) && records.length > 0 && records.every(r => {
         const n = r?.target?.nodeType === 3 ? r.target.parentElement : r?.target;
+        if (isExemptNode(n)) return false;
+        if (r?.addedNodes?.length) {
+          for (let i = 0; i < r.addedNodes.length; i++) {
+            if (isExemptNode(r.addedNodes[i])) return false;
+          }
+        }
         return Boolean(n?.closest?.(noiseContainerSelector));
       })) {
         return;
@@ -941,7 +996,7 @@
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['hidden', 'inert', 'open', 'aria-hidden', 'disabled', 'aria-disabled', 'aria-label', 'data-testid', 'data-message-id', 'data-chatgpt-search-message-ids', 'data-state', 'data-open'],
+      attributeFilter: ['hidden', 'inert', 'open', 'aria-hidden', 'disabled', 'aria-disabled', 'aria-busy', 'aria-label', 'data-testid', 'data-message-id', 'data-chatgpt-search-message-ids', 'data-state', 'data-open', 'data-is-streaming', 'class'],
     });
   }
   scheduleDialogCheck();

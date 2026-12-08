@@ -29,7 +29,11 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
     execFileSync(pythonCmd, ['-m', 'zipfile', '-e', zipPath, unpacked], { cwd: root });
     const manifest = JSON.parse(fs.readFileSync(path.join(unpacked, 'manifest.json'), 'utf8'));
     assert.equal(manifest.key, undefined);
-    assert.deepEqual(manifest.optional_host_permissions, ['http://127.0.0.1:39140/*']);
+    assert.deepEqual(manifest.optional_host_permissions, [
+      'http://127.0.0.1:39140/*',
+      'https://gemini.google.com/*',
+      'https://claude.ai/*',
+    ]);
     assert.deepEqual(manifest.optional_permissions, ['power']);
     assert.deepEqual(manifest.host_permissions, ['https://chatgpt.com/*']);
     assert.equal(manifest.content_security_policy.extension_pages, "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:39140; frame-src 'self'");

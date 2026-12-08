@@ -78,6 +78,11 @@ let appliedStateRequest = 0;
 let degradedDiagnosticHealth = null;
 let diagnosticsReadUnconfirmed = false;
 let targets = [];
+let optionalSites = { gemini: false, claude: false };
+const optionalSiteOrigins = {
+  gemini: 'https://gemini.google.com/*',
+  claude: 'https://claude.ai/*',
+};
 let activePanel = 'task';
 let targetSignature = '';
 let queueSignature = '';
@@ -282,6 +287,13 @@ function queueAction(action, index) {
   }
   queueSignature = ''; saveDraft(); paint(latestJob);
 }
+function fallbackTargetLabel(url) {
+  const u = String(url || '');
+  if (u.includes('/dots/')) return 'Your dot';
+  if (u.includes('gemini.google.com/')) return 'Google Gemini';
+  if (u.includes('claude.ai/')) return 'Claude';
+  return t('ChatGPT 对话');
+}
 function renderTargets() {
   // Tab IDs can disappear or be reused after Chrome reloads. Resolve an
   // inherited selection by the saved URL, never by its old ID or page title.
@@ -300,7 +312,7 @@ function renderTargets() {
     $('targetSelect').append(current);
     for (const target of targets) {
       const option = document.createElement('option'); option.value = String(target.id);
-      option.textContent = target.title || (target.url?.includes('/dots/') ? 'Your dot' : t('ChatGPT 对话'));
+      option.textContent = target.title || fallbackTargetLabel(target.url);
       $('targetSelect').append(option);
     }
   }
@@ -421,7 +433,7 @@ function paint(job) {
   $('badge').classList.toggle('on', enabled); $('badge').classList.toggle('attention', enabled && blocked);
   $('target').textContent = job?.title || t('选择你希望持续推进的页面');
   $('targetState').textContent = enabled ? t('已绑定') : job ? t('已暂停') : t('尚未绑定');
-  $('statusText').textContent = job?.statusText || t('先设置提示词，再绑定你的 dot 或 ChatGPT 会话。');
+  $('statusText').textContent = job?.statusText || t('先设置提示词，再绑定你的 dot、ChatGPT、Gemini 或 Claude 会话。');
   const automaticSent = job?.sentCount || 0;
   const manualSent = job?.manualSentCount || 0;
   $('sentCount').textContent = String(automaticSent + manualSent);
@@ -450,6 +462,32 @@ function paint(job) {
   }
   $('quietStart').disabled = !canEdit() || !config.quietHours.enabled;
   $('quietEnd').disabled = !canEdit() || !config.quietHours.enabled;
+  const optStateEl = $('optionalSitesState');
+  const optBtnEl = $('enableOptionalSites');
+  if (optStateEl && optBtnEl) {
+    const hasGemini = optionalSites?.gemini === true;
+    const hasClaude = optionalSites?.claude === true;
+    if (hasGemini && hasClaude) {
+      optStateEl.textContent = t('Gemini & Claude · 已授权');
+      optBtnEl.hidden = true;
+      optBtnEl.disabled = true;
+    } else if (hasGemini) {
+      optStateEl.textContent = t('已授权 Gemini · Claude 未授权');
+      optBtnEl.textContent = t('授权访问 Claude');
+      optBtnEl.hidden = false;
+      optBtnEl.disabled = !loaded || busy;
+    } else if (hasClaude) {
+      optStateEl.textContent = t('已授权 Claude · Gemini 未授权');
+      optBtnEl.textContent = t('授权访问 Gemini');
+      optBtnEl.hidden = false;
+      optBtnEl.disabled = !loaded || busy;
+    } else {
+      optStateEl.textContent = t('Gemini / Claude · 未授权');
+      optBtnEl.textContent = t('授权访问 Gemini / Claude');
+      optBtnEl.hidden = false;
+      optBtnEl.disabled = !loaded || busy;
+    }
+  }
   const deliveryHint = config.waitForIdle ? t('当前方式：等待 Agent 空闲再发送。') : t('当前方式：到点打断并发送。');
   const submitHint = t('提交方式：') + ({ auto: t('自动选择单次提交'), 'ctrl-enter': t('仅 Ctrl+Enter'), button: t('仅发送按钮') }[config.sendMethod] || t('自动选择单次提交')) + t('。');
   const cadenceHint = (config.scheduleMode === 'after-reply' ? t('已选择回复结束后才开始下一间隔。') : '') + (config.autoAllow ? t('已开启常规权限自动允许。') : '') + (config.autoAuthorizeTakeover ? t('已开启 Dot 接管与登录授权自动回复。') : '') + (config.autoAuthorizeTakeover && config.unlimitedTakeover ? t('已解除接管上限。') : '') + (config.autoContinueGeneration ? t('已开启继续生成与错误重试。') : '');
@@ -484,6 +522,12 @@ async function refresh() {
       tell(t('配置暂时无法读取；暂停仍可使用，重试前不会覆盖本地配置。'), true);
     }
     targets = Array.isArray(state.availableTargets) ? state.availableTargets : targets;
+    if (state.optionalSites && typeof state.optionalSites === 'object') {
+      optionalSites = {
+        gemini: state.optionalSites.gemini === true,
+        claude: state.optionalSites.claude === true,
+      };
+    }
     if (currentLogRevision === logRevision && Array.isArray(state.logs)) { logs = state.logs; renderLogs(); }
     if (localRevision === localDiagnosticHealthRevision && sessionRevision === sessionDiagnosticHealthRevision) {
       diagnosticsReadUnconfirmed = state.diagnosticsReadIncomplete === true || state.diagnosticsHealth?.persistence === 'unknown';
@@ -799,6 +843,38 @@ $('check').addEventListener('click', async () => {
   catch (error) { tell(safeFailure(error), true); }
 });
 $('sendNow').addEventListener('click', () => act('SEND_NOW'));
+$('enableOptionalSites')?.addEventListener('click', async () => {
+  const missingOrigins = [];
+  if (optionalSites.gemini !== true) missingOrigins.push(optionalSiteOrigins.gemini);
+  if (optionalSites.claude !== true) missingOrigins.push(optionalSiteOrigins.claude);
+  if (!missingOrigins.length) {
+    await refresh();
+    return;
+  }
+  if (typeof chrome.permissions?.request !== 'function') {
+    tell(t('当前浏览器环境不支持请求扩展主机权限。'), true);
+    return;
+  }
+  try {
+    const granted = (await chrome.permissions.request({ origins: missingOrigins })) === true;
+    if (!granted) {
+      tell(t('未授予 Gemini / Claude 页面权限；其他功能仍可正常使用。'));
+      await refresh();
+      return;
+    }
+    const synced = await request({ type: 'SYNC_OPTIONAL_SITE_SCRIPTS' }).catch(() => null);
+    if (synced?.optionalSites && typeof synced.optionalSites === 'object') {
+      optionalSites = {
+        gemini: synced.optionalSites.gemini === true,
+        claude: synced.optionalSites.claude === true,
+      };
+    }
+    tell(t('已授权 Gemini / Claude 访问，可在目标列表中选择对应已有对话。'));
+    await refresh();
+  } catch {
+    tell(t('无法申请站点权限，请检查扩展权限设置。'), true);
+  }
+});
 for (const id of configFields) $(id).addEventListener('input', onConfigurationInput);
 for (const [taskId, settingsId] of [['taskAutoAllow', 'autoAllow'], ['taskAutoAuthorizeTakeover', 'autoAuthorizeTakeover']]) {
   $(taskId).addEventListener('change', () => {
@@ -1155,6 +1231,8 @@ if (fullView) {
     if (targets.some(target => target.id === id)) refreshTargetList();
   });
   chrome.tabs.onReplaced?.addListener(refreshTargetList);
+  chrome.permissions?.onAdded?.addListener(refreshTargetList);
+  chrome.permissions?.onRemoved?.addListener(refreshTargetList);
 }
 window.addEventListener('pagehide', () => {
   if (loaded && !latestJob?.enabled && !importing && !pendingAction && saveTimer) {

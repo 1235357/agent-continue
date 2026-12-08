@@ -24,18 +24,32 @@ const graphicalInstallerKeys = ['format', 'version', 'releaseTag', 'arch', 'byte
 const installerByteLimit = 32 * 1024 * 1024;
 const installerCDNs = new Set(['https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com']);
 const installerOrigins = ['https://github.com', ...installerCDNs];
+const localBridgeOrigin = 'http://127.0.0.1:39140';
+const reviewedOptionalSitePermissions = [`${localBridgeOrigin}/*`, 'https://gemini.google.com/*', 'https://claude.ai/*'];
 export const WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS = Object.freeze(installerOrigins.map(origin => `${origin}/*`));
 
 function exactSources(values, expected) {
   return Array.isArray(values) && values.length === expected.length && expected.every(value => values.includes(value));
 }
 
+function hasReviewedOptionalPermissions(values) {
+  if (!Array.isArray(values)) return false;
+  const unique = new Set(values);
+  if (unique.size !== values.length) return false;
+  const allowed = new Set([...WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS, ...reviewedOptionalSitePermissions]);
+  return WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS.every(origin => unique.has(origin))
+    && values.every(origin => allowed.has(origin));
+}
+
 export function hasWindowsInstallerDownloadPolicy(manifest) {
   const policy = manifest?.content_security_policy?.extension_pages;
-  if (typeof policy !== 'string' || !exactSources(manifest.optional_host_permissions, WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS)) return false;
+  if (typeof policy !== 'string' || !hasReviewedOptionalPermissions(manifest.optional_host_permissions)) return false;
   const connect = policy.split(';').map(directive => directive.trim().split(/\s+/))
     .filter(([name]) => name.toLowerCase() === 'connect-src');
-  return connect.length === 1 && exactSources(connect[0].slice(1), ["'self'", ...installerOrigins]);
+  if (connect.length !== 1) return false;
+  const sources = connect[0].slice(1);
+  return exactSources(sources, ["'self'", ...installerOrigins])
+    || exactSources(sources, ["'self'", localBridgeOrigin, ...installerOrigins]);
 }
 
 export function resolveWindowsGraphicalInstaller(metadata, version, platform) {

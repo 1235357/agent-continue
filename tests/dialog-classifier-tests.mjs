@@ -905,3 +905,49 @@ test('TC-17: Expanded classifyButtonText handles Allow for this site, Chinese/En
     Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
   }
 });
+
+test('TC-18: Gemini & Claude tool dialogs, Account Linking OAuth blocks, and non-Dot path isolation', () => {
+  doc.title = 'Google Gemini';
+  window.location.hostname = 'gemini.google.com';
+  window.location.pathname = '/app/abc123';
+  const origPerfNow = performance.now;
+  let fakePerfNow = 500_000;
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => fakePerfNow });
+  try {
+    doc.body = new FakeElement('body');
+    doc.elementsById.clear();
+    const ql = new FakeElement('div', { class: 'ql-editor', contenteditable: 'true', role: 'textbox' });
+    ql.getBoundingClientRect = () => ({ width: 500, height: 36 });
+    doc.body.appendChild(ql);
+
+    const dlg = new FakeElement('div', { role: 'dialog' }, 'Let Gemini use Google Workspace?');
+    dlg.getBoundingClientRect = () => ({ width: 320, height: 140 });
+    dlg.appendChild(new FakeElement('button', {}, 'Allow once'));
+    dlg.appendChild(new FakeElement('button', {}, "Don't allow"));
+    doc.body.appendChild(dlg);
+    assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    fakePerfNow += 6500;
+    assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+
+    doc.body = new FakeElement('body');
+    doc.body.appendChild(ql);
+    const linkDlg = new FakeElement('div', { role: 'dialog', 'aria-modal': 'true' }, 'Requires account linking to continue');
+    linkDlg.getBoundingClientRect = () => ({ width: 320, height: 140 });
+    doc.body.appendChild(linkDlg);
+    assert.equal(classifyDialogContext({ reset: true }).kind, 'oauth-popup');
+
+    doc.title = 'Claude';
+    window.location.hostname = 'claude.ai';
+    window.location.pathname = '/chat/conv-1';
+    doc.body = new FakeElement('body');
+    const pm = new FakeElement('div', { class: 'ProseMirror', contenteditable: 'true' });
+    pm.getBoundingClientRect = () => ({ width: 500, height: 36 });
+    doc.body.appendChild(pm);
+    const anthropicDlg = new FakeElement('div', { role: 'dialog', 'aria-modal': 'true' }, 'Sign in with Anthropic to authorize MCP');
+    anthropicDlg.getBoundingClientRect = () => ({ width: 320, height: 140 });
+    doc.body.appendChild(anthropicDlg);
+    assert.equal(classifyDialogContext({ reset: true }).kind, 'oauth-popup');
+  } finally {
+    Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
+  }
+});

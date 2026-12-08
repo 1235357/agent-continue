@@ -3,7 +3,7 @@ import runtimeCatalog from './i18n-runtime.js';
 
 const t = createTranslator(runtimeCatalog);
 
-import { DEFAULT_CONFIG, DELIVERY_BEHAVIOR_VERSION, normalizeUrl, validateTarget, readConfig, inferPromptLanguage, resolvedTakeoverPrompt, currentPrompt, inQuietHours } from './config.js';
+import { DEFAULT_CONFIG, DELIVERY_BEHAVIOR_VERSION, OPTIONAL_SITE_ORIGIN_MAP, normalizeUrl, validateTarget, siteKindFromUrl, isSupportedSiteOrigin, readConfig, inferPromptLanguage, resolvedTakeoverPrompt, currentPrompt, inQuietHours } from './config.js';
 import { pageAction, pageInvocationState, translatePageResult } from './adapter.js';
 import { editorCommit } from './editor-commit.js';
 import { createDeliveryTrace, updateDeliveryTrace, sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
@@ -249,10 +249,84 @@ async function drainDiagnosticHealth() {
 
 const exceptionDedupMap = new Map();
 function targetKindFromUrl(url) {
-  if (typeof url !== 'string') return undefined;
-  if (url.includes('/dots/')) return 'dot';
-  if (url.startsWith('https://chatgpt.com/')) return 'chatgpt';
-  return undefined;
+  return siteKindFromUrl(url) ?? undefined;
+}
+function defaultTargetTitle(url) {
+  const kind = siteKindFromUrl(url);
+  if (kind === 'dot') return 'Your dot';
+  if (kind === 'gemini') return 'Google Gemini';
+  if (kind === 'claude') return 'Claude';
+  return 'ChatGPT';
+}
+const OPTIONAL_CONTENT_SCRIPT_ID = 'ac-optional-sites';
+let optionalScriptSyncQueue = Promise.resolve();
+async function readOptionalSitePermissions() {
+  const granted = { gemini: false, claude: false };
+  if (typeof chrome.permissions?.contains !== 'function') return granted;
+  for (const [kind, origin] of Object.entries(OPTIONAL_SITE_ORIGIN_MAP)) {
+    try { granted[kind] = (await chrome.permissions.contains({ origins: [origin] })) === true; }
+    catch { granted[kind] = false; }
+  }
+  return granted;
+}
+async function hasOptionalSitePermissionForUrl(url) {
+  const kind = siteKindFromUrl(url);
+  if (kind === 'dot' || kind === 'chatgpt') return true;
+  if (!kind || !OPTIONAL_SITE_ORIGIN_MAP[kind]) return false;
+  if (typeof chrome.permissions?.contains !== 'function') return false;
+  try { return (await chrome.permissions.contains({ origins: [OPTIONAL_SITE_ORIGIN_MAP[kind]] })) === true; }
+  catch { return false; }
+}
+async function queryGrantedTargetTabs({ optionalOnly = false } = {}) {
+  const optionalSites = await readOptionalSitePermissions();
+  const origins = optionalOnly ? [] : ['https://chatgpt.com/*'];
+  for (const [kind, pattern] of Object.entries(OPTIONAL_SITE_ORIGIN_MAP)) {
+    if (optionalSites[kind]) origins.push(pattern);
+  }
+  if (!origins.length) return [];
+  const queryUrl = origins.length === 1 ? origins[0] : origins;
+  return chrome.tabs.query({ url: queryUrl }).catch(() => []);
+}
+function syncOptionalSiteContentScripts({ injectAllGrantedTabs = false, injectOptionalTabsOnly = false } = {}) {
+  optionalScriptSyncQueue = optionalScriptSyncQueue.catch(() => undefined).then(async () => {
+    const optionalSites = await readOptionalSitePermissions();
+    const grantedOptional = Object.entries(OPTIONAL_SITE_ORIGIN_MAP)
+      .filter(([kind]) => optionalSites[kind] === true)
+      .map(([, pattern]) => pattern);
+    if (typeof chrome.scripting?.getRegisteredContentScripts === 'function') {
+      const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [OPTIONAL_CONTENT_SCRIPT_ID] }).catch(() => []);
+      const existingMatches = Array.isArray(existing) && existing[0]?.matches ? existing[0].matches : null;
+      const matchesIdentical = existingMatches
+        && existingMatches.length === grantedOptional.length
+        && grantedOptional.every((m, idx) => existingMatches[idx] === m);
+      if (grantedOptional.length === 0) {
+        if (existing?.length) await chrome.scripting.unregisterContentScripts?.({ ids: [OPTIONAL_CONTENT_SCRIPT_ID] }).catch(() => undefined);
+      } else if (!matchesIdentical) {
+        if (existing?.length) await chrome.scripting.unregisterContentScripts?.({ ids: [OPTIONAL_CONTENT_SCRIPT_ID] }).catch(() => undefined);
+        await chrome.scripting.registerContentScripts?.([{
+          id: OPTIONAL_CONTENT_SCRIPT_ID,
+          matches: grantedOptional,
+          js: ['dialog-classifier.js', 'content.js'],
+          runAt: 'document_idle',
+          persistAcrossSessions: true,
+        }]).catch(() => undefined);
+      }
+    }
+    if (injectAllGrantedTabs || injectOptionalTabsOnly) {
+      const tabs = await queryGrantedTargetTabs({ optionalOnly: injectOptionalTabsOnly && !injectAllGrantedTabs });
+      for (const tab of tabs) {
+        if (!Number.isInteger(tab?.id) || tab.discarded || tab.frozen) continue;
+        chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['dialog-classifier.js', 'content.js'] })
+          .then(frames => {
+            if (validateTarget(tab.url)) recordVerifiedTopDocument(tab.id, normalizeUrl(tab.url), frames);
+            return chrome.tabs.sendMessage(tab.id, { type: 'SCAN_DIALOG_CONTEXT' });
+          })
+          .catch(() => undefined);
+      }
+    }
+    return optionalSites;
+  });
+  return optionalScriptSyncQueue;
 }
 function effectiveTakeoverLanguage(job) {
   const uiLang = getLanguage();
@@ -611,7 +685,7 @@ async function logEvent(event, message, diagnostic = null, epoch = activityEpoch
   const logs = !activityDiscardPrevious && Array.isArray(stored) ? stored.filter(entry => entry && typeof entry === 'object' && !Array.isArray(entry)
     && Number.isFinite(entry.at) && typeof entry.event === 'string' && entry.event.length > 0 && typeof entry.message === 'string') : [];
   const codes = ['adapter-result', 'execution-exception', 'execution-timeout', 'no-valid-result', 'existing-draft', 'composer-changed', 'composer-unstable', 'composer-slow-write', 'chunk-unconfirmed', 'chunk-attachment', 'chunk-mismatch', 'timing-probe', 'send-not-ready', 'commit-not-dispatched', 'paste-unconfirmed', 'paste-attachment-unconfirmed', 'receipt-ambiguous', 'receipt-mismatch', 'document-replaced', 'unconfirmed-retry', 'auto-allowed-prompt', 'auto-continued-generation', 'auto-retried-error', 'approval-required', 'oauth-required', 'captcha-required', 'takeover-needed', 'takeover-replied', 'pre-dispatch-storage', 'agent-paused', 'agent-busy', 'composer-unavailable', 'manual-pause', 'command-pause', 'user-clear-data', 'limit-reached', 'queue-complete', 'marker-reached', 'target-replaced', 'session-expired', 'activation-interrupted', 'pause-restored', 'alarm-unavailable', 'pause-unconfirmed', 'target-closed', 'target-changed', 'task-started', 'task-resumed', 'browser-session-restored', 'rebound-tab', 'worker-interrupted', 'reply-check-complete', 'unknown-modal', 'oauth-popup', 'native-bridge'];
-  const targetKinds = ['dot', 'chatgpt'];
+  const targetKinds = ['dot', 'chatgpt', 'gemini', 'claude'];
   const runKinds = ['send', 'takeover-reply', 'reply-check', 'approval-check', 'check'];
   const triggers = ['user', 'command', 'alarm', 'startup', 'rebind', 'observer', 'round', 'initialize', 'tab-removed', 'tab-updated', 'clear-data', 'manual-send'];
   const surfaces = ['modal', 'inline-card', 'assistant-turn', 'page', 'composer'];
@@ -785,7 +859,7 @@ async function updateBadge(job) {
   try {
     await chrome.action.setBadgeText({ text: !job ? '' : !job.enabled ? 'Ⅱ' : job.phase === 'sending' ? '…' : job.needsAttention ? '!' : 'ON' });
     await chrome.action.setBadgeBackgroundColor({ color: !job?.enabled ? '#64748B' : job.needsAttention ? '#B45F2A' : '#156C52' });
-    await chrome.action.setTitle({ title: job ? `Agent Continue — ${job.statusText}` : t('Agent Continue — 选择 dot 或会话后开始') });
+    await chrome.action.setTitle({ title: job ? `Agent Continue — ${job.statusText}` : t('Agent Continue — 选择 dot、ChatGPT、Gemini 或 Claude 会话后开始') });
   } catch { /* Badge errors cannot authorize a send. */ }
 }
 async function syncBridgeHealAlarm() {
@@ -1141,7 +1215,7 @@ async function pause(message = t('已手动暂停；后续定时发送已停止�
 }
 function assertIntent(version) { if (version !== intentVersion) throw fail(t('此操作已被较新的开始或暂停操作取消。')); }
 function assertSupportedTab(tab, expectedUrl = null) {
-  if (!tab || !Number.isInteger(tab.id) || !validateTarget(tab.url)) throw fail(t('请选择 chatgpt.com 的 Your dot 页面或已有会话；首页与共享页面不支持。'));
+  if (!tab || !Number.isInteger(tab.id) || !validateTarget(tab.url)) throw fail(t('请选择 chatgpt.com、已授权的 gemini.google.com 或 claude.ai 已有会话；首页与共享页面不支持。'));
   if (expectedUrl && normalizeUrl(tab.url) !== expectedUrl) throw fail(t('目标标签页已切换到其他会话；原任务会等待原地址重新打开。'));
 }
 async function clearPreDispatch(runId) {
@@ -1239,10 +1313,27 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
       return value;
     };
 
+    const resolveRevokedPermission = () => {
+      if (!pending) return;
+      pending.resolve(pending.confirmedReceipt || {
+        status: 'blocked',
+        pauseJob: true,
+        revokedPermission: true,
+        diagnosticCode: 'composer-unavailable',
+        message: t('该站点的可选页面权限已被撤销；任务已暂停，请重新授权后再继续。'),
+      });
+      wakeRunWaiters(pending.runId);
+    };
+
     if (pending && !approvalProbe) {
       let admissionOutstanding = false;
       const recoverAdmission = async () => {
         try {
+          if (settled) return;
+          if (OPTIONAL_SITE_ORIGIN_MAP[siteKindFromUrl(args.expectedUrl)] && !(await hasOptionalSitePermissionForUrl(args.expectedUrl))) {
+            resolveRevokedPermission();
+            return;
+          }
           const current = await transact(getJob);
           if (settled || !current?.enabled || current.phase !== 'sending' || current.runId !== args.runId
             || current.tabId !== tabId || current.url !== args.expectedUrl) return;
@@ -1322,6 +1413,9 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
               const current = await getJob();
               if (!current?.enabled || current.phase !== 'sending' || current.runId !== args.runId
                 || current.tabId !== tabId || current.url !== args.expectedUrl) return null;
+              if (OPTIONAL_SITE_ORIGIN_MAP[siteKindFromUrl(current.url)] && !(await hasOptionalSitePermissionForUrl(current.url))) {
+                return { revoked: true };
+              }
               // Waiting owns this same live invocation, not another submit. A
               // delayed renderer/result transport is not a send time limit.
               const renewed = { ...current, runDeadline: Date.now() + EXECUTION_MS };
@@ -1337,6 +1431,10 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
               return renewed;
             });
             if (settled) return;
+            if (job?.revoked) {
+              resolveRevokedPermission();
+              return;
+            }
             if (job?.enabled && job.phase === 'sending' && job.runId === args.runId
               && job.tabId === tabId && job.url === args.expectedUrl && job.runDeadline > Date.now()) {
               timer = setTimeout(() => { inspectLease().catch(reject); }, job.runDeadline - Date.now());
@@ -1535,6 +1633,9 @@ async function receiveManualSubmission(message, sender) {
 }
 async function probe(tab, config, targetIdentity = null, autoAllow = false, autoAuthorizeTakeover = false, detectTakeover = false, approvalDocumentId = undefined) {
   assertSupportedTab(tab);
+  if (!(await hasOptionalSitePermissionForUrl(tab.url))) {
+    return { status: 'blocked', pauseJob: true, revokedPermission: true, message: t('该站点的可选页面权限已被撤销；任务已暂停，请重新授权后再继续。'), diagnosticCode: 'composer-unavailable' };
+  }
   if (tab.discarded || tab.frozen) return { status: 'busy', message: t('目标标签页已休眠或冻结，等待页面恢复。') };
   const hasClaim = typeof config.runId === 'string' && Number.isFinite(config.runDeadline);
   const allow = hasClaim && autoAllow === true && config.autoAllow === true;
@@ -1553,13 +1654,22 @@ async function currentTab(tabId, expectedUrl) {
     if (tabs.length === 1) [tab] = tabs;
   }
   assertSupportedTab(tab);
+  if (!(await hasOptionalSitePermissionForUrl(tab.url))) throw fail(t('请先授予 Gemini 或 Claude 的页面访问权限，再绑定或检查会话。'));
   const url = normalizeUrl(tab.url);
   if ((pinned && url !== normalizeUrl(expectedUrl)) ||
       (tab.pendingUrl && url !== normalizeUrl(tab.pendingUrl))) throw invalidTarget();
   return tab;
 }
 async function availableTargets() {
-  try { return (await chrome.tabs.query({ url: 'https://chatgpt.com/*' })).filter(tab => validateTarget(tab.url)).map(tab => ({ id: tab.id, title: tab.title || 'ChatGPT / dot', url: tab.url })); }
+  try {
+    const tabs = await queryGrantedTargetTabs();
+    const valid = tabs.filter(tab => validateTarget(tab.url));
+    const allowed = [];
+    for (const tab of valid) {
+      if (await hasOptionalSitePermissionForUrl(tab.url)) allowed.push({ id: tab.id, title: tab.title || defaultTargetTitle(tab.url), url: tab.url });
+    }
+    return allowed;
+  }
   catch { return []; }
 }
 async function checkPage(tabId, expectedUrl) {
@@ -1575,12 +1685,13 @@ async function timingDiagnostics() {
     try { tab = await chrome.tabs.get(job.tabId); } catch { /* Resolve the saved URL below. */ }
   }
   if (!tab || normalizeUrl(tab.url) !== job.url) {
-    const matches = (await chrome.tabs.query({ url: 'https://chatgpt.com/*' }))
+    const matches = (await queryGrantedTargetTabs())
       .filter(item => normalizeUrl(item.url) === job.url);
     if (matches.length !== 1) throw fail(t('请只打开一个原绑定页面副本，再运行诊断。'));
     [tab] = matches;
   }
   assertSupportedTab(tab, job.url);
+  if (!(await hasOptionalSitePermissionForUrl(tab.url))) throw fail(t('请先授予 Gemini 或 Claude 的页面访问权限，再绑定或检查会话。'));
   const observations = [];
   for (const kind of ['authorization', 'page-timers']) {
     let timer;
@@ -1648,7 +1759,7 @@ async function start(configInput, version, tabId, expectedUrl) {
   assertIntent(version);
   const result = await probe(tab, config);
   if (!['ready', 'busy', 'draft'].includes(result.status)) throw fail(result.message || t('页面暂时无法启用自动发送。'));
-  if (new URL(tab.url).pathname.startsWith('/dots/') && !result.identity) throw fail(t('请先打开 dot 页面并等待会话历史加载，再绑定任务。'));
+  if (siteKindFromUrl(tab.url) === 'dot' && !result.identity) throw fail(t('请先打开 dot 页面并等待会话历史加载，再绑定任务。'));
   const response = await transact(async () => {
     assertIntent(version);
     const old = await getJob();
@@ -1666,7 +1777,7 @@ async function start(configInput, version, tabId, expectedUrl) {
     const awaitingApproval = result.diagnosticCode === 'approval-required';
     const deferredHandback = awaitingApproval && ['give-control-back', 'return-control'].includes(result.optionKind) && !config.startImmediately;
     const nextAt = now + (awaitingApproval && !deferredHandback ? RETRY_MS : config.startImmediately ? 0 : config.intervalMinutes * 60_000);
-    const job = { ...config, id: token(), runId: token(), enabled: true, tabId: latestTab.id, url: normalizeUrl(latestTab.url), title: latestTab.title || 'ChatGPT / dot', targetIdentity: result.identity, sentCount: 0, unknownCount: 0, queueIndex: 0, unknownRecoveryVersion: UNKNOWN_RECOVERY_VERSION, nextAt, lastRunAt: null, runDeadline: null, phase: 'idle', awaitingReply: false, assistantToken: null, assistantCount: 0, needsAttention: awaitingApproval, statusText: awaitingApproval ? (deferredHandback ? t('目标页面请求权限确认；请在页面中决定。') : t('目标页面请求权限确认；请在页面中决定。一分钟后再检查。')) : config.startImmediately ? t('已开始，即将进行首次后台检查。') : t`持续运行中；约 ${config.intervalMinutes} 分钟后首次检查。`, ...protection };
+    const job = { ...config, id: token(), runId: token(), enabled: true, tabId: latestTab.id, url: normalizeUrl(latestTab.url), title: latestTab.title || defaultTargetTitle(latestTab.url), targetIdentity: result.identity, sentCount: 0, unknownCount: 0, queueIndex: 0, unknownRecoveryVersion: UNKNOWN_RECOVERY_VERSION, nextAt, lastRunAt: null, runDeadline: null, phase: 'idle', awaitingReply: false, assistantToken: null, assistantCount: 0, needsAttention: awaitingApproval, statusText: awaitingApproval ? (deferredHandback ? t('目标页面请求权限确认；请在页面中决定。') : t('目标页面请求权限确认；请在页面中决定。一分钟后再检查。')) : config.startImmediately ? t('已开始，即将进行首次后台检查。') : t`持续运行中；约 ${config.intervalMinutes} 分钟后首次检查。`, ...protection };
     try {
       assertIntent(version);
       job.systemAwake = await syncPower(job);
@@ -1735,6 +1846,11 @@ async function resume(version) {
       throw fail(t('发送准备未完成；已暂停，请检查后再继续。'));
     }
     await assertSubmissionReleased(current);
+    if (!(await hasOptionalSitePermissionForUrl(current.url))) {
+      if (current.enabled) await pauseLocked(current, t('该站点的可选页面权限已被撤销；任务已暂停，请重新授权后再继续。'), 'paused',
+        jobLogContext(current, null, { code: 'composer-unavailable', trigger: 'user' }));
+      throw fail(t('请先授予 Gemini 或 Claude 的页面访问权限，再绑定或检查会话。'));
+    }
     try { validatedConfig(current); }
     catch (error) {
       if (current.enabled) await pauseLocked(current, error.safeMessage, 'blocked',
@@ -1790,7 +1906,9 @@ async function checkRun(runId, sender, renew = true) {
     if (pending?.retiredForReplacement === true || sender.id !== chrome.runtime.id) {
       return { ok: true, allowed: false };
     }
+    const hasSitePerm = !OPTIONAL_SITE_ORIGIN_MAP[siteKindFromUrl(job?.url)] || await hasOptionalSitePermissionForUrl(job.url);
     const allowed = Boolean(!revokedRuns.has(runId) && pendingRunAllowed(pending)
+      && hasSitePerm
       && job?.enabled && job.phase === 'sending' && job.runId === runId
       && (now < job.runDeadline || (pending && !pending.approvalProbe))
       && senderMatchesTarget(sender, job.tabId, job.url, pending?.documentId));
@@ -2089,10 +2207,13 @@ async function runStillCurrent(snapshot) {
   return transact(async () => { const job = await getJob(); return Boolean(!revokedRuns.has(snapshot.runId) && job?.enabled && job.phase === 'sending' && job.id === snapshot.id && job.runId === snapshot.runId); });
 }
 async function resolveTarget(snapshot) {
+  if (!(await hasOptionalSitePermissionForUrl(snapshot.url))) {
+    return { status: 'blocked', pauseJob: true, revokedPermission: true, message: t('该站点的可选页面权限已被撤销；任务已暂停，请重新授权后再继续。'), diagnosticCode: 'composer-unavailable' };
+  }
   let tab;
   try { tab = await chrome.tabs.get(snapshot.tabId); } catch { /* Re-resolve by exact URL below. */ }
   if (!tab || normalizeUrl(tab.url) !== snapshot.url) {
-    const allTabs = await chrome.tabs.query({ url: 'https://chatgpt.com/*' });
+    const allTabs = await queryGrantedTargetTabs();
     const matches = allTabs.filter(item => normalizeUrl(item.url) === snapshot.url);
     if (matches.length !== 1) return { status: 'busy', message: matches.length ? t('找到多个相同目标页，等待只保留一个或重新绑定。') : t('等待原目标页面重新打开；任务仍保持启用。') };
     tab = matches[0];
@@ -2234,6 +2355,11 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
       job.lastDiagnosticCode = result.diagnosticCode;
       return { ok: true, job: await pauseLocked(job, t('检测到需要人工完成人机验证或密码/验证码；已暂停，请手动完成后再继续。'), 'paused',
         buildRoundDiag('captcha-required', job)) };
+    } else if (result.status === 'blocked' && (result.pauseJob === true || result.revokedPermission === true)) {
+      job.lastResult = result.status;
+      job.lastDiagnosticCode = result.diagnosticCode || 'target-closed';
+      return { ok: true, job: await pauseLocked(job, result.message || t('该站点的可选页面权限已被撤销；任务已暂停，请重新授权后再继续。'), 'paused',
+        buildRoundDiag(result.diagnosticCode || 'target-closed', job)) };
     } else if (result.status === 'busy' && result.diagnosticCode === 'auto-allowed-prompt') {
       job.nextAt = now + FAST_RETRY_MS;
       job.statusText = t('已自动确认常规工具权限，等待 Agent 继续执行。');
@@ -2440,7 +2566,7 @@ async function runTakeoverReplyRound(assistantToken, expectedJobId = null, expec
     if (pendingStopIntents > 0 || failedStopVersion === intentVersion || expectedIntentVersion !== null && expectedIntentVersion !== intentVersion) return { job, claimed: false };
     if (revokedRuns.has(job?.runId)) return { job, claimed: false };
     if (expectedJobId && job?.id !== expectedJobId) return { job, claimed: false };
-    if (!job?.enabled || job.phase !== 'idle' || job.autoAuthorizeTakeover !== true) return { job, claimed: false };
+    if (!job?.enabled || job.phase !== 'idle' || job.autoAuthorizeTakeover !== true || targetKindFromUrl(job.url) !== 'dot') return { job, claimed: false };
     if (takeoverCapReached(job)) {
       return { job: await pauseLocked(job, t('已连续自动发送 3 次接管授权回复，请手动检查页面后再继续。'), 'paused', jobLogContext(job, null, { code: 'takeover-needed', trigger: normalizedTrigger })), claimed: false };
     }
@@ -2541,7 +2667,7 @@ async function runRound(force = false, expectedJobId = null, expectedIntentVersi
   const checkReplyTurn = async (tab, activeSnapshot) => {
     let probeResult = await probe(tab, { ...activeSnapshot, waitForIdle: true }, activeSnapshot.targetIdentity,
       activeSnapshot.autoAllow === true, activeSnapshot.autoAuthorizeTakeover === true, activeSnapshot.autoAuthorizeTakeover === true);
-    if (['blocked', 'busy'].includes(probeResult.status) && ['approval-required', 'auto-allowed-prompt', 'auto-continued-generation', 'auto-retried-error', 'oauth-required', 'captcha-required', 'takeover-needed'].includes(probeResult.diagnosticCode)) {
+    if (['blocked', 'busy'].includes(probeResult.status) && (probeResult.pauseJob === true || probeResult.revokedPermission === true || ['approval-required', 'auto-allowed-prompt', 'auto-continued-generation', 'auto-retried-error', 'oauth-required', 'captcha-required', 'takeover-needed'].includes(probeResult.diagnosticCode))) {
       return probeResult;
     }
     if (['unknown', 'cancelled'].includes(probeResult.status)) probeResult = { status: 'error', message: t('回复检查暂不可用，继续等待新回复。') };
@@ -2873,7 +2999,7 @@ async function handleDialogException(message, sender) {
         ...baseDiag,
         ...(priorSuppressed > 0 ? { suppressedCount: priorSuppressed } : {}),
       });
-    } else if (kind === 'oauth-popup' && job.autoAuthorizeTakeover === true) {
+    } else if (kind === 'oauth-popup' && job.autoAuthorizeTakeover === true && targetKindFromUrl(job.url) === 'dot') {
       return { ok: true, delegateTakeover: true };
     } else {
       await pauseLocked(job,
@@ -2901,7 +3027,7 @@ async function handlePagePromptObserved(sender, mode) {
       return { claim: null, transient: false };
     }
     if (mode === 'approval' && job.autoAllow !== true) return { claim: null, transient: false };
-    if (mode === 'takeover' && (job.autoAuthorizeTakeover !== true || takeoverCapReached(job))) {
+    if (mode === 'takeover' && (job.autoAuthorizeTakeover !== true || targetKindFromUrl(job.url) !== 'dot' || takeoverCapReached(job))) {
       return { claim: null, transient: false };
     }
     if (job.phase !== 'idle') return { claim: null, transient: true };
@@ -2962,6 +3088,12 @@ async function handlePagePromptObserved(sender, mode) {
       cleared.lastResult = res.status;
       cleared.lastDiagnosticCode = 'captcha-required';
       await pauseLocked(cleared, t('检测到需要人工完成人机验证或密码/验证码；已暂停，请手动完成后再继续。'), 'paused', obsDiag('captcha-required'));
+      return { ok: true, handled: true };
+    }
+    if (res?.status === 'blocked' && (res.pauseJob === true || res.revokedPermission === true)) {
+      cleared.lastResult = res.status;
+      cleared.lastDiagnosticCode = res.diagnosticCode || 'target-closed';
+      await pauseLocked(cleared, res.message || t('该站点的可选页面权限已被撤销；任务已暂停，请重新授权后再继续。'), 'paused', obsDiag(res.diagnosticCode || 'target-closed'));
       return { ok: true, handled: true };
     }
     if (res?.status === 'busy' && res.diagnosticCode === 'auto-allowed-prompt') {
@@ -3047,7 +3179,8 @@ async function rebindOrphanedJobIfUnique(version, expectedTabId = null) {
   if (version !== intentVersion) return false;
   const precheck = await getJob();
   if (!precheck?.enabled || precheck.tabId !== null || precheck.phase !== 'idle') return false;
-  const allTabs = await chrome.tabs.query({ url: 'https://chatgpt.com/*' }).catch(() => []);
+  if (!(await hasOptionalSitePermissionForUrl(precheck.url))) return false;
+  const allTabs = await queryGrantedTargetTabs();
   const sameUrlTabs = allTabs.filter(item => validateTarget(item.url) && normalizeUrl(item.url) === precheck.url);
   if (sameUrlTabs.length !== 1) return false;
   const candidate = sameUrlTabs[0];
@@ -3099,7 +3232,7 @@ async function dispatch(message, sender, version) {
   }
   if (!message || typeof message.type !== 'string') throw fail(t('无效请求。'));
   const ownExtensionPage = chrome.runtime.id && sender.id === chrome.runtime.id && typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
-  if (['PREPARE_START', 'CANCEL_START', 'START', 'PAUSE', 'RESUME', 'CLEAR_DATA', 'SAVE_DRAFT', 'SAVE_TEMPLATES'].includes(message.type) && !ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
+  if (['PREPARE_START', 'CANCEL_START', 'START', 'PAUSE', 'RESUME', 'CLEAR_DATA', 'SAVE_DRAFT', 'SAVE_TEMPLATES', 'SYNC_OPTIONAL_SITE_SCRIPTS'].includes(message.type) && !ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
   /* @cws-device-start */
   if (message.type === 'ACTIVITY_DIAGNOSTIC') {
     if (!ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
@@ -3131,7 +3264,7 @@ async function dispatch(message, sender, version) {
       const observedConfigRevision = configRevision;
       const observedActivityEpoch = activityEpoch;
       const observedDiagnosticEpoch = diagnosticEpoch;
-      const [diagnostics, config] = await Promise.all([readDiagnosticsState(), readConfigState()]);
+      const [diagnostics, config, optionalSites] = await Promise.all([readDiagnosticsState(), readConfigState(), readOptionalSitePermissions()]);
       const verifiedConfig = config.configAvailable ? await readConfigState() : config;
       const state = await transact(async () => ({ job: await getJob(), availableTargets: await availableTargets(),
         configCurrent: !clearInProgress && pendingDataClears === 0 && draftClearPending === 0 && !draftClearFailed && version === intentVersion && observedConfigRevision === configRevision &&
@@ -3145,8 +3278,12 @@ async function dispatch(message, sender, version) {
         delete diagnostics.diagnosticsHealth;
         diagnostics.diagnosticsReadIncomplete = true;
       }
-      return { ok: true, job: state.job, availableTargets: state.availableTargets,
+      return { ok: true, job: state.job, availableTargets: state.availableTargets, optionalSites,
         ...(state.configCurrent ? { ...config, draftGeneration: observedDraftGeneration, draftRevision: observedDraftRevision } : { configAvailable: false }), ...diagnostics };
+    }
+    case 'SYNC_OPTIONAL_SITE_SCRIPTS': {
+      if (!ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
+      return { ok: true, optionalSites: await syncOptionalSiteContentScripts({ injectOptionalTabsOnly: true }) };
     }
     case 'CHECK_PAGE': return checkPage(message.tabId, message.targetUrl);
     case 'CHECK_TIMING': return timingDiagnostics();
@@ -3319,11 +3456,12 @@ chrome.tabs.onRemoved.addListener(tabId => {
   })).catch(() => undefined);
 });
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const wasVerifiedTopDocument = verifiedTopDocuments.has(tabId);
   if (changeInfo.status === 'loading') clearVerifiedTopDocument(tabId);
   else if (changeInfo.url && verifiedTopDocuments.get(tabId)?.url !== normalizeUrl(changeInfo.url)) clearVerifiedTopDocument(tabId);
   if (!changeInfo.url && changeInfo.status !== 'complete') return;
   const candidateUrl = changeInfo.url || tab?.url || '';
-  if (candidateUrl && !candidateUrl.startsWith('https://chatgpt.com/')) return;
+  if (!changeInfo.url && candidateUrl && !isSupportedSiteOrigin(candidateUrl) && !wasVerifiedTopDocument) return;
   const version = intentVersion;
   ensureInitialized().then(async () => {
     if (changeInfo.url) {
@@ -3456,6 +3594,7 @@ chrome.runtime.onStartup?.addListener?.(() => {
       if (version === intentVersion) setTimeout(() => runRound(false, null, version).catch(() => undefined), 2500);
     } finally {
       void scheduleAndRunBridgeHealIfPaired();
+      void syncOptionalSiteContentScripts({ injectOptionalTabsOnly: true });
     }
   }).catch(() => undefined);
 });
@@ -3489,15 +3628,20 @@ chrome.runtime.onInstalled?.addListener?.(details => {
       chrome.tabs?.create?.({ url: chrome.runtime.getURL('connect.html') })?.catch?.(() => undefined);
     }
     void scheduleAndRunBridgeHealIfPaired();
-    const tabs = await chrome.tabs.query({ url: 'https://chatgpt.com/*' }).catch(() => []);
-    for (const tab of tabs) {
-      if (!Number.isInteger(tab?.id) || tab.discarded || tab.frozen) continue;
-      chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['dialog-classifier.js', 'content.js'] })
-        .then(frames => {
-          if (validateTarget(tab.url)) recordVerifiedTopDocument(tab.id, normalizeUrl(tab.url), frames);
-          return chrome.tabs.sendMessage(tab.id, { type: 'SCAN_DIALOG_CONTEXT' });
-        })
-        .catch(() => undefined);
-    }
+    await syncOptionalSiteContentScripts({ injectAllGrantedTabs: true });
+  }).catch(() => undefined);
+});
+chrome.permissions?.onAdded?.addListener?.(() => {
+  ensureInitialized().then(() => syncOptionalSiteContentScripts({ injectOptionalTabsOnly: true })).catch(() => undefined);
+});
+chrome.permissions?.onRemoved?.addListener?.(() => {
+  ensureInitialized().then(async () => {
+    await syncOptionalSiteContentScripts({ injectAllGrantedTabs: false });
+    await transact(async () => {
+      const current = await getJob();
+      if (!current?.enabled || await hasOptionalSitePermissionForUrl(current.url)) return;
+      await pauseLocked(current, t('该站点的可选页面权限已被撤销；任务已暂停，请重新授权后再继续。'), 'paused',
+        jobLogContext(current, null, { code: 'composer-unavailable', trigger: 'user' }));
+    });
   }).catch(() => undefined);
 });

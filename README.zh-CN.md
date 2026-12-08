@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.7.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v4.8.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -34,8 +34,8 @@
 ---
 
 > [!TIP]
-> **v4.7.0 — Google Gemini 6-URI OAuth DCR 打通 + 备用自动容灾与零配额双活备线 + 智能 Dot 授权选项识别：**
-> 1. **Product A · Chrome 扩展（含商店版）**：零 `nativeMessaging` 权限，仅按需申请 `http://127.0.0.1:39140` 本机连接器权限；[`connect.html`](connect.html) 第 3 步内置 **4 标签页 AI 助手中心**，在 `cloudflare-worker` 永久网址旁新增**「备用 / 自动容灾通道」**选择器（支持 `cloudflare-quick` 主线 `429`/断连自动顶上、或 `tailscale-funnel` / `cloudflare-named` 零 Cloudflare 配额双活备线），所有密钥与 Operator PIN 仅内存临时展示、绝不写入扩展存储。
+> **v4.8.0 — Google Gemini & Anthropic Claude 运行时可选权限多站点适配器 + 6-URI OAuth DCR + 零配额双活备线：**
+> 1. **Product A · Chrome 扩展（含商店版）**：安装期 `host_permissions` 仍严格保持仅 `https://chatgpt.com/*` 与零 `nativeMessaging`，新增 **Google Gemini（`https://gemini.google.com/*`）** 与 **Anthropic Claude（`https://claude.ai/*`）** 的按需运行时 `optional_host_permissions` 适配器（主面板与 [`connect.html`](connect.html) 一键授权、动态注册 `ac-optional-sites` 内容脚本、Quill/MDC/ProseMirror 发送回执与常规工具确认，权限撤销即时 fail-closed 暂停，Dot 接管委托严格隔离于 `/dots/`）。同时内置 **4 标签页 AI 助手中心**、备用容灾通道与内存级密钥安全设计。
 > 2. **Product B · 独立 Windows 守护服务（`bridge/`）**：严格以当前登录 Windows 用户身份运行（绝不静默 UAC 提权），默认保持 **OpenAI 官方隧道（`v0.0.22`）**，按需公网 HTTPS 通道新增 **Google Gemini 全量 6 URI OAuth DCR 允许（含 `oauth-redirect-test.googleusercontent.com`）**、多源 Host 感知 OAuth 元数据解析（防 Host 头欺骗）、主备重启自动恢复与 HTTP `429` 自动容灾切换（不采用无法保活长连接 MCP 的无状态 Vercel Serverless 函数作为隧道）。
 
 ---
@@ -90,8 +90,8 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-4.7.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.7.0.zip` |
-| **ChatGPT / Your Dot 后台定时续发** | ✅ | — *(系统后台服务)* | ✅ |
+| **交付产物** | `agent-continue-4.8.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.8.0.zip` |
+| **ChatGPT / Your Dot / 按需 Gemini & Claude 定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |
 | **默认 OpenAI 官方托管隧道（`v0.0.22`）** | — | ✅ 自动下载校验与看门狗守护 | ✅ 支持 |
@@ -113,8 +113,8 @@ flowchart LR
 3. **在 AI 助手完成连接** — 默认保留在 **ChatGPT / Dot**（开发者模式 → Create → Tunnel 保存即可），也可切换到 **Google Gemini**（Connectors → + Custom → Connect to an MCP server，Additional settings 留空直接 Next 并输入 Operator PIN）、**Anthropic Claude** 或 **DeepSeek · Kimi · GLM · MiniMax**（CLI/API/Agent 客户端 `mcpServers` Bearer JSON 配置；其网页版聊天框通常不提供自定义远程 MCP 弹窗）。详见 [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md)。
 
 ### 1. 安装定时续发扩展（Chrome / Edge）
-- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.7.0-cws-store.zip` / `agent-continue-4.7.0.zip` 解压加载。
-- 打开任意 `chatgpt.com` 对话或 Your Dot 标签页，输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
+- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-4.8.0-cws-store.zip` / `agent-continue-4.8.0.zip` 解压加载。
+- 打开任意 `chatgpt.com` 对话或 Your Dot 标签页（或点击控制台 / `connect.html` 授权访问 Google Gemini 与 Claude 后绑定已有 `/app/<id>` 或 `/chat/<id>` 会话），输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
 
 ### 2. 全新 Windows 电脑免 Git 一行直装（默认 OpenAI 官方托管）
 

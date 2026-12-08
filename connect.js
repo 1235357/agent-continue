@@ -141,6 +141,15 @@ const I18N = {
     cldChk3: '点击连接并完成 OAuth 2.1 DCR（无需手动填写 Client Secret）。',
     cldChk4: '在弹出的授权页输入下方 <strong>Operator PIN</strong> 允许 Claude 访问你的 Windows 工具。',
     openClaudeBtn: '打开 Claude 连接器设置 ↗',
+    lblOptionalSitePerm: '扩展自动发送权限：',
+    optSiteGranted: '已授权扩展访问',
+    optSiteMissing: '尚未授权扩展',
+    enableGeminiSiteBtn: '授权扩展访问 Gemini',
+    enableClaudeSiteBtn: '授权扩展访问 Claude',
+    optSiteGrantedGeminiToast: '已授权扩展访问 Google Gemini（可在主面板绑定已有对话）。',
+    optSiteGrantedClaudeToast: '已授权扩展访问 Claude（可在主面板绑定已有对话）。',
+    optSiteDeniedToast: '未授予该站点权限；仍可正常使用 MCP 连接。',
+    optSiteUnavailable: '当前浏览器环境不支持请求扩展主机权限。',
     customMcpHonestTitle: 'DeepSeek · Kimi · GLM (Z.ai) · MiniMax（CLI / API / Agent 客户端接入）',
     customMcpHonestDesc: '说明：DeepSeek / Kimi / GLM / MiniMax 的大众网页聊天框目前并不统一提供自定义远程 MCP 弹窗。请通过其官方 CLI、API、Agent 宿主或兼容 MCP 客户端（Claude Code / OpenCode / Cursor / Cherry Studio 等）接入下方 Streamable HTTP 地址。',
     lblLocalMcpUrl: '本机回环地址（同一台电脑 CLI/Agent 直连，无需开公网）：',
@@ -310,6 +319,15 @@ const I18N = {
     cldChk3: 'Click Connect to complete OAuth 2.1 DCR + PKCE (no manual Client Secret needed).',
     cldChk4: 'Enter your <strong>Operator PIN</strong> in the local consent prompt to authorize.',
     openClaudeBtn: 'Open Claude Connector Settings ↗',
+    lblOptionalSitePerm: 'Extension scheduler site access:',
+    optSiteGranted: 'Site access granted',
+    optSiteMissing: 'Not authorized',
+    enableGeminiSiteBtn: 'Authorize Gemini for Extension',
+    enableClaudeSiteBtn: 'Authorize Claude for Extension',
+    optSiteGrantedGeminiToast: 'Granted extension access for Google Gemini. Bind open conversations in the main console.',
+    optSiteGrantedClaudeToast: 'Granted extension access for Claude. Bind open conversations in the main console.',
+    optSiteDeniedToast: 'Site access was not granted; MCP connector setup remains available.',
+    optSiteUnavailable: 'Host permission requests are unavailable in this browser context.',
     customMcpHonestTitle: 'DeepSeek · Kimi · GLM (Z.ai) · MiniMax (CLI / API / Agent Hosts)',
     customMcpHonestDesc: 'Honest note: Consumer web chats for DeepSeek, Kimi, GLM, and MiniMax do not uniformly offer custom remote MCP dialogs. Connect their official CLIs, APIs, or compatible MCP agent hosts (Claude Code, OpenCode, Cursor, Cherry Studio, etc.) using the Streamable HTTP URL below.',
     lblLocalMcpUrl: 'Local loopback URL (same-PC CLI/agent, no public tunnel needed):',
@@ -407,6 +425,26 @@ function initConnectPage() {
   let lastPublicError = '';
   let userSelectedProvider = false;
   let userSelectedBackup = false;
+  const OPTIONAL_SITE_PATTERNS = {
+    gemini: 'https://gemini.google.com/*',
+    claude: 'https://claude.ai/*',
+  };
+  let optionalSitePerms = { gemini: false, claude: false };
+
+  async function refreshOptionalSitePermissions() {
+    if (typeof chrome === 'undefined' || typeof chrome.permissions?.contains !== 'function') return;
+    let changed = false;
+    for (const [kind, origin] of Object.entries(OPTIONAL_SITE_PATTERNS)) {
+      let granted = false;
+      try { granted = (await chrome.permissions.contains({ origins: [origin] })) === true; }
+      catch { granted = false; }
+      if (optionalSitePerms[kind] !== granted) {
+        optionalSitePerms[kind] = granted;
+        changed = true;
+      }
+    }
+    if (changed) renderState();
+  }
 
   const t = (key, ...args) => {
     const table = I18N[lang] || I18N.en;
@@ -441,7 +479,7 @@ function initConnectPage() {
       'backupProviderLabel', 'optBackupNone', 'optBackupQuick', 'optBackupTailscale', 'optBackupNamed',
       'lblBackupHostname', 'lblBackupToken', 'lblBackupStatus', 'copyBackupMcpUrlBtn',
       'disablePublicEndpointBtn', 'geminiChecklistTitle', 'openGeminiBtn',
-      'claudeChecklistTitle', 'openClaudeBtn', 'customMcpHonestTitle', 'customMcpHonestDesc',
+      'claudeChecklistTitle', 'openClaudeBtn', 'lblOptionalSitePerm', 'customMcpHonestTitle', 'customMcpHonestDesc',
       'lblLocalMcpUrl', 'copyLocalMcpUrlBtn', 'secretsTitle', 'secretsHint',
       'revealSecretsBtn', 'hideSecretsBtn', 'lblOperatorPin', 'copyOperatorPinBtn',
       'lblBearerSnippet', 'copyBearerSnippetBtn',
@@ -619,6 +657,16 @@ function initConnectPage() {
     if ($('guideGemini')) $('guideGemini').hidden = activeAssistant !== 'gemini';
     if ($('guideClaude')) $('guideClaude').hidden = activeAssistant !== 'claude';
     if ($('guideCustomMcp')) $('guideCustomMcp').hidden = activeAssistant !== 'custom-mcp';
+    const showOptionalBar = activeAssistant === 'gemini' || activeAssistant === 'claude';
+    if ($('optionalSitesBar')) $('optionalSitesBar').hidden = !showOptionalBar;
+    if (showOptionalBar && $('optionalSiteStatusPill') && $('enableOptionalSitesConnect')) {
+      const granted = optionalSitePerms[activeAssistant] === true;
+      $('optionalSiteStatusPill').className = `scope-pill ${granted ? 'active' : 'off'}`;
+      $('optionalSiteStatusPill').textContent = t(granted ? 'optSiteGranted' : 'optSiteMissing');
+      $('enableOptionalSitesConnect').hidden = granted;
+      $('enableOptionalSitesConnect').disabled = granted || busy;
+      $('enableOptionalSitesConnect').textContent = t(activeAssistant === 'gemini' ? 'enableGeminiSiteBtn' : 'enableClaudeSiteBtn');
+    }
 
     const pe = lastStatus?.publicEndpoint || {};
     const bk = pe.backup || {};
@@ -1098,6 +1146,28 @@ function initConnectPage() {
     renderState();
   });
   $('enablePublicEndpointBtn')?.addEventListener('click', () => { void enablePublicEndpoint(); });
+  $('enableOptionalSitesConnect')?.addEventListener('click', async () => {
+    const targetAssistant = activeAssistant;
+    if (targetAssistant !== 'gemini' && targetAssistant !== 'claude') return;
+    const origin = OPTIONAL_SITE_PATTERNS[targetAssistant];
+    if (!origin || typeof chrome === 'undefined' || typeof chrome.permissions?.request !== 'function') {
+      showToast(t('optSiteUnavailable'), true);
+      return;
+    }
+    try {
+      const granted = (await chrome.permissions.request({ origins: [origin] })) === true;
+      optionalSitePerms[targetAssistant] = granted;
+      if (granted) {
+        await chrome.runtime?.sendMessage?.({ type: 'SYNC_OPTIONAL_SITE_SCRIPTS' })?.catch?.(() => undefined);
+        showToast(t(targetAssistant === 'gemini' ? 'optSiteGrantedGeminiToast' : 'optSiteGrantedClaudeToast'));
+      } else {
+        showToast(t('optSiteDeniedToast'), true);
+      }
+      renderState();
+    } catch (err) {
+      showToast(String(err?.message || err), true);
+    }
+  });
   $('disablePublicEndpointBtn')?.addEventListener('click', () => { void disablePublicEndpoint(); });
   $('copyPublicMcpUrlBtn')?.addEventListener('click', async () => {
     const val = $('publicMcpUrlCode')?.textContent?.trim();
@@ -1173,12 +1243,17 @@ function initConnectPage() {
     showToast(t('copiedPrompt'));
   });
 
+  if (typeof chrome !== 'undefined') {
+    chrome.permissions?.onAdded?.addListener?.(() => { void refreshOptionalSitePermissions(); });
+    chrome.permissions?.onRemoved?.addListener?.(() => { void refreshOptionalSitePermissions(); });
+  }
+
   (async () => {
     const stored = await chrome.storage.local.get(['uiLanguage', 'acExtToken', 'acPairCode']).catch(() => ({}));
     lang = resolveConnectLocale(stored?.uiLanguage, navigator.language);
     if (typeof stored?.acExtToken === 'string') extToken = stored.acExtToken;
     applyStaticCopy();
-    await refreshBridgeState();
+    await Promise.all([refreshBridgeState(), refreshOptionalSitePermissions()]);
     if (typeof stored?.acPairCode === 'string' && stored.acPairCode && (!extToken || !lastStatus?.ok)) {
       startPolling();
     }

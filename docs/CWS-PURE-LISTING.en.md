@@ -1,17 +1,17 @@
-# Chrome Web Store Pure Listing Copy (v4.0.0 — Single-Purpose Edition)
+# Chrome Web Store Pure Listing Copy (v4.8.0 — Single-Purpose Edition)
 
-Use this listing copy together with **`agent-continue-4.0.0-cws-store.zip`** (built by `python scripts/package.py --cws-pure`).
+Use this listing copy together with **`agent-continue-4.8.0-cws-store.zip`** (built by `python scripts/package.py --cws-pure`).
 
 ## Single Purpose Statement (Chrome Web Store Privacy Tab)
-Schedule and send user-authored prompts to a single user-selected ChatGPT or Your dot web conversation, with local prompt queues, pause/resume controls, and optional routine confirmation assistance.
+Schedule and send user-authored prompts to a single user-selected ChatGPT, Your dot, or optionally authorized Google Gemini / Anthropic Claude web conversation, with local prompt queues, pause/resume controls, and optional routine confirmation assistance.
 
 ## Permission Justifications (Chrome Web Store Privacy Tab)
-- **`activeTab`**: Reads the currently active ChatGPT or Your dot tab URL only when the user opens the popup and chooses to bind that conversation.
-- **`scripting`**: Injects the content script and main-world editor commit helper strictly into the user-bound `https://chatgpt.com/*` conversation tab to insert and submit the user's configured prompt.
+- **`activeTab`**: Reads the currently active ChatGPT, Your dot, Gemini, or Claude tab URL only when the user opens the popup and chooses to bind that conversation.
+- **`scripting`**: Registers and injects content scripts and main-world editor commit helpers strictly into `https://chatgpt.com/*` (or optionally authorized `https://gemini.google.com/*` / `https://claude.ai/*` conversation tabs) to insert and submit the user's configured prompt.
 - **`storage`**: Persists the user's local prompt drafts, prompt queues, templates, schedule intervals, language/theme preferences, and sanitized activity logs locally in browser storage.
 - **`alarms`**: Schedules periodic wakeups in the Manifest V3 service worker so configured prompt intervals continue running in the background.
 - **`power` (optional)**: Requested only if the user explicitly checks "Prevent idle computer sleep while running" in Settings; released immediately when paused.
-- **Host permission (`https://chatgpt.com/*`)**: Required so the extension can detect composer readiness, submit scheduled prompts, and observe delivery receipts strictly on the user-selected ChatGPT or Your dot conversation.
+- **Host permission (`https://chatgpt.com/*`) & optional host permissions (`https://gemini.google.com/*`, `https://claude.ai/*`, `http://127.0.0.1:39140/*`)**: Install-time host access remains strictly `https://chatgpt.com/*`; Gemini and Claude site permissions are requested at runtime only on explicit user click to schedule existing conversations and opt into routine tool confirmations, and `127.0.0.1:39140` is requested only when connecting a local bridge.
 - **Remote code**: **No**, I am not using remote code. All JavaScript, CSS, HTML, and offline PDF.js parsing assets are bundled inside the extension package, and CSP restricts all directives strictly to `'self'`.
 
 ## Store Description (English)

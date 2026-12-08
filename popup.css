@@ -376,6 +376,9 @@ main::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); 
 .helper { font-size: 10px; color: var(--muted); line-height: 1.55; margin-top: 6px; }
 .target-card .helper { font-size: 10px; }
 .target-card select { font-size: 11px; padding: 6px 8px; }
+.optional-sites-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.optional-sites-tag { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.notice { overflow-wrap: anywhere; }
 .interval-line { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .interval-line label { margin: 0; font-size: 12px; }
 .interval-line input { width: 76px; font-family: Consolas, monospace; font-size: 18px; font-weight: 700; padding: 3px 6px; text-align: center; color: var(--green); }
