@@ -275,14 +275,11 @@ test('probeRelayUpgradeStatus inspects real loopback HTTP 401/503/101, opaque 10
 
 test('createWorkerRelayClient streams 2 MiB binary + SSE, supports req_cancel, and forces proxy isolation headers', async () => {
   const seenRequests = [];
-  let abortedObserved = false;
+  let slowAbortedObserved = false;
 
   const loopbackServer = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', c => chunks.push(c));
-    req.on('close', () => {
-      if (!res.writableEnded) abortedObserved = true;
-    });
     req.on('end', () => {
       const body = Buffer.concat(chunks);
       seenRequests.push({ method: req.method, url: req.url, headers: { ...req.headers }, bytes: body.length });
@@ -302,6 +299,12 @@ test('createWorkerRelayClient streams 2 MiB binary + SSE, supports req_cancel, a
         return;
       }
       if (req.url === '/slow') {
+        res.on('close', () => {
+          if (!res.writableEnded) slowAbortedObserved = true;
+        });
+        req.on('aborted', () => {
+          slowAbortedObserved = true;
+        });
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         res.write('part1');
         // Never ends unless destroyed via req_cancel
@@ -402,7 +405,7 @@ test('createWorkerRelayClient streams 2 MiB binary + SSE, supports req_cancel, a
     await new Promise(r => setTimeout(r, 30));
     ws.simulateMessage({ type: 'req_cancel', id: 'req-slow' });
     await new Promise(r => setTimeout(r, 40));
-    assert.equal(abortedObserved, true, 'req_cancel must destroy active loopback request');
+    assert.equal(slowAbortedObserved, true, 'req_cancel must destroy active /slow loopback response');
     const slowFrames = ws.sent.map(s => { try { return JSON.parse(s); } catch { return null; } }).filter(f => f?.id === 'req-slow');
     assert.equal(slowFrames.some(f => f.type === 'res_end'), false);
   } finally {

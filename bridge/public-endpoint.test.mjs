@@ -301,6 +301,99 @@ test('createPublicEndpointManager supports Quick Tunnel auto-restart, Named Tunn
     assert.equal(fs.existsSync(workerSecretPath), false, 'Superseded enable must not recreate deleted worker-relay-secret.txt');
     assert.equal(raceMgr.getState().enabled, false);
     assert.ok(updates.length >= 4);
+
+    // 8. Overlapping enable B immediately stops in-flight pending client A; failed second attempt preserves existing active client state updates; secret write failure stops candidate client
+    const lifeClients = [];
+    let nextBehavior = 'defer-then-open';
+    const lifeUpdates = [];
+    const lifeMgr = createPublicEndpointManager({
+      dataDir,
+      port: 39140,
+      platform: 'win32',
+      cloudflaredPath: fakeCloudflared,
+      tailscalePath: 'fake-tailscale',
+      spawn,
+      spawnSync: () => ({ status: 0, stdout: '{}', stderr: '' }),
+      onUpdate: st => lifeUpdates.push(st),
+      createWorkerRelayClient: opts => {
+        const entry = {
+          opts,
+          stopped: false,
+          resolveStart: null,
+          behavior: nextBehavior,
+          start() {
+            if (this.behavior === 'reject') {
+              return Promise.reject(new Error('worker_relay_auth_failed: bad secret'));
+            }
+            if (this.behavior === 'instant') {
+              return Promise.resolve({ url: opts.relayUrl, mcpUrl: `${opts.relayUrl}/mcp` });
+            }
+            return new Promise(resolve => {
+              this.resolveStart = () => resolve({ url: opts.relayUrl, mcpUrl: `${opts.relayUrl}/mcp` });
+            });
+          },
+          stop() {
+            this.stopped = true;
+          },
+        };
+        lifeClients.push(entry);
+        return entry;
+      },
+    });
+    // 8a: In-flight enable A is stopped immediately when enable B begins (before A resolves)
+    const enableA = lifeMgr.enable({
+      provider: 'cloudflare-worker',
+      relayUrl: 'https://agent-continue-relay.example.workers.dev',
+      relaySecret: 'worker_secret_overlap_a_minimum_32_characters',
+    });
+    await new Promise(r => setTimeout(r, 15));
+    const clientA = lifeClients[0];
+    assert.equal(clientA.stopped, false);
+    nextBehavior = 'instant';
+    const enableB = lifeMgr.enable({
+      provider: 'cloudflare-worker',
+      relayUrl: 'https://agent-continue-relay.example.workers.dev',
+      relaySecret: 'worker_secret_overlap_b_minimum_32_characters',
+    });
+    assert.equal(clientA.stopped, true, 'Superseded pending client A must be stopped immediately when enable B starts');
+    const stB = await enableB;
+    const clientB = lifeClients[1];
+    assert.equal(stB.state, 'running');
+    assert.equal(clientB.stopped, false);
+    clientA.resolveStart?.();
+    await assert.rejects(enableA, /public_endpoint_superseded/);
+
+    // 8b: Failed second enable attempt keeps existing active clientB running & preserves its onState updates
+    nextBehavior = 'reject';
+    await assert.rejects(
+      () => lifeMgr.enable({
+        provider: 'cloudflare-worker',
+        relayUrl: 'https://agent-continue-relay.example.workers.dev',
+        relaySecret: 'wrong_secret_value_minimum_32_characters_long',
+      }),
+      /worker_relay_auth_failed/,
+    );
+    assert.equal(clientB.stopped, false, 'Failed second enable must keep active clientB running');
+    clientB.opts.onState({ state: 'reconnecting', error: 'transient_drop', detail: 'Reconnecting...' });
+    assert.equal(lifeMgr.getState().state, 'reconnecting');
+    assert.equal(lifeMgr.getState().error, 'transient_drop');
+    clientB.opts.onState({ state: 'running', error: '', detail: 'Recovered' });
+    assert.equal(lifeMgr.getState().state, 'running');
+
+    // 8c: Secret persistence failure stops newly started candidate client cleanly
+    await lifeMgr.disable({ clearSecrets: true });
+    assert.equal(clientB.stopped, true);
+    nextBehavior = 'instant';
+    fs.mkdirSync(workerSecretPath);
+    await assert.rejects(
+      () => lifeMgr.enable({
+        provider: 'cloudflare-worker',
+        relayUrl: 'https://agent-continue-relay.example.workers.dev',
+        relaySecret: 'worker_secret_persist_fail_32_characters_long',
+      }),
+    );
+    assert.equal(lifeClients.at(-1).stopped, true, 'Candidate client must be stopped if saving secret throws');
+    fs.rmSync(workerSecretPath, { recursive: true, force: true });
   } finally {
     await mgr.stop({ clearSecrets: true });
     fs.rmSync(dataDir, { recursive: true, force: true });

@@ -116,6 +116,7 @@ export function createPublicEndpointManager(options = {}) {
   let pendingWorkerSeq = 0;
   let child = null;
   let workerRelayClient = null;
+  const pendingWorkerClients = new Set();
 
   let state = {
     enabled: false,
@@ -134,6 +135,14 @@ export function createPublicEndpointManager(options = {}) {
     state = { ...state, ...next };
     onUpdate({ ...state });
     return { ...state };
+  }
+
+  function stopPendingWorkerClients(exceptClient = null) {
+    for (const pending of [...pendingWorkerClients]) {
+      if (pending === exceptClient) continue;
+      pendingWorkerClients.delete(pending);
+      try { pending.stop(); } catch { /* ignore */ }
+    }
   }
 
   function clearRuntimeTimersAndChild() {
@@ -338,6 +347,7 @@ export function createPublicEndpointManager(options = {}) {
 
         pendingWorkerSeq += 1;
         runGeneration += 1;
+        stopPendingWorkerClients();
         clearRuntimeTimersAndChild();
         tailscaleExeUsed = tsExe;
 
@@ -382,9 +392,10 @@ export function createPublicEndpointManager(options = {}) {
 
         const seq = ++pendingWorkerSeq;
         const genAtStart = runGeneration;
-        let clientGenActive = false;
+        stopPendingWorkerClients();
         const makeRelay = options.createWorkerRelayClient ?? createWorkerRelayClient;
-        const client = makeRelay({
+        let client;
+        client = makeRelay({
           relayUrl: cleanUrl,
           relaySecret: effectiveSecret,
           localPort: port,
@@ -392,7 +403,7 @@ export function createPublicEndpointManager(options = {}) {
           initialBackoffMs: options.initialBackoffMs ?? 2000,
           maxBackoffMs: options.maxBackoffMs ?? 30000,
           onState(relayState) {
-            if (!clientGenActive || seq !== pendingWorkerSeq) return;
+            if (client !== workerRelayClient) return;
             emit({
               enabled: true,
               provider: 'cloudflare-worker',
@@ -407,23 +418,35 @@ export function createPublicEndpointManager(options = {}) {
           },
         });
 
+        pendingWorkerClients.add(client);
         try {
           await client.start();
         } catch (err) {
           try { client.stop(); } catch { /* ignore */ }
+          if (seq !== pendingWorkerSeq || genAtStart !== runGeneration) {
+            throw new Error('public_endpoint_superseded: Public endpoint configuration changed while connecting.');
+          }
           throw err;
+        } finally {
+          pendingWorkerClients.delete(client);
         }
         if (seq !== pendingWorkerSeq || genAtStart !== runGeneration) {
           try { client.stop(); } catch { /* ignore */ }
           throw new Error('public_endpoint_superseded: Public endpoint configuration changed while connecting.');
         }
 
-        if (suppliedSecret) writeSecretFile(workerSecretFile, suppliedSecret);
+        if (suppliedSecret) {
+          try {
+            writeSecretFile(workerSecretFile, suppliedSecret);
+          } catch (err) {
+            try { client.stop(); } catch { /* ignore */ }
+            throw err;
+          }
+        }
 
         teardownTailscaleFunnel();
         runGeneration += 1;
         clearRuntimeTimersAndChild();
-        clientGenActive = true;
         workerRelayClient = client;
         return emit({
           enabled: true,
@@ -460,6 +483,7 @@ export function createPublicEndpointManager(options = {}) {
         pendingWorkerSeq += 1;
         runGeneration += 1;
         const gen = runGeneration;
+        stopPendingWorkerClients();
         clearRuntimeTimersAndChild();
         emit({ enabled: true, provider, hostname: cleanHost, state: 'starting', url: '', mcpUrl: '', stable: true, error: '', detail: 'Starting Cloudflare Named Tunnel...' });
         spawnNamedTunnel(exe, cleanHost, effectiveToken, gen, initialBackoffMs);
@@ -475,6 +499,7 @@ export function createPublicEndpointManager(options = {}) {
       pendingWorkerSeq += 1;
       runGeneration += 1;
       const gen = runGeneration;
+      stopPendingWorkerClients();
       clearRuntimeTimersAndChild();
       emit({ enabled: true, provider: 'cloudflare-quick', hostname: '', state: 'starting', url: '', mcpUrl: '', stable: false, error: '', detail: 'Starting Cloudflare Quick Tunnel (ephemeral HTTPS URL)...' });
       try {
@@ -499,6 +524,7 @@ export function createPublicEndpointManager(options = {}) {
       pendingWorkerSeq += 1;
       runGeneration += 1;
       teardownTailscaleFunnel();
+      stopPendingWorkerClients();
       clearRuntimeTimersAndChild();
       if (clearSecrets) {
         try { fs.rmSync(tokenFile, { force: true }); } catch { /* ignore */ }

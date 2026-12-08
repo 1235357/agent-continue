@@ -894,6 +894,7 @@ export function createStreamableHttpBridge(options = {}) {
     const DOT_PROMPT = ${JSON.stringify(promptText)};
     let currentStatus = null;
     let pinVisible = false;
+    let userSelectedProvider = false;
     let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 
     const I18N = {
@@ -1082,7 +1083,7 @@ export function createStreamableHttpBridge(options = {}) {
       const peSelect = document.getElementById('publicProviderSelect');
       if (peStatusEl) peStatusEl.textContent = (pe.enabled ? (pe.state || 'starting') : (pe.state === 'error' ? 'error' : 'stopped')) + (pe.error ? (' · ' + pe.error) : '');
       if (peUrlEl) peUrlEl.textContent = pe.mcpUrl || (lang === 'zh' ? '未启用（需为 Gemini / Claude 开启公网 HTTPS）' : 'Disabled (enable for Gemini / Claude)');
-      if (peSelect && pe.provider && peSelect !== document.activeElement) peSelect.value = pe.provider;
+      if (peSelect && pe.provider && !userSelectedProvider && peSelect !== document.activeElement) peSelect.value = pe.provider;
     }
 
     async function refresh() {
@@ -1135,6 +1136,9 @@ export function createStreamableHttpBridge(options = {}) {
       lang = lang === 'zh' ? 'en' : 'zh';
       applyLocale();
     });
+    document.getElementById('publicProviderSelect').addEventListener('change', () => {
+      userSelectedProvider = true;
+    });
     document.getElementById('enablePublicBtn').addEventListener('click', async () => {
       try {
         const provider = document.getElementById('publicProviderSelect').value;
@@ -1144,6 +1148,7 @@ export function createStreamableHttpBridge(options = {}) {
           ? { enabled: true, provider, relayUrl: hostOrUrl, relaySecret: secretOrToken }
           : { enabled: true, provider, hostname: hostOrUrl, cloudflareToken: secretOrToken };
         const res = await api('POST', '/api/public-endpoint', payload);
+        userSelectedProvider = false;
         setFeedback('Public HTTPS MCP: ' + (res.publicEndpoint?.mcpUrl || res.publicEndpoint?.state || 'enabled'));
         await refresh();
       } catch (err) {
@@ -1155,6 +1160,7 @@ export function createStreamableHttpBridge(options = {}) {
     document.getElementById('disablePublicBtn').addEventListener('click', async () => {
       try {
         await api('POST', '/api/public-endpoint', { enabled: false });
+        userSelectedProvider = false;
         setFeedback('Public HTTPS MCP stopped.');
         await refresh();
       } catch (err) {
