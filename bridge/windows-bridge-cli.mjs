@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStreamableHttpBridge } from './streamable-http-server.mjs';
 import { detectAvailableTransports, startTunnelSupervisor } from './tunnel-supervisor.mjs';
+import { writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
 function defaultDataDir() {
@@ -28,6 +29,7 @@ export function parseBridgeCliArgs(argv) {
     openaiProfile: DEFAULT_OPENAI_PROFILE,
     tunnelId: '',
     apiKey: '',
+    pairCodeFile: '',
     allowDownload: true,
     skipPersistence: false,
     workspaceRoots: [],
@@ -47,6 +49,7 @@ export function parseBridgeCliArgs(argv) {
     else if (flag === '--openai-profile' || flag === '--profile') opts.openaiProfile = String(args[++i] || DEFAULT_OPENAI_PROFILE);
     else if (flag === '--tunnel-id') opts.tunnelId = String(args[++i] || '');
     else if (flag === '--api-key') opts.apiKey = String(args[++i] || '');
+    else if (flag === '--pair-code-file') opts.pairCodeFile = String(args[++i] || '');
     else if (flag === '--no-download') opts.allowDownload = false;
     else if (flag === '--skip-persistence') opts.skipPersistence = true;
     else if (flag === '--workspace') opts.workspaceRoots.push(path.resolve(String(args[++i] || '.')));
@@ -154,6 +157,17 @@ async function main() {
   }
 
   fs.mkdirSync(opts.dataDir, { recursive: true });
+  const pairFile = opts.pairCodeFile || process.env.AC_PAIR_CODE_FILE || '';
+  if (pairFile && fs.existsSync(pairFile)) {
+    try {
+      const code = fs.readFileSync(pairFile, 'utf8').trim();
+      if (code) writePairCodeFile(opts.dataDir, code);
+    } finally {
+      try { fs.unlinkSync(pairFile); } catch { /* ignore */ }
+    }
+  } else if (process.env.AC_PAIR && process.env.AC_PAIR.trim().length >= 16) {
+    writePairCodeFile(opts.dataDir, process.env.AC_PAIR.trim());
+  }
   let savedConfig = {};
   if (fs.existsSync(configFile)) {
     try { savedConfig = JSON.parse(fs.readFileSync(configFile, 'utf8')); } catch { savedConfig = {}; }

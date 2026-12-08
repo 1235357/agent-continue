@@ -51,6 +51,12 @@ setupInstallation = bindSetupInstallation(chrome, {
 /* @cws-device-end */
 
 const ALARM_NAME = 'agent-continue-heartbeat';
+const BRIDGE_HEAL_ALARM = 'ac-bridge-heal';
+const BRIDGE_ORIGIN = 'http://127.0.0.1:39140';
+const BRIDGE_HOST_PATTERN = 'http://127.0.0.1:39140/*';
+const BRIDGE_HEAL_INTERVAL_MIN = 5;
+const BRIDGE_REPAIR_COOLDOWN_MS = 15 * 60 * 1000;
+let bridgeHealInFlight = false;
 const DRAFT_CLEAR_MARKER = 'draftClearPending';
 const ACTIVATION_MARKER = 'pendingActivationRun';
 const PAUSE_MARKER = 'mostRecentPausedRun';
@@ -773,6 +779,99 @@ async function updateBadge(job) {
     await chrome.action.setBadgeBackgroundColor({ color: !job?.enabled ? '#64748B' : job.needsAttention ? '#B45F2A' : '#156C52' });
     await chrome.action.setTitle({ title: job ? `Agent Continue — ${job.statusText}` : t('Agent Continue — 选择 dot 或会话后开始') });
   } catch { /* Badge errors cannot authorize a send. */ }
+}
+async function syncBridgeHealAlarm() {
+  try {
+    const existing = await chrome.alarms?.get?.(BRIDGE_HEAL_ALARM);
+    if (!existing || existing.periodInMinutes !== BRIDGE_HEAL_INTERVAL_MIN) {
+      await chrome.alarms?.create?.(BRIDGE_HEAL_ALARM, { periodInMinutes: BRIDGE_HEAL_INTERVAL_MIN });
+    }
+  } catch { /* ignore */ }
+}
+async function scheduleAndRunBridgeHealIfPaired() {
+  try {
+    const stored = await chrome.storage?.local?.get?.(['acExtToken']).catch(() => null);
+    if (typeof stored?.acExtToken !== 'string' || !stored.acExtToken.trim()) return;
+    await syncBridgeHealAlarm();
+    await runBridgeSelfHealCheck();
+  } catch { /* ignore */ }
+}
+async function applyBridgeStatusBadge(okState) {
+  try {
+    const job = await getJob().catch(() => null);
+    if (job?.enabled) {
+      if (!okState && !job.needsAttention) {
+        await chrome.action.setBadgeText({ text: '!' });
+        await chrome.action.setBadgeBackgroundColor({ color: '#D97706' });
+      } else {
+        await updateBadge(job);
+      }
+      return;
+    }
+    await chrome.action.setBadgeText({ text: okState ? '' : '!' });
+    await chrome.action.setBadgeBackgroundColor({ color: okState ? '#156C52' : '#D97706' });
+  } catch { /* ignore */ }
+}
+function isBridgePayloadReady(payload) {
+  if (!payload || payload.ok !== true) return false;
+  if (payload.oneClick) return payload.oneClick.ok === true || payload.oneClick.tunnelReady === true;
+  return Boolean(payload.officialProfile?.valid && payload.tunnelMode);
+}
+async function runBridgeSelfHealCheck() {
+  if (bridgeHealInFlight) return;
+  bridgeHealInFlight = true;
+  try {
+    const stored = await chrome.storage?.local?.get?.(['acExtToken', 'acBridgeLastHealAt']).catch(() => null);
+    const token = typeof stored?.acExtToken === 'string' ? stored.acExtToken.trim() : '';
+    if (!token) return;
+    let granted = false;
+    try { granted = (await chrome.permissions?.contains?.({ origins: [BRIDGE_HOST_PATTERN] })) === true; } catch { granted = false; }
+    if (!granted) return;
+
+    const statusRes = await fetch(`${BRIDGE_ORIGIN}/ext/status`, {
+      method: 'GET',
+      headers: { 'X-Agent-Continue-Ext-Token': token },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!statusRes.ok) {
+      await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'unreachable', checkedAt: Date.now() } }).catch(() => undefined);
+      await applyBridgeStatusBadge(false);
+      return;
+    }
+    const statusData = await statusRes.json().catch(() => null);
+    if (isBridgePayloadReady(statusData)) {
+      await chrome.storage?.local?.set?.({
+        acBridgeHealth: { state: 'ok', checkedAt: Date.now(), tunnelId: statusData.officialProfile?.tunnelId || null },
+      }).catch(() => undefined);
+      await applyBridgeStatusBadge(true);
+      return;
+    }
+
+    const lastHealAt = Number(stored?.acBridgeLastHealAt || 0);
+    if (Date.now() - lastHealAt >= BRIDGE_REPAIR_COOLDOWN_MS) {
+      await chrome.storage?.local?.set?.({ acBridgeLastHealAt: Date.now() }).catch(() => undefined);
+      const repairRes = await fetch(`${BRIDGE_ORIGIN}/ext/repair`, {
+        method: 'POST',
+        headers: { 'X-Agent-Continue-Ext-Token': token },
+        signal: AbortSignal.timeout(60000),
+      }).catch(() => null);
+      const repairData = repairRes ? await repairRes.json().catch(() => null) : null;
+      const repaired = Boolean(repairRes?.ok && (repairData?.ok === true || repairData?.tunnelReady === true));
+      await chrome.storage?.local?.set?.({
+        acBridgeHealth: { state: repaired ? 'ok' : 'degraded', checkedAt: Date.now() },
+      }).catch(() => undefined);
+      await applyBridgeStatusBadge(repaired);
+      return;
+    }
+
+    await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'degraded', checkedAt: Date.now() } }).catch(() => undefined);
+    await applyBridgeStatusBadge(false);
+  } catch {
+    await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'unreachable', checkedAt: Date.now() } }).catch(() => undefined);
+    await applyBridgeStatusBadge(false);
+  } finally {
+    bridgeHealInFlight = false;
+  }
 }
 async function syncAlarm(job) {
   if (!job?.enabled) { await chrome.alarms.clear(ALARM_NAME); return; }
@@ -3167,6 +3266,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === BRIDGE_HEAL_ALARM) {
+    ensureInitialized().then(() => runBridgeSelfHealCheck()).catch(() => undefined);
+    return;
+  }
   /* @cws-device-start */
   if (alarm.name === OFFICIAL_RECOVERY_ALARM) {
     ensureInitialized().then(() => officialRecovery.runRecovery({ trigger: 'alarm' })).catch(() => undefined);
@@ -3317,22 +3420,26 @@ chrome.runtime.onStartup?.addListener?.(() => {
     /* @cws-device-start */
     await officialRecovery.runRecovery({ trigger: 'startup' }).catch(() => undefined);
     /* @cws-device-end */
-    const observed = await getJob();
-    if (!observed?.enabled || version !== intentVersion) return;
-    const running = await transact(async () => {
-      const job = await getJob();
-      if (!job?.enabled || version !== intentVersion) return false;
-      try { await syncAlarm(job); }
-      catch {
-        if (version === intentVersion) await pauseLocked(job, t('后台计时器不可用，未启动任务。'), 'scheduler-error',
-          jobLogContext(job, null, { code: 'alarm-unavailable', trigger: 'startup' }));
-        return false;
-      }
-      await updateBadge(job);
-      return version === intentVersion;
-    });
-    if (!running || version !== intentVersion) return;
-    if (version === intentVersion) setTimeout(() => runRound(false, null, version).catch(() => undefined), 2500);
+    try {
+      const observed = await getJob();
+      if (!observed?.enabled || version !== intentVersion) return;
+      const running = await transact(async () => {
+        const job = await getJob();
+        if (!job?.enabled || version !== intentVersion) return false;
+        try { await syncAlarm(job); }
+        catch {
+          if (version === intentVersion) await pauseLocked(job, t('后台计时器不可用，未启动任务。'), 'scheduler-error',
+            jobLogContext(job, null, { code: 'alarm-unavailable', trigger: 'startup' }));
+          return false;
+        }
+        await updateBadge(job);
+        return version === intentVersion;
+      });
+      if (!running || version !== intentVersion) return;
+      if (version === intentVersion) setTimeout(() => runRound(false, null, version).catch(() => undefined), 2500);
+    } finally {
+      void scheduleAndRunBridgeHealIfPaired();
+    }
   }).catch(() => undefined);
 });
 chrome.commands.onCommand.addListener(command => {
@@ -3359,8 +3466,13 @@ chrome.commands.onCommand.addListener(command => {
   });
 });
 
-chrome.runtime.onInstalled?.addListener?.(() => {
+chrome.runtime.onInstalled?.addListener?.(details => {
   ensureInitialized().then(async () => {
+    await syncBridgeHealAlarm().catch(() => undefined);
+    if (details?.reason === 'install') {
+      chrome.tabs?.create?.({ url: chrome.runtime.getURL('connect.html') })?.catch?.(() => undefined);
+    }
+    void runBridgeSelfHealCheck().catch(() => undefined);
     const tabs = await chrome.tabs.query({ url: 'https://chatgpt.com/*' }).catch(() => []);
     for (const tab of tabs) {
       if (!Number.isInteger(tab?.id) || tab.discarded || tab.frozen) continue;

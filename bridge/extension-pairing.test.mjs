@@ -1,0 +1,375 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  ALLOWED_EXTENSION_ORIGINS,
+  CWS_EXTENSION_ID,
+  DEV_EXTENSION_ID,
+  computeExtensionIdFromManifestKey,
+  writePairCodeFile,
+} from './extension-pairing.mjs';
+import {
+  classifyOpenAIKey,
+  discoverOrganizationId,
+  ensureTunnelForKey,
+  runOneClickSetupAndHeal,
+} from './one-click-engine.mjs';
+import { createStreamableHttpBridge } from './streamable-http-server.mjs';
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function makeTempDir(prefix = 'ac-ext-pair-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test('DEV_EXTENSION_ID matches manifest.json key derivation and CWS ID is allowlisted', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
+  const derived = computeExtensionIdFromManifestKey(manifest.key);
+  assert.equal(derived, DEV_EXTENSION_ID);
+  assert.ok(ALLOWED_EXTENSION_ORIGINS.includes(`chrome-extension://${CWS_EXTENSION_ID}`));
+  assert.ok(ALLOWED_EXTENSION_ORIGINS.includes(`chrome-extension://${DEV_EXTENSION_ID}`));
+});
+
+test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, origin-bound tokens, and secret-free status', async () => {
+  const dataDir = makeTempDir();
+  const profileDir = makeTempDir('ac-ext-prof-');
+  let clock = 1_700_000_000_000;
+  let runnerCalls = [];
+  let holdRunner = null;
+
+  const bridge = createStreamableHttpBridge({
+    dataDir,
+    profileDir,
+    port: 0,
+    now: () => clock,
+    onRunOneClick: async opts => {
+      runnerCalls.push(opts);
+      if (holdRunner) await holdRunner;
+      return {
+        ok: true,
+        needsInput: false,
+        tunnelId: opts.tunnelId || 'tunnel_mocked_12345',
+        mcpTools: 18,
+        tunnelReady: true,
+        persistenceState: 'Running',
+        doctor: { ok: true, passed: 12, failed: 0, skipped: 3 },
+        steps: [{ id: 'env', title: 'Environment Check', titleZh: '本机环境检查', status: 'pass', detail: 'OK' }],
+        summary: 'Mocked all green',
+        summaryZh: '模拟全绿通过',
+      };
+    },
+  });
+
+  const { port } = await bridge.start();
+  const base = `http://127.0.0.1:${port}`;
+  const devOrigin = `chrome-extension://${DEV_EXTENSION_ID}`;
+  const cwsOrigin = `chrome-extension://${CWS_EXTENSION_ID}`;
+
+  try {
+    // 1. Missing or non-allowlisted Origin must return 403 without CORS reflection
+    for (const badHeaders of [{}, { Origin: 'https://evil.example' }, { Origin: 'http://127.0.0.1:39140' }]) {
+      const res = await fetch(`${base}/ext/hello`, { headers: badHeaders });
+      assert.equal(res.status, 403);
+      assert.equal(res.headers.get('access-control-allow-origin'), null);
+      const body = await res.json();
+      assert.equal(body.error, 'extension_origin_not_allowed');
+    }
+
+    const badPreflight = await fetch(`${base}/ext/pair`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST' },
+    });
+    assert.equal(badPreflight.status, 403);
+    assert.equal(badPreflight.headers.get('access-control-allow-origin'), null);
+
+    // 2. Allowlisted preflight succeeds
+    const goodPreflight = await fetch(`${base}/ext/pair`, {
+      method: 'OPTIONS',
+      headers: { Origin: devOrigin, 'Access-Control-Request-Method': 'POST' },
+    });
+    assert.equal(goodPreflight.status, 204);
+    assert.equal(goodPreflight.headers.get('access-control-allow-origin'), devOrigin);
+
+    // 3. Initial /ext/hello shows unpaired and pairing closed
+    const helloClosed = await fetch(`${base}/ext/hello`, { headers: { Origin: devOrigin } });
+    assert.equal(helloClosed.status, 200);
+    assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
+    assert.deepEqual(await helloClosed.json(), {
+      bridge: true,
+      version: '4.2.0',
+      paired: false,
+      pairingOpen: false,
+      port,
+    });
+
+    // 4. Write pairing code -> hello reports pairingOpen: true; wrong code fails; expired code fails
+    const pairCode = 'abcdefghijklmnopqrstuvwxyz123456';
+    writePairCodeFile(dataDir, pairCode, clock);
+
+    const helloOpen = await (await fetch(`${base}/ext/hello`, { headers: { Origin: devOrigin } })).json();
+    assert.equal(helloOpen.pairingOpen, true);
+
+    const badCodeRes = await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode: 'wrong-code-value-1234567890' }),
+    });
+    assert.equal(badCodeRes.status, 403);
+
+    // Expired after 31 minutes
+    clock += 31 * 60 * 1000;
+    const helloExpired = await (await fetch(`${base}/ext/hello`, { headers: { Origin: devOrigin } })).json();
+    assert.equal(helloExpired.pairingOpen, false);
+    const expiredPair = await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode }),
+    });
+    assert.equal(expiredPair.status, 403);
+
+    // Reset clock within TTL -> pair succeeds once, replay fails
+    clock -= 30 * 60 * 1000;
+    const pairRes = await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode }),
+    });
+    assert.equal(pairRes.status, 200);
+    const { ok, token } = await pairRes.json();
+    assert.equal(ok, true);
+    assert.equal(typeof token, 'string');
+    assert.ok(token.length >= 32);
+
+    const replayPair = await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode }),
+    });
+    assert.equal(replayPair.status, 403);
+
+    // 5. /ext/status enforces valid token + matching Origin and omits operatorPin & clients
+    const noTokenStatus = await fetch(`${base}/ext/status`, { headers: { Origin: devOrigin } });
+    assert.equal(noTokenStatus.status, 403);
+    const wrongOriginTokenStatus = await fetch(`${base}/ext/status`, {
+      headers: { Origin: cwsOrigin, 'X-Agent-Continue-Ext-Token': token },
+    });
+    assert.equal(wrongOriginTokenStatus.status, 403);
+
+    const statusRes = await fetch(`${base}/ext/status`, {
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusJson = await statusRes.json();
+    assert.equal(statusJson.ok, true);
+    assert.equal('operatorPin' in statusJson, false);
+    assert.equal('clients' in statusJson, false);
+    assert.ok(statusJson.dotPrompt.includes('windows_powershell'));
+
+    // 6. /ext/one-click, /ext/repair (empty payload), /ext/pause, /ext/resume
+    const ocRes = await fetch(`${base}/ext/one-click`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey: 'sk-admin-unit', tunnelId: 'tunnel_mocked_12345' }),
+    });
+    assert.equal(ocRes.status, 200);
+    assert.equal((await ocRes.json()).ok, true);
+    assert.equal(runnerCalls.at(-1).apiKey, 'sk-admin-unit');
+
+    const repairRes = await fetch(`${base}/ext/repair`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey: 'should-be-ignored' }),
+    });
+    assert.equal(repairRes.status, 200);
+    assert.deepEqual(runnerCalls.at(-1), {});
+
+    // 409 in-flight lock
+    let release;
+    holdRunner = new Promise(r => { release = r; });
+    const inflightReq = fetch(`${base}/ext/repair`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    });
+    await new Promise(r => setTimeout(r, 25));
+    const conflictReq = await fetch(`${base}/ext/one-click`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(conflictReq.status, 409);
+    release();
+    holdRunner = null;
+    assert.equal((await inflightReq).status, 200);
+
+    const pauseRes = await fetch(`${base}/ext/pause`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    });
+    assert.equal((await pauseRes.json()).paused, true);
+    const resumeRes = await fetch(`${base}/ext/resume`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    });
+    assert.equal((await resumeRes.json()).paused, false);
+  } finally {
+    await bridge.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});
+
+test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for Admin keys, and handles fallback cleanly', async () => {
+  assert.equal(classifyOpenAIKey('sk-admin-123'), 'admin');
+  assert.equal(classifyOpenAIKey('sk-proj-456'), 'project');
+  assert.equal(classifyOpenAIKey('sk-legacy'), 'other');
+
+  // discoverOrganizationId prefers owner org in /v1/me, then falls back to /v1/organization/projects
+  const ownerOrg = await discoverOrganizationId({
+    apiKey: 'sk-admin-fake',
+    fetch: async url => {
+      if (url.endsWith('/v1/me')) {
+        return new Response(JSON.stringify({
+          orgs: { data: [{ id: 'org-reader', role: 'reader' }, { id: 'org-owner99', role: 'owner' }] },
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  assert.equal(ownerOrg, 'org-owner99');
+
+  const fallbackOrg = await discoverOrganizationId({
+    apiKey: 'sk-admin-fake',
+    fetch: async url => {
+      if (url.endsWith('/v1/me')) return new Response('{}', { status: 403 });
+      if (url.includes('/v1/organization/projects')) {
+        return new Response(JSON.stringify({ data: [{ id: 'proj_1', organization_id: 'org_projfallback' }] }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  assert.equal(fallbackOrg, 'org_projfallback');
+
+  const dataDir = makeTempDir('ac-auto-tun-data-');
+  const profileDir = makeTempDir('ac-auto-tun-prof-');
+  const fakeBin = path.join(dataDir, 'bin', process.platform === 'win32' ? 'tunnel-client.exe' : 'tunnel-client');
+  fs.mkdirSync(path.dirname(fakeBin), { recursive: true });
+  fs.writeFileSync(fakeBin, 'stub', 'utf8');
+  const { spawnSync: realSpawnSync } = await import('node:child_process');
+
+  const spawnedCalls = [];
+  let doctorAuthFail = false;
+  const mockSpawnSync = (exe, args, opts) => {
+    if (exe === fakeBin) {
+      spawnedCalls.push({ args, envHasKey: Boolean(opts?.env?.CONTROL_PLANE_API_KEY) });
+      if (args[0] === '--version') return { status: 0, stdout: 'tunnel-client v0.0.22\n', stderr: '' };
+      if (args[0] === 'admin' && args[1] === 'tunnels' && args[2] === 'create') {
+        assert.ok(args.includes('--organization-id'));
+        assert.ok(args.includes('org-autocreated'));
+        assert.equal(args.some(a => a.includes('sk-admin-fake-secret')), false, 'Plaintext admin key must never appear in CLI args');
+        return { status: 0, stdout: JSON.stringify({ id: 'tunnel_auto_987654' }), stderr: '' };
+      }
+      if (args[0] === 'admin' && args[1] === 'tunnels' && args[2] === 'get') {
+        if (args[3] === 'tunnel_gone_404') {
+          return { status: 1, stdout: JSON.stringify({ error: { status_code: 404, code: 'tunnel_not_found' } }), stderr: '' };
+        }
+        return { status: 0, stdout: JSON.stringify({ id: args[3], name: 'Agent Continue' }), stderr: '' };
+      }
+      if (args[0] === 'doctor') {
+        if (doctorAuthFail) {
+          return {
+            status: 1,
+            stdout: JSON.stringify({ checks: [{ id: 'control_plane_auth', status: 'FAIL' }] }),
+            stderr: '403 permission denied',
+          };
+        }
+        return {
+          status: 0,
+          stdout: JSON.stringify({ checks: [{ id: 'config_source', status: 'PASS' }, { id: 'tunnel_id', status: 'PASS' }] }),
+          stderr: '',
+        };
+      }
+    }
+    return realSpawnSync(exe, args, opts);
+  };
+
+  try {
+    // 1. Project key without existing tunnel requests tunnelId
+    const needTid = await runOneClickSetupAndHeal({
+      dataDir,
+      profileDir,
+      profile: 'auto-test',
+      apiKey: 'sk-proj-synthetic-key',
+      allowDownload: false,
+      skipPersistence: true,
+      spawnSync: mockSpawnSync,
+    });
+    assert.equal(needTid.ok, false);
+    assert.equal(needTid.needsInput, true);
+    assert.deepEqual(needTid.needs, ['tunnelId']);
+
+    // 2. Admin key auto-creates tunnel & configures everything without tunnelId!
+    const adminRes = await runOneClickSetupAndHeal({
+      dataDir,
+      profileDir,
+      profile: 'auto-test',
+      apiKey: 'sk-admin-fake-secret',
+      allowDownload: false,
+      skipPersistence: true,
+      createPollTimeoutMs: 50,
+      createPollIntervalMs: 1,
+      spawnSync: mockSpawnSync,
+      fetch: async url => {
+        if (String(url).endsWith('/v1/me')) {
+          return new Response(JSON.stringify({ orgs: { data: [{ id: 'org-autocreated', role: 'owner' }] } }), { status: 200 });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    assert.equal(adminRes.ok, true, JSON.stringify(adminRes));
+    assert.equal(adminRes.tunnelId, 'tunnel_auto_987654');
+    assert.equal(adminRes.steps.find(s => s.id === 'tunnel')?.status, 'fixed');
+    assert.ok(!JSON.stringify(adminRes).includes('sk-admin-fake-secret'));
+
+    // 3. Profile tunnel returning 404 is treated as missing (re-triggers auto/input)
+    const gone = await ensureTunnelForKey({
+      dataDir,
+      tunnelClientPath: fakeBin,
+      existingTunnelId: 'tunnel_gone_404',
+      apiKey: 'sk-proj-synthetic-key',
+      spawnSync: mockSpawnSync,
+    });
+    assert.equal(gone.ok, false);
+    assert.equal(gone.needsTunnelId, true);
+
+    // 4. Doctor auth failure after admin-key creation returns clear action_needed asking for runtime project key
+    doctorAuthFail = true;
+    const authNeeded = await runOneClickSetupAndHeal({
+      dataDir,
+      profileDir,
+      profile: 'auto-auth-fallback',
+      apiKey: 'sk-admin-fake-secret',
+      allowDownload: false,
+      skipPersistence: true,
+      createPollTimeoutMs: 50,
+      createPollIntervalMs: 1,
+      spawnSync: mockSpawnSync,
+      fetch: async url => {
+        if (String(url).endsWith('/v1/me')) {
+          return new Response(JSON.stringify({ orgs: { data: [{ id: 'org-autocreated', role: 'owner' }] } }), { status: 200 });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    assert.equal(authNeeded.ok, false);
+    assert.equal(authNeeded.needsInput, true);
+    assert.deepEqual(authNeeded.needs, ['apiKey']);
+    assert.equal(authNeeded.tunnelId, 'tunnel_auto_987654');
+    assert.equal(authNeeded.steps.find(s => s.id === 'doctor')?.status, 'action_needed');
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});

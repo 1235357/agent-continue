@@ -103,7 +103,15 @@ class PackageTests(unittest.TestCase):
         self.device_manifest = json.loads(self.manifest_path.read_bytes())
         stable = json.loads(self.manifest_path.read_bytes())
         stable["optional_permissions"].remove("nativeMessaging")
-        stable["content_security_policy"]["extension_pages"] = stable["content_security_policy"]["extension_pages"].split("; frame-src")[0]
+        stable["optional_host_permissions"] = [
+            item for item in stable.get("optional_host_permissions", [])
+            if item != package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"
+        ]
+        stable["content_security_policy"]["extension_pages"] = (
+            stable["content_security_policy"]["extension_pages"]
+            .replace(" " + package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN, "")
+            .split("; frame-src")[0]
+        )
         stable.pop("key", None)
         self.manifest_path.write_text(json.dumps(stable), encoding="utf-8")
         verifier_root = patch.object(package, "ROOT", self.root)
@@ -742,7 +750,7 @@ class PackageTests(unittest.TestCase):
         mutations.append(extra_optional)
         for before, after in (("127.0.0.1", "localhost"),
                               ("http://127.0.0.1:*", "http://*:*"),
-                              ("connect-src 'self'", "connect-src 'self' http://127.0.0.1:*"),
+                              ("connect-src 'self' http://127.0.0.1:39140", "connect-src 'self' http://127.0.0.1:*"),
                               ("frame-src 'self' http://127.0.0.1:*", "frame-src 'self'")):
             changed = json.loads(json.dumps(manifest))
             changed["content_security_policy"]["extension_pages"] = (
@@ -854,17 +862,18 @@ class PackageTests(unittest.TestCase):
             "https://objects.githubusercontent.com",
         ]
         desired = dict(manifest)
-        desired["optional_host_permissions"] = [origin + "/*" for origin in origins]
+        desired["optional_host_permissions"] = [origin + "/*" for origin in origins] + [package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"]
         desired["content_security_policy"] = dict(manifest["content_security_policy"])
         desired["content_security_policy"]["extension_pages"] = (
             "script-src 'self'; object-src 'self'; worker-src 'self'; "
-            f"connect-src 'self' {' '.join(origins)}; frame-src 'self' http://127.0.0.1:*"
+            f"connect-src 'self' {package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN} {' '.join(origins)}; frame-src 'self' http://127.0.0.1:*"
         )
         package.validate_windows_release(desired, "3.0.0")
         invalid = (
             {"optional_host_permissions": []},
             {"optional_host_permissions": ["<all_urls>"]},
-            {"optional_host_permissions": [origin + "/*" for origin in origins] + ["https://example.com/*"]},
+            {"optional_host_permissions": desired["optional_host_permissions"] + ["https://example.com/*"]},
+            {"optional_host_permissions": [origin + "/*" for origin in origins] + ["http://127.0.0.1/*"]},
             {"optional_host_permissions": ["https://github.com/releases/*"] + [origin + "/*" for origin in origins[1:]]},
             {"host_permissions": manifest["host_permissions"] + ["https://github.com/*"]},
             {"content_security_policy": {"extension_pages": "connect-src 'self' https:"}},

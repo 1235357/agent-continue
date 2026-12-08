@@ -452,6 +452,7 @@ jobs:
               ("bridge/Install-WindowsBridge.ps1", "bridge/Install-WindowsBridge.ps1"),
               ("bridge/AgentContinueBridgeTray.ps1", "bridge/AgentContinueBridgeTray.ps1"),
               ("bridge/Run-HiddenBridge.vbs", "bridge/Run-HiddenBridge.vbs"),
+              ("bridge/extension-pairing.mjs", "bridge/extension-pairing.mjs"),
               ("bridge/mcp-security.mjs", "bridge/mcp-security.mjs"),
               ("bridge/oauth-server.mjs", "bridge/oauth-server.mjs"),
               ("bridge/one-click-engine.mjs", "bridge/one-click-engine.mjs"),
@@ -474,7 +475,7 @@ jobs:
                   if arcname not in names:
                       raise SystemExit(f"Bridge archive missing {arcname}")
           PY
-          node --test bridge/bridge.test.mjs
+          node --test bridge/bridge.test.mjs bridge/extension-pairing.test.mjs
           xvfb-run -a env TEST_HEADED=1 node --test tests/cws-pure-tests.mjs
 
       - name: Generate and verify SHA-256 checksums

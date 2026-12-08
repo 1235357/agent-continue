@@ -8,6 +8,7 @@ export default {
   '提示词': 'Prompts',
   '设置': 'Settings',
   '设备管理': 'Manage devices',
+  '连接这台电脑': 'Connect this computer',
   '设备': 'Devices',
   'Windows 设备': 'Windows device',
   '设置 Windows': 'Set up Windows',

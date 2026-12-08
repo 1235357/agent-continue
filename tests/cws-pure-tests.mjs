@@ -29,10 +29,11 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
     execFileSync(pythonCmd, ['-m', 'zipfile', '-e', zipPath, unpacked], { cwd: root });
     const manifest = JSON.parse(fs.readFileSync(path.join(unpacked, 'manifest.json'), 'utf8'));
     assert.equal(manifest.key, undefined);
-    assert.equal(manifest.optional_host_permissions, undefined);
+    assert.deepEqual(manifest.optional_host_permissions, ['http://127.0.0.1:39140/*']);
     assert.deepEqual(manifest.optional_permissions, ['power']);
     assert.deepEqual(manifest.host_permissions, ['https://chatgpt.com/*']);
-    assert.equal(manifest.content_security_policy.extension_pages, "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self'");
+    assert.equal(manifest.content_security_policy.extension_pages, "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:39140; frame-src 'self'");
+    assert.equal(fs.existsSync(path.join(unpacked, 'connect.html')), true);
     assert.equal(fs.existsSync(path.join(unpacked, 'devices.html')), false);
     assert.equal(fs.existsSync(path.join(unpacked, 'setup.html')), false);
     assert.equal(fs.existsSync(path.join(unpacked, 'native')), false);
@@ -71,6 +72,7 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
       hasManageDevices: Boolean(document.getElementById('manageDevices')),
       hasSetupWindows: Boolean(document.getElementById('setupWindows')),
       hasCheckDeviceMcp: Boolean(document.getElementById('checkDeviceMcp')),
+      hasConnectComputer: Boolean(document.getElementById('connectComputer')),
       hasStartBtn: Boolean(document.getElementById('start')),
       hasUnlimitedBtn: Boolean(document.getElementById('enableUnlimitedMode')),
       overflowX: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
@@ -78,6 +80,7 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
     assert.equal(domAudit.hasManageDevices, false);
     assert.equal(domAudit.hasSetupWindows, false);
     assert.equal(domAudit.hasCheckDeviceMcp, false);
+    assert.equal(domAudit.hasConnectComputer, true);
     assert.equal(domAudit.hasStartBtn, true);
     assert.equal(domAudit.hasUnlimitedBtn, true);
     assert.equal(domAudit.overflowX, 0);
@@ -106,6 +109,30 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
     await page.waitForTimeout(150);
     const narrowOverflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
     assert.equal(narrowOverflow, 0, `Unexpected narrow horizontal overflow: ${narrowOverflow}px`);
+
+    // Verify connect.html in CWS Pure build (default English mode, zero overflow at 1280 & 380, zero console errors)
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.goto(`chrome-extension://${extId}/connect.html`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#copyInstallBtn', { timeout: 10000 });
+    const connectDesktopAudit = await page.evaluate(() => {
+      const cleaned = (document.body.innerText || '').replace(/简体中文/g, '');
+      return {
+        hasCjk: /[\u4e00-\u9fff]/.test(cleaned),
+        overflowX: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+        hasCopyBtn: Boolean(document.getElementById('copyInstallBtn')),
+        hasConfigureBtn: Boolean(document.getElementById('configureBtn')),
+      };
+    });
+    assert.equal(connectDesktopAudit.hasCopyBtn, true);
+    assert.equal(connectDesktopAudit.hasConfigureBtn, true);
+    assert.equal(connectDesktopAudit.hasCjk, false, 'Untranslated CJK text found in English connect.html');
+    assert.equal(connectDesktopAudit.overflowX, 0, `Horizontal overflow in connect.html 1280px: ${connectDesktopAudit.overflowX}px`);
+
+    await page.setViewportSize({ width: 380, height: 700 });
+    await page.waitForTimeout(150);
+    const connectNarrowOverflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+    assert.equal(connectNarrowOverflow, 0, `Horizontal overflow in connect.html 380px: ${connectNarrowOverflow}px`);
+
     assert.deepEqual(errors, [], `Console/page errors in CWS Pure MV3: ${errors.join('; ')}`);
   } finally {
     if (context) await context.close().catch(() => {});

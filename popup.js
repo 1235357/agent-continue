@@ -948,6 +948,12 @@ for (const [id, resource] of [['setupWindows', 'setup.html'], ['manageDevices', 
   });
 }
 /* @cws-device-end */
+$('connectComputer')?.addEventListener('click', async () => {
+  try {
+    if (loaded) await persistDraftNow().catch(() => undefined);
+    await openExtensionPage(chrome.runtime.getURL('connect.html'));
+  } catch { tell(t('无法打开电脑连接向导。'), true); }
+});
 $('expand').addEventListener('click', async () => {
   let target;
   try {

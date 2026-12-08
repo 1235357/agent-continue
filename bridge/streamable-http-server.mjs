@@ -5,7 +5,10 @@ import path from 'node:path';
 import { createWindowsFullMcpRuntime } from '../native/desktop-commander/windows-full-mcp.mjs';
 import { annotateToolDefinition, createSecurityGuard } from './mcp-security.mjs';
 import { createOAuth21Server } from './oauth-server.mjs';
+import { createExtensionPairing } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
+
+const BRIDGE_VERSION = '4.2.0';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'cf-connecting-ip', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user'];
@@ -118,6 +121,12 @@ export function createStreamableHttpBridge(options = {}) {
     allowedRedirectHosts: options.allowedRedirectHosts,
   });
 
+  const extPairing = createExtensionPairing({
+    dataDir,
+    now,
+    allowedExtensionOrigins: options.allowedExtensionOrigins,
+  });
+
   const security = createSecurityGuard({
     platform: options.platform ?? process.platform,
     homedir: options.homedir,
@@ -150,6 +159,76 @@ export function createStreamableHttpBridge(options = {}) {
     const provided = req.headers['x-bridge-local-token'];
     if (typeof provided !== 'string' || provided.length !== localControlToken.length) return false;
     return crypto.timingSafeEqual(Buffer.from(provided, 'utf8'), Buffer.from(localControlToken, 'utf8'));
+  }
+
+  function buildExtCorsHeaders(origin) {
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Agent-Continue-Ext-Token',
+      'Access-Control-Allow-Private-Network': 'true',
+      'Access-Control-Max-Age': '600',
+      'Vary': 'Origin',
+    };
+  }
+
+  function buildStatusPayload({ includeSecrets = false } = {}) {
+    const origin = publicBaseUrl || `http://127.0.0.1:${boundPort}`;
+    const prof = inspectOfficialProfile({ profile: openaiProfile, profileDir: options.profileDir });
+    const safeProfile = {
+      exists: prof.exists,
+      alias: prof.alias,
+      valid: prof.valid,
+      tunnelId: prof.tunnelId || null,
+      hasApiKeyRef: Boolean(prof.hasApiKeyRef),
+      hasFullMcp: Boolean(prof.hasFullMcp),
+      initGateEnabled: Boolean(prof.initGateEnabled),
+    };
+    const latestOc = typeof options.getLastOneClick === 'function' ? (options.getLastOneClick() || lastOneClick) : lastOneClick;
+    const payload = {
+      ok: true,
+      port: boundPort,
+      publicBaseUrl: origin,
+      mcpUrl: `${origin}/mcp`,
+      tunnelMode,
+      tunnelDetail,
+      officialProfile: safeProfile,
+      oneClick: latestOc,
+      security: security.getState(),
+      dotPrompt: buildDotMaintenancePrompt(`${origin}/mcp`),
+    };
+    if (includeSecrets) {
+      payload.operatorPin = oauth.getOperatorPin();
+      payload.clients = oauth.listClients();
+    }
+    return payload;
+  }
+
+  async function executeOneClick(res, reqPayload = {}, extraHeaders = {}) {
+    if (oneClickInFlight) {
+      return sendJson(res, 409, { ok: false, error: 'one_click_already_running' }, extraHeaders);
+    }
+    oneClickInFlight = true;
+    try {
+      const runner = typeof options.onRunOneClick === 'function'
+        ? options.onRunOneClick
+        : (opts => runOneClickSetupAndHeal({
+            dataDir,
+            profileDir: options.profileDir,
+            port: boundPort,
+            mode: tunnelMode,
+            profile: opts.profile || openaiProfile,
+            tunnelId: opts.tunnelId || '',
+            apiKey: opts.apiKey || '',
+            allowDownload: opts.allowDownload !== false,
+            skipPersistence: Boolean(opts.skipPersistence),
+          }));
+      const result = await runner(reqPayload || {});
+      lastOneClick = result;
+      return sendJson(res, 200, result, extraHeaders);
+    } finally {
+      oneClickInFlight = false;
+    }
   }
 
   async function processSingleJsonRpc(msg, principal) {
@@ -739,6 +818,77 @@ export function createStreamableHttpBridge(options = {}) {
     try {
       const url = new URL(req.url || '/', `http://127.0.0.1:${boundPort}`);
       const pathname = url.pathname;
+
+      // Extension Pairing & Control Endpoints (strict loopback + allowlisted chrome-extension:// Origin only)
+      if (pathname === '/ext' || pathname.startsWith('/ext/')) {
+        if (!isStrictlyLocalRequest(req)) {
+          return sendJson(res, 403, { ok: false, error: 'local_operator_only' });
+        }
+        const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+        if (!extPairing.isAllowedOrigin(reqOrigin)) {
+          return sendJson(res, 403, { ok: false, error: 'extension_origin_not_allowed' });
+        }
+        const extCors = buildExtCorsHeaders(reqOrigin);
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, extCors);
+          res.end();
+          return;
+        }
+        if (req.method === 'GET' && pathname === '/ext/hello') {
+          const hello = extPairing.getHelloState();
+          return sendJson(res, 200, {
+            bridge: true,
+            version: options.version ?? BRIDGE_VERSION,
+            paired: hello.paired,
+            pairingOpen: hello.pairingOpen,
+            port: boundPort,
+          }, extCors);
+        }
+        if (req.method === 'POST' && pathname === '/ext/pair') {
+          let body = {};
+          try {
+            const raw = await readBody(req, 16384);
+            if (raw && raw.trim()) body = JSON.parse(raw);
+          } catch {
+            return sendJson(res, 400, { ok: false, error: 'invalid_json_body' }, extCors);
+          }
+          const result = extPairing.pair(body?.pairCode, reqOrigin);
+          if (!result.ok) {
+            return sendJson(res, 403, { ok: false, error: result.error || 'invalid_or_expired_pair_code' }, extCors);
+          }
+          return sendJson(res, 200, { ok: true, token: result.token }, extCors);
+        }
+        const extToken = req.headers['x-agent-continue-ext-token'];
+        if (!extPairing.verifyToken(extToken, reqOrigin)) {
+          return sendJson(res, 403, { ok: false, error: 'invalid_extension_token' }, extCors);
+        }
+        if (req.method === 'GET' && pathname === '/ext/status') {
+          return sendJson(res, 200, buildStatusPayload({ includeSecrets: false }), extCors);
+        }
+        if (req.method === 'POST' && pathname === '/ext/one-click') {
+          let reqPayload = {};
+          try {
+            const raw = await readBody(req, 65536);
+            if (raw && raw.trim()) reqPayload = JSON.parse(raw);
+          } catch {
+            return sendJson(res, 400, { ok: false, error: 'invalid_json_body' }, extCors);
+          }
+          return await executeOneClick(res, reqPayload, extCors);
+        }
+        if (req.method === 'POST' && pathname === '/ext/repair') {
+          return await executeOneClick(res, {}, extCors);
+        }
+        if (req.method === 'POST' && pathname === '/ext/pause') {
+          security.setPaused(true);
+          return sendJson(res, 200, { ok: true, paused: true }, extCors);
+        }
+        if (req.method === 'POST' && pathname === '/ext/resume') {
+          security.setPaused(false);
+          return sendJson(res, 200, { ok: true, paused: false }, extCors);
+        }
+        return sendJson(res, 404, { ok: false, error: 'not_found' }, extCors);
+      }
+
       const cors = sendCorsHeaders(req);
 
       if (req.method === 'OPTIONS') {
@@ -875,37 +1025,9 @@ export function createStreamableHttpBridge(options = {}) {
           return sendJson(res, 403, { error: 'missing_local_control_token' });
         }
         if (req.method === 'GET' && pathname === '/api/status') {
-          const origin = publicBaseUrl || `http://127.0.0.1:${boundPort}`;
-          const prof = inspectOfficialProfile({ profile: openaiProfile });
-          const safeProfile = {
-            exists: prof.exists,
-            alias: prof.alias,
-            valid: prof.valid,
-            tunnelId: prof.tunnelId || null,
-            hasApiKeyRef: Boolean(prof.hasApiKeyRef),
-            hasFullMcp: Boolean(prof.hasFullMcp),
-            initGateEnabled: Boolean(prof.initGateEnabled),
-          };
-          const latestOc = typeof options.getLastOneClick === 'function' ? (options.getLastOneClick() || lastOneClick) : lastOneClick;
-          return sendJson(res, 200, {
-            ok: true,
-            port: boundPort,
-            publicBaseUrl: origin,
-            mcpUrl: `${origin}/mcp`,
-            tunnelMode,
-            tunnelDetail,
-            officialProfile: safeProfile,
-            oneClick: latestOc,
-            operatorPin: oauth.getOperatorPin(),
-            clients: oauth.listClients(),
-            security: security.getState(),
-            dotPrompt: buildDotMaintenancePrompt(`${origin}/mcp`),
-          });
+          return sendJson(res, 200, buildStatusPayload({ includeSecrets: true }));
         }
         if (req.method === 'POST' && pathname === '/api/one-click') {
-          if (oneClickInFlight) {
-            return sendJson(res, 409, { ok: false, error: 'one_click_already_running' });
-          }
           let reqPayload = {};
           try {
             const raw = await readBody(req, 65536);
@@ -913,26 +1035,7 @@ export function createStreamableHttpBridge(options = {}) {
           } catch {
             return sendJson(res, 400, { ok: false, error: 'invalid_json_body' });
           }
-          oneClickInFlight = true;
-          try {
-            const runner = typeof options.onRunOneClick === 'function'
-              ? options.onRunOneClick
-              : (opts => runOneClickSetupAndHeal({
-                  dataDir,
-                  port: boundPort,
-                  mode: tunnelMode,
-                  profile: opts.profile || openaiProfile,
-                  tunnelId: opts.tunnelId || '',
-                  apiKey: opts.apiKey || '',
-                  allowDownload: opts.allowDownload !== false,
-                  skipPersistence: Boolean(opts.skipPersistence),
-                }));
-            const result = await runner(reqPayload || {});
-            lastOneClick = result;
-            return sendJson(res, 200, result);
-          } finally {
-            oneClickInFlight = false;
-          }
+          return await executeOneClick(res, reqPayload);
         }
         if (req.method === 'GET' && pathname === '/api/audit') {
           const limit = Number(url.searchParams.get('limit') || 50);
@@ -969,6 +1072,7 @@ export function createStreamableHttpBridge(options = {}) {
     oauth,
     security,
     mcpRuntime,
+    pairing: extPairing,
     localControlToken,
     localTokenFile,
     setTunnelInfo({ mode, baseUrl, detail } = {}) {

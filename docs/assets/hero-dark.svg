@@ -39,7 +39,7 @@
   <!-- Title & Subtitle -->
   <text x="206" y="122" fill="#f8fafc" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="54" font-weight="800" letter-spacing="-1.2">Agent Continue</text>
   <rect x="612" y="86" width="84" height="32" rx="16" fill="#064e3b" stroke="#10b981" stroke-width="1.2"/>
-  <text x="654" y="107" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">v4.1.1</text>
+  <text x="654" y="107" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">v4.2.0</text>
 
   <text x="208" y="160" fill="#94a3b8" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="20" font-weight="500">
     Autonomous Prompt Scheduler for ChatGPT &amp; Your Dot  ·  OS-Persistent Windows + OpenSSH MCP Bridge

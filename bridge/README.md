@@ -28,13 +28,14 @@ irm https://github.com/1235357/agent-continue/releases/latest/download/install-b
 Or download **`agent-continue-windows-bridge.zip`** from [GitHub Releases](https://github.com/1235357/agent-continue/releases/latest), extract it, and double-click **`Install-AgentContinue-Bridge.cmd`** (from a local git clone, run `powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1`).
 
 This single command automatically:
-1. **Environment Check** — verifies Node.js (`>= 20`, auto-installs via `winget` if absent), PowerShell, and OpenSSH (`ssh.exe`).
-2. **Official Binary Auto-Install** — downloads & **SHA-256 verifies** `openai/tunnel-client v0.0.22` into `%LOCALAPPDATA%\AgentContinueBridge\bin\tunnel-client.exe`.
-3. **18-Tool MCP Profile Upgrade** — configures your `%APPDATA%\tunnel-client\<profile>.yaml` with `windows-full-mcp.mjs` and `mcp.stdio_send_initialized_notification: true` (auto-backing up prior profiles to `.yaml.bak`).
-4. **OS-Level Persistent Watchdog** — registers **`AgentContinue Bridge Daemon`** in Windows Task Scheduler (`AtLogOn` + `AtStartup` when elevated + infinite `RestartOnFailure`), consolidates legacy one-shot Startup shortcuts, and installs the System Tray Kill Switch.
-5. **Integrated Official Doctor & Auto-Heal** — runs `tunnel-client doctor --json`, verifies the 18-tool MCP stdio handshake, and starts/heals the live tunnel.
+1. **Environment Check** — verifies Node.js (`>= 20`, prefers zero-UAC portable Node.js LTS ZIP into `%LOCALAPPDATA%\AgentContinueBridge\node`, falling back to `winget` if needed), PowerShell, and OpenSSH (`ssh.exe`).
+2. **Official Binary Auto-Install** — downloads & **SHA-256 verifies** official `openai/tunnel-client v0.0.22` into `%LOCALAPPDATA%\AgentContinueBridge\bin\tunnel-client.exe`.
+3. **Extension Pairing (`/ext/*`) & Auto Tunnel Setup** — supports origin-allowlisted browser extension pairing (`connect.html`, single-use 30-minute pair codes) and automatic OpenAI Tunnel creation when an Admin API Key (`sk-admin-...`) is supplied.
+4. **18-Tool MCP Profile Upgrade** — configures your `%APPDATA%\tunnel-client\<profile>.yaml` with `windows-full-mcp.mjs` and `mcp.stdio_send_initialized_notification: true` (auto-backing up prior profiles to `.yaml.bak`).
+5. **OS-Level Persistent Watchdog** — registers **`AgentContinue Bridge Daemon`** in Windows Task Scheduler (`AtLogOn` + `AtStartup` when elevated + infinite `RestartOnFailure`), consolidates legacy one-shot Startup shortcuts, and installs the System Tray Kill Switch.
+6. **Integrated Official Doctor & Auto-Heal** — runs `tunnel-client doctor --json`, verifies the 18-tool MCP stdio handshake, and starts/heals the live tunnel.
 
-Open **`http://127.0.0.1:39140/ui`** anytime — on a brand-new PC, only **2 fields** are ever required (OpenAI Tunnel ID + API Key), followed by clicking **⚡ One-Click Auto-Setup, Doctor & Heal**.
+Open the extension's **Connect this computer** full-tab flow (or `http://127.0.0.1:39140/ui`) anytime — just paste your **OpenAI API Key** and click one button!
 
 ---
 

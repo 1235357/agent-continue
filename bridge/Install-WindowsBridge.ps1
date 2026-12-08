@@ -7,6 +7,7 @@ param(
   [string]$OpenAIProfile = 'private-research',
   [string]$TunnelId = '',
   [string]$ApiKey = '',
+  [string]$PairCode = '',
   [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'AgentContinueBridge'),
   [switch]$WorkspaceOnly,
   [string[]]$Workspace = @(),
@@ -37,27 +38,90 @@ if ($Uninstall) {
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptRoot
 
-# 1. Environment auto-check (Node.js >= 20; attempt silent winget install if missing)
-$nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
-if (-not $nodeCmd -and (Test-Path -LiteralPath "$env:ProgramFiles\nodejs\node.exe")) {
-  $nodeCmd = Get-Command "$env:ProgramFiles\nodejs\node.exe" -ErrorAction SilentlyContinue
+# 1. Environment auto-check (Node.js >= 20; prefer zero-UAC portable Node LTS ZIP, fallback to winget)
+function Test-NodeBinaryVersion {
+  param([string]$ExePath)
+  if (-not $ExePath -or -not (Test-Path -LiteralPath $ExePath)) { return $false }
+  try {
+    $verStr = (& $ExePath -p "process.versions.node.split('.')[0]" 2>$null | Select-Object -First 1)
+    return ([int]$verStr -ge 20)
+  } catch { return $false }
 }
-if (-not $nodeCmd) {
-  $wingetCmd = Get-Command winget.exe -ErrorAction SilentlyContinue
-  if ($wingetCmd) {
-    Write-Host 'Node.js not detected; installing OpenJS.NodeJS.LTS via winget...'
-    & $wingetCmd.Source install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements --silent | Out-Null
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-    $nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
-    if (-not $nodeCmd -and (Test-Path -LiteralPath "$env:ProgramFiles\nodejs\node.exe")) {
-      $nodeCmd = Get-Command "$env:ProgramFiles\nodejs\node.exe" -ErrorAction SilentlyContinue
+
+$nodeExe = $null
+$pathNode = Get-Command node.exe -ErrorAction SilentlyContinue
+if ($pathNode -and (Test-NodeBinaryVersion $pathNode.Source)) {
+  $nodeExe = $pathNode.Source
+}
+if (-not $nodeExe) {
+  $portableRoot = Join-Path $InstallDir 'node'
+  if (Test-Path -LiteralPath $portableRoot) {
+    $cand = Get-ChildItem -LiteralPath $portableRoot -Recurse -Filter 'node.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cand -and (Test-NodeBinaryVersion $cand.FullName)) {
+      $nodeExe = $cand.FullName
     }
   }
 }
-if (-not $nodeCmd) {
-  throw 'Node.js (>= 20) is required. Install Node.js LTS via: winget install OpenJS.NodeJS.LTS'
+if (-not $nodeExe -and (Test-NodeBinaryVersion "$env:ProgramFiles\nodejs\node.exe")) {
+  $nodeExe = "$env:ProgramFiles\nodejs\node.exe"
 }
-$nodeExe = $nodeCmd.Source
+
+if (-not $nodeExe) {
+  Write-Host 'Node.js >= 20 not detected; downloading portable Node.js LTS (no admin prompt required)...'
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $portableStage = Join-Path ([IO.Path]::GetTempPath()) ("ac-node-portable-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+  try {
+    New-Item -ItemType Directory -Path $portableStage -Force | Out-Null
+    $index = Invoke-RestMethod -Uri 'https://nodejs.org/dist/index.json' -TimeoutSec 20
+    $lts = $index | Where-Object {
+      $_.lts -ne $false -and [int](($_.version -replace '^v(\d+)\..*$', '$1')) -ge 22
+    } | Select-Object -First 1
+    if (-not $lts) {
+      $lts = $index | Where-Object { $_.lts -ne $false } | Select-Object -First 1
+    }
+    if (-not $lts) { throw 'Could not locate an LTS release in nodejs.org/dist/index.json' }
+    $ver = $lts.version
+    $archSlug = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $zipName = "node-$ver-win-$archSlug.zip"
+    $sumsText = (Invoke-WebRequest -Uri "https://nodejs.org/dist/$ver/SHASUMS256.txt" -UseBasicParsing -TimeoutSec 20).Content
+    $sumLine = ($sumsText -split "`r?`n") | Where-Object { $_ -match ("(^|\s)" + [Regex]::Escape($zipName) + '$') } | Select-Object -First 1
+    if (-not $sumLine) { throw "Checksum missing for $zipName" }
+    $expectedHash = ($sumLine.Trim() -split '\s+')[0].ToLowerInvariant()
+    $zipFile = Join-Path $portableStage $zipName
+    Invoke-WebRequest -Uri "https://nodejs.org/dist/$ver/$zipName" -OutFile $zipFile -UseBasicParsing -TimeoutSec 120
+    $actualHash = (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -cne $expectedHash) {
+      throw "SHA-256 verification failed for $zipName"
+    }
+    $nodeRoot = Join-Path $InstallDir 'node'
+    New-Item -ItemType Directory -Path $nodeRoot -Force | Out-Null
+    Expand-Archive -LiteralPath $zipFile -DestinationPath $nodeRoot -Force
+    $candidateExe = Join-Path $nodeRoot "node-$ver-win-$archSlug\node.exe"
+    if (Test-NodeBinaryVersion $candidateExe) {
+      $nodeExe = $candidateExe
+      Write-Host "Installed portable Node.js $ver ($archSlug) at $nodeExe (SHA-256 verified)."
+    }
+  } catch {
+    Write-Warning ("Portable Node.js LTS install failed ({0}); falling back to winget..." -f $_.Exception.Message)
+  } finally {
+    Remove-Item -LiteralPath $portableStage -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+if (-not $nodeExe) {
+  $wingetCmd = Get-Command winget.exe -ErrorAction SilentlyContinue
+  if ($wingetCmd) {
+    Write-Host 'Installing OpenJS.NodeJS.LTS via winget...'
+    & $wingetCmd.Source install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements --silent | Out-Null
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    $pathNode = Get-Command node.exe -ErrorAction SilentlyContinue
+    if ($pathNode -and (Test-NodeBinaryVersion $pathNode.Source)) { $nodeExe = $pathNode.Source }
+    elseif (Test-NodeBinaryVersion "$env:ProgramFiles\nodejs\node.exe") { $nodeExe = "$env:ProgramFiles\nodejs\node.exe" }
+  }
+}
+if (-not $nodeExe) {
+  throw 'Node.js (>= 20) is required. Install Node.js LTS or check internet connectivity.'
+}
 $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
 
 $appDir = Join-Path $InstallDir 'app'
@@ -67,6 +131,7 @@ New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
 New-Item -ItemType Directory -Path $mcpDst -Force | Out-Null
 
 $bridgeFiles = @(
+  'extension-pairing.mjs',
   'mcp-security.mjs',
   'oauth-server.mjs',
   'one-click-engine.mjs',
@@ -102,6 +167,25 @@ foreach ($ws in $Workspace) {
 $argLine = $cliArgs -join ' '
 $hiddenLauncher = Join-Path $bridgeDst 'Run-HiddenBridge.vbs'
 $daemonArgs = '//B //NoLogo "{0}" "{1}" {2}' -f $hiddenLauncher,$nodeExe,$argLine
+
+$effectivePair = if ($PairCode) { $PairCode.Trim() } elseif ($env:AC_PAIR) { $env:AC_PAIR.Trim() } else { '' }
+if ($effectivePair.Length -ge 16) {
+  New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($effectivePair))
+    $codeHash = ([BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+  } finally {
+    $sha.Dispose()
+  }
+  $pairingJson = (@{
+    codeSha256 = $codeHash
+    createdAt  = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  } | ConvertTo-Json -Compress) + "`n"
+  $pairingPath = Join-Path $InstallDir 'extension-pairing.json'
+  [System.IO.File]::WriteAllText($pairingPath, $pairingJson, [System.Text.UTF8Encoding]::new($false))
+  Write-Host 'Wrote one-time browser extension pairing challenge (SHA-256 hash only).'
+}
 
 # 2. Register OS-level persistent Windows Scheduled Task (AtLogOn + optional AtStartup when elevated + infinite RestartOnFailure)
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)

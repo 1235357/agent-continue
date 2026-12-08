@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v4.1.1)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v4.2.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/PRIVACY.md">Privacy</a> ·
@@ -33,10 +33,10 @@
 ---
 
 > [!TIP]
-> **v4.1.1 — Zero-Git Clean-PC 1-Line Install, Literal One-Click Setup, Official Doctor & OS-Level Reboot Watchdog:**
-> Agent Continue cleanly decouples into two purpose-built products:
-> 1. **Chrome Web Store Pure Extension (`--cws-pure`)** — zero `nativeMessaging`, zero GitHub host permissions, pure `'self'` CSP, focused solely on reliable background prompt scheduling for ChatGPT & Your Dot.
-> 2. **Standalone Windows Companion Bridge (`bridge/`)** — zero browser dependency, defaults to **OpenAI Official Managed Tunnel (`v0.0.22`)**, runs as a **Windows Task Scheduler persistent watchdog**, and bundles environment check, SHA-256 official binary auto-install, 18-tool Windows/SSH MCP setup, integrated official `tunnel-client doctor`, and auto-healing into **one single button** (you only enter your OpenAI Tunnel ID & API Key once).
+> **v4.2.0 — Browser-Driven 3-Step Full-Tab Setup, Automatic Tunnel Creation & Zero-UAC Portable Node:**
+> Agent Continue cleanly decouples into two purpose-built products that pair automatically in one click:
+> 1. **Chrome Web Store Extension (`--cws-pure`)** — zero `nativeMessaging`, optional `http://127.0.0.1:39140` local connector permission only, full-tab **Connect this computer** wizard (`connect.html`), and background self-heal monitoring alongside reliable background prompt scheduling.
+> 2. **Standalone Windows Companion Bridge (`bridge/`)** — zero browser dependency after pairing, portable zero-UAC Node.js LTS fallback, automatic OpenAI Tunnel creation from an Admin Key (`sk-admin-...`), integrated official `tunnel-client v0.0.22` + `doctor`, 18-tool Windows/SSH MCP, and OS-level Windows Task Scheduler watchdog across reboots.
 
 ---
 
@@ -90,7 +90,7 @@ flowchart LR
 
 | Capability | Product A · Chrome Web Store Pure | Product B · Standalone Windows Bridge | GitHub Full Edition |
 | --- | :---: | :---: | :---: |
-| **Target Package** | `agent-continue-4.1.1-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.1.1.zip` |
+| **Target Package** | `agent-continue-4.2.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-4.2.0.zip` |
 | **ChatGPT & Your Dot Background Scheduler** | ✅ | — *(OS Daemon)* | ✅ |
 | **Local PDF / DOCX / Markdown / HTML Import** | ✅ | — | ✅ |
 | **`nativeMessaging` Permission** | ❌ Zero *(CWS Pure)* | ❌ Zero *(No Browser Needed)* | Optional |
@@ -104,8 +104,16 @@ flowchart LR
 
 ## Quick Start
 
+### 3 Steps from the Extension (Recommended for Brand-New Windows PCs)
+
+Open **Agent Continue** in Chrome or Edge (fresh installs open [`connect.html`](https://github.com/1235357/agent-continue/blob/main/connect.html) automatically; or click **Connect this computer** in the popup):
+
+1. **Copy & Wake Local Connector** — click **Copy Install Command** (grants optional local `http://127.0.0.1:39140` permission), then press <kbd>Win</kbd>+<kbd>R</kbd> → <kbd>Ctrl</kbd>+<kbd>V</kbd> → <kbd>Enter</kbd>. Zero Git, zero UAC admin prompt, auto-pairs back to the browser tab.
+2. **Paste Your Own OpenAI API Key** — paste your OpenAI **Admin Key** (`sk-admin-...`) to auto-create the tunnel, install `tunnel-client v0.0.22`, configure the 18-tool Windows/SSH MCP, register Windows Task Scheduler persistence, and run official `doctor` in one click *(a regular Project Key reveals an optional Tunnel ID field on demand; your key is never stored in extension storage)*.
+3. **Authorize in ChatGPT** — click **Open ChatGPT Connector Settings** (`Developer mode` → `Create` → `Tunnel`), select your Tunnel ID, and click **Save**.
+
 ### 1. Install the Scheduler Extension (Chrome / Edge)
-- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download `agent-continue-4.1.1-cws-store.zip` / `agent-continue-4.1.1.zip` from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)**.
+- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download `agent-continue-4.2.0-cws-store.zip` / `agent-continue-4.2.0.zip` from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)**.
 - Open any ChatGPT or Your Dot tab on `chatgpt.com`, enter a prompt (or import local PDF/DOCX/MD), bind the target, and start. Pause anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd>.
 
 ### 2. Zero-Git One-Command Windows + OpenSSH MCP Bridge (OpenAI Official Default)

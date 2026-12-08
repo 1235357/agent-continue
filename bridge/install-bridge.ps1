@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Zero-Git One-Line Bootstrapper for Agent Continue Windows Bridge.
 .EXAMPLE
@@ -11,11 +11,15 @@ param(
   [string]$OpenAIProfile = 'private-research',
   [int]$Port = 39140,
   [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'AgentContinueBridge'),
+  [string]$PairCode = '',
   [switch]$NoOpenBrowser
 )
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$effectivePairCode = if ($PairCode) { $PairCode.Trim() } elseif ($env:AC_PAIR) { $env:AC_PAIR.Trim() } else { '' }
+if ($env:AC_PAIR) { $env:AC_PAIR = $null }
 
 $repo = '1235357/agent-continue'
 $base = if ($Version -eq 'latest') {
@@ -59,8 +63,16 @@ try {
     throw "Extracted archive is missing bridge\Install-WindowsBridge.ps1."
   }
   $passArgs = @('-Mode', $Mode, '-OpenAIProfile', $OpenAIProfile, '-Port', "$Port", '-InstallDir', $InstallDir)
-  if ($NoOpenBrowser) { $passArgs += '-NoOpenBrowser' }
+  if ($effectivePairCode) {
+    $passArgs += @('-PairCode', $effectivePairCode, '-NoOpenBrowser')
+  } elseif ($NoOpenBrowser) {
+    $passArgs += '-NoOpenBrowser'
+  }
   & $installer @passArgs
+  if ($effectivePairCode) {
+    Write-Host ''
+    Write-Host 'Done — return to your browser, Agent Continue will finish setup automatically.' -ForegroundColor Green
+  }
 } finally {
   Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 }

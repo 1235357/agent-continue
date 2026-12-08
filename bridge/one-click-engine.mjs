@@ -72,26 +72,6 @@ function toPosixCmdPath(p) {
   return String(p || '').replace(/\\/g, '/');
 }
 
-function resolveNodeExeForMcp(platform = process.platform, runSpawnSync = spawnSync) {
-  const exe = process.execPath;
-  if (platform !== 'win32') return exe;
-  // Use 8.3 short path when spaces exist so tunnel-client whitespace command splitting never breaks
-  if (/\s/.test(exe)) {
-    try {
-      const r = runSpawnSync('cmd.exe', ['/d', '/c', `for %I in ("${exe}") do @echo %~sI`], {
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 4000,
-      });
-      const shortPath = (r.stdout || '').trim().split(/\r?\n/)[0]?.trim();
-      if (shortPath && fs.existsSync(shortPath) && !/\s/.test(shortPath)) {
-        return toPosixCmdPath(shortPath);
-      }
-    } catch { /* fallback below */ }
-  }
-  return toPosixCmdPath(exe);
-}
-
 function resolveShortPathIfSpaced(filePath, platform = process.platform, runSpawnSync = spawnSync) {
   if (platform !== 'win32' || !/\s/.test(filePath)) return toPosixCmdPath(filePath);
   try {
@@ -111,6 +91,274 @@ function resolveShortPathIfSpaced(filePath, platform = process.platform, runSpaw
 function formatMcpArgPath(filePath, platform = process.platform, runSpawnSync = spawnSync) {
   const resolved = resolveShortPathIfSpaced(filePath, platform, runSpawnSync);
   return /\s/.test(resolved) ? `"${resolved}"` : resolved;
+}
+
+export function classifyOpenAIKey(key) {
+  const trimmed = typeof key === 'string' ? key.trim() : '';
+  if (trimmed.startsWith('sk-admin-')) return 'admin';
+  if (trimmed.startsWith('sk-proj-')) return 'project';
+  return 'other';
+}
+
+function readSecretFromRefOrLiteral(keyOrRef) {
+  const trimmed = typeof keyOrRef === 'string' ? keyOrRef.trim() : '';
+  if (!trimmed) return '';
+  if (trimmed.startsWith('file:')) {
+    const target = trimmed.slice(5);
+    try { return fs.readFileSync(target, 'utf8').trim(); } catch { return ''; }
+  }
+  if (trimmed.startsWith('env:')) {
+    const varName = trimmed.slice(4).trim();
+    return typeof process.env[varName] === 'string' ? process.env[varName].trim() : '';
+  }
+  return trimmed;
+}
+
+function extractFirstOrgIdFromObject(node) {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = extractFirstOrgIdFromObject(item);
+      if (found) return found;
+    }
+    return null;
+  }
+  for (const key of ['organization_id', 'org_id']) {
+    const val = node[key];
+    if (typeof val === 'string' && /^org[-_][a-zA-Z0-9]+$/.test(val.trim())) {
+      return val.trim();
+    }
+  }
+  if (typeof node.organization?.id === 'string' && /^org[-_][a-zA-Z0-9]+$/.test(node.organization.id.trim())) {
+    return node.organization.id.trim();
+  }
+  for (const val of Object.values(node)) {
+    if (val && typeof val === 'object') {
+      const found = extractFirstOrgIdFromObject(val);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+export async function discoverOrganizationId({
+  apiKey,
+  baseUrl = 'https://api.openai.com',
+  fetch: fetchImpl = globalThis.fetch,
+} = {}) {
+  const secret = readSecretFromRefOrLiteral(apiKey);
+  if (!secret || typeof fetchImpl !== 'function') return null;
+  const cleanBase = String(baseUrl || 'https://api.openai.com').replace(/\/+$/, '');
+  const headers = { Authorization: `Bearer ${secret}` };
+
+  try {
+    const meRes = await fetchImpl(`${cleanBase}/v1/me`, { headers, signal: AbortSignal.timeout(10000) });
+    if (meRes.ok) {
+      const me = await meRes.json().catch(() => null);
+      const orgs = Array.isArray(me?.orgs?.data) ? me.orgs.data : [];
+      const ownerOrg = orgs.find(o => String(o?.role || '').toLowerCase() === 'owner' && typeof o?.id === 'string' && o.id.trim());
+      const firstOrg = orgs.find(o => typeof o?.id === 'string' && o.id.trim());
+      if (ownerOrg) return ownerOrg.id.trim();
+      if (firstOrg) return firstOrg.id.trim();
+    }
+  } catch { /* fallback below */ }
+
+  try {
+    const projRes = await fetchImpl(`${cleanBase}/v1/organization/projects?limit=1`, { headers, signal: AbortSignal.timeout(10000) });
+    const headerOrg = typeof projRes.headers?.get === 'function' ? projRes.headers.get('openai-organization') : '';
+    if (projRes.ok) {
+      const data = await projRes.json().catch(() => null);
+      const fromBody = extractFirstOrgIdFromObject(data);
+      if (fromBody) return fromBody;
+    }
+    if (typeof headerOrg === 'string' && /^org[-_][a-zA-Z0-9]+$/.test(headerOrg.trim())) {
+      return headerOrg.trim();
+    }
+  } catch { /* ignore */ }
+
+  return null;
+}
+
+function parseJsonFromMixedOutput(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+function isTunnelNotFoundOutput(result) {
+  const combined = `${result?.stdout || ''}\n${result?.stderr || ''}`;
+  const parsed = parseJsonFromMixedOutput(combined);
+  if (parsed?.error?.status_code === 404 || parsed?.error?.code === 'not_found' || parsed?.error?.code === 'tunnel_not_found') {
+    return true;
+  }
+  return result?.status !== 0 && /\b404\b|not_found|tunnel_not_found|not found/i.test(combined);
+}
+
+export async function ensureTunnelForKey(options = {}) {
+  const dataDir = options.dataDir;
+  const tunnelClientPath = options.tunnelClientPath;
+  const runSpawnSync = options.spawnSync ?? spawnSync;
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const env = options.env ?? process.env;
+  const baseUrl = options.baseUrl || 'https://api.openai.com';
+  const existingTunnelId = typeof options.existingTunnelId === 'string' ? options.existingTunnelId.trim() : '';
+  const apiKey = typeof options.apiKey === 'string' ? options.apiKey.trim() : '';
+  const literalKey = readSecretFromRefOrLiteral(apiKey || options.existingApiKeyRef || '');
+  const keyClass = classifyOpenAIKey(literalKey);
+
+  // 1. Reuse existing tunnel ID when present (verify via `admin tunnels get`; treat explicit 404 as missing)
+  if (existingTunnelId) {
+    let verified = false;
+    let is404 = false;
+    if (tunnelClientPath && fs.existsSync(tunnelClientPath) && literalKey) {
+      const childEnv = { ...process.env, CONTROL_PLANE_API_KEY: literalKey, OPENAI_API_KEY: literalKey };
+      const getRes = runSpawnSync(tunnelClientPath, ['admin', 'tunnels', 'get', existingTunnelId, '--json'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15000,
+        env: childEnv,
+      });
+      if (getRes?.status === 0) {
+        const parsed = parseJsonFromMixedOutput(getRes.stdout);
+        if (!parsed?.error && (parsed?.id === existingTunnelId || !parsed?.id)) {
+          verified = true;
+        }
+      } else if (isTunnelNotFoundOutput(getRes)) {
+        is404 = true;
+      }
+    }
+    if (!is404) {
+      return {
+        ok: true,
+        action: verified ? 'verified' : 'reused',
+        tunnelId: existingTunnelId,
+        verified,
+        detail: verified
+          ? `Verified existing OpenAI Tunnel (${existingTunnelId}).`
+          : `Using configured OpenAI Tunnel (${existingTunnelId}).`,
+      };
+    }
+  }
+
+  if (!literalKey) {
+    return {
+      ok: false,
+      needsApiKey: true,
+      needsTunnelId: false,
+      detail: 'OpenAI API Key is required.',
+    };
+  }
+
+  // 2. Non-admin runtime/project keys cannot create tunnels automatically
+  if (keyClass !== 'admin') {
+    return {
+      ok: false,
+      needsTunnelId: true,
+      detail: 'Project API key cannot auto-create a tunnel; enter an existing Tunnel ID (or use an Admin Key sk-admin-...).',
+    };
+  }
+
+  // 3. Admin key auto-creates an OpenAI tunnel and waits until visible
+  if (!tunnelClientPath || !fs.existsSync(tunnelClientPath)) {
+    return {
+      ok: false,
+      error: 'tunnel_client_missing',
+      detail: 'Official tunnel-client binary is required before auto-creating a tunnel.',
+    };
+  }
+
+  const orgId = (typeof options.organizationId === 'string' && options.organizationId.trim())
+    || await discoverOrganizationId({ apiKey: literalKey, baseUrl, fetch: fetchImpl });
+  if (!orgId) {
+    return {
+      ok: false,
+      needsOrgId: true,
+      needsTunnelId: true,
+      detail: 'Could not discover OpenAI Organization ID from this Admin Key; provide a Tunnel ID or check admin permissions.',
+    };
+  }
+
+  if (!dataDir) throw new Error('dataDir_required_for_admin_key_file');
+  const secretsDir = path.join(dataDir, 'secrets');
+  fs.mkdirSync(secretsDir, { recursive: true });
+  const adminKeyFile = path.join(secretsDir, 'openai-admin-key.txt');
+  fs.writeFileSync(adminKeyFile, literalKey + '\n', { encoding: 'utf8', mode: 0o600 });
+  protectSecretFileWindows(adminKeyFile, runSpawnSync);
+
+  const hostLabel = String(env.COMPUTERNAME || os.hostname() || 'Windows')
+    .replace(/[^a-zA-Z0-9._-]/g, '-')
+    .slice(0, 32) || 'Windows';
+
+  const createArgs = [
+    'admin', 'tunnels', 'create',
+    '--name', `Agent Continue - ${hostLabel}`,
+    '--description', 'Agent Continue Windows bridge',
+    '--organization-id', orgId,
+    '--json',
+    '--admin-key', `file:${adminKeyFile}`,
+  ];
+  const createRes = runSpawnSync(tunnelClientPath, createArgs, {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 25000,
+  });
+  const createOut = `${createRes?.stdout || ''}\n${createRes?.stderr || ''}`;
+  const createdJson = parseJsonFromMixedOutput(createRes?.stdout) || parseJsonFromMixedOutput(createOut);
+  const newTunnelId = createdJson?.id
+    || createdJson?.tunnel?.id
+    || (/\b(tunnel_[a-zA-Z0-9_-]{6,128})\b/.exec(createOut)?.[1] ?? '');
+
+  if (createRes?.status !== 0 || !/^tunnel_[a-zA-Z0-9_-]{6,128}$/.test(newTunnelId)) {
+    const safeErr = createdJson?.error?.message || createdJson?.error?.code || `exit ${createRes?.status}`;
+    return {
+      ok: false,
+      error: 'tunnel_create_failed',
+      detail: `Failed to auto-create OpenAI Tunnel (${String(safeErr).slice(0, 180)}).`,
+    };
+  }
+
+  const pollTimeoutMs = Number.isFinite(options.createPollTimeoutMs) ? options.createPollTimeoutMs : 45000;
+  const pollIntervalMs = Number.isFinite(options.createPollIntervalMs) ? options.createPollIntervalMs : 3000;
+  const deadline = Date.now() + Math.max(0, pollTimeoutMs);
+  let readyVisible = false;
+  let attempts = 0;
+
+  while (attempts === 0 || Date.now() < deadline) {
+    attempts += 1;
+    const getRes = runSpawnSync(tunnelClientPath, [
+      'admin', 'tunnels', 'get', newTunnelId, '--json',
+    ], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15000,
+      env: { ...process.env, CONTROL_PLANE_API_KEY: literalKey, OPENAI_API_KEY: literalKey },
+    });
+    const parsedGet = parseJsonFromMixedOutput(getRes?.stdout);
+    if (getRes?.status === 0 && parsedGet && !parsedGet.error && (parsedGet.id === newTunnelId || !parsedGet.id)) {
+      readyVisible = true;
+      break;
+    }
+    if (Date.now() + pollIntervalMs > deadline) break;
+    if (pollIntervalMs > 0) await new Promise(r => setTimeout(r, pollIntervalMs));
+  }
+
+  return {
+    ok: true,
+    action: 'created',
+    tunnelId: newTunnelId,
+    organizationId: orgId,
+    verified: readyVisible,
+    detail: readyVisible
+      ? `Created & verified OpenAI Tunnel ${newTunnelId} (org: ${orgId}).`
+      : `Created OpenAI Tunnel ${newTunnelId} (org: ${orgId}); propagation pending.`,
+  };
 }
 
 export function detectEnvironment(options = {}) {
@@ -448,7 +696,7 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
   }
 
   const mcpScript = options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir);
-  const nodeCmd = formatMcpArgPath(resolveNodeExeForMcp(platform, runSpawnSync), platform, runSpawnSync);
+  const nodeCmd = formatMcpArgPath(process.execPath, platform, runSpawnSync);
   const scriptCmd = formatMcpArgPath(mcpScript, platform, runSpawnSync);
   const desiredCommand = `${nodeCmd} ${scriptCmd}`;
 
@@ -769,15 +1017,121 @@ export async function runOneClickSetupAndHeal(options = {}) {
     version: binaryRes.version,
   });
 
-  // Step 3: Profile & 18-tool Windows MCP auto-config
+  // Step 3: Resolve or auto-create OpenAI Tunnel ID from API Key
+  const profileDir = options.profileDir ?? resolveProfileDir(options.env ?? process.env, options.platform ?? process.platform);
+  const existingProfile = inspectOfficialProfile({ profile, profileDir, env: options.env, platform: options.platform });
+  const inputTunnelId = typeof options.tunnelId === 'string' ? options.tunnelId.trim() : '';
+  const inputApiKey = typeof options.apiKey === 'string' ? options.apiKey.trim() : '';
+  const effectiveKeyRef = inputApiKey || (existingProfile.parsed?.control_plane?.api_key || '');
+  const resolvedKeyLiteral = readSecretFromRefOrLiteral(effectiveKeyRef);
+  const isAdminKey = classifyOpenAIKey(resolvedKeyLiteral) === 'admin';
+
+  if (inputTunnelId && !/^tunnel_[a-zA-Z0-9_-]{6,128}$/.test(inputTunnelId)) {
+    steps.push({
+      id: 'tunnel',
+      title: 'OpenAI Tunnel Auto-Create / Verify',
+      titleZh: 'OpenAI 隧道自动创建/校验',
+      status: 'fail',
+      detail: 'Invalid Tunnel ID format (must start with tunnel_).',
+    });
+    return {
+      ok: false,
+      needsInput: true,
+      needs: ['tunnelId'],
+      durationMs: Date.now() - startedAt,
+      profile,
+      mode,
+      steps,
+      doctor: null,
+      mcpTools: 0,
+      summary: 'Invalid Tunnel ID format. Enter a valid tunnel_... ID.',
+      summaryZh: 'Tunnel ID 格式无效（需以 tunnel_ 开头），请重新输入。',
+    };
+  }
+
+  let tunnelRes = { ok: false, needsApiKey: true };
+  if (!resolvedKeyLiteral) {
+    steps.push({
+      id: 'tunnel',
+      title: 'OpenAI Tunnel Auto-Create / Verify',
+      titleZh: 'OpenAI 隧道自动创建/校验',
+      status: 'action_needed',
+      detail: 'Enter your OpenAI API Key to auto-configure everything.',
+    });
+    return {
+      ok: false,
+      needsInput: true,
+      needs: ['apiKey'],
+      durationMs: Date.now() - startedAt,
+      profile,
+      mode,
+      tunnelId: inputTunnelId || existingProfile.tunnelId || null,
+      steps,
+      doctor: null,
+      mcpTools: 0,
+      summary: 'Environment & official tunnel-client ready. Enter your OpenAI API Key to continue.',
+      summaryZh: '本机环境与官方客户端已就绪，请填入你的 OpenAI API Key 完成一键接通。',
+    };
+  }
+
+  tunnelRes = await ensureTunnelForKey({
+    ...options,
+    dataDir,
+    profileDir,
+    tunnelClientPath: binaryRes.path,
+    existingTunnelId: inputTunnelId || existingProfile.tunnelId || '',
+    apiKey: inputApiKey,
+    existingApiKeyRef: effectiveKeyRef,
+  });
+
+  if (!tunnelRes.ok) {
+    const needs = [];
+    if (tunnelRes.needsApiKey) needs.push('apiKey');
+    if (tunnelRes.needsTunnelId) needs.push('tunnelId');
+    steps.push({
+      id: 'tunnel',
+      title: 'OpenAI Tunnel Auto-Create / Verify',
+      titleZh: 'OpenAI 隧道自动创建/校验',
+      status: needs.length ? 'action_needed' : 'fail',
+      detail: tunnelRes.detail,
+    });
+    return {
+      ok: false,
+      needsInput: needs.length > 0,
+      needs,
+      durationMs: Date.now() - startedAt,
+      profile,
+      mode,
+      tunnelId: existingProfile.tunnelId || null,
+      steps,
+      doctor: null,
+      mcpTools: 0,
+      summary: tunnelRes.detail,
+      summaryZh: tunnelRes.needsTunnelId
+        ? '当前使用的是普通 Project Key，无法自动新建隧道；请补充填入已有 Tunnel ID，或改用 Admin Key（sk-admin-...）全自动创建。'
+        : tunnelRes.detail,
+    };
+  }
+
+  steps.push({
+    id: 'tunnel',
+    title: 'OpenAI Tunnel Auto-Create / Verify',
+    titleZh: 'OpenAI 隧道自动创建/校验',
+    status: tunnelRes.action === 'created' ? 'fixed' : 'pass',
+    detail: tunnelRes.detail,
+    tunnelId: tunnelRes.tunnelId,
+  });
+
+  // Step 4: Profile & 18-tool Windows MCP auto-config
   let profileRes;
   try {
     profileRes = configureOrUpgradeOfficialProfile({
       ...options,
       dataDir,
+      profileDir,
       profile,
-      tunnelId: options.tunnelId,
-      apiKey: options.apiKey,
+      tunnelId: tunnelRes.tunnelId,
+      apiKey: inputApiKey,
     });
   } catch (err) {
     profileRes = { ok: false, needsInput: false, detail: String(err?.message || err) };
@@ -789,18 +1143,20 @@ export async function runOneClickSetupAndHeal(options = {}) {
       title: 'OpenAI Tunnel Profile & 18-Tool MCP',
       titleZh: 'OpenAI 隧道配置与 18 工具 MCP',
       status: 'action_needed',
-      detail: 'Enter your OpenAI Tunnel ID and API Key below to finish 1-click setup.',
+      detail: profileRes.detail || 'OpenAI Tunnel ID and API Key are required.',
     });
     return {
       ok: false,
       needsInput: true,
+      needs: !profileRes.hasApiKey && !profileRes.hasTunnelId ? ['apiKey', 'tunnelId'] : (!profileRes.hasApiKey ? ['apiKey'] : ['tunnelId']),
       durationMs: Date.now() - startedAt,
       profile,
       mode,
       steps,
       doctor: null,
       mcpTools: 0,
-      summary: 'Environment & official tunnel-client ready. Fill in OpenAI Tunnel ID & API Key to complete 1-click setup.',
+      summary: profileRes.detail,
+      summaryZh: '请补充缺失的配置信息以完成一键配置。',
     };
   }
 
@@ -813,7 +1169,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     tunnelId: profileRes.tunnelId || null,
   });
 
-  // Step 4: OS-level persistent service (Scheduled Task)
+  // Step 5: OS-level persistent service (Scheduled Task)
   const persistRes = options.skipPersistence
     ? { ok: true, action: 'skipped', mechanism: 'test', state: 'Skipped', detail: 'Persistence check skipped.' }
     : ensureWindowsPersistenceTask({ ...options, dataDir, port, profile, mode });
@@ -826,7 +1182,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     state: persistRes.state,
   });
 
-  // Step 5: 18-Tool MCP Handshake + Official `tunnel-client doctor --json`
+  // Step 6: 18-Tool MCP Handshake + Official `tunnel-client doctor --json`
   const mcpCheck = verifyMcp18ToolsHandshake({ ...options, dataDir });
   steps.push({
     id: 'mcp',
@@ -855,9 +1211,48 @@ export async function runOneClickSetupAndHeal(options = {}) {
 
   const doctorRes = runOfficialDoctorJson({
     ...options,
+    profileDir,
     tunnelClientPath: binaryRes.path,
     profile,
   });
+
+  const isAuthFailureWithAdminKey = isAdminKey
+    && !doctorRes.ok
+    && ((doctorRes.failedIds || []).some(id => /auth|key|control|permission|tunnel/i.test(id))
+      || /401|403|unauthorized|permission|admin/i.test(doctorRes.detail || ''));
+
+  if (isAuthFailureWithAdminKey) {
+    const actionMsg = `Admin key created tunnel ${profileRes.tunnelId}; add a runtime Project Key (sk-proj-...) with Tunnels Read+Use.`;
+    steps.push({
+      id: 'doctor',
+      title: 'Integrated Official Doctor & Live Tunnel',
+      titleZh: '集成官方 Doctor 与实时隧道健康',
+      status: 'action_needed',
+      detail: actionMsg,
+      passed: doctorRes.passed,
+      failed: doctorRes.failed,
+      skipped: doctorRes.skipped,
+    });
+    return {
+      ok: false,
+      needsInput: true,
+      needs: ['apiKey'],
+      healed,
+      durationMs: Date.now() - startedAt,
+      profile,
+      mode,
+      tunnelId: profileRes.tunnelId || null,
+      tunnelClientVersion: binaryRes.version || null,
+      mcpTools: mcpCheck.tools,
+      tunnelReady: health.ready,
+      mcpHealth: health.mcpState,
+      persistenceState: persistRes.state,
+      doctor: doctorRes,
+      steps,
+      summary: actionMsg,
+      summaryZh: `已用 Admin Key 自动创建隧道（${profileRes.tunnelId}）；请再填入一个具备 Tunnels Read+Use 权限的 Project Key（sk-proj-...）完成运行时授权。`,
+    };
+  }
 
   steps.push({
     id: 'doctor',
@@ -881,6 +1276,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
   return {
     ok: allGreen,
     needsInput: false,
+    needs: [],
     healed,
     durationMs: Date.now() - startedAt,
     profile,

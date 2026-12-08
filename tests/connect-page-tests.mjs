@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+import {
+  BRIDGE_ORIGIN,
+  buildInstallCommand,
+  generatePairCode,
+  isBridgeStatusReady,
+  resolveConnectLocale,
+} from '../connect.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static guards', () => {
+  for (let i = 0; i < 20; i++) {
+    const code = generatePairCode();
+    assert.match(code, /^[A-Za-z0-9_-]{32}$/);
+    const cmd = buildInstallCommand(code);
+    assert.ok(cmd.length <= 259, `Command too long for Win+R: ${cmd.length}`);
+    assert.ok(cmd.startsWith('powershell -NoP -EP Bypass -c "'));
+    assert.ok(cmd.includes('install-bridge.ps1|iex'));
+  }
+
+  assert.equal(resolveConnectLocale(undefined, 'zh-CN'), 'zh_CN');
+  assert.equal(resolveConnectLocale(undefined, 'en-US'), 'en');
+  assert.equal(resolveConnectLocale('en', 'zh-CN'), 'en');
+  assert.equal(isBridgeStatusReady({ ok: true, oneClick: { ok: true, tunnelReady: true } }), true);
+  assert.equal(isBridgeStatusReady({ ok: true, oneClick: { ok: false, tunnelReady: false } }), false);
+
+  const connectJs = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
+  const connectHtml = fs.readFileSync(path.join(root, 'connect.html'), 'utf8');
+  assert.equal(/window\.open\s*\(|windows\.create/.test(connectJs + connectHtml), false, 'connect page must never open popups');
+  assert.equal(/chrome\.storage\.(?:local|session)\.set\([^)]*apiKey/.test(connectJs), false, 'API key must never be stored in extension storage');
+  for (const banned of ['nativeMessaging', 'install.ps1', 'install-administrator.ps1', 'devices.html', 'setup.html']) {
+    if (banned === 'install.ps1') {
+      // install-bridge.ps1 is allowed; bare install.ps1 is banned
+      assert.equal(/(?<![\w-])install\.ps1/.test(connectJs + connectHtml), false);
+    } else {
+      assert.equal((connectJs + connectHtml).includes(banned), false, `Disallowed token ${banned} in connect page`);
+    }
+  }
+
+  // Ensure Connect button & self-heal code sit outside @cws-device blocks
+  const popupHtml = fs.readFileSync(path.join(root, 'popup.html'), 'utf8')
+    .replace(/<!--\s*@cws-device-start\s*-->.*?<!--\s*@cws-device-end\s*-->/gs, '');
+  assert.ok(popupHtml.includes('id="connectComputer"'));
+  const bgJs = fs.readFileSync(path.join(root, 'background.js'), 'utf8')
+    .replace(/\/\*\s*@cws-device-start\s*\*\/.*?\/\*\s*@cws-device-end\s*\*\//gs, '');
+  assert.ok(bgJs.includes("ac-bridge-heal"));
+  assert.ok(bgJs.includes("connect.html"));
+});
+
+test('connect.html pairs automatically, handles project-key Tunnel ID prompt, connects, and keeps API key out of storage in Chromium MV3', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-connect-e2e-'));
+  let context = null;
+  let pairingOpen = false;
+  let expectedCode = '';
+  let pairedToken = '';
+  let statusState = null;
+
+  try {
+    context = await chromium.launchPersistentContext(userDataDir, {
+      headless: false,
+      args: [
+        `--disable-extensions-except=${root}`,
+        `--load-extension=${root}`,
+        '--no-sandbox',
+      ],
+    });
+    let sw = context.serviceWorkers()[0];
+    if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const extId = new URL(sw.url()).host;
+    const expectedOrigin = `chrome-extension://${extId}`;
+
+    // Route localhost bridge requests cleanly without colliding with any live bridge process
+    await context.route(`${BRIDGE_ORIGIN}/ext/**`, async route => {
+      const req = route.request();
+      const pathname = new URL(req.url()).pathname;
+      const originHeader = req.headers()['origin'] || '';
+      const corsHeaders = {
+        'Access-Control-Allow-Origin': expectedOrigin,
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Agent-Continue-Ext-Token',
+      };
+      if (originHeader && originHeader !== expectedOrigin) {
+        return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'extension_origin_not_allowed' }) });
+      }
+      if (req.method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: corsHeaders });
+      }
+      if (pathname === '/ext/hello') {
+        return route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: 'application/json',
+          body: JSON.stringify({ bridge: true, version: '4.2.0', paired: Boolean(pairedToken), pairingOpen, port: 39140 }),
+        });
+      }
+      if (pathname === '/ext/pair') {
+        const body = JSON.parse(req.postData() || '{}');
+        if (!pairingOpen || body.pairCode !== expectedCode) {
+          return route.fulfill({ status: 403, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify({ error: 'invalid_or_expired_pair_code' }) });
+        }
+        pairingOpen = false;
+        pairedToken = 'tok_mock_extension_1234567890';
+        statusState = {
+          ok: true,
+          port: 39140,
+          mcpUrl: `${BRIDGE_ORIGIN}/mcp`,
+          tunnelMode: 'openai',
+          officialProfile: { exists: false, valid: false, tunnelId: null, hasApiKeyRef: false },
+          oneClick: null,
+          dotPrompt: 'Call windows_status now.',
+        };
+        return route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, token: pairedToken }),
+        });
+      }
+      if (req.headers()['x-agent-continue-ext-token'] !== pairedToken) {
+        return route.fulfill({ status: 403, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify({ error: 'invalid_extension_token' }) });
+      }
+      if (pathname === '/ext/status') {
+        return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify(statusState) });
+      }
+      if (pathname === '/ext/one-click' || pathname === '/ext/repair') {
+        const body = JSON.parse(req.postData() || '{}');
+        if (!body.tunnelId && !statusState.officialProfile?.tunnelId) {
+          const resp = {
+            ok: false,
+            needsInput: true,
+            needs: ['tunnelId'],
+            steps: [{ id: 'tunnel', title: 'OpenAI Tunnel', titleZh: 'OpenAI 隧道', status: 'action_needed', detail: 'Need Tunnel ID' }],
+            summary: 'Project key requires an existing Tunnel ID.',
+            summaryZh: '请补充已有 Tunnel ID。',
+          };
+          statusState.oneClick = resp;
+          return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify(resp) });
+        }
+        const tid = body.tunnelId || statusState.officialProfile.tunnelId;
+        const resp = {
+          ok: true,
+          needsInput: false,
+          needs: [],
+          tunnelId: tid,
+          mcpTools: 18,
+          tunnelReady: true,
+          persistenceState: 'Running',
+          doctor: { ok: true, passed: 12, failed: 0, skipped: 3 },
+          steps: [
+            { id: 'env', title: 'Environment Check', titleZh: '本机环境检查', status: 'pass', detail: 'OK' },
+            { id: 'doctor', title: 'Official Doctor', titleZh: '官方 Doctor', status: 'pass', detail: '12 PASS' },
+          ],
+          summary: 'All green: OpenAI Official Tunnel + 18-tool Windows MCP ready.',
+          summaryZh: '全部就绪：OpenAI 官方隧道 + 18 工具 MCP 已打通。',
+        };
+        statusState.officialProfile = { exists: true, valid: true, tunnelId: tid, hasApiKeyRef: true, hasFullMcp: true };
+        statusState.oneClick = resp;
+        return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify(resp) });
+      }
+      return route.fulfill({ status: 404, headers: corsHeaders, contentType: 'application/json', body: '{}' });
+    });
+
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`${expectedOrigin}/connect.html`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#copyInstallBtn');
+
+    // Mock clipboard & permissions cleanly in extension context if permission dialog would block automated click
+    await page.evaluate(() => {
+      if (chrome.permissions) {
+        chrome.permissions.contains = async () => true;
+        chrome.permissions.request = async () => true;
+      }
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async () => undefined },
+        configurable: true,
+      });
+    });
+
+    // Step 1: Click copy install command -> generates acPairCode & shows command <= 259 chars
+    await page.click('#copyInstallBtn');
+    await page.waitForSelector('#cmdPreviewCode', { state: 'visible' });
+    const cmdText = await page.locator('#cmdPreviewCode').textContent();
+    assert.ok(cmdText.length <= 259, `Rendered command exceeds 259 chars: ${cmdText.length}`);
+    const storageBefore = await page.evaluate(() => chrome.storage.local.get(['acPairCode']));
+    expectedCode = storageBefore.acPairCode;
+    assert.match(expectedCode, /^[A-Za-z0-9_-]{32}$/);
+
+    // Simulate Win+R script having written extension-pairing.json -> poll auto-pairs!
+    pairingOpen = true;
+    await page.waitForFunction(() => document.getElementById('cardStep1')?.classList.contains('is-done'), { timeout: 10000 });
+
+    // Step 2a: Project key only -> reveals #tunnelIdRow
+    await page.fill('#apiKeyInput', 'sk-proj-test-never-stored');
+    await page.click('#configureBtn');
+    await page.waitForSelector('#tunnelIdRow:not([hidden])', { timeout: 5000 });
+
+    // Step 2b: Fill Tunnel ID -> connects all green & clears API key input + storage
+    await page.fill('#tunnelIdInput', 'tunnel_e2e_12345678');
+    await page.click('#configureBtn');
+    await page.waitForFunction(() => document.getElementById('cardStep2')?.classList.contains('is-done'), { timeout: 5000 });
+
+    assert.equal(await page.inputValue('#apiKeyInput'), '', 'API key input must clear on success');
+    assert.equal(await page.locator('#step3TunnelId').textContent(), 'tunnel_e2e_12345678');
+    const allStorage = JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null)));
+    assert.equal(allStorage.includes('sk-proj-test-never-stored'), false, 'API key must NEVER be in chrome.storage.local');
+    assert.deepEqual(errors, []);
+  } finally {
+    if (context) await context.close().catch(() => {});
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});

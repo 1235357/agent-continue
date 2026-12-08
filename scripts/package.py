@@ -25,6 +25,7 @@ REVIEWED_PDF_INTEGRITY = "sha512-AVl138zALtfaAPvADulE0PZThbYzCBS79nL4pOSL/6Sm/4A
 REVIEWED_PDF_FILE_COUNT = 188
 WINDOWS_PREVIEW_PRIVACY = "docs/WINDOWS-PREVIEW-PRIVACY.md"
 WINDOWS_SETUP_ARCHIVE = "agent-continue-setup.zip"
+WINDOWS_BRIDGE_LOOPBACK_ORIGIN = "http://127.0.0.1:39140"
 WINDOWS_INSTALLER_DOWNLOAD_ORIGINS = (
     "https://github.com",
     "https://release-assets.githubusercontent.com",
@@ -33,13 +34,14 @@ WINDOWS_INSTALLER_DOWNLOAD_ORIGINS = (
 WINDOWS_RELEASE_CSP = {
     "script-src": ["'self'"], "object-src": ["'self'"],
     "worker-src": ["'self'"],
-    "connect-src": ["'self'", *WINDOWS_INSTALLER_DOWNLOAD_ORIGINS],
+    "connect-src": ["'self'", WINDOWS_BRIDGE_LOOPBACK_ORIGIN, *WINDOWS_INSTALLER_DOWNLOAD_ORIGINS],
     "frame-src": ["'self'", "http://127.0.0.1:*"],
 }
-CWS_PURE_CSP = "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self'"
+CWS_PURE_CSP = f"script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' {WINDOWS_BRIDGE_LOOPBACK_ORIGIN}; frame-src 'self'"
 CWS_PURE_RUNTIME_FILES = (
     "manifest.json", "background.js", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js",
     "config.js", "preset.js", "file-import.js", "popup.html", "popup.css", "popup.js",
+    "connect.html", "connect.css", "connect.js",
     "README.md", "README.zh-CN.md",
     "i18n.js", "i18n-html.js", "i18n-popup.js", "i18n-runtime.js", "static-locale.js",
     "support.html", "support.css", "support.js", "support-info.js", "activity-export.js", "delivery-diagnostics.js",
@@ -56,7 +58,10 @@ CWS_PURE_BANNED_CODE_TOKENS = (
     b"install-administrator.ps1",
     b"devices.html",
     b"setup.html",
-    b"http://127.0.0.1",
+)
+CWS_PURE_FORBIDDEN_LOOPBACK_RE = re.compile(
+    rb"https?://(?:127(?:\.\d{1,3}){3}(?!:39140(?:[^\d]|$))|localhost|\[::1\])",
+    re.IGNORECASE,
 )
 SOURCE_SCOPE = "SOURCE-SCOPE.md"
 SOURCE_REPOSITORY = "https://github.com/1235357/agent-continue"
@@ -64,7 +69,8 @@ FIREFOX_GECKO_ID = "agent-continue@zhentongye.dev"
 
 RUNTIME_FILES = (
     "manifest.json", "background.js", "official-browser-recovery.js", "browser-wake.js", "admin-browser.js", "admin-control.js", "admin-installation-pause.js", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js", "config.js", "preset.js",
-    "file-import.js", "popup.html", "popup.css", "popup.js", "popup-device-status.js", "README.md", "README.zh-CN.md",
+    "file-import.js", "popup.html", "popup.css", "popup.js", "popup-device-status.js",
+    "connect.html", "connect.css", "connect.js", "README.md", "README.zh-CN.md",
     "i18n.js", "i18n-html.js", "i18n-popup.js", "i18n-runtime.js", "static-locale.js",
     "support.html", "support.css", "support.js", "support-info.js", "activity-export.js", "delivery-diagnostics.js",
     "devices.html", "devices.css", "devices.js", "device-control.js", "native-bridge-diagnostics.js",
@@ -316,8 +322,10 @@ def validate_windows_release(manifest, version):
         raise PackageError("Public Windows CSP scope permits loopback only in the reviewed frame-src directive.")
     if (manifest.get("host_permissions", []) != ["https://chatgpt.com/*"]
             or manifest.get("optional_host_permissions", []) != [
-                origin + "/*" for origin in WINDOWS_INSTALLER_DOWNLOAD_ORIGINS]):
-        raise PackageError("Public Windows host scope permits only the reviewed optional installer download origins.")
+                *(origin + "/*" for origin in WINDOWS_INSTALLER_DOWNLOAD_ORIGINS),
+                WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*",
+            ]):
+        raise PackageError("Public Windows host scope permits only the reviewed optional installer and local connector origins.")
 
 
 def verify_distribution_pair(github_archive, store_archive, version):
@@ -472,8 +480,10 @@ def validate_cws_pure_archive(archive_path, version):
         manifest = json.loads(archive.read("manifest.json"))
         if manifest.get("version") != version:
             raise PackageError("CWS Pure manifest version mismatch.")
-        if "key" in manifest or "optional_host_permissions" in manifest:
-            raise PackageError("CWS Pure manifest must not contain key or optional_host_permissions.")
+        if "key" in manifest:
+            raise PackageError("CWS Pure manifest must not contain key.")
+        if manifest.get("optional_host_permissions", []) != [WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"]:
+            raise PackageError("CWS Pure optional_host_permissions must contain only the exact local connector origin.")
         if set(manifest.get("permissions", [])) != {"activeTab", "scripting", "storage", "alarms"}:
             raise PackageError("CWS Pure permissions mismatch.")
         if manifest.get("optional_permissions", []) != ["power"]:
@@ -481,7 +491,7 @@ def validate_cws_pure_archive(archive_path, version):
         if manifest.get("host_permissions", []) != ["https://chatgpt.com/*"]:
             raise PackageError("CWS Pure host_permissions must remain strictly https://chatgpt.com/*.")
         if manifest.get("content_security_policy", {}).get("extension_pages") != CWS_PURE_CSP:
-            raise PackageError("CWS Pure CSP must restrict all directives strictly to 'self'.")
+            raise PackageError("CWS Pure CSP must restrict directives to 'self' plus the local connector connect-src.")
         for name in names:
             if name.startswith("native/") or name in ("devices.html", "devices.js", "devices.css", "setup.html", "setup.js", "setup.css"):
                 raise PackageError(f"Disallowed device/native file in CWS Pure archive: {name}")
@@ -490,6 +500,8 @@ def validate_cws_pure_archive(archive_path, version):
                 for banned in CWS_PURE_BANNED_CODE_TOKENS:
                     if banned in raw:
                         raise PackageError(f"Banned CWS Pure token {banned.decode('ascii')} found in {name}.")
+                if CWS_PURE_FORBIDDEN_LOOPBACK_RE.search(raw):
+                    raise PackageError(f"Disallowed unpinned loopback origin found in CWS Pure member {name}.")
 
 
 def package_release(root, include_source=False, store=False, output_directory=None, *,
@@ -567,7 +579,7 @@ def package_release(root, include_source=False, store=False, output_directory=No
         cache["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     elif cws_pure:
         manifest.pop("key", None)
-        manifest.pop("optional_host_permissions", None)
+        manifest["optional_host_permissions"] = [WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"]
         manifest["optional_permissions"] = ["power"]
         manifest["host_permissions"] = ["https://chatgpt.com/*"]
         manifest["content_security_policy"] = {"extension_pages": CWS_PURE_CSP}

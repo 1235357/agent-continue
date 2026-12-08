@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.2.0] - 2026-12-07
+
+### Added
+- **Extension-Driven Full-Tab Onboarding (`connect.html`, `connect.css`, `connect.js`, `popup.html`, `background.js`)**: Clicking **Connect this computer** in the extension (or fresh-installing the extension via `runtime.onInstalled`) now opens a full-tab 3-step setup flow (available in both the GitHub build and the CWS build without `nativeMessaging`). Step 1 grants optional `http://127.0.0.1:39140/*` host access and copies a compact (`<= 259` char) Win+R PowerShell command with a single-use 32-char pairing code, then polls `/ext/hello` and auto-pairs via `/ext/pair`. Step 2 takes **only the user's own OpenAI API Key** (Admin Key auto-creates a tunnel; Project Key reveals the Tunnel ID field on demand) and never persists the API key in extension storage. Step 3 displays the Tunnel ID and opens ChatGPT Connector settings.
+- **Origin-Allowlisted Local Extension Pairing API (`bridge/extension-pairing.mjs`, `bridge/streamable-http-server.mjs`, `bridge/windows-bridge-cli.mjs`)**: Added strictly loopback, CORS-allowlisted (`/ext/hello`, `/ext/pair`, `/ext/status` omitting `operatorPin` and `clients`, `/ext/one-click`, `/ext/repair`, `/ext/pause`, `/ext/resume`) with 30-minute single-use SHA-256 pair codes and origin-bound timing-safe tokens.
+- **Automatic OpenAI Tunnel Creation from Admin Key (`bridge/one-click-engine.mjs`)**: Added `classifyOpenAIKey`, `discoverOrganizationId` (`/v1/me` with `/v1/organization/projects` fallback), and `ensureTunnelForKey` (`tunnel-client admin tunnels create` + visibility polling; reuses verified existing tunnels and cleanly falls back to requesting a runtime Project Key if `doctor` flags Admin-key auth limits).
+- **Zero-UAC Portable Node LTS Bootstrap (`bridge/Install-WindowsBridge.ps1`, `bridge/install-bridge.ps1`)**: When Node.js `>= 20` is absent, `Install-WindowsBridge.ps1` now prefers a SHA-256-verified portable Node.js LTS ZIP into `%LOCALAPPDATA%\AgentContinueBridge\node` with zero UAC prompts before falling back to `winget`, and `install-bridge.ps1` reads `$env:AC_PAIR` / `-PairCode` cleanly.
+- **Browser Background Bridge Self-Heal (`background.js`)**: Schedules a 5-minute `ac-bridge-heal` alarm and startup check (with a 15-minute `/ext/repair` cooldown) updating the extension action badge automatically whenever Chrome is running and paired.
+
 ## [4.1.1] - 2026-12-07
 
 ### Added

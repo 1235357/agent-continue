@@ -208,6 +208,20 @@ small { font-size: 11px; color: var(--muted); }
   justify-content: center;
 }
 .icon-button:hover { background: var(--input); color: var(--text); }
+.connect-header-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--green);
+  color: #ffffff;
+  border-color: var(--green);
+}
+.connect-header-btn:hover:enabled {
+  background: var(--green-hover);
+  border-color: var(--green-hover);
+  color: #ffffff;
+}
 
 .workspace { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .navigation {
@@ -672,7 +686,7 @@ body.full footer { padding: 6px 16px; font-size: 10px; }
 }
 
 @media (max-width: 680px) {
-  body.full .app-header { padding: 14px; }
+  body.full .app-header { padding: 14px; flex-wrap: wrap; gap: 8px; }
   body.full .workspace { display: flex; }
   body.full .navigation { display: grid; grid-template-columns: repeat(4, 1fr); padding: 0 10px; border-right: 0; border-bottom: 1px solid var(--line); }
   body.full .navigation > button { text-align: center; padding: 8px 0; border-radius: 0; justify-content: center; }

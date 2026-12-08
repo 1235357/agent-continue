@@ -127,16 +127,17 @@ test('graphical installer rejects wrong origin, partial responses, size drift an
     /installer_digest_mismatch/);
 });
 
-test('source manifest declares only the reviewed optional installer download origins', () => {
+test('source manifest declares only the reviewed optional installer and local connector origins', () => {
   const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
-  const origins = ['https://github.com', 'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'];
+  const installerOrigins = ['https://github.com', 'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'];
+  const bridgeOrigin = 'http://127.0.0.1:39140';
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'alarms']);
   assert.deepEqual(manifest.host_permissions, ['https://chatgpt.com/*']);
-  assert.deepEqual(manifest.optional_host_permissions, origins.map(origin => origin + '/*'));
+  assert.deepEqual(manifest.optional_host_permissions, [...installerOrigins.map(origin => origin + '/*'), bridgeOrigin + '/*']);
   const connect = manifest.content_security_policy.extension_pages.split(';')
     .map(directive => directive.trim().split(/\s+/))
     .filter(([name]) => name === 'connect-src');
-  assert.deepEqual(connect, [['connect-src', "'self'", ...origins]]);
+  assert.deepEqual(connect, [['connect-src', "'self'", bridgeOrigin, ...installerOrigins]]);
 });
 
 test('a release command needs an exact validated version-bound entry descriptor', () => {
