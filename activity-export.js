@@ -22,7 +22,7 @@ const DIAGNOSTICS = new Set([
   'pause-unconfirmed', 'target-closed', 'target-changed', 'task-started', 'task-resumed',
   'browser-session-restored', 'rebound-tab', 'worker-interrupted', 'reply-check-complete', 'unknown-modal', 'oauth-popup', 'native-bridge',
 ]);
-const TARGET_KINDS = new Set(['dot', 'chatgpt']);
+const TARGET_KINDS = new Set(['dot', 'chatgpt', 'gemini', 'claude']);
 const RUN_KINDS = new Set(['send', 'takeover-reply', 'reply-check', 'approval-check', 'check']);
 const TRIGGERS = new Set(['user', 'command', 'alarm', 'startup', 'rebind', 'observer', 'round', 'initialize', 'tab-removed', 'tab-updated', 'clear-data', 'manual-send']);
 const SURFACES = new Set(['modal', 'inline-card', 'assistant-turn', 'page', 'composer']);

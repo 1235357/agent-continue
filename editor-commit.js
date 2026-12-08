@@ -36,7 +36,9 @@ export function editorCommit(args) {
     if (!prompt.trim()) return result('empty-payload');
     const expected = new URL(args.expectedUrl);
     if (!['https:', 'http:'].includes(expected.protocol)) return result('invalid-url');
-    const isDot = expected.pathname.startsWith('/dots/');
+    const isGemini = expected.hostname === 'gemini.google.com';
+    const isClaude = expected.hostname === 'claude.ai';
+    const isDot = !isGemini && !isClaude && expected.pathname.startsWith('/dots/');
     const normalizeUrl = url => url.origin + url.pathname.replace(/\/+$/, '');
     const sameLocation = () => normalizeUrl(new URL(location.href)) === normalizeUrl(expected);
     const identity = () => {
@@ -110,7 +112,16 @@ export function editorCommit(args) {
     };
     const editorSelector = isDot
       ? '[data-composer-input] [contenteditable="true"][role="textbox"][aria-label="Message"], [contenteditable="true"][role="textbox"][data-composer-markdown], [data-composer-input] [contenteditable="true"], [data-composer-markdown][contenteditable="true"]'
-      : '#prompt-textarea, form[data-chatgpt-composer] .ProseMirror[contenteditable="true"], .ProseMirror[contenteditable="true"]';
+      : isGemini
+        ? 'rich-textarea .ql-editor[contenteditable="true"], .ql-editor[contenteditable="true"][role="textbox"], div[contenteditable="true"][aria-label*="Gemini" i]'
+        : isClaude
+          ? 'div.ProseMirror[contenteditable="true"], [data-testid="chat-input"][contenteditable="true"], [contenteditable="true"][role="textbox"]'
+          : '#prompt-textarea, form[data-chatgpt-composer] .ProseMirror[contenteditable="true"], .ProseMirror[contenteditable="true"]';
+    const turnBoundarySelector = isGemini
+      ? 'user-query, user-query-content, model-response, model-response-content'
+      : isClaude
+        ? '[data-testid="user-message"], [data-is-streaming], .font-claude-response, [data-testid="assistant-message"]'
+        : 'article.message-row, [data-message-author-role], article[data-testid^="conversation-turn-"]';
     const overlaySelector = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
     const sidebarSelector = 'nav, aside, [role="navigation"], [data-testid*="sidebar"]';
     const hasFixedAncestor = element => {
@@ -142,10 +153,23 @@ export function editorCommit(args) {
         if (pool.length !== 1) return null;
         editor = pool[0];
       }
-      let composer = editor.closest('[data-composer-root]') || editor.closest('form')
-        || editor.closest('[data-composer-body]') || editor.closest('[data-composer-footer-responsive]')
-        || editor.parentElement;
-      if (composer && composer.getAttribute?.('data-composer-root') == null && composer.tagName?.toUpperCase?.() !== 'FORM') {
+      const candidateSelectors = ['[data-composer-root]', 'input-area-v2', '.input-area', 'fieldset', 'form', '[data-composer-body]', '[data-composer-footer-responsive]'];
+      let composer = null;
+      for (const sel of candidateSelectors) {
+        const candidate = editor.closest?.(sel);
+        if (candidate && candidate !== document.body && candidate !== document.documentElement
+            && !candidate.querySelectorAll?.(turnBoundarySelector)?.length) {
+          composer = candidate;
+          break;
+        }
+      }
+      composer ||= editor.parentElement;
+      const isNamedComposerContainer = el => {
+        const tag = el?.tagName?.toUpperCase?.() || '';
+        return el?.getAttribute?.('data-composer-root') != null || tag === 'FORM' || tag === 'INPUT-AREA-V2'
+          || tag === 'FIELDSET' || Boolean(el?.classList?.contains?.('input-area'));
+      };
+      if (composer && !isNamedComposerContainer(composer)) {
         let wrapper = composer.parentElement;
         for (let step = 0; step < 4 && wrapper; step++, wrapper = wrapper.parentElement) {
           const tag = wrapper.tagName?.toUpperCase?.() || '';
@@ -155,8 +179,8 @@ export function editorCommit(args) {
               || !visible(wrapper)) break;
           if (typeof wrapper.querySelectorAll === 'function') {
             if (wrapper.querySelectorAll(editorSelector).length > 1) break;
-            if (wrapper.querySelectorAll('article.message-row, [data-message-author-role], article[data-testid^="conversation-turn-"]').length > 0) break;
-            if (wrapper.getAttribute?.('data-composer-root') != null || tag === 'FORM'
+            if (wrapper.querySelectorAll(turnBoundarySelector).length > 0) break;
+            if (isNamedComposerContainer(wrapper)
                 || wrapper.querySelectorAll('[data-composer-footer-responsive]').length > 0) {
               composer = wrapper;
               break;
@@ -182,7 +206,7 @@ export function editorCommit(args) {
         || typeof view.state.schema.text !== 'function' || typeof editor.focus !== 'function') {
       return result('unsupported-view');
     }
-    const stopSelector = 'button[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], button[aria-label="Stop response"], button[aria-label="\u505c\u6b62\u751f\u6210"], button[aria-label="\u505c\u6b62\u8f93\u51fa"], button[aria-label="\u505c\u6b62\u6d41\u5f0f\u4f20\u8f93"], button[aria-label*="Stop" i], button[aria-label*="\u505c\u6b62" i]';
+    const stopSelector = 'button[data-testid="stop-button"], button[aria-label="Stop streaming"], button[aria-label="Stop generating"], button[aria-label="Stop response"], button[aria-label="\u505c\u6b62\u751f\u6210"], button[aria-label="\u505c\u6b62\u8f93\u51fa"], button[aria-label="\u505c\u6b62\u6d41\u5f0f\u4f20\u8f93"], button[aria-label*="Stop" i], button[aria-label*="\u505c\u6b62" i], button.stop-button';
     const attachmentSelector = '[data-testid*="attachment"], [data-file-id], button[aria-label^="Remove file"], button[aria-label^="Remove attachment"], button[aria-label^="\u79fb\u9664\u6587\u4ef6"], button[aria-label^="\u5220\u9664\u9644\u4ef6"]';
     const guard = () => {
       const pageFailure = pageGuard();
@@ -210,9 +234,9 @@ export function editorCommit(args) {
       const aria = button.getAttribute?.('aria-label') || '';
       const tid = button.getAttribute?.('data-testid') || '';
       const title = button.getAttribute?.('title') || '';
-      return nonSendButtonPattern.test(aria) || nonSendButtonPattern.test(tid) || nonSendButtonPattern.test(title);
+      return nonSendButtonPattern.test(aria) || nonSendButtonPattern.test(tid) || nonSendButtonPattern.test(title) || Boolean(button.matches?.(stopSelector));
     };
-    const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[data-testid*="send" i], button[data-testid*="submit" i], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="\u53d1\u9001\u63d0\u793a"], button[aria-label="\u53d1\u9001\u6d88\u606f"], button[aria-label="\u53d1\u9001"], button[aria-label="\u63d0\u4ea4"], button[aria-label*="Send" i], button[aria-label*="Submit" i], button[aria-label*="\u53d1\u9001" i], button[aria-label*="\u63d0\u4ea4" i], button[title*="Send" i], button[title*="Submit" i], button[title*="\u53d1\u9001" i], button[title*="\u63d0\u4ea4" i], button[type="submit"]';
+    const sendSelector = 'button[data-testid="send-button"], button[data-testid="composer-submit-button"], button[data-testid="composer-send-button"], button[data-testid="fruitjuice-send-button"], button[data-testid*="send" i], button[data-testid*="submit" i], button[aria-label="Send prompt"], button[aria-label="Send message"], button[aria-label="Send"], button[aria-label="Submit"], button[aria-label="\u53d1\u9001\u63d0\u793a"], button[aria-label="\u53d1\u9001\u6d88\u606f"], button[aria-label="\u53d1\u9001"], button[aria-label="\u63d0\u4ea4"], button[aria-label*="Send" i], button[aria-label*="Submit" i], button[aria-label*="\u53d1\u9001" i], button[aria-label*="\u63d0\u4ea4" i], button[title*="Send" i], button[title*="Submit" i], button[title*="\u53d1\u9001" i], button[title*="\u63d0\u4ea4" i], button[type="submit"], button.send-button';
     const dotFooterNonSendPattern = /(?:attach|upload|add|plus|voice|mic|dictat|speech|audio|stop|pause|resume|cancel|close|feedback|model|tool|search|reason|think|canvas|image|photo|camera|file|menu|more|option|setting|\u9644\u4ef6|\u4e0a\u4f20|\u6dfb\u52a0|\u8bed\u97f3|\u9ea6\u514b\u98ce|\u505c\u6b62|\u6682\u505c|\u7ee7\u7eed|\u53d6\u6d88|\u5173\u95ed|\u53cd\u9988|\u6a21\u578b|\u5de5\u5177|\u641c\u7d22|\u601d\u8003|\u83dc\u5355|\u66f4\u591a|\u8bbe\u7f6e)/i;
     const extractNonSvgText = node => {
       if (!node) return '';
@@ -252,7 +276,14 @@ export function editorCommit(args) {
       if (controls.length && receiptState) receiptState.hasSend = true;
       return controls;
     };
+    const isMdcDisabled = button => {
+      if (!button) return false;
+      if (button.classList?.contains?.('mat-mdc-button-disabled') || button.classList?.contains?.('gem-button-disabled')) return true;
+      const ancestor = button.closest?.('.mat-mdc-button-disabled, .gem-button-disabled');
+      return Boolean(ancestor && (ancestor.classList?.contains?.('mat-mdc-button-disabled') || ancestor.classList?.contains?.('gem-button-disabled')));
+    };
     const enabledSend = button => !button.disabled && button.getAttribute('aria-disabled') !== 'true'
+      && !isMdcDisabled(button)
       && !button.closest('[aria-disabled="true"], [inert]');
     const readiness = () => {
       if (receiptState) receiptState.counters.readinessChecks++;

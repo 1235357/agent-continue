@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.8.0] - 2026-12-08
+
+### Added
+- **Multi-Site Runtime Optional-Host Adapters for Google Gemini & Anthropic Claude (`config.js`, `background.js`, `adapter.js`, `content.js`, `editor-commit.js`, `dialog-classifier.js`, Closes #12)**:
+  - Preserved install-time `host_permissions` strictly at `https://chatgpt.com/*` and static `content_scripts` on `https://chatgpt.com/*`, while declaring `https://gemini.google.com/*` and `https://claude.ai/*` strictly inside `optional_host_permissions` across `--windows-release`, `--windows-preview`, `--firefox`, and `--cws-pure`.
+  - Added canonical site routing (`OPTIONAL_SITE_ORIGIN_MAP`, `siteKindFromUrl`, `isSupportedSiteOrigin`, `validateTarget`) for existing conversations (`/app/<id>`, `/u/<idx>/app/<id>`, `/chat/<id>`) while rejecting bare `/app` and `/new` URLs.
+  - Added fail-closed permission gates across `currentTab`, `availableTargets`, `probe`, `timingDiagnostics`, `resolveTarget`, `resume`, `rebindOrphanedJobIfUnique`, `checkReplyTurn`, `finishRoundLocked`, and `handlePagePromptObserved`, plus serialized dynamic script registration (`ac-optional-sites` via `syncOptionalSiteContentScripts`) and `GET_STATE.optionalSites` / `SYNC_OPTIONAL_SITE_SCRIPTS` IPC.
+  - Added site-specific DOM adapters: Gemini Quill `.ql-editor` async Send polling (`button.send-button`), chunked text insertion, `<user-query>`/`.query-text` & `<model-response>`/`.markdown-main-panel` turn extraction, `<remy-confirmation-card-v2>` Angular Material MDC button handling (`.mat-mdc-button-disabled` / `.gem-button-disabled`, child count `<= 10`, guarded empty/trailing SVG checkmarks), Claude `ProseMirror`/`fieldset` composer & outermost-ancestor `[data-is-streaming]` / `.font-claude-response` dedup, generic `data-testid="user-message"` ordinal+fingerprint receipt keys (`turn:<idx>:<snippet>`) + `beforeUserCount` manual-pending fallback, mid-stream `[data-testid="tool-use-approval"]` mutation exemption, inline Account Linking / OAuth fail-closed checks under both `autoAllow: false` and `true`, and strict `isDot` isolation on Dot takeover flows.
+- **Popup & Connect Hub Permission UI, Bilingual i18n, Docs & Verification**:
+  - Added `#optionalSitesRow` (`#optionalSitesState`, `#enableOptionalSites`) in `popup.html`/`popup.js`/`popup.css`, per-site `#optionalSitesBar` (`#enableOptionalSitesConnect`) in `connect.html`/`connect.js`/`connect.css`, full English/Chinese catalogs in `i18n-*.js`, updated `_locales/*/messages.json`, `PRIVACY.md`, `docs/STORE-LISTING.en.md` (`4.8.0`), `docs/CWS-PURE-LISTING.en.md`, `docs/ASSISTANTS.md`, `bridge/README.md`, and `tests/multi-site-adapters-tests.mjs`.
+
 ## [4.7.0] - 2026-12-08
 
 ### Added

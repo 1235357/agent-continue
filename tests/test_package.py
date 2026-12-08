@@ -862,7 +862,11 @@ class PackageTests(unittest.TestCase):
             "https://objects.githubusercontent.com",
         ]
         desired = dict(manifest)
-        desired["optional_host_permissions"] = [origin + "/*" for origin in origins] + [package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"]
+        desired["optional_host_permissions"] = [
+            *(origin + "/*" for origin in origins),
+            package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*",
+            *(origin + "/*" for origin in package.OPTIONAL_ASSISTANT_ORIGINS),
+        ]
         desired["content_security_policy"] = dict(manifest["content_security_policy"])
         desired["content_security_policy"]["extension_pages"] = (
             "script-src 'self'; object-src 'self'; worker-src 'self'; "
@@ -876,6 +880,8 @@ class PackageTests(unittest.TestCase):
             {"optional_host_permissions": [origin + "/*" for origin in origins] + ["http://127.0.0.1/*"]},
             {"optional_host_permissions": ["https://github.com/releases/*"] + [origin + "/*" for origin in origins[1:]]},
             {"host_permissions": manifest["host_permissions"] + ["https://github.com/*"]},
+            {"host_permissions": manifest["host_permissions"] + ["https://gemini.google.com/*"]},
+            {"host_permissions": manifest["host_permissions"] + ["https://claude.ai/*"]},
             {"content_security_policy": {"extension_pages": "connect-src 'self' https:"}},
             {"content_security_policy": {"extension_pages": "connect-src *"}},
             {"content_security_policy": {"extension_pages": "connect-src 'self' " + " ".join(origins[:-1])}},
@@ -990,6 +996,9 @@ class PackageTests(unittest.TestCase):
             self.assertNotIn("minimum_chrome_version", shipped)
             self.assertNotIn("service_worker", shipped["background"])
             self.assertEqual(shipped["background"], {"scripts": ["background.js"], "type": "module"})
+            self.assertEqual(shipped.get("host_permissions"), ["https://chatgpt.com/*"])
+            self.assertIn("https://gemini.google.com/*", shipped.get("optional_host_permissions", []))
+            self.assertIn("https://claude.ai/*", shipped.get("optional_host_permissions", []))
             self.assertNotIn("power", shipped.get("optional_permissions", []))
             self.assertEqual(shipped["browser_specific_settings"]["gecko"], {
                 "id": package.FIREFOX_GECKO_ID,

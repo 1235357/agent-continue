@@ -26,6 +26,10 @@ REVIEWED_PDF_FILE_COUNT = 188
 WINDOWS_PREVIEW_PRIVACY = "docs/WINDOWS-PREVIEW-PRIVACY.md"
 WINDOWS_SETUP_ARCHIVE = "agent-continue-setup.zip"
 WINDOWS_BRIDGE_LOOPBACK_ORIGIN = "http://127.0.0.1:39140"
+OPTIONAL_ASSISTANT_ORIGINS = (
+    "https://gemini.google.com",
+    "https://claude.ai",
+)
 WINDOWS_INSTALLER_DOWNLOAD_ORIGINS = (
     "https://github.com",
     "https://release-assets.githubusercontent.com",
@@ -324,6 +328,7 @@ def validate_windows_release(manifest, version):
             or manifest.get("optional_host_permissions", []) != [
                 *(origin + "/*" for origin in WINDOWS_INSTALLER_DOWNLOAD_ORIGINS),
                 WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*",
+                *(origin + "/*" for origin in OPTIONAL_ASSISTANT_ORIGINS),
             ]):
         raise PackageError("Public Windows host scope permits only the reviewed optional installer and local connector origins.")
 
@@ -482,8 +487,12 @@ def validate_cws_pure_archive(archive_path, version):
             raise PackageError("CWS Pure manifest version mismatch.")
         if "key" in manifest:
             raise PackageError("CWS Pure manifest must not contain key.")
-        if manifest.get("optional_host_permissions", []) != [WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"]:
-            raise PackageError("CWS Pure optional_host_permissions must contain only the exact local connector origin.")
+        expected_cws_pure_optional = [
+            WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*",
+            *(origin + "/*" for origin in OPTIONAL_ASSISTANT_ORIGINS),
+        ]
+        if manifest.get("optional_host_permissions", []) != expected_cws_pure_optional:
+            raise PackageError("CWS Pure optional_host_permissions must contain only the exact local connector and reviewed assistant origins.")
         if set(manifest.get("permissions", [])) != {"activeTab", "scripting", "storage", "alarms"}:
             raise PackageError("CWS Pure permissions mismatch.")
         if manifest.get("optional_permissions", []) != ["power"]:
@@ -579,7 +588,10 @@ def package_release(root, include_source=False, store=False, output_directory=No
         cache["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     elif cws_pure:
         manifest.pop("key", None)
-        manifest["optional_host_permissions"] = [WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"]
+        manifest["optional_host_permissions"] = [
+            WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*",
+            *(origin + "/*" for origin in OPTIONAL_ASSISTANT_ORIGINS),
+        ]
         manifest["optional_permissions"] = ["power"]
         manifest["host_permissions"] = ["https://chatgpt.com/*"]
         manifest["content_security_policy"] = {"extension_pages": CWS_PURE_CSP}

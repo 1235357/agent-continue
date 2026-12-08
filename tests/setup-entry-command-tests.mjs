@@ -82,16 +82,29 @@ test('graphical installer real fetch is disabled unless Chrome has the exact red
     content_security_policy: { extension_pages: `script-src 'self'; connect-src 'self' ${origins.join(' ')}` } };
   let currentManifest;
   for (const manifest of [{}, { ...desired, optional_host_permissions: ['<all_urls>'] },
+    { ...desired, optional_host_permissions: [...desired.optional_host_permissions, 'https://example.com/*'] },
+    { ...desired, optional_host_permissions: [...desired.optional_host_permissions, 'https://github.com/*'] },
     { ...desired, content_security_policy: { extension_pages: `connect-src 'self' ${origins.join(' ')} https:` } },
+    { ...desired, content_security_policy: { extension_pages: `connect-src 'self' http://127.0.0.1:39140 https://evil.invalid` } },
     { ...desired, content_security_policy: { extension_pages: `connect-src *; connect-src 'self' ${origins.join(' ')}` } },
     { ...desired, content_security_policy: { extension_pages: "connect-src 'self'" } }]) {
     currentManifest = manifest;
     await assert.rejects(acquireGraphicalInstaller(), /installer_network_policy_unavailable/);
   }
   assert.equal(fetch.mock.callCount(), 0);
+  currentManifest = {
+    optional_host_permissions: [
+      ...origins.map(origin => origin + '/*'),
+      'http://127.0.0.1:39140/*',
+      'https://gemini.google.com/*',
+      'https://claude.ai/*',
+    ],
+    content_security_policy: { extension_pages: `script-src 'self'; connect-src 'self' http://127.0.0.1:39140 ${origins.join(' ')}` },
+  };
+  assert.equal((await acquireGraphicalInstaller()).blob.size, installerBytes.length);
   currentManifest = desired;
   assert.equal((await acquireGraphicalInstaller()).blob.size, installerBytes.length);
-  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.callCount(), 2);
 });
 
 test('graphical installer refuses to return bytes when cancelled during the response body', async () => {
@@ -131,9 +144,14 @@ test('source manifest declares only the reviewed optional installer and local co
   const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   const installerOrigins = ['https://github.com', 'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'];
   const bridgeOrigin = 'http://127.0.0.1:39140';
+  const assistantOrigins = ['https://gemini.google.com', 'https://claude.ai'];
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'alarms']);
   assert.deepEqual(manifest.host_permissions, ['https://chatgpt.com/*']);
-  assert.deepEqual(manifest.optional_host_permissions, [...installerOrigins.map(origin => origin + '/*'), bridgeOrigin + '/*']);
+  assert.deepEqual(manifest.optional_host_permissions, [
+    ...installerOrigins.map(origin => origin + '/*'),
+    bridgeOrigin + '/*',
+    ...assistantOrigins.map(origin => origin + '/*'),
+  ]);
   const connect = manifest.content_security_policy.extension_pages.split(';')
     .map(directive => directive.trim().split(/\s+/))
     .filter(([name]) => name === 'connect-src');
