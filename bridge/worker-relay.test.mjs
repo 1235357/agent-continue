@@ -171,13 +171,15 @@ test('probeRelayUpgradeStatus inspects real loopback HTTP 401/503/101, opaque 10
     res.writeHead(serverStatus, { 'Content-Type': 'application/json', Connection: 'close' });
     res.end(JSON.stringify({ ok: false }));
   });
-  authSrv.on('upgrade', (_req, socket) => {
+  let lastAuthHeader = '';
+  authSrv.on('upgrade', (req, socket) => {
+    lastAuthHeader = String(req.headers.authorization || '');
     if (serverStatus === 101) {
       socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
       return;
     }
     socket.write(`HTTP/1.1 ${serverStatus} Rejected\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 12\r\n\r\n{"ok":false}`);
-    socket.end();
+    socket.destroy();
   });
   await new Promise(resolve => authSrv.listen(0, '127.0.0.1', resolve));
   const authPort = authSrv.address().port;
@@ -187,17 +189,70 @@ test('probeRelayUpgradeStatus inspects real loopback HTTP 401/503/101, opaque 10
     serverStatus = 503;
     assert.equal((await probeRelayUpgradeStatus(`http://127.0.0.1:${authPort}`, 'sec')).status, 503);
 
-    // Real Node globalThis.WebSocket swallows 401 into opaque 1006 with empty reason/message;
-    // verify opaque 1006 triggers probeUpgradeStatus -> worker_relay_auth_failed & timeout leaks zero retries
+    // Real Node globalThis.WebSocket hides HTTP 401 status (Node 24 emits opaque 1006 close;
+    // Node 22 emits 'error' without 'close'); verify Authorization header arrives & status is hidden
     serverStatus = 401;
-    const realWsClose = await new Promise(resolve => {
+    const realWsOutcome = await new Promise(resolve => {
+      let settled = false;
       let errMsg = '';
+      let fallbackTimer = null;
+      const done = payload => {
+        if (settled) return;
+        settled = true;
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+        try { realWs.close(); } catch { /* ignore */ }
+        resolve(payload);
+      };
       const realWs = new WebSocket(`ws://127.0.0.1:${authPort}/relay/connect`, { headers: { Authorization: 'Bearer bad' } });
-      realWs.addEventListener('error', e => { errMsg = String(e?.message || e?.error?.message || ''); });
-      realWs.addEventListener('close', e => { resolve({ code: e.code, reason: e.reason, errMsg }); });
+      realWs.addEventListener('error', e => {
+        errMsg = String(e?.message || e?.error?.message || '');
+        if (!fallbackTimer) {
+          fallbackTimer = setTimeout(() => done({ kind: 'error-only', errMsg }), 50);
+          fallbackTimer.unref?.();
+        }
+      });
+      realWs.addEventListener('close', e => {
+        done({ kind: 'close', code: e.code, reason: e.reason, errMsg });
+      });
     });
-    assert.equal(realWsClose.code, 1006);
-    assert.equal(realWsClose.errMsg, '');
+    assert.equal(lastAuthHeader, 'Bearer bad');
+    assert.equal(/\b401\b/.test(`${realWsOutcome.errMsg} ${realWsOutcome.reason || ''}`), false, 'Real Node WebSocket swallows HTTP 401 status');
+    if (realWsOutcome.kind === 'close') {
+      assert.equal(realWsOutcome.code, 1006);
+    }
+
+    // Simulate Node 22 error-without-close on initial connect AND background reconnect
+    const errOnlySockets = [];
+    let errOnlyProbeStatus = 401;
+    const errOnlyClient = createWorkerRelayClient({
+      relayUrl: 'https://relay.example.com',
+      relaySecret: 'secret_value_minimum_32_characters_long_5555',
+      localPort: 39140,
+      initialBackoffMs: 25,
+      maxBackoffMs: 50,
+      pingIntervalMs: 60000,
+      probeUpgradeStatus: async () => ({ status: errOnlyProbeStatus }),
+      WebSocket: function MockWs(url, opts) {
+        const ws = new FakeWebSocket(url, opts);
+        errOnlySockets.push(ws);
+        return ws;
+      },
+    });
+    const pErrOnly = errOnlyClient.start();
+    errOnlySockets[0].simulateError('Received network error or non-101 status code.');
+    await assert.rejects(pErrOnly, /worker_relay_auth_failed/, 'Error-only handshake failure must trigger probeUpgradeStatus without waiting for openTimeout');
+
+    const pErrReconnect = errOnlyClient.start();
+    errOnlySockets[1].simulateOpen();
+    await pErrReconnect;
+    errOnlySockets[1].simulateClose(1006, 'drop');
+    await new Promise(r => setTimeout(r, 45));
+    assert.ok(errOnlySockets.length >= 3);
+    const countAfterErrDrop = errOnlySockets.length;
+    errOnlySockets.at(-1).simulateError('Received network error or non-101 status code.');
+    await new Promise(r => setTimeout(r, 90));
+    assert.ok(errOnlySockets.length > countAfterErrDrop, 'Error-only failure during reconnect must keep scheduling retries');
+    errOnlyClient.stop();
 
     const opaqueSockets = [];
     const timeoutClient = createWorkerRelayClient({
@@ -410,6 +465,7 @@ test('createWorkerRelayClient streams 2 MiB binary + SSE, supports req_cancel, a
     assert.equal(slowFrames.some(f => f.type === 'res_end'), false);
   } finally {
     client.stop();
+    loopbackServer.closeAllConnections?.();
     await new Promise(resolve => loopbackServer.close(resolve));
   }
 });

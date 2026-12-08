@@ -233,6 +233,7 @@ export function createWorkerRelayClient(options = {}) {
         port: localPort,
         path: reqPath,
         method: typeof reqMsg.method === 'string' ? reqMsg.method : 'GET',
+        agent: false,
         headers: sanitizedHeaders,
       }, localRes => {
         if (entry.cancelled) {
@@ -436,63 +437,28 @@ export function createWorkerRelayClient(options = {}) {
       socket = ws;
 
       let settledInitial = false;
+      let disconnected = false;
       let lastWsErrorMsg = '';
-      const openTimer = setTimeout(() => {
-        if (settledInitial) return;
-        settledInitial = true;
-        if (isInitialAttempt) {
-          stopped = true;
-          generation += 1;
-        }
-        try { ws.close(); } catch { /* ignore */ }
-        reject(new Error('worker_relay_connect_timeout: Timed out connecting to Cloudflare Workers relay.'));
-      }, connectTimeoutMs);
-      openTimer.unref?.();
-
-      const onOpen = () => {
-        if (gen !== generation || stopped || (isInitialAttempt && settledInitial)) {
-          try { ws.close(); } catch { /* ignore */ }
-          return;
-        }
+      let errorFallbackTimer = null;
+      const clearConnTimers = () => {
         clearTimeout(openTimer);
-        missedPongs = 0;
-        backoffMs = initialBackoffMs;
-        pingTimer = setInterval(() => {
-          if (ws !== socket || stopped || gen !== generation) return;
-          if (missedPongs >= 2) {
-            try { ws.close(4001, 'ping_timeout'); } catch { /* ignore */ }
-            return;
-          }
-          missedPongs += 1;
-          safeSend(ws, 'ping');
-        }, pingIntervalMs);
-        pingTimer.unref?.();
-
-        onState({
-          state: 'running',
-          error: '',
-          detail: `Cloudflare Workers Relay active at ${cleanUrl} (permanent HTTPS URL).`,
-        });
-
-        if (!settledInitial) {
-          settledInitial = true;
-          resolve({ url: cleanUrl, mcpUrl: `${cleanUrl}/mcp` });
+        if (errorFallbackTimer) {
+          clearTimeout(errorFallbackTimer);
+          errorFallbackTimer = null;
         }
       };
 
-      const onError = evt => {
-        const msg = String(evt?.error?.message || evt?.message || '');
-        if (msg) lastWsErrorMsg = msg;
-      };
-
-      const onClose = evt => {
-        clearTimeout(openTimer);
+      const handleDisconnect = evt => {
+        if (disconnected) return;
+        disconnected = true;
+        clearConnTimers();
         if (socket === ws) socket = null;
         if (pingTimer) {
           clearInterval(pingTimer);
           pingTimer = null;
         }
         destroyAllActiveRequests();
+        try { ws.close(); } catch { /* ignore */ }
 
         if (isInitialAttempt && !settledInitial) {
           settledInitial = true;
@@ -537,6 +503,80 @@ export function createWorkerRelayClient(options = {}) {
         }
 
         scheduleReconnect(gen);
+      };
+
+      const openTimer = setTimeout(() => {
+        if (settledInitial || disconnected) return;
+        settledInitial = true;
+        disconnected = true;
+        if (errorFallbackTimer) {
+          clearTimeout(errorFallbackTimer);
+          errorFallbackTimer = null;
+        }
+        if (socket === ws) socket = null;
+        if (pingTimer) {
+          clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        destroyAllActiveRequests();
+        try { ws.close(); } catch { /* ignore */ }
+        if (isInitialAttempt) {
+          stopped = true;
+          generation += 1;
+        } else if (!stopped && gen === generation) {
+          scheduleReconnect(gen);
+        }
+        reject(new Error('worker_relay_connect_timeout: Timed out connecting to Cloudflare Workers relay.'));
+      }, connectTimeoutMs);
+      openTimer.unref?.();
+
+      const onOpen = () => {
+        if (gen !== generation || stopped || disconnected || (isInitialAttempt && settledInitial)) {
+          try { ws.close(); } catch { /* ignore */ }
+          return;
+        }
+        clearConnTimers();
+        missedPongs = 0;
+        backoffMs = initialBackoffMs;
+        pingTimer = setInterval(() => {
+          if (ws !== socket || stopped || gen !== generation) return;
+          if (missedPongs >= 2) {
+            try { ws.close(4001, 'ping_timeout'); } catch { /* ignore */ }
+            return;
+          }
+          missedPongs += 1;
+          safeSend(ws, 'ping');
+        }, pingIntervalMs);
+        pingTimer.unref?.();
+
+        onState({
+          state: 'running',
+          error: '',
+          detail: `Cloudflare Workers Relay active at ${cleanUrl} (permanent HTTPS URL).`,
+        });
+
+        if (!settledInitial) {
+          settledInitial = true;
+          resolve({ url: cleanUrl, mcpUrl: `${cleanUrl}/mcp` });
+        }
+      };
+
+      const onError = evt => {
+        const msg = String(evt?.error?.message || evt?.message || '');
+        if (msg) lastWsErrorMsg = msg;
+        if (!disconnected && ws.readyState !== 1 && !errorFallbackTimer) {
+          // Node 22 Undici fires 'error' without 'close' on non-101 HTTP rejections;
+          // fall back shortly if no close event follows so handshake probes/reconnects do not stall.
+          errorFallbackTimer = setTimeout(() => {
+            errorFallbackTimer = null;
+            handleDisconnect({ code: 1006, reason: '' });
+          }, 25);
+          errorFallbackTimer.unref?.();
+        }
+      };
+
+      const onClose = evt => {
+        handleDisconnect(evt);
       };
 
       const onMessage = evt => {
