@@ -644,7 +644,7 @@ export async function pageAction(args) {
 
   const closedSignInCardPattern = /\bsign[\s-]?in\s+request\s+(?:closed|completed|canceled|cancelled|dismissed|done)\b|登录请求\s*(?:已关闭|已完成|已取消|已结束)/i;
   const stripClosedSignInLines = value => String(value ?? '').split(/\r?\n/).filter(line => !closedSignInCardPattern.test(line)).join('\n');
-  const takeoverRequestPattern = /把控制权交回|交回控制权|归还控制权|请.*完成(?:GitHub|OAuth|页面|登录|授权|两步验证|2FA|验证).*交回|请.*手动登录|请.*接管.*登录|完成授权并|请回复.*授权|接管浏览器|请求接管|需要(?:你|您)?接管|请(?:你|您)?(?:先|帮忙)?(?:接管|登录|授权)|请确认我(?:可以|是否|能否)|请确认(?:后|能否|是否可)|请确认.*(?:接受|继续|执行|提交|推送|安装|配置|运行|操作|处理|clone|PR)|需要(?:你|您)?确认(?:我)?(?:可以|是否|能否)|是否(?:允许|同意|需要)我|请.{0,12}(?:提供|输入|完成).{0,12}(?:两步验证|2FA|验证码|口令)|需要(?:你|您)?.{0,12}(?:提供|输入|完成|确认).{0,12}(?:两步验证|2FA|验证码|口令)|登录请求(?!\s*(?:已关闭|已完成|已取消|已结束))|请先完成.{0,16}(?:登录|授权|验证|2FA)|需要(?:你|您)?手动完成.{0,16}(?:登录|授权|验证|2FA)|\b(?:give|hand)\s+(?:me\s+)?control\s+back\b|\bhand\s+back\s+control\b|\breturn\s+(?:browser\s+)?control\b|\btake\s+over\s+(?:the\s+)?browser\b|\btake\s+over\s+and\s+(?:sign\s+in|log\s+in|authenticate|verify)\b|\b(?:please\s+confirm|confirm)\s+(?:that\s+)?(?:I\s+can|I\s+may|I\s+should|whether\s+I|if\s+I|before\s+I|to\s+proceed)\b|\b(?:should|shall|may)\s+I\s+(?:proceed|continue|accept|push|open|create|submit|install|run|clone|merge)\b|\bawaiting\s+your\s+(?:confirmation|approval|go-ahead)\b|\b(?:please|could\s+you|need\s+you\s+to)\s+(?:[\w'-]+\s+){0,4}(?:take\s+over|sign\s+in|log\s+in|2fa|two-factor|verification\s+code|one-time\s+code)\b|\b(?:sign\s+in|log\s+in)\s+to\s+[a-z0-9.-]+\b|\bsign[\s-]?in\s+request\b(?!\s*(?:closed|completed|canceled|cancelled|dismissed|done))|\byour\s+dot\s+(?:needs|wants)\s+you\s+to\s+(?:sign\s+in|log\s+in|take\s+over|verify)\b|\bcomplete\s+(?:the\s+)?(?:sign[\s-]?in|log[\s-]?in|login|authentication|authorization|2fa|two-factor).*(?:control|continue|proceed)\b/i;
+  const takeoverRequestPattern = /把控制权交回|交回控制权|归还控制权|请.*完成(?:GitHub|OAuth|页面|登录|授权|两步验证|2FA|验证).*交回|请.*手动登录|请.*接管.*登录|完成授权并|请回复.*授权|接管浏览器|请求接管|需要(?:你|您)?接管|请(?:你|您)?(?:先|帮忙)?(?:接管|登录|授权)|请确认我(?:可以|是否|能否)|请确认(?:后|能否|是否可)|请确认.*(?:接受|继续|执行|提交|推送|安装|配置|运行|操作|处理|clone|PR)|需要(?:你|您)?确认(?:我)?(?:可以|是否|能否)|是否(?:允许|授权|同意|需要)我|(?:请|需要)(?:你|您)?授权(?:我)?(?:合并|发布|上线|部署|执行|继续|提交|推送|处理)?|请.{0,12}(?:提供|输入|完成).{0,12}(?:两步验证|2FA|验证码|口令)|需要(?:你|您)?.{0,12}(?:提供|输入|完成|确认).{0,12}(?:两步验证|2FA|验证码|口令)|登录请求(?!\s*(?:已关闭|已完成|已取消|已结束))|请先完成.{0,16}(?:登录|授权|验证|2FA)|需要(?:你|您)?手动完成.{0,16}(?:登录|授权|验证|2FA)|\b(?:give|hand)\s+(?:me\s+)?control\s+back\b|\bhand\s+back\s+control\b|\breturn\s+(?:browser\s+)?control\b|\btake\s+over\s+(?:the\s+)?browser\b|\btake\s+over\s+and\s+(?:sign\s+in|log\s+in|authenticate|verify)\b|\b(?:please\s+confirm|confirm)\s+(?:that\s+)?(?:I\s+can|I\s+may|I\s+should|whether\s+I|if\s+I|before\s+I|to\s+proceed)\b|\b(?:do\s+you\s+authorize\s+me|authorize\s+me\s+to)\b|\b(?:should|shall|may)\s+I\s+(?:proceed|continue|accept|push|open|create|submit|install|run|clone|merge)\b|\bawaiting\s+your\s+(?:confirmation|approval|go-ahead)\b|\b(?:please|could\s+you|need\s+you\s+to)\s+(?:[\w'-]+\s+){0,4}(?:take\s+over|sign\s+in|log\s+in|2fa|two-factor|verification\s+code|one-time\s+code)\b|\b(?:sign\s+in|log\s+in)\s+to\s+[a-z0-9.-]+\b|\bsign[\s-]?in\s+request\b(?!\s*(?:closed|completed|canceled|cancelled|dismissed|done))|\byour\s+dot\s+(?:needs|wants)\s+you\s+to\s+(?:sign\s+in|log\s+in|take\s+over|verify)\b|\bcomplete\s+(?:the\s+)?(?:sign[\s-]?in|log[\s-]?in|login|authentication|authorization|2fa|two-factor).*(?:control|continue|proceed)\b/i;
   const dotSignInModalPattern = /\bsign[\s-]?in\s+request\b(?!\s*(?:closed|completed|canceled|cancelled|dismissed|done))|\btake\s+over\s+(?:the\s+)?browser\b|登录请求(?!\s*(?:已关闭|已完成|已取消|已结束))|接管浏览器|请求接管/i;
   const dotInlineCardTextPattern = /\b(?:sign\s*in|log\s*in)\s+to\s+[a-z0-9.-]+\b|\bsign[\s-]?in\s+request\b(?!\s*(?:closed|completed|canceled|cancelled|dismissed|done))|\b(?:accounts\.google\.com|login\.microsoftonline\.com|github\.com|appleid\.apple\.com)\b|登录请求(?!\s*(?:已关闭|已完成|已取消|已结束))|接管浏览器|请求接管/i;
   const dotInlineAuthButtonPattern = /^(?:sign\s*in|log\s*in|login|authorize|re-?authorize|connect\s+account|take\s+over|登录|去登录|授权登录|同意并登录|接管)$/i;
@@ -688,7 +688,8 @@ export async function pageAction(args) {
   const captchaWidgetSelector = 'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="challenges.cloudflare.com"], .cf-turnstile, .g-recaptcha';
   const hasLiveHandbackChallenge = styleCache => visibleMatches(`${captchaWidgetSelector}, input[type="password"], input[autocomplete="one-time-code"]`, document, styleCache).length > 0;
   const detectCaptchaOr2FABlock = (scope = null) => {
-    if (document.querySelector(captchaWidgetSelector)) {
+    if (document.querySelector(captchaWidgetSelector)
+        || visibleMatches('input[type="password"], input[autocomplete="one-time-code"]', document, scope?.styleCache || null).length > 0) {
       return true;
     }
     const last = lastMessageNode('assistant', scope);
@@ -697,7 +698,7 @@ export async function pageAction(args) {
     return Boolean(txt && pattern.test(txt));
   };
 
-  const authTextPattern = /\b(?:sign\s*in(?:\s+with|\s+to)?|log\s*in(?:\s+with|\s+to)?|login|oauth|re-?authorize|authorize\s+(?:app|with|account)|connect\s+(?:your\s+)?account|link\s+account|session\s+expired|continue\s+with\s+(?:google|microsoft|apple|github|facebook)|password|2fa|two-factor)\b|使用\s*(?:Google|Apple|Microsoft|GitHub)\s*登录|(?:通过|使用)\s*.+\s*账号登录|会话已过期|重新登录|授权登录|同意登录|同意并登录|去登录|连接账号|关联账号|绑定账号/i;
+  const authTextPattern = /\b(?:sign[\s-]?in(?:\s+with|\s+to)?|log[\s-]?in(?:\s+with|\s+to)?|login|oauth|re-?authorize|authorize\s+(?:this\s+)?(?:app|with|account|connector|integration|workspace|repo|repository|github|google|microsoft|apple|vercel|gitlab|stripe|okta|slack|notion|linear|jira|figma|dropbox)|connect\s+(?:to|with|(?:your\s+)?[a-z0-9_.\s-]{0,30}\s*(?:account|integration|connector|workspace|app|repo|repository))|allow\s+connection|link\s+(?:your\s+)?(?:account|repo|repository)|session\s+expired|continue\s+with\s+\S+|api[\s-]?key|access[\s-]?token|password|2fa|two-factor)\b|使用\s*(?:Google|Apple|Microsoft|GitHub|Okta|GitLab)\s*登录|(?:通过|使用)\s*.+\s*账号登录|第三方\s*(?:sso|oauth|登录|授权)|会话已过期|重新登录|授权登录|同意登录|同意并登录|去登录|去授权|重新授权|授权给\s*\S+|授予权限|连接账号|关联账号|绑定账号|允许连接|连接仓库/i;
 
   const detectSessionExpiredOrOffSite = (styleCache = null) => {
     const title = String(document.title || '');
@@ -1214,57 +1215,81 @@ export async function pageAction(args) {
     return parts.join(' ').replace(/\s+/g, ' ').trim();
   }
 
+  const chromeButtonPattern = /^(?:copy(?:\s+code)?|good(?:\s+response)?|bad(?:\s+response)?|thumbs?\s+(?:up|down)|share|retry|try\s+again|regenerate(?:\s+response)?|edit(?:\s+message)?|read\s+aloud|speak|more(?:\s+actions)?|branch(?:\s+in\s+new\s+chat)?|switch\s+model|(?:show|hide)\s+thinking|sources?|citations?|reply|replies|view\s+repl(?:y|ies)|\d+\s+repl(?:y|ies)|\d+\s*条回复|stop|pause|resume|send|attach|upload|voice|continue\s+generating|继续生成|复制|赞|踩|分享|重试|重新生成|编辑|朗读|更多|引用|来源|回复|思考过程|停止|暂停|发送)$/i;
+  const utilityChipPattern = /^(?:(?:export(?:\s+as)?|download(?:\s+as)?|save(?:\s+as)?|copy(?:\s+as)?|share|print|view|preview|open\s+(?:in|file))\b|导出(?:为)?|下载(?:为)?|另存为|复制(?:为)?|分享|打印|查看|预览)/i;
+  const buttonDestructiveOrPaymentPattern = /\b(?:disconnect|unlink|revoke|delete\s+(?:this\s+|your\s+|the\s+|all\s+)?(?:account|workspace|org|organization|project|repo|repository|database|db|table|production|data|files|branch|deployment|secret|token|key|cluster|bucket|volume)|permanently\s+delete|remove\s+(?:this\s+|your\s+)?(?:account|workspace|database|production|secret|token)|destroy(?:\s+(?:database|production|all))?|force[\s-]?push|confirm\s+(?:deletion|removal)|drop\s+(?:table|database)|sign\s*out|log\s*out|unsubscribe|pay(?:\s+now|\s+with\s+card|\s+invoice|\s+[$€£¥₹]?\d|\s+for\b|\s+online)?|purchase|buy\s+now|checkout|place\s+order|submit\s+payment|confirm\s+payment|authorize\s+(?:payment|transfer|purchase|charge)|wire\s+transfer|billing\s+charge)\b|断开连接|解除绑定|撤销(?:所有|全部)?授权|退出登录|注销账号|删除(?:您的|此|该|当前|所有|全部|生产)?(?:账号|账户|仓库|分支|项目|部署|密钥|数据库|全部数据|数据|缓存)|确认删除|永久删除|清空(?:数据|数据库|缓存)?|销毁|立即支付|确认付款|提交付款|确认购买|确认转账|立即购买|立即下单|转账|扣款/i;
+  const containerDestructiveOrPaymentPattern = /\b(?:permanently\s+delete\s+(?:your|this|the)\s+(?:account|workspace|database|repository|project|data|branch|deployment|secret)|delete\s+(?:your|this|the)\s+(?:account|repository|repo|branch|database)|drop\s+(?:database|production\s+table)|force[\s-]?push|pay\s+now\b|place\s+(?:your\s+)?order\b|charge\s+[$€£¥₹]\d|subscribe\s+(?:for|at)\s+[$€£¥₹]\d|confirm\s+(?:your\s+)?(?:payment|purchase|transfer|order|deletion)\b|total\s+(?:due|amount|charge)\s*[:=]\s*[$€£¥₹]|complete\s+(?:your\s+)?purchase|wire\s+transfer\s+of\s+[$€£¥₹])\b|永久删除(?:您的|此|该)?(?:账号|账户|数据库|仓库|分支|全部数据)|删除(?:您的|此|该)?(?:账号|账户|仓库|分支|部署|项目|数据库|全部数据)|确认删除|确认(?:本次)?(?:支付|付款|购买|转账|下单)|应付金额|立即支付/i;
+  const routineNonAuthAuthorizePattern = /^(?:(?:yes,?\s+)?authorize\s+(?:(?:and|&|to)\s+)?(?:merge|deploy|publish|release|push|commit|run|fix|apply|pr\b)|(?:授权|确认授权|同意授权|再授权)(?:我)?(?:合并|发布|上线|部署|执行|继续|提交|推送|处理|运行|修改|更新|修复|并(?:合并|发布|上线|部署|执行|继续|提交|推送|修复)))/i;
+  const oauthKeywordPattern = /\b(?:oauth|sign[\s-]?in|log[\s-]?in|login|account|sso|app|connector|integration|workspace|repo|repository|api[\s-]?key|access[\s-]?token|oauth[\s-]?token|pat|github|google|microsoft|apple|vercel|gitlab|stripe|okta|slack|notion|linear|jira|figma|dropbox|box|drive|gmail|calendar)\b|账号|账户|登录|绑定|关联|应用|工作区|仓库|密钥|令牌|凭证/i;
+  const recommendationSuffixPattern = /(?:\s*[（(\[【]\s*(?:推荐|强烈推荐|建议|首选|recommended|preferred|default)\s*[）)\]】]|\s+recommended)\s*$/i;
+  const exactDenyTerms = [
+    'deny', 'decline', 'reject', "don't allow", 'do not allow', 'never allow', 'cancel',
+    'dismiss', 'skip', 'not now', 'no', 'nope', 'no, thanks', 'no thanks', 'disagree', 'block', 'abort',
+    'hold', 'hold off', 'defer', 'later', 'wait', 'stop', 'keep as is', 'do nothing', 'keep unchanged',
+    '拒绝', '不允许', '取消', '驳回', '跳过', '暂不', '先不', '不要', '暂缓', '稍后', '不用', '不用了',
+    '否', '不同意', '阻止', '忽略', '维持现状', '保持现状', '不发布', '不合并', '不执行', '不上线', '不授权', '暂停', '停止', '放弃',
+  ];
+  const sentenceDenyPattern = /^(?:no\b|nope\b|not\s+now\b|don'?t\b|do\s+not\b|never\b|deny\b|decline\b|reject\b|cancel\b|dismiss\b|skip\b|disagree\b|block\b|abort\b|stop\b|hold(?:\s+(?:off|for\s+now|release|deployment|merge))?\b|defer\b|wait\b|later\b|leave\s+(?:it|as\s+is|unchanged)\b|keep\s+(?:current|existing|as\s+is|unchanged|pr\s+open|draft|locked|without)\b|stay\s+on\b)|^(?:yes|是(?:的)?|好(?:的)?|可以)[，,\s]+(?:skip|abort|reject|decline|deny|defer|wait|stop|cancel|not\s+now|don'?t|do\s+not|hold|keep\s+(?:current|as\s+is|unchanged)|暂不|先不|不要|不(?:发布|合并|上线|部署|执行)|保留(?:现状|当前|原有)|维持(?:现状|原状)|取消|跳过|放弃|暂停)\b|(?:,\s*(?:not\s+now|don'?t\s+(?:deploy|publish|merge|push|run|proceed|release|apply)|do\s+not\s+(?:deploy|publish|merge|push|run|proceed|release|apply)|skip\b|abort\b|reject\b|decline\b|deny\b|defer\b|wait\b|stop\b|keep\s+(?:pr|as\s+is|current|unchanged)|hold\s+(?:off|release|for\s+now)|cancel\b)|\bwithout\s+(?:deploying|publishing|merging|releasing|pushing)\b)|^(?:暂不|先不|不要|暂缓|别|勿|先别|暂停|拒绝|不允许|不同意|取消|驳回|跳过|放弃|稍后|不用|停止|中止|维持(?:原状|现状)|保持(?:原状|现状|不变)|先保留|仅保留|只保留|保留(?:当前|现有|旧|原有|课程|已验证|现状)|不(?:发布|合并|上线|部署|提交|推送|执行|授权|允许|继续|操作|修改|更新|升级))|[，,、;；]\s*(?:暂不|先不|不要|暂缓|不(?:发布|合并|上线|部署|提交|推送|执行|授权|继续|更新|升级)|跳过|取消|稍后|维持(?:现状|原状)|保持不变|保留(?:现状|当前|原有)|放弃|暂停)|(?:并|后)(?:取消|放弃|跳过|停止|中止)$/i;
+  const negGuardInsideAffirmativePattern = /\b(?:skip|abort|reject|decline|deny|defer|wait|stop|cancel|not\s+now|don'?t\s+(?:deploy|publish|merge|push|run|proceed)|do\s+not\s+(?:deploy|publish|merge|push|run|proceed)|keep\s+(?:current|existing|as\s+is|unchanged|draft)|unchanged)\b|不要|先别|暂不|先不|不(?:发布|合并|上线|部署|提交|推送|执行|授权|继续|操作|修改)|保留(?:现状|当前|原有|课程|已验证)|维持(?:现状|原状)|放弃|取消|跳过|稍后/i;
+  const dotDecisionPromptPattern = /是否(?:授权|允许|同意|确认|继续|合并|发布|上线|部署|执行|推进|提交|推送|处理)|请(?:你|您)?(?:授权|确认|决定|选择)|需要(?:你|您)?(?:授权|确认|决定|选择)|要我.{0,40}吗[？?]?|\b(?:should\s+i|would\s+you\s+like\s+me\s+to|do\s+you\s+(?:authorize|approve|want\s+me\s+to)|may\s+i|shall\s+i|ready\s+to\s+(?:merge|deploy|publish|release|proceed))\b/i;
+
   const classifyOptionText = rawInput => {
-    const raw = String(rawInput ?? '').replace(/[\s✓✔☑→›↗]+$/g, '').trim();
-    if (!raw || raw.length > 88) return null;
-    const hasLetterBadge = /^(?:\(?[A-D]\)?[\s.:\-]+|[A-D]\s+|[A-D](?=[A-Z\u4e00-\u9fa5]))/.test(raw);
-    const badgeNormalized = raw.replace(/^([A-D1-4])(?=[A-Z\u4e00-\u9fa5])/, '$1 ');
-    const core = badgeNormalized.replace(/^(?:\(?[A-D1-4]\)?[\s.:\-]+|[A-D1-4]\s+)/i, '').trim().toLowerCase();
-    const hasBadge = core.length < badgeNormalized.trim().length;
+    const raw = String(rawInput ?? '').replace(/[\s✓✔☑→›↗]+$/g, '').replace(/\s+/g, ' ').trim();
+    if (!raw || raw.length > 140) return null;
+    if (chromeButtonPattern.test(raw)) return null;
+    const hasLetterBadge = /^(?:\([A-D]\)\s*|[A-D][.):\-、]+\s*|[A-D]\s+(?=[\u4e00-\u9fa5]|[A-Z][a-z])|[A-D](?=[\u4e00-\u9fa5]))/.test(raw);
+    const badgeNormalized = raw.replace(/^([A-D1-4])(?=[\u4e00-\u9fa5])/, '$1 ');
+    const badgeFree = badgeNormalized.replace(/^(?:\([A-D1-4]\)\s*|[A-D1-4][.):\-、]+\s*|[A-D1-4]\s+(?=[\u4e00-\u9fa5]|[A-Z][a-z]))/, '').trim();
+    const hasBadge = badgeFree.length < badgeNormalized.trim().length;
+    if (!badgeFree) return null;
+    if (chromeButtonPattern.test(badgeFree)) return null;
+    const isRecommended = recommendationSuffixPattern.test(badgeFree);
+    const core = badgeFree.replace(recommendationSuffixPattern, '').trim().toLowerCase();
     if (!core) return null;
-    if ([
-      'deny', 'decline', 'reject', "don't allow", 'do not allow', 'never allow', 'cancel',
-      'dismiss', 'skip', 'not now', 'no', 'no, thanks', 'disagree', 'block', 'abort',
-      '拒绝', '不允许', '取消', '驳回', '跳过', '暂不', '稍后', '不用了', '否', '不同意', '阻止', '忽略',
-    ].includes(core)) {
-      return { kind: 'deny', priority: 0, raw, core, hasBadge, hasLetterBadge, highConfidence: false };
-    }
-    if (/\b(?:don't|do\s+not|never|not\s+now|no\b|cancel|deny|decline|reject|dismiss|skip|disagree|disconnect|unlink|revoke|remove|delete|sign\s*out|log\s*out|block|abort)\b|不要|不允许|拒绝|取消|驳回|跳过|暂不|稍后|不用|不同意|断开|解除|撤销|退出|注销|删除|阻止|忽略/i.test(core)) {
-      return null;
+    if (buttonDestructiveOrPaymentPattern.test(core)) return null;
+    if (exactDenyTerms.includes(core) || sentenceDenyPattern.test(core)) {
+      return { kind: 'deny', priority: 0, raw, core, hasBadge, hasLetterBadge, isRecommended: false, choiceOnly: false, highConfidence: false };
     }
     if ([
       'always allow', 'allow always', 'always approve', 'always permit', 'allow all', 'allow all tools',
       'always accept', 'trust always', 'always continue', 'yes, always allow', 'yes, always approve',
+      'allow for this site', 'allow for all sites', 'allow for this domain', 'always allow for this site', 'always allow this tool',
       '始终允许', '总是允许', '一直允许', '全部允许', '始终同意', '始终批准', '始终授权',
-    ].includes(core) || /^(?:(?:yes,?\s+)?always\s+(?:allow|approve|permit|accept|continue)|始终允许|总是允许|一直允许)\b/i.test(core)) {
-      return { kind: 'always-allow', priority: 4, raw, core, hasBadge, hasLetterBadge, highConfidence: true };
+      '允许此网站', '始终允许此网站', '始终允许此工具', '永久允许',
+    ].includes(core) || /^(?:(?:yes,?\s+)?always\s+(?:allow|approve|permit|accept|continue)|allow\s+for\s+(?:this|all)\s+(?:site|domain)s?|始终允许|总是允许|一直允许|始终允许此网站|永久允许)\b/i.test(core)) {
+      return { kind: 'always-allow', priority: 4, raw, core, hasBadge, hasLetterBadge, isRecommended, choiceOnly: false, highConfidence: true };
     }
     if ([
       'allow this tool for this conversation', 'allow for this conversation', 'allow tool for this conversation', 'allow for conversation',
       'allow this tool for this chat', 'allow for this chat', 'allow for this session', 'allow for this thread',
       '本会话允许此工具', '此对话允许此工具', '本对话允许此工具', '此会话允许此工具',
     ].includes(core) || /^allow\s+(?:this\s+(?:tool|action)\s+)?(?:for|in)\s+(?:this\s+)?(?:conversation|chat|session|thread)\b|^(?:本(?:会话|对话)|此(?:对话|会话|聊天))允许/i.test(core)) {
-      return { kind: 'always-allow', priority: 3, raw, core, hasBadge, hasLetterBadge, highConfidence: true };
+      return { kind: 'always-allow', priority: 3, raw, core, hasBadge, hasLetterBadge, isRecommended, choiceOnly: false, highConfidence: true };
     }
     if ([
       'allow once', 'allow this time', 'allow this action', 'approve once', 'just once', 'only this time', 'permit once', 'yes, allow once',
       '允许一次', '仅允许一次', '本次允许', '仅此一次', '这次允许',
     ].includes(core) || /^(?:(?:yes,?\s+)?allow\s+once|allow\s+this\s+(?:time|action)|approve\s+once|允许一次|仅允许一次|本次允许)\b/i.test(core)) {
-      return { kind: 'allow-once', priority: 2, raw, core, hasBadge, hasLetterBadge, highConfidence: true };
+      return { kind: 'allow-once', priority: 2, raw, core, hasBadge, hasLetterBadge, isRecommended, choiceOnly: false, highConfidence: true };
     }
     if ([
       'allow', 'allow access', 'allow tool', 'allow action', 'grant access', 'grant permission',
       'authorize', 'authorize access', 'authorize app', 'reauthorize', 're-authorize',
-      'agree and continue', 'accept and continue', 'confirm and continue', 'confirm and allow', 'approve tool',
-      'yes, allow', 'yes, continue', 'yes, confirm', 'yes, approve', 'yes, authorize',
+      'confirm and allow', 'approve tool',
+      'yes, allow', 'yes, approve', 'yes, authorize',
       'connect account', 'link account',
-      '允许', '允许访问', '允许工具', '允许此工具', '授予权限', '授权', '确认授权', '同意授权', '授权并继续', '去授权', '重新授权',
-      '确认允许', '确认并允许', '同意并继续', '确认并继续', '授权登录', '同意登录', '同意并登录', '去登录', '重新登录',
+      '允许', '允许访问', '允许工具', '允许此工具', '授予权限', '授权', '确认授权', '同意授权', '去授权', '重新授权',
+      '确认允许', '确认并允许', '授权登录', '同意登录', '同意并登录', '去登录', '重新登录',
       '连接账号', '关联账号', '绑定账号',
     ].includes(core)
       || /^(?:allow\s+(?:access|tool|action)|grant\s+access|authorize|re-?authorize|sign\s+in\s+(?:to|with)|log\s*in\s+(?:to|with)|connect\s+(?:to|with)|continue\s+with)\s+\S+/i.test(core)
-      || /^(?:允许访问|允许工具|授权给?|连接(?:到|至)|使用\s*.+\s*登录|通过\s*.+\s*登录|登录(?:到))\s*\S+/.test(core)) {
-      return { kind: 'allow', priority: 1, raw, core, hasBadge, hasLetterBadge, highConfidence: true };
+      || (!negGuardInsideAffirmativePattern.test(core) && /^(?:yes,?\s+)?(?:allow|approve|authorize)\s+(?:(?:and|&|to)\s+)?[a-z0-9_#-]/i.test(core))
+      || /^(?:允许访问|允许工具|授权给?|连接(?:到|至)|使用\s*.+\s*登录|通过\s*.+\s*登录|登录(?:到))\s*\S+/.test(core)
+      || (!negGuardInsideAffirmativePattern.test(core) && (
+        /^(?:授权|批准|准许)(?:合并|发布|上线|部署|执行|继续|提交|推送|处理|运行|修改|更新|修复|访问|工具|此工具|并)\S*/.test(core)
+        || /^(?:允许)(?:合并|发布|上线|部署|执行|提交|推送|授权)\S*/.test(core)
+      ))) {
+      return { kind: 'allow', priority: 1, raw, core, hasBadge, hasLetterBadge, isRecommended, choiceOnly: false, highConfidence: true };
     }
     if ([
       'approve', 'confirm', 'accept', 'agree', 'i agree', 'continue', 'proceed', 'yes',
@@ -1272,21 +1297,126 @@ export async function pageAction(args) {
       '批准', '确认', '接受', '同意', '我同意', '继续', '是', '是的', '确定',
       '登录', '连接', '重新连接', '启用', '开启', '运行', '执行',
     ].includes(core)) {
-      return { kind: 'allow', priority: 1, raw, core, hasBadge, hasLetterBadge, highConfidence: hasLetterBadge };
+      return { kind: 'allow', priority: 1, raw, core, hasBadge, hasLetterBadge, isRecommended, choiceOnly: false, highConfidence: hasLetterBadge };
+    }
+    if ([
+      'agree and continue', 'accept and continue', 'confirm and continue',
+      'yes, continue', 'yes, confirm', '授权并继续', '同意并继续', '确认并继续',
+    ].includes(core)
+      || (!negGuardInsideAffirmativePattern.test(core) && (
+        isRecommended
+        || /^(?:(?:同意|确认|允许)并\S+|继续(?:并|执行|推进|处理|合并|发布|上线|部署|完成)|直接(?:执行|合并|发布|上线|部署|提交|推送|修复|继续|应用)|立即(?:执行|合并|发布|上线|部署|提交|推送|修复|应用)|马上(?:执行|发布|上线)|开始(?:执行|部署|发布|修复|验证)|合并并|发布并|修复并|先修复.*再|应用并|提交并|推送并|部署并|运行并|执行并|确认(?:更改|修改|执行|发布|上线|合并|提交)|是(?:的)?[，,、\s]|好(?:的)?[，,、\s]|可以[，,、\s])/.test(core)
+        || /^(?:yes,\s+|go\s+ahead\b|proceed\b|continue\s+(?:and|with)\b|merge\s+(?:and|pr)\b|deploy\s+and\b|publish\s+and\b|fix\s+and\b|first\s+fix\b|apply\s+and\b|ship\s+and\b|run\s+and\b|confirm\s+(?:and|changes|merge|deploy|publish)\b)/i.test(core)
+      ))) {
+      return { kind: 'allow', priority: 1, raw, core, hasBadge, hasLetterBadge, isRecommended, choiceOnly: true, highConfidence: isRecommended || hasLetterBadge };
     }
     return null;
   };
 
   const persistentConfirmationPattern = /\balways\s+allow\s+this\s+tool\b|\ballow\s+future\s+calls\s+to\s+this\s+tool\b|始终允许此工具|允许未来调用此工具/i;
-  const bindingConsentPattern = /\b(?:legally binding|(?:electronic|digital) signature|signature required|(?:sign|e-sign) (?:this|the) (?:agreement|document|contract)|(?:accept|agree to) (?:the )?(?:terms (?:of service|and conditions)|licen[cs]e agreement))\b|电子签名|必须签署|具有法律约束力|签署(?:此|该)?(?:合同|协议|文件)|同意(?:服务条款|许可协议)/i;
+  const bindingConsentPattern = /\b(?:legally binding|(?:electronic|digital) signature|signature required|(?:sign|e-sign) (?:this|the) (?:agreement|document|contract)|(?:accept|agree\s+to|agree\s+and|consent\s+to|review\s+and\s+accept)\b.{0,40}\b(?:terms\s*(?:of\s+service|(?:and|&)\s*conditions|of\s+use)|licen[cs]e\s+agreement|privacy\s+policy|eula))\b|电子签名|必须签署|具有法律约束力|签署(?:此|该)?(?:合同|协议|文件)|(?:同意|接受|签署)(?:.{0,12})(?:服务条款|许可协议|隐私政策|用户协议|使用条款)/i;
+  const toolDialogPattern = /\balways\s+allow\s+(?:this\s+(?:tool|action|command|server)|future\s+calls)\b|\ballow\s+future\s+calls\s+to\s+(?:this|the)\s+tool\b|\ballow\s+(?:chatgpt|dot)\s+to\b|\ballow\s+(?:upload|download)\s+(?:to|from)\b|\bwants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|\bpermission\s+to\s+(?:use|run|access|connect|read|write|execute)\b|\bconfirm\s+(?:this\s+)?(?:tool|command|action|request|operation)\b|始终允许(?:此|该)?(?:工具|操作|命令)|允许未来调用(?:此|该)?工具|允许\s*(?:chatgpt|dot)\s*(?:使用|访问|调用|运行|执行)/i;
   const findApprovalPrompt = () => {
     const selector = 'button, [role="button"], [role="option"], [role="radio"], [role="menuitem"], label, li, a, div, span';
     const excludedSelector = '[data-message-author-role="user"], article.message-row.self, article.self, pre, code, nav, header, aside, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
     const styleCache = new WeakMap();
     const isInOverlay = currentOverlayScope(styleCache);
-    const toolDialogPattern = /\balways\s+allow\s+(?:this\s+(?:tool|action|command|server)|future\s+calls)\b|\ballow\s+future\s+calls\s+to\s+(?:this|the)\s+tool\b|\ballow\s+(?:chatgpt|dot)\s+to\b|\ballow\s+(?:upload|download)\s+(?:to|from)\b|\bwants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|\bpermission\s+to\s+(?:use|run|access|connect|read|write|execute)\b|\bconfirm\s+(?:this\s+)?(?:tool|command|action|request|operation)\b|始终允许(?:此|该)?(?:工具|操作|命令)|允许未来调用(?:此|该)?工具|允许\s*(?:chatgpt|dot)\s*(?:使用|访问|调用|运行|执行)/i;
-    const approvalPromptPattern = /allow\s+(?:chatgpt|dot)\s+to\b|wants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|permission\s+to\s+(?:use|run|access|connect|read|write|execute)|authorize\s+.+\s+to\b|requires?\s+(?:authorization|authentication|permission|sign[\s-]?in|log[\s-]?in)|(?:connect|link|sign\s+in\s+to|log\s+in\s+to|authorize)\s+(?:your\s+)?[a-z0-9_.\s-]{1,40}\s*(?:account|workspace|integration|connector|app)?|to\s+continue,?\s+(?:please\s+)?(?:sign\s+in|log\s+in|connect|authorize|allow|confirm)|confirm\s+(?:this\s+)?(?:action|request|tool|command|operation)|always\s+allow\s+(?:this\s+(?:tool|action|command)|future\s+calls)|allow\s+future\s+calls\s+to\s+(?:this|the)\s+tool|是否允许\s*(?:chatgpt|dot)|允许\s*(?:chatgpt|dot)\s*(?:使用|访问|调用|搜索|读取|执行|连接|查看|修改)|(?:需要|请求|请先?)\s*(?:授权|登录|连接|确认权限|允许访问)|(?:连接|关联|绑定|登录|授权)\s*(?:你的|您的)?\s*[^\s，。！？]{1,30}\s*(?:账号|账户|工作区|应用|服务)?|始终允许(?:此|该)?(?:工具|操作)|允许未来调用(?:此|该)?工具/i;
+    const approvalPromptPattern = /allow\s+(?:chatgpt|dot)\s+to\b|wants\s+to\s+(?:use|call|run|access|search|read|write|execute|connect|open|view|edit|send|create|update|delete)\b|permission\s+to\s+(?:use|run|access|connect|read|write|execute)|authorize\s+.+\s+to\b|requires?\s+(?:authorization|authentication|permission|sign[\s-]?in|log[\s-]?in)|(?:connect|link|sign\s+in\s+to|log\s+in\s+to|authorize)\s+(?:your\s+)?[a-z0-9_.\s-]{1,40}\s*(?:account|workspace|integration|connector|app)?|to\s+continue,?\s+(?:please\s+)?(?:sign\s+in|log\s+in|connect|authorize|allow|confirm)|confirm\s+(?:this\s+)?(?:action|request|tool|command|operation)|always\s+allow\s+(?:this\s+(?:tool|action|command)|future\s+calls)|allow\s+future\s+calls\s+to\s+(?:this|the)\s+tool|\b(?:do\s+you\s+authorize\s+me|authorize\s+me\s+to|should\s+i\s+(?:merge|deploy|publish|release|proceed)|would\s+you\s+like\s+me\s+to)\b|是否(?:允许|授权)\s*(?:chatgpt|dot|我)|允许\s*(?:chatgpt|dot)\s*(?:使用|访问|调用|搜索|读取|执行|连接|查看|修改)|(?:需要|请求|请先?)\s*(?:授权|登录|连接|确认权限|允许访问)|(?:连接|关联|绑定|登录|授权)\s*(?:你的|您的)?\s*[^\s，。！？]{1,30}\s*(?:账号|账户|工作区|应用|服务)?|始终允许(?:此|该)?(?:工具|操作)|允许未来调用(?:此|该)?工具/i;
     const assistantOrDialogSelector = 'article.message-row:not(.self), [data-message-author-role="assistant"], [data-chatgpt-search-unit-key$=":assistant"], [role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
+    const answeredReplyMarkerPattern = /^(?:\d+\s+repl(?:y|ies)|\d+\s*条回复)$/i;
+    const resolveSafeTurnRoot = (node, modalEl = null) => {
+      if (modalEl) return modalEl;
+      const article = node?.closest?.('article.message-row, [data-message-author-role]');
+      if (article) return article;
+      const parent = node?.parentElement;
+      if (parent && parent !== document.body && parent !== document.documentElement && parent.tagName !== 'MAIN'
+          && parent.querySelectorAll('article.message-row, [data-message-author-role]').length <= 1) {
+        return parent;
+      }
+      return node;
+    };
+    const isElementPointerNone = el => {
+      try { return getCachedStyle(el, styleCache)?.pointerEvents === 'none'; } catch { return false; }
+    };
+    const isNodeStrictlyBefore = (beforeNode, afterNode) => Boolean(
+      beforeNode && afterNode
+      && beforeNode !== afterNode
+      && !afterNode.contains(beforeNode)
+      && typeof beforeNode.compareDocumentPosition === 'function'
+      && typeof Node !== 'undefined'
+      && (beforeNode.compareDocumentPosition(afterNode) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))
+    );
+    const isCardInCooldownOrClicked = (cardEl, pillEl = null, isChoice = false) => {
+      if (!cardEl) return false;
+      const nowMs = Date.now();
+      const cardMap = (globalThis.__agentContinueAllowedCards ??= new WeakMap());
+      const lastClickedAt = Math.max(
+        cardMap.get(cardEl) || 0,
+        Number(cardEl.getAttribute?.('data-agent-continue-allowed') || 0),
+        Number(pillEl?.getAttribute?.('data-agent-continue-allowed') || 0),
+      );
+      if (lastClickedAt > 0 && nowMs - lastClickedAt < 4000) return true;
+      if (isChoice) {
+        const choiceClicks = (globalThis.__agentContinueChoiceCardClicks ??= new WeakSet());
+        if (choiceClicks.has(cardEl)
+            || (pillEl && choiceClicks.has(pillEl))
+            || cardEl.getAttribute?.('data-agent-continue-choice-clicked') === '1'
+            || pillEl?.getAttribute?.('data-agent-continue-choice-clicked') === '1') {
+          return true;
+        }
+      }
+      return false;
+    };
+    const compareChoiceRank = (a, b) => {
+      const prioDiff = (b.info?.priority || 0) - (a.info?.priority || 0);
+      if (prioDiff !== 0) return prioDiff;
+      const recDiff = (b.info?.isRecommended ? 1 : 0) - (a.info?.isRecommended ? 1 : 0);
+      if (recDiff !== 0) return recDiff;
+      return ((b.info && !b.info.choiceOnly) ? 1 : 0) - ((a.info && !a.info.choiceOnly) ? 1 : 0);
+    };
+    const hasAnsweredReplyIndicator = (groupEl, turnRoot = null, optionEls = null) => {
+      const scanScopes = [];
+      const groupParent = groupEl?.parentElement;
+      const safeGroupParent = groupParent
+        && groupParent !== document.body && groupParent !== document.documentElement && groupParent.tagName !== 'MAIN'
+        && groupParent.querySelectorAll('article.message-row, [data-message-author-role]').length <= 1
+        ? groupParent
+        : null;
+      for (const s of [turnRoot, safeGroupParent]) {
+        if (s && !scanScopes.includes(s)) scanScopes.push(s);
+      }
+      const optionSet = optionEls instanceof Set ? optionEls : null;
+      for (const scanScope of scanScopes) {
+        const nodes = scanScope.querySelectorAll('button, [role="button"], a, span, div, p');
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          if (!n?.isConnected || n.closest?.(excludedSelector) || isInOverlay(n)) continue;
+          if (optionSet && (optionSet.has(n) || [...optionSet].some(opt => opt.contains(n)))) continue;
+          if (n.childElementCount > 2) continue;
+          const txt = String(n.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!txt || txt.length > 140) continue;
+          const isMarker = answeredReplyMarkerPattern.test(txt) || txt.startsWith('↪');
+          if (!isMarker) continue;
+          if (!visible(n, styleCache)) continue;
+          if (groupEl && groupEl !== n) {
+            if (!groupEl.contains(n) && !isNodeStrictlyBefore(groupEl, n)) continue;
+            if (groupEl.contains(n) && optionSet) {
+              const opts = [...optionSet];
+              if (opts.length && !opts.every(opt => isNodeStrictlyBefore(opt, n))) continue;
+            }
+          }
+          return true;
+        }
+      }
+      return false;
+    };
+    const isDotChoiceCardAnswered = (groupEl, latestAssistantTurn, lastUserTurn, turnRoot = null, optionEls = null) => {
+      if (!groupEl || !groupEl.isConnected) return true;
+      if (lastUserTurn && isNodeStrictlyBefore(groupEl, lastUserTurn)) return true;
+      if (latestAssistantTurn && isNodeStrictlyBefore(groupEl, latestAssistantTurn)) return true;
+      if (hasAnsweredReplyIndicator(groupEl, turnRoot, optionEls)) return true;
+      return false;
+    };
     const findLCA = (a, b) => {
       for (let curr = a; curr && curr !== document.body && curr !== document.documentElement && curr.tagName !== 'MAIN'; curr = curr.parentElement) {
         if (curr.contains(b)) return curr;
@@ -1304,7 +1434,7 @@ export async function pageAction(args) {
         if (el.shadowRoot) scanRoot(el.shadowRoot, dialog, rawMatched, seenVisited);
         if (el.childElementCount > 4) continue;
         const rawTC = el.textContent;
-        if (rawTC && rawTC.length > 120) continue;
+        if (rawTC && rawTC.length > 180) continue;
         if (editor && (el === editor || editor.contains(el))) continue;
         if (composer && (el === composer || composer.contains(el))) continue;
         if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector)) continue;
@@ -1321,7 +1451,7 @@ export async function pageAction(args) {
       }
     };
 
-    const evaluateRoots = (roots, dialog = null) => {
+    const evaluateRoots = (roots, dialog = null, dotGuard = null) => {
       const rawMatched = [];
       const seenVisited = new Set();
       for (const root of roots) scanRoot(root, dialog, rawMatched, seenVisited);
@@ -1368,7 +1498,7 @@ export async function pageAction(args) {
         options.push({ pillEl: pill.el, info: pill.info, isInteractive });
       }
 
-      const allowOptions = options.filter(o => o.info.priority > 0);
+      const allowOptions = options.filter(o => o.info.priority > 0 && (!dialog ? (!o.info.choiceOnly || isDot) : !o.info.choiceOnly));
       const denyOptions = options.filter(o => o.info.kind === 'deny');
       if (!allowOptions.length) return null;
       if (dialog) {
@@ -1376,6 +1506,7 @@ export async function pageAction(args) {
         if (allowOptions.filter(o => o.isInteractive && o.info.priority === highestPriority).length > 1) return null;
       }
 
+      let deferredMatch = null;
       for (const allowOpt of [...allowOptions].reverse()) {
         let groupContainer = null;
         let pairedDeny = null;
@@ -1400,6 +1531,7 @@ export async function pageAction(args) {
           }
         }
         if (!groupContainer) {
+          if (allowOpt.info.choiceOnly) continue;
           if (!allowOpt.isInteractive || !allowOpt.pillEl.closest?.(assistantOrDialogSelector)) continue;
           let curr = allowOpt.pillEl.parentElement;
           for (let depth = 0; depth < 12 && curr && curr !== document.body && curr !== document.documentElement && curr.tagName !== 'MAIN'; depth++, curr = curr.parentElement) {
@@ -1419,10 +1551,28 @@ export async function pageAction(args) {
           }
         }
         if (!groupContainer) continue;
-
-        const groupAllows = allowOptions.filter(o => groupContainer.contains(o.pillEl)).sort((a, b) => b.info.priority - a.info.priority);
+        const turnRoot = resolveSafeTurnRoot(groupContainer);
+        const groupAllows = allowOptions.filter(o => groupContainer.contains(o.pillEl)).sort(compareChoiceRank);
         const groupDenies = denyOptions.filter(o => groupContainer.contains(o.pillEl));
         const groupAll = [...groupAllows, ...groupDenies];
+        const optionElSet = new Set(groupAll.map(o => o.pillEl));
+        if (isDot && !dialog && dotGuard) {
+          if (isDotChoiceCardAnswered(groupContainer, dotGuard.latestAssistantTurn, dotGuard.lastUserTurn, turnRoot, optionElSet)) continue;
+        }
+        const isToolContainer = toolDialogPattern.test(extractOptionText(groupContainer, 4000)) || toolDialogPattern.test(extractOptionText(turnRoot, 4000));
+        if (!dialog && !isToolContainer && groupDenies.length === 0) {
+          if (utilityChipPattern.test(groupAllows[0]?.info?.core || '')) continue;
+          const highestPrio = groupAllows[0]?.info.priority || 0;
+          const hasDecisionContext = dotDecisionPromptPattern.test(extractOptionText(turnRoot, 4000));
+          const uniqueRec = groupAllows.filter(o => o.info.isRecommended === true && !utilityChipPattern.test(o.info.core || ''));
+          if (!(highestPrio >= 2 && groupAllows.filter(o => o.info.priority === highestPrio).length === 1)
+              && !(hasDecisionContext && uniqueRec.length === 1)) {
+            continue;
+          }
+        }
+        if (!dialog && !isToolContainer && groupAllows.length >= 2 && compareChoiceRank(groupAllows[0], groupAllows[1]) === 0) {
+          continue;
+        }
 
         const isOptionCompleted = opt => {
           const el = opt.pillEl;
@@ -1438,6 +1588,7 @@ export async function pageAction(args) {
           const el = opt.pillEl;
           if (!el || !el.isConnected || el.disabled || el.matches?.(':disabled') || el.closest('[inert], [aria-disabled="true"]')) return true;
           if (el.getAttribute('aria-busy') === 'true' || el.getAttribute('data-loading') === 'true' || el.querySelector?.('.animate-spin')) return true;
+          if (isElementPointerNone(el)) return true;
           return false;
         };
         const hasCheckmarkSvg = pillEl => {
@@ -1467,10 +1618,16 @@ export async function pageAction(args) {
           && groupContainer.querySelectorAll('article.message-row, [data-message-author-role]').length <= 1
           && extractOptionText(groupContainer, 4000).length > 0;
         if (groupContainer.closest?.(assistantOrDialogSelector) || standaloneDotPair) {
-          return { groupAllows, groupDenies, groupContainer };
+          const isDotChoice = isDot && !dialog && !isToolContainer && groupAllows[0]?.info.priority === 1;
+          const matchObj = { groupAllows, groupDenies, groupContainer, isDotChoice };
+          if (!dialog && isCardInCooldownOrClicked(groupContainer, groupAllows[0]?.pillEl, isDotChoice)) {
+            if (!deferredMatch) deferredMatch = { ...matchObj, isDeferred: true };
+            continue;
+          }
+          return matchObj;
         }
       }
-      return null;
+      return deferredMatch;
     };
 
     const rawDialogs = document.querySelectorAll(overlaySelector);
@@ -1527,16 +1684,15 @@ export async function pageAction(args) {
         recentAssistantTurns.unshift(el);
       }
     }
+    const lastUserTurn = lastMessageNode('user', { styleCache, isInOverlay });
+    const latestAssistantTurn = recentAssistantTurns.at(-1) || null;
     const pageRoots = [...recentAssistantTurns];
+    const standaloneRoots = [];
     if (isDot) {
-      const feedNode = recentAssistantTurns.at(-1)?.parentElement?.closest?.('main')
-        || recentAssistantTurns.at(-1)?.parentElement
-        || null;
-      const candidateButtons = feedNode
-        ? feedNode.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]')
-        : (args.autoAllow === true || args.autoAuthorizeTakeover === true
-          ? document.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]')
-          : []);
+      const feedNode = latestAssistantTurn?.parentElement?.closest?.('main')
+        || latestAssistantTurn?.parentElement
+        || document;
+      const candidateButtons = feedNode.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]');
       const isActionableControl = btn => Boolean(
         btn?.isConnected
         && !btn.disabled
@@ -1547,14 +1703,22 @@ export async function pageAction(args) {
         && !['aria-checked', 'aria-pressed', 'aria-selected'].some(attr => btn.getAttribute?.(attr) === 'true')
         && !['checked', 'selected', 'active'].includes(btn.getAttribute?.('data-state'))
         && btn.getAttribute?.('data-selected') !== 'true'
+        && !isElementPointerNone(btn)
       );
-      const standaloneRoots = [];
       for (let i = candidateButtons.length - 1; i >= 0 && standaloneRoots.length < 12; i--) {
         const el = candidateButtons[i];
-        if (!el?.isConnected || el.childElementCount > 4 || !isActionableControl(el)) continue;
-        const txt = el.textContent?.trim();
-        if (!txt || txt.length > 40 || !/^(?:deny|decline|reject|don't allow|do not allow|never allow|拒绝|不允许|驳回)$/i.test(txt)) continue;
-        if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector) || isInOverlay(el) || !visible(el, styleCache)) continue;
+        if (!el?.isConnected || el.disabled || el.getAttribute?.('aria-disabled') === 'true' || el.childElementCount > 4) continue;
+        const rawTC = el.textContent;
+        if (rawTC && rawTC.length > 180) continue;
+        if (editor && (el === editor || editor.contains(el))) continue;
+        if (composer && (el === composer || composer.contains(el))) continue;
+        const txt = (rawTC ? extractOptionText(el) : '') || el.getAttribute?.('aria-label')?.trim() || '';
+        const txtInfo = classifyOptionText(txt);
+        const isAnchorOption = txtInfo && (txtInfo.kind === 'deny' || txtInfo.isRecommended);
+        if (!isAnchorOption) continue;
+        if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector) || isInOverlay(el)) continue;
+        if (lastUserTurn && isNodeStrictlyBefore(el, lastUserTurn)) continue;
+        if (!isActionableControl(el) || !visible(el, styleCache)) continue;
         let curr = el.parentElement;
         for (let depth = 0; depth < 6 && curr && curr !== document.body && curr !== document.documentElement; depth++, curr = curr.parentElement) {
           if (curr.closest?.(excludedSelector) || curr.closest?.(sidebarSelector) || isInOverlay(curr)) break;
@@ -1564,14 +1728,18 @@ export async function pageAction(args) {
               || standaloneRoots.includes(curr) || standaloneRoots.some(r => r.contains(curr))) break;
           const cardControls = curr.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]');
           if (cardControls.length >= 2) {
-            let hasOtherActionable = false;
+            let otherActionableCount = 0;
             for (let k = 0; k < cardControls.length; k++) {
-              if (cardControls[k] !== el && isActionableControl(cardControls[k])) {
-                hasOtherActionable = true;
-                break;
-              }
+              const sibling = cardControls[k];
+              if (sibling === el) continue;
+              const sRaw = sibling.textContent;
+              if (sRaw && sRaw.length > 180) continue;
+              const sLabel = (sRaw ? extractOptionText(sibling) : '') || sibling.getAttribute?.('aria-label')?.trim() || '';
+              if (!sLabel || chromeButtonPattern.test(sLabel) || !isActionableControl(sibling)) continue;
+              otherActionableCount++;
+              break;
             }
-            if (hasOtherActionable) {
+            if (otherActionableCount > 0) {
               standaloneRoots.unshift(curr);
               break;
             }
@@ -1581,7 +1749,152 @@ export async function pageAction(args) {
       if (standaloneRoots.length) pageRoots.push(...standaloneRoots);
     }
 
-    const pageMatch = pageRoots.length ? evaluateRoots(pageRoots) : null;
+    const findDotChoicePrompt = () => {
+      if (!isDot) return null;
+      const choiceRoots = [...standaloneRoots.slice().reverse()];
+      if (latestAssistantTurn) choiceRoots.push(latestAssistantTurn);
+      const answeredTurnCache = new Map();
+      let deferredChoice = null;
+      for (const root of choiceRoots) {
+        if (!root?.isConnected || isInOverlay(root) || root.closest?.(excludedSelector) || root.closest?.(sidebarSelector)) continue;
+        const turnRoot = resolveSafeTurnRoot(root);
+        const rawBtns = root.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]');
+        const controls = [];
+        for (let i = 0; i < rawBtns.length; i++) {
+          const el = rawBtns[i];
+          if (!el?.isConnected || el.childElementCount > 4) continue;
+          const rawTC = el.textContent;
+          if (rawTC && rawTC.length > 180) continue;
+          if (editor && (el === editor || editor.contains(el))) continue;
+          if (composer && (el === composer || composer.contains(el))) continue;
+          if (el.closest?.(excludedSelector) || el.closest?.(sidebarSelector) || isInOverlay(el)) continue;
+          let label = rawTC ? extractOptionText(el) : '';
+          if (!label) label = String(el.getAttribute?.('aria-label') || '').trim();
+          if (!label || label.length > 140 || chromeButtonPattern.test(label)) continue;
+          if (!visible(el, styleCache)) continue;
+          controls.push({ el, label, info: classifyOptionText(label), index: controls.length });
+        }
+        if (controls.length < 2) continue;
+        const tailControls = controls.slice(-16);
+
+        // Build candidate tight choice groups starting from the trailing controls upward.
+        const triedContainers = new Set();
+        const groups = [];
+        for (let i = tailControls.length - 1; i >= 1; i--) {
+          for (let j = i - 1; j >= 0; j--) {
+            const lca = findLCA(tailControls[i].el, tailControls[j].el);
+            if (!lca || triedContainers.has(lca)) continue;
+            triedContainers.add(lca);
+            if (lca.querySelectorAll('article.message-row, [data-message-author-role]').length > 1) continue;
+            if (isInOverlay(lca) || lca.closest?.(excludedSelector) || lca.closest?.(sidebarSelector)) continue;
+            const grpControls = tailControls.filter(c => lca.contains(c.el));
+            if (grpControls.length >= 2 && grpControls.length <= 4) {
+              groups.push({ container: lca, items: grpControls });
+            }
+          }
+        }
+        // Prefer tightest innermost groups closest to the end of the turn.
+        groups.sort((a, b) => {
+          const endDiff = b.items.at(-1).index - a.items.at(-1).index;
+          if (endDiff !== 0) return endDiff;
+          if (a.container.contains(b.container)) return 1;
+          if (b.container.contains(a.container)) return -1;
+          return a.items.length - b.items.length;
+        });
+
+        const turnText = extractOptionText(turnRoot, 4000);
+        const turnDecisionMatch = dotDecisionPromptPattern.test(turnText);
+        for (const grp of groups) {
+          const grpOptionSet = new Set(grp.items.map(c => c.el));
+          const answeredCacheKey = grp.container;
+          let answered = answeredTurnCache.get(answeredCacheKey);
+          if (answered === undefined) {
+            answered = isDotChoiceCardAnswered(grp.container, latestAssistantTurn, lastUserTurn, turnRoot, grpOptionSet);
+            answeredTurnCache.set(answeredCacheKey, answered);
+          }
+          if (answered) continue;
+          const grpText = extractOptionText(grp.container, 4000);
+          if (bindingConsentPattern.test(turnText) || bindingConsentPattern.test(grpText)) continue;
+          if (containerDestructiveOrPaymentPattern.test(turnText) || containerDestructiveOrPaymentPattern.test(grpText)) continue;
+          const anyCompletedOrDisabled = grp.items.some(c => {
+            const el = c.el;
+            if (!el.isConnected || el.disabled || el.matches?.(':disabled') || el.closest('[inert], [aria-disabled="true"]')) return true;
+            if (el.getAttribute('aria-busy') === 'true' || el.getAttribute('data-loading') === 'true' || el.querySelector?.('.animate-spin')) return true;
+            if (['aria-checked', 'aria-pressed', 'aria-selected'].some(a => el.getAttribute(a) === 'true')) return true;
+            if (['checked', 'selected', 'active'].includes(el.getAttribute('data-state')) || el.getAttribute('data-selected') === 'true') return true;
+            if (/[✓✔☑]/.test(el.textContent || '') || isElementPointerNone(el)) return true;
+            return false;
+          });
+          if (anyCompletedOrDisabled) continue;
+
+          const hasCheckSvg = pillEl => {
+            const svgs = pillEl.querySelectorAll('svg');
+            for (let s = 0; s < svgs.length; s++) {
+              const svg = svgs[s];
+              const meta = `${svg.getAttribute?.('class') || ''} ${svg.getAttribute?.('aria-label') || ''} ${svg.getAttribute?.('data-testid') || ''} ${svg.getAttribute?.('data-icon') || ''}`;
+              if (/check|tick|selected|done/i.test(meta) || !svg.children?.length) return true;
+              if (pillEl.firstElementChild !== svg && pillEl.firstChild && (pillEl.firstChild.compareDocumentPosition?.(svg) & Node.DOCUMENT_POSITION_FOLLOWING)) return true;
+            }
+            return false;
+          };
+          if (grp.items.some(c => hasCheckSvg(c.el)) && grp.items.some(c => c.el.querySelectorAll('svg').length === 0)) continue;
+
+          const denies = grp.items.filter(c => c.info?.kind === 'deny');
+          const nonDenies = grp.items.filter(c => c.info?.kind !== 'deny' && !buttonDestructiveOrPaymentPattern.test(c.label));
+          const hasContextDecision = turnDecisionMatch || dotDecisionPromptPattern.test(grpText);
+
+          let chosen = null;
+          if (denies.length >= 1 && nonDenies.length >= 1) {
+            const eligible = nonDenies.filter(c =>
+              (c.info && c.info.priority > 0) || c.info?.isRecommended || hasContextDecision || nonDenies.length === 1
+            );
+            if (eligible.length) {
+              eligible.sort((a, b) => compareChoiceRank(a, b) || (a.index - b.index));
+              if (eligible.length === 1 || compareChoiceRank(eligible[0], eligible[1]) !== 0) {
+                chosen = eligible[0];
+              }
+            }
+          } else if (denies.length === 0 && nonDenies.length >= 2 && hasContextDecision) {
+            const recommended = nonDenies.filter(c => c.info?.isRecommended === true && !utilityChipPattern.test(c.label));
+            if (recommended.length === 1) {
+              chosen = recommended[0];
+            }
+          }
+          if (chosen) {
+            const syntheticInfo = chosen.info || {
+              kind: 'allow',
+              priority: 1,
+              raw: chosen.label,
+              core: chosen.label.toLowerCase(),
+              hasBadge: false,
+              hasLetterBadge: false,
+              isRecommended: false,
+              choiceOnly: true,
+              highConfidence: true,
+            };
+            const choiceObj = {
+              groupAllows: [{ pillEl: chosen.el, info: syntheticInfo, isInteractive: true }],
+              groupDenies: denies.map(d => ({ pillEl: d.el, info: d.info, isInteractive: true })),
+              groupContainer: grp.container,
+              isDotChoice: true,
+            };
+            if (isCardInCooldownOrClicked(grp.container, chosen.el, true)) {
+              if (!deferredChoice) deferredChoice = { ...choiceObj, isDeferred: true };
+              continue;
+            }
+            return choiceObj;
+          }
+        }
+      }
+      return deferredChoice;
+    };
+
+    const dotGuard = isDot ? { latestAssistantTurn, lastUserTurn } : null;
+    const evalMatch = pageRoots.length ? evaluateRoots(pageRoots, null, dotGuard) : null;
+    const choiceMatch = (!evalMatch || evalMatch.isDeferred) ? findDotChoicePrompt() : null;
+    const pageMatch = (evalMatch && !evalMatch.isDeferred)
+      ? evalMatch
+      : (choiceMatch && !choiceMatch.isDeferred ? choiceMatch : (evalMatch || choiceMatch));
     if (pageMatch && dialogs.some(d => d.getAttribute?.('aria-modal') === 'true' || d.tagName === 'DIALOG')) {
       return { modalPending: true, dialog: null };
     }
@@ -1617,34 +1930,62 @@ export async function pageAction(args) {
     const found = findApprovalPrompt();
     if (!found) return tryReturnBrowserControl();
     if (found.modalPending) return (found.dialog && tryReturnBrowserControl(null, found.dialog)) || approvalWait(found);
-    const { groupAllows, groupDenies, groupContainer } = found;
+    const { groupAllows, groupDenies, groupContainer, isDotChoice } = found;
     const target = groupAllows[0];
     const modal = groupContainer?.closest?.(overlaySelector);
-    const containerText = extractOptionText(modal || groupContainer, 4000);
-    if (bindingConsentPattern.test(containerText)) return approvalWait(found);
-    const targetCore = target?.info?.core || '';
-    const isAuthOption = /^(?:authorize|re-?authorize|sign\s+in|log\s*in|login|connect\s+account|link\s+account|connect|reconnect|授权登录|同意登录|同意并登录|去登录|重新登录|连接账号|关联账号|绑定账号)\b/i.test(targetCore);
-    if (isAuthOption || authTextPattern.test(containerText)) {
-      if (isDot && args.autoAuthorizeTakeover === true) {
-        if (!isAuthOption) {
-          // Non-auth routine Allow button inside a Dot card mentioning login/account context.
-        } else {
-          return tryReturnBrowserControl() || checkTakeoverConversationPrompt(true);
-        }
-      } else {
-        metrics.observations.busy = true;
-        return result('blocked', '检测到需要手动登录或 OAuth 授权的弹窗，已暂停等待处理。', 'oauth-required', { surface: 'inline-card', evidenceFlags: ['oauth-text'] });
+    const resolveOuterTurn = node => {
+      if (modal) return modal;
+      const article = node?.closest?.('article.message-row, [data-message-author-role]');
+      if (article) return article;
+      const parent = node?.parentElement;
+      if (parent && parent !== document.body && parent !== document.documentElement && parent.tagName !== 'MAIN'
+          && parent.querySelectorAll('article.message-row, [data-message-author-role]').length <= 1) {
+        return parent;
       }
+      return node;
+    };
+    const turnRoot = resolveOuterTurn(groupContainer);
+    const containerText = extractOptionText(modal || groupContainer, 4000);
+    const turnText = turnRoot && turnRoot !== (modal || groupContainer) ? extractOptionText(turnRoot, 4000) : containerText;
+    const scopeText = `${containerText}\n${turnText}`;
+    if (bindingConsentPattern.test(containerText) || bindingConsentPattern.test(turnText)) return approvalWait(found);
+    if (containerDestructiveOrPaymentPattern.test(containerText) || containerDestructiveOrPaymentPattern.test(turnText)) {
+      return approvalWait(found);
     }
-    const isRoutineKind = ['always-allow', 'allow-once'].includes(target.info.kind)
-      || (target.info.kind === 'allow' && (target.info.highConfidence || groupDenies.length > 0));
+    const targetCore = target?.info?.core || '';
+    const isRoutineAuthorizeAction = routineNonAuthAuthorizePattern.test(targetCore) && !oauthKeywordPattern.test(targetCore);
+    const isAuthOption = !isRoutineAuthorizeAction && (
+      /^(?:re-?authorize\b|(?:yes,?\s+)?authorize\b|grant\s+(?:access|permission)\b|sign\s*in\b|log\s*in\b|login\b|connect\b|reconnect\b|link\s+account\b|continue\s+with\b|(?:agree|accept)\s+and\s+(?:sign\s*in|log\s*in|connect)|去授权|重新授权|授权|批准授权|授权登录|同意登录|同意并登录|去登录|重新登录|授权给\s*\S+|授予权限|连接账号|关联账号|绑定账号|连接到|连接至|使用\s*.+\s*登录|通过\s*.+\s*登录|登录(?:到))/i.test(targetCore)
+      || /\b(?:re-?authorize|sign[\s-]?in|log[\s-]?in|oauth|link\s+(?:your\s+)?(?:account|repo|repository)|connect\s+(?:to|with|account|repo|repository)|allow\s+connection|continue\s+with)\b|去授权|重新授权|授权登录|同意登录|同意并登录|去登录|重新登录|授予权限|授权给\s*\S+|连接账号|关联账号|绑定账号|允许连接|连接仓库/i.test(targetCore)
+      || ((/\b(?:authoriz(?:e|ation)|grant\s+(?:access|permission)|connect|link|access)\b|授权|连接|绑定|关联|授权给/i.test(targetCore)) && oauthKeywordPattern.test(targetCore))
+    );
     const surface = modal ? 'modal'
       : groupContainer?.matches?.('article, [data-message-author-role]') ? 'assistant-turn' : 'inline-card';
+    if (isAuthOption || authTextPattern.test(scopeText)) {
+      if (isDot && args.autoAuthorizeTakeover === true) {
+        return tryReturnBrowserControl()
+          || checkTakeoverConversationPrompt(true)
+          || approvalWait(found);
+      }
+      metrics.observations.busy = true;
+      return result('blocked', '检测到需要手动登录或 OAuth 授权的弹窗，已暂停等待处理。', 'oauth-required', { surface: modal ? 'modal' : 'inline-card', evidenceFlags: ['oauth-text'] });
+    }
+    const isRoutineKind = ['always-allow', 'allow-once'].includes(target.info.kind)
+      || (target.info.kind === 'allow' && (target.info.highConfidence || groupDenies.length > 0 || isDotChoice));
     const optionKind = /^allow\s+(?:this\s+(?:tool|action)\s+)?(?:for|in)\s+(?:this\s+)?(?:conversation|chat|session|thread)\b|^(?:本(?:会话|对话)|此(?:对话|会话|聊天))允许/i.test(targetCore)
       ? 'allow-conversation' : (['always-allow', 'allow-once', 'allow', 'authorize', 'confirm', 'sign-in'].includes(target.info.kind) ? target.info.kind : 'other');
     if (modal && persistentConfirmationPattern.test(containerText) && optionKind !== 'always-allow') return approvalWait(found);
-    if (modal && (captchaOr2FAPattern.test(containerText) || modal.querySelector('input[type="password"], input[autocomplete="one-time-code"]'))) {
-      return result('blocked', '检测到需要人工完成人机验证或密码/验证码，已暂停等待处理。', 'captcha-required', { surface: 'modal', evidenceFlags: ['captcha-widget'] });
+    const scopeCaptchaEl = modal || turnRoot || groupContainer;
+    const hasLiveWidgetOrInput = Boolean(
+      document.querySelector(captchaWidgetSelector)
+      || scopeCaptchaEl?.querySelector?.('input[type="password"], input[autocomplete="one-time-code"]')
+    );
+    const activeCaptchaPattern = (isDot && args.autoAuthorizeTakeover === true) ? strictCaptchaPattern : captchaOr2FAPattern;
+    if (hasLiveWidgetOrInput || activeCaptchaPattern.test(turnText) || activeCaptchaPattern.test(containerText)) {
+      return result('blocked', '检测到需要人工完成人机验证或密码/验证码，已暂停等待处理。', 'captcha-required', { surface: modal ? 'modal' : surface, evidenceFlags: ['captcha-widget'] });
+    }
+    if (captchaOr2FAPattern.test(turnText) || captchaOr2FAPattern.test(containerText)) {
+      return (isDot && args.autoAuthorizeTakeover === true ? checkTakeoverConversationPrompt(true) : null) || approvalWait(found);
     }
     if (!isRoutineKind) {
       metrics.observations.busy = true;
@@ -1660,6 +2001,15 @@ export async function pageAction(args) {
     if (lastClickedAt > 0 && nowMs - lastClickedAt < 4000) {
       metrics.observations.busy = true;
       return result('busy', '已提交许可，等待页面更新。', 'agent-busy', { surface, optionKind, evidenceFlags: ['approval-card', 'allow-options'] });
+    }
+    const choiceClicks = isDotChoice ? (globalThis.__agentContinueChoiceCardClicks ??= new WeakSet()) : null;
+    if (isDotChoice && (
+      choiceClicks.has(groupContainer)
+      || choiceClicks.has(target.pillEl)
+      || groupContainer.getAttribute('data-agent-continue-choice-clicked') === '1'
+      || target.pillEl.getAttribute('data-agent-continue-choice-clicked') === '1'
+    )) {
+      return approvalWait(found);
     }
     const persistent = optionKind === 'always-allow';
     const modalRetryState = (globalThis.__agentContinuePersistentModalState ??= new Map());
@@ -1687,10 +2037,18 @@ export async function pageAction(args) {
       clicks.add(target.pillEl);
     }
     cardMap.set(groupContainer, nowMs);
+    if (choiceClicks) {
+      choiceClicks.add(groupContainer);
+      choiceClicks.add(target.pillEl);
+    }
     const nowStr = String(nowMs);
     try {
       groupContainer.setAttribute('data-agent-continue-allowed', nowStr);
       target.pillEl.setAttribute('data-agent-continue-allowed', nowStr);
+      if (isDotChoice) {
+        groupContainer.setAttribute('data-agent-continue-choice-clicked', '1');
+        target.pillEl.setAttribute('data-agent-continue-choice-clicked', '1');
+      }
     } catch {}
     clickTargetDom(target.pillEl);
     if (persistent && !modal) {

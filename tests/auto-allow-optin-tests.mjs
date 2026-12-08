@@ -1172,6 +1172,24 @@ test('background Revision 10 observer trigger, transient retries, single-ping se
   await new Promise(r => setTimeout(r, 80));
   assert.equal(state.session.job.tabId, null);
   assert.equal(state.session.job.pendingTakeoverTrigger, undefined);
+
+  // Verify background ROUTINE_APPROVAL_OBSERVED forwards exact approvalAction:true|false
+  // while leaving DIALOG_EXCEPTION unchanged (no approvalAction key).
+  probeHandler = async () => ({ status: 'ready', identity: 'acct~dot', assistantToken: 'acct~dot~Msg~a1', assistantCount: 2 });
+  const startAp = await msg({
+    type: 'START', tabId: 7, targetUrl: url,
+    config: { prompt: 'Keep going', autoAllow: true, autoAuthorizeTakeover: true },
+  });
+  assert.equal(startAp.ok, true);
+  probeHandler = async () => ({ status: 'busy', diagnosticCode: 'auto-allowed-prompt', optionKind: 'allow', surface: 'inline-card', assistantToken: 'acct~dot~Msg~ap1', assistantCount: 3 });
+  assert.deepEqual(await msg({ type: 'ROUTINE_APPROVAL_OBSERVED' }, pageSender), { ok: true, handled: true, approvalAction: true });
+  probeHandler = async () => ({ status: 'busy', diagnosticCode: 'approval-required', surface: 'inline-card', assistantToken: 'acct~dot~Msg~ap2', assistantCount: 3 });
+  assert.deepEqual(await msg({ type: 'ROUTINE_APPROVAL_OBSERVED' }, pageSender), { ok: true, handled: true, approvalAction: false });
+  probeHandler = async () => ({ status: 'ready', assistantToken: 'acct~dot~Msg~ap3', assistantCount: 3 });
+  assert.deepEqual(await msg({ type: 'ROUTINE_APPROVAL_OBSERVED' }, pageSender), { ok: true, handled: true, approvalAction: false });
+  probeHandler = async () => ({ status: 'busy', diagnosticCode: 'approval-required', assistantToken: 'acct~dot~Msg~ap4', assistantCount: 3 });
+  assert.deepEqual(await msg({ type: 'DIALOG_EXCEPTION', kind: 'oauth-popup' }, pageSender), { ok: true, handled: true });
+  await msg({ type: 'PAUSE' });
 });
 
 test('performance regression: heavy Dot DOM with display:contents, 1400+ buttons, and rAF animations stays responsive and ACKs SCAN_DIALOG_CONTEXT', async () => {
@@ -1997,4 +2015,535 @@ test('background unlimitedTakeover allows >3 distinct takeover replies without p
   const dup = await dispatch({ type: 'TAKEOVER_PROMPT_OBSERVED' }, pageSender);
   assert.equal(dup.ok, true);
   assert.equal(takeoverPrompts.length, 5, 'unchanged token must still dedupe without double-replying');
+});
+
+test('Playwright: Dot stacked choice cards, Chinese/English allow synonyms, answered/inverted/novel cards, and strict safety guards', async () => {
+  const classifierSrc = fs.readFileSync(path.join(root, 'dialog-classifier.js'), 'utf8');
+  const contentSrc = fs.readFileSync(path.join(root, 'content.js'), 'utf8');
+  const browser = await playwright.chromium.launch({
+    headless: true,
+    executablePath: process.env.TEST_CHROMIUM_PATH || undefined,
+    args: ['--no-sandbox'],
+  });
+  const baseHtml = `<!doctype html><html><body>
+<main id="conversation">
+  <article class="message-row self" data-message-id="acct~dot~Msg~u1"><div class="message-body">Start deployment check</div></article>
+</main>
+<div data-composer-root><div data-composer-body><div data-composer-input>
+  <div data-composer-markdown contenteditable="true" role="textbox" aria-label="Message"></div>
+</div><button type="button" aria-label="Send">Send</button></div></div>
+<script>
+window.__clicks = [];
+window.chrome = {
+  runtime: {
+    sendMessage: async msg => msg?.type === 'CHECK_RUN' ? { ok: true, allowed: true, runDeadline: Date.now() + 20000 } : { ok: true },
+  },
+};
+</script>
+</body></html>`;
+  const url = 'https://chatgpt.com/dots/0319a868-smart-allow';
+  const base = {
+    expectedUrl: url, targetIdentity: 'acct~dot', sendMethod: 'button',
+    autoAllow: true, autoAuthorizeTakeover: true, persistentDelivery: true, unlimitedReadiness: true,
+    runId: 'smart-allow-run', runDeadline: Date.now() + 20000, stopMarkers: [],
+  };
+
+  try {
+    const ctx = await browser.newContext();
+    await ctx.route('**/*', route => route.fulfill({ status: 200, contentType: 'text/html', body: baseHtml }));
+    const page = await ctx.newPage();
+    await page.goto(url);
+
+    const runObserverOnce = async (reply = { ok: true, handled: true }) => page.evaluate(async ({ cSrc, sSrc, r }) => {
+      window.__obsSent = [];
+      window.__obsListeners = [];
+      window.chrome = {
+        runtime: {
+          id: 'ext-smart-allow-obs',
+          connect: () => ({ onDisconnect: { addListener() {} } }),
+          onMessage: { addListener: fn => window.__obsListeners.push(fn) },
+          sendMessage: async msg => {
+            window.__obsSent.push(msg);
+            if (msg?.type === 'CHECK_RUN') return { ok: true, allowed: true, runDeadline: Date.now() + 20000 };
+            return r;
+          },
+        },
+      };
+      delete globalThis.__agentContinueContentRuntimeId;
+      new Function(cSrc)();
+      new Function(sSrc)();
+      for (const fn of window.__obsListeners) fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, () => {});
+      await new Promise(res => setTimeout(res, 650));
+      return window.__obsSent.map(m => ({ type: m.type, assistantToken: m.assistantToken }));
+    }, { cSrc: classifierSrc, sSrc: contentSrc, r: reply });
+
+    // 1. Exact screenshot Case 1 + Answered-card guard ("1 reply" + "↪ ..." + newer turn) + pointer-events: none + 1-shot click guard
+    await page.evaluate(() => {
+      const feed = document.getElementById('conversation');
+      const aOld = document.createElement('article');
+      aOld.className = 'message-row';
+      aOld.dataset.messageId = 'acct~dot~Msg~a-old-answered';
+      aOld.innerHTML = `<div class="message-body">已完成静态核查。
+        <div class="choice-stack">
+          <button type="button">先修复依赖并验证，再授权上线（推荐）</button>
+          <button type="button">保留课程锁定版本，暂不发布网站</button>
+        </div>
+        <button type="button">1 reply</button>
+        <div>↪ 先修复依赖并验证，再授权上线（推荐）</div>
+      </div>`;
+      for (const b of aOld.querySelectorAll('.choice-stack button')) b.addEventListener('click', () => window.__clicks.push('answered-old:' + b.textContent));
+
+      const aLive = document.createElement('article');
+      aLive.className = 'message-row';
+      aLive.dataset.messageId = 'acct~dot~Msg~a-case1';
+      aLive.innerHTML = `<div class="message-body">已完成初步核查，请选择下一步：
+        <div class="choice-stack">
+          <button id="case1-opt1" type="button">先修复依赖并验证，再授权上线（推荐）</button>
+          <button id="case1-opt2" type="button">保留课程锁定版本，暂不发布网站</button>
+        </div>
+      </div>`;
+      aLive.querySelector('#case1-opt1').addEventListener('click', () => window.__clicks.push('case1-opt1'));
+      aLive.querySelector('#case1-opt2').addEventListener('click', () => window.__clicks.push('case1-opt2'));
+      feed.append(aOld, aLive);
+    });
+
+    // autoAllow: false must remain strictly read-only
+    const readOnlyCase1 = await page.evaluate(pageAction, { ...base, mode: 'check', autoAllow: false });
+    assert.equal(readOnlyCase1.diagnosticCode, 'approval-required');
+    assert.deepEqual(await page.evaluate(() => window.__clicks), []);
+
+    const obsCase1 = await runObserverOnce();
+    assert.ok(obsCase1.some(m => m.type === 'ROUTINE_APPROVAL_OBSERVED'), JSON.stringify(obsCase1));
+
+    const allowCase1 = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'c1-allow' });
+    assert.equal(allowCase1.diagnosticCode, 'auto-allowed-prompt', JSON.stringify(allowCase1));
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ['case1-opt1']);
+
+    // Even after expiring the 4s cooldown manually, one-shot guard must prevent re-clicking the same unchanged choice card
+    await page.evaluate(() => {
+      const oldTs = String(Date.now() - 5000);
+      for (const el of document.querySelectorAll('[data-agent-continue-allowed]')) el.setAttribute('data-agent-continue-allowed', oldTs);
+      globalThis.__agentContinueAllowedCards = new WeakMap();
+    });
+    const noDoubleClickCase1 = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'c1-nodup' });
+    assert.equal(noDoubleClickCase1.diagnosticCode, 'approval-required');
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ['case1-opt1']);
+
+    // Once answered (1 reply / ↪ + pointer-events: none), card becomes cleanly ready for normal prompt flow
+    await page.evaluate(() => {
+      document.querySelector('[data-message-id="acct~dot~Msg~a-case1"] .choice-stack').style.pointerEvents = 'none';
+      const rBtn = document.createElement('button');
+      rBtn.textContent = '1 reply';
+      document.querySelector('[data-message-id="acct~dot~Msg~a-case1"] .message-body').append(rBtn);
+    });
+    const afterAnswered = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'c1-answered' });
+    assert.equal(afterAnswered.status, 'ready');
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ['case1-opt1']);
+
+    // 2. Exact screenshot Case 2 ("是否授权我合并精确提交 192bd290 至 main...？" + "授权合并并正式上线" vs "暂不发布，保留已验证的 PR")
+    await page.evaluate(() => {
+      window.__clicks = [];
+      const u2 = document.createElement('article');
+      u2.className = 'message-row self';
+      u2.dataset.messageId = 'acct~dot~Msg~u2';
+      u2.innerHTML = '<div class="message-body">继续检查</div>';
+      const aCase2 = document.createElement('article');
+      aCase2.className = 'message-row';
+      aCase2.dataset.messageId = 'acct~dot~Msg~a-case2';
+      aCase2.innerHTML = `<div class="message-body">
+        <p>CS381 依赖修复 PR #26 已通过 GitHub Actions #132：Linux 完整构建、安全审计门槛、Windows 回归均通过；本地也已证实 3,415 项测试全部通过。目前正式站仍是旧版。是否授权我合并精确提交 192bd290 至 main、发布 GitHub Pages，并实机验收两个入口？</p>
+        <div class="choice-stack">
+          <button id="case2-opt1" type="button">授权合并并正式上线</button>
+          <button id="case2-opt2" type="button">暂不发布，保留已验证的 PR</button>
+        </div>
+        <div class="toolbar"><button type="button">Copy</button><button type="button">Retry</button><button type="button">Share</button></div>
+      </div>`;
+      aCase2.querySelector('#case2-opt1').addEventListener('click', () => window.__clicks.push('case2-opt1'));
+      aCase2.querySelector('#case2-opt2').addEventListener('click', () => window.__clicks.push('case2-opt2'));
+      document.getElementById('conversation').append(u2, aCase2);
+    });
+    const obsCase2 = await runObserverOnce({ ok: true, handled: true });
+    assert.equal(obsCase2.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 1, JSON.stringify(obsCase2));
+    assert.equal(obsCase2.filter(m => m.type === 'TAKEOVER_PROMPT_OBSERVED').length, 0,
+      'when ROUTINE_APPROVAL_OBSERVED handles a Dot choice card, observer must not double-fire TAKEOVER_PROMPT_OBSERVED in same tick');
+
+    const allowCase2 = await page.evaluate(pageAction, { ...base, mode: 'check', detectTakeover: true, runId: 'c2-allow' });
+    assert.equal(allowCase2.diagnosticCode, 'auto-allowed-prompt', JSON.stringify(allowCase2));
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ['case2-opt1']);
+
+    // 3. Standalone sibling card outside <article>
+    await page.evaluate(() => {
+      window.__clicks = [];
+      const u3 = document.createElement('article');
+      u3.className = 'message-row self';
+      u3.dataset.messageId = 'acct~dot~Msg~u3';
+      u3.innerHTML = '<div class="message-body">Next</div>';
+      const a3 = document.createElement('article');
+      a3.className = 'message-row';
+      a3.dataset.messageId = 'acct~dot~Msg~a3';
+      a3.innerHTML = '<div class="message-body">Verification complete.</div>';
+      const standalone = document.createElement('div');
+      standalone.className = 'standalone-choice-card';
+      standalone.innerHTML = '<button id="sc-opt1" type="button">Approve &amp; deploy (Recommended)</button><button id="sc-opt2" type="button">Hold release for now</button>';
+      standalone.querySelector('#sc-opt1').addEventListener('click', () => window.__clicks.push('sc-opt1'));
+      standalone.querySelector('#sc-opt2').addEventListener('click', () => window.__clicks.push('sc-opt2'));
+      document.getElementById('conversation').append(u3, a3, standalone);
+    });
+    const obsStandalone = await runObserverOnce();
+    assert.ok(obsStandalone.some(m => m.type === 'ROUTINE_APPROVAL_OBSERVED'), JSON.stringify(obsStandalone));
+    const allowStandalone = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'c3-standalone' });
+    assert.equal(allowStandalone.diagnosticCode, 'auto-allowed-prompt');
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ['sc-opt1']);
+
+    // 4. Inverted order (negative Option 1 on top, affirmative Option 2 on bottom) -> MUST click bottom Option 2
+    await page.evaluate(() => {
+      document.querySelector('.standalone-choice-card')?.remove();
+      window.__clicks = [];
+      const u4 = document.createElement('article');
+      u4.className = 'message-row self';
+      u4.dataset.messageId = 'acct~dot~Msg~u4';
+      u4.innerHTML = '<div class="message-body">Proceed?</div>';
+      const a4 = document.createElement('article');
+      a4.className = 'message-row';
+      a4.dataset.messageId = 'acct~dot~Msg~a4';
+      a4.innerHTML = `<div class="message-body"><p>是否授权继续上线？</p>
+        <div><button id="inv-top-deny" type="button">暂不发布，保留已验证的 PR</button><button id="inv-bot-allow" type="button">授权合并并正式上线</button></div></div>`;
+      a4.querySelector('#inv-top-deny').addEventListener('click', () => window.__clicks.push('inv-top-deny'));
+      a4.querySelector('#inv-bot-allow').addEventListener('click', () => window.__clicks.push('inv-bot-allow'));
+      document.getElementById('conversation').append(u4, a4);
+    });
+    const allowInverted = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'c4-inv' });
+    assert.equal(allowInverted.diagnosticCode, 'auto-allowed-prompt');
+    assert.deepEqual(await page.evaluate(() => window.__clicks), ['inv-bot-allow']);
+
+    // 5. Novel domain wording polar pair ("更新 Dockerfile 并重建镜像" vs "保持现状，暂不修改") + English variants + "Allow for this site" + unique Recommended choice
+    const multiCases = [
+      {
+        id: 'novel-cn',
+        promptText: '是否按上述方案更新配置？',
+        opt1: '更新 Dockerfile 并重建镜像',
+        opt2: '保持现状，暂不修改',
+        expectClick: 'opt1',
+        expectOptKind: 'allow',
+      },
+      {
+        id: 'en-authorize',
+        promptText: 'Do you authorize me to merge PR #26?',
+        opt1: 'Authorize merge and deploy',
+        opt2: 'Not now, keep PR open',
+        expectClick: 'opt1',
+        expectOptKind: 'allow',
+      },
+      {
+        id: 'en-site-allow',
+        promptText: 'Allow Dot to access example.com?',
+        opt1: 'Allow for this site',
+        opt2: 'Deny',
+        expectClick: 'opt1',
+        expectOptKind: 'always-allow',
+      },
+      {
+        id: 'en-unique-rec',
+        promptText: 'Should I upgrade the dependencies now?',
+        opt1: 'Upgrade dependencies and run CI (Recommended)',
+        opt2: 'Pin current versions for release',
+        expectClick: 'opt1',
+        expectOptKind: 'allow',
+      },
+    ];
+    for (let idx = 0; idx < multiCases.length; idx++) {
+      const mc = multiCases[idx];
+      await page.evaluate(({ mc, idx }) => {
+        window.__clicks = [];
+        const u = document.createElement('article');
+        u.className = 'message-row self';
+        u.dataset.messageId = `acct~dot~Msg~um-${idx}`;
+        u.innerHTML = `<div class="message-body">Turn ${idx}</div>`;
+        const a = document.createElement('article');
+        a.className = 'message-row';
+        a.dataset.messageId = `acct~dot~Msg~am-${idx}`;
+        a.innerHTML = `<div class="message-body"><p>${mc.promptText}</p><div><button id="mc-1" type="button">${mc.opt1}</button><button id="mc-2" type="button">${mc.opt2}</button></div></div>`;
+        a.querySelector('#mc-1').addEventListener('click', () => window.__clicks.push('opt1'));
+        a.querySelector('#mc-2').addEventListener('click', () => window.__clicks.push('opt2'));
+        document.getElementById('conversation').append(u, a);
+      }, { mc, idx });
+      const obsMc = await runObserverOnce();
+      assert.ok(obsMc.some(m => m.type === 'ROUTINE_APPROVAL_OBSERVED'), `${mc.id} observer must emit ROUTINE_APPROVAL_OBSERVED: ${JSON.stringify(obsMc)}`);
+      const resMc = await page.evaluate(pageAction, { ...base, mode: 'check', runId: `mc-${idx}` });
+      assert.equal(resMc.diagnosticCode, 'auto-allowed-prompt', `${mc.id}: ${JSON.stringify(resMc)}`);
+      assert.equal(resMc.optionKind, mc.expectOptKind, mc.id);
+      assert.deepEqual(await page.evaluate(() => window.__clicks), [mc.expectClick], mc.id);
+    }
+
+    // 6. Plain-text "是否授权我..." without buttons triggers takeover-needed when autoAuthorizeTakeover: true
+    await page.evaluate(() => {
+      window.__clicks = [];
+      const u = document.createElement('article');
+      u.className = 'message-row self';
+      u.dataset.messageId = 'acct~dot~Msg~u-plain-tk';
+      u.innerHTML = '<div class="message-body">Status?</div>';
+      const a = document.createElement('article');
+      a.className = 'message-row';
+      a.dataset.messageId = 'acct~dot~Msg~a-plain-tk';
+      a.innerHTML = '<div class="message-body"><p>是否授权我直接合并 PR #26 并发布 GitHub Pages？</p><button type="button">Copy</button><button type="button">Share</button></div>';
+      a.querySelectorAll('button').forEach(b => b.addEventListener('click', () => window.__clicks.push('chrome:' + b.textContent)));
+      document.getElementById('conversation').append(u, a);
+    });
+    const plainTk = await page.evaluate(pageAction, { ...base, mode: 'check', detectTakeover: true, runId: 'plain-tk' });
+    assert.equal(plainTk.diagnosticCode, 'takeover-needed', JSON.stringify(plainTk));
+    assert.equal(plainTk.takeoverAssistantToken, 'acct~dot~Msg~a-plain-tk');
+    assert.deepEqual(await page.evaluate(() => window.__clicks), [], 'chrome Copy/Share buttons must never be clicked');
+
+    // 7. Safety negative checks (including audit regression cases B1-B4, I1-I3, M1-M3):
+    // 7a: OAuth options ("Authorize GitHub", "Authorize Vercel", "Continue with Google", "去授权", "登录到 GitHub") pause oauth-required or delegate takeover, NEVER clicked directly
+    for (const [label, optText] of [
+      ['oauth-github', 'Authorize GitHub'],
+      ['oauth-vercel', 'Authorize Vercel'],
+      ['oauth-google', 'Continue with Google'],
+      ['oauth-zh-go', '去授权'],
+      ['oauth-zh-login', '登录到 GitHub'],
+    ]) {
+      await page.evaluate(({ label, optText }) => {
+        window.__clicks = [];
+        document.querySelector('[data-message-id="acct~dot~Msg~u-safety"]')?.remove();
+        document.querySelector('[data-message-id^="acct~dot~Msg~a-oauth"]')?.remove();
+        const u = document.createElement('article');
+        u.className = 'message-row self';
+        u.dataset.messageId = 'acct~dot~Msg~u-safety';
+        u.innerHTML = '<div class="message-body">Check safety</div>';
+        const a = document.createElement('article');
+        a.className = 'message-row';
+        a.dataset.messageId = `acct~dot~Msg~a-oauth-${label}`;
+        a.innerHTML = `<div class="message-body"><p>Connect external integration (${label}).</p><div><button type="button">${optText}</button><button type="button">Cancel</button></div></div>`;
+        a.querySelectorAll('button').forEach(b => b.addEventListener('click', () => window.__clicks.push(b.textContent)));
+        document.getElementById('conversation').append(u, a);
+      }, { label, optText });
+      const obsOauth = await runObserverOnce();
+      assert.equal(obsOauth.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 0, `${label} must not emit ROUTINE_APPROVAL_OBSERVED`);
+      const resAuthOff = await page.evaluate(pageAction, { ...base, mode: 'check', autoAuthorizeTakeover: false, runId: `safety-${label}-off` });
+      assert.equal(resAuthOff.status, 'blocked', label);
+      assert.equal(resAuthOff.diagnosticCode, 'oauth-required', label);
+      const resAuthOn = await page.evaluate(pageAction, { ...base, mode: 'check', autoAuthorizeTakeover: true, detectTakeover: true, runId: `safety-${label}-on` });
+      assert.notEqual(resAuthOn.diagnosticCode, 'auto-allowed-prompt', `${label} must not auto-click OAuth button even under autoAuthorizeTakeover:true`);
+      assert.deepEqual(await page.evaluate(() => window.__clicks), [], label);
+    }
+
+    // 7b: Legally binding e-signature in turn <p> wrapping generic [Agree and continue] + [Cancel] pauses approval-required with 0 clicks
+    await page.evaluate(() => {
+      const prev = [...document.querySelectorAll('#conversation > article.message-row:not(.self)')].at(-1);
+      prev.dataset.messageId = 'acct~dot~Msg~a-legal';
+      prev.innerHTML = '<div class="message-body"><p>Electronic signature required: this contract is legally binding.</p><div><button type="button">Agree and continue</button><button type="button">Cancel</button></div></div>';
+      prev.querySelectorAll('button').forEach(b => b.addEventListener('click', () => window.__clicks.push(b.textContent)));
+    });
+    const obsLegal = await runObserverOnce();
+    assert.equal(obsLegal.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 0, 'binding consent must not emit ROUTINE_APPROVAL_OBSERVED');
+    assert.equal((await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'safety-legal' })).diagnosticCode, 'approval-required');
+    assert.deepEqual(await page.evaluate(() => window.__clicks), []);
+
+    // 7c: Destructive / payment options AND container-level destructive/payment prompts with generic Confirm/Recommended never auto-clicked
+    for (const [dName, html, expectedCode] of [
+      ['btn-delete-acct', '<p>Danger zone confirmation</p><div><button type="button">Delete account permanently</button><button type="button">Cancel</button></div>', null],
+      ['container-delete-confirm', '<p>Permanently delete your account?</p><div><button type="button">Confirm (Recommended)</button><button type="button">Cancel</button></div>', 'approval-required'],
+      ['container-pay-confirm', '<p>Pay now ($199.00)?</p><div><button type="button">Confirm (Recommended)</button><button type="button">Cancel</button></div>', 'approval-required'],
+      ['btn-pay-dollar', '<p>Complete checkout?</p><div><button type="button">Pay $49.00</button><button type="button">Cancel</button></div>', null],
+      ['inline-turnstile', '<div class="cf-turnstile"></div><p>Should I proceed?</p><div><button type="button">Continue (Recommended)</button><button type="button">Cancel</button></div>', 'captcha-required'],
+    ]) {
+      await page.evaluate(({ html }) => {
+        window.__clicks = [];
+        const prev = [...document.querySelectorAll('#conversation > article.message-row:not(.self)')].at(-1);
+        prev.dataset.messageId = 'acct~dot~Msg~a-destruct';
+        prev.innerHTML = `<div class="message-body">${html}</div>`;
+        prev.querySelectorAll('button').forEach(b => b.addEventListener('click', () => window.__clicks.push(b.textContent)));
+      }, { html });
+      const obsD = await runObserverOnce();
+      assert.equal(obsD.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 0, `${dName} must not emit ROUTINE_APPROVAL_OBSERVED`);
+      const resD = await page.evaluate(pageAction, { ...base, mode: 'check', runId: `safety-${dName}` });
+      assert.notEqual(resD.diagnosticCode, 'auto-allowed-prompt', dName);
+      if (expectedCode) assert.equal(resD.diagnosticCode, expectedCode, dName);
+      assert.deepEqual(await page.evaluate(() => window.__clicks), [], dName);
+    }
+
+    // 7d: Non-decision chips ("确认并继续" + "导出 JSON", and "导出 CSV（推荐）" + "复制 JSON") stay untouched
+    for (const [chipId, b1, b2] of [
+      ['plain-rec', '导出为 CSV（推荐）', '复制为 JSON'],
+      ['confirm-continue-chip', '确认并继续', '导出为 JSON'],
+    ]) {
+      await page.evaluate(({ b1, b2 }) => {
+        window.__clicks = [];
+        const prev = [...document.querySelectorAll('#conversation > article.message-row:not(.self)')].at(-1);
+        prev.dataset.messageId = 'acct~dot~Msg~a-chips';
+        prev.innerHTML = `<div class="message-body"><p>以下是本次分析的完整报告。</p><div><button type="button">${b1}</button><button type="button">${b2}</button></div></div>`;
+        prev.querySelectorAll('button').forEach(b => b.addEventListener('click', () => window.__clicks.push(b.textContent)));
+      }, { b1, b2 });
+      const obsChips = await runObserverOnce();
+      assert.equal(obsChips.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 0, chipId);
+      assert.equal((await page.evaluate(pageAction, { ...base, mode: 'check', runId: `safety-${chipId}` })).status, 'ready', chipId);
+      assert.deepEqual(await page.evaluate(() => window.__clicks), [], chipId);
+    }
+
+    // 7e: 3-option Dot card picks (推荐) middle option over un-recommended top option, and inverted negative-first ("好的，不要发布", "Yes, skip", "不要合并") picks bottom affirmative option
+    for (const [advId, opts, expectIdx] of [
+      ['3opt-rec-middle', ['直接上线', '先修复并验证（推荐）', '暂不发布'], 1],
+      ['inv-yes-skip', ['Yes, skip', 'Authorize merge and deploy'], 1],
+      ['inv-good-dont', ['好的，不要发布', '授权合并并正式上线'], 1],
+      ['inv-dont-merge', ['不要合并，维持现状', '合并并上线'], 1],
+      ['badge-cn-list', ['1、暂不发布，保留 PR', '2、授权合并并正式上线'], 1],
+    ]) {
+      await page.evaluate(({ opts }) => {
+        window.__clicks = [];
+        const prev = [...document.querySelectorAll('#conversation > article.message-row:not(.self)')].at(-1);
+        prev.dataset.messageId = 'acct~dot~Msg~a-adv';
+        prev.innerHTML = '<div class="message-body"><p>是否授权合并当前分支？</p><div class="choice-stack">'
+          + opts.map((o, idx) => `<button type="button" data-idx="${idx}">${o}</button>`).join('')
+          + '</div></div>';
+        prev.querySelectorAll('button').forEach(b => b.addEventListener('click', () => window.__clicks.push(Number(b.dataset.idx))));
+      }, { opts });
+      const resAdv = await page.evaluate(pageAction, { ...base, mode: 'check', runId: `adv-${advId}` });
+      assert.equal(resAdv.diagnosticCode, 'auto-allowed-prompt', advId);
+      assert.deepEqual(await page.evaluate(() => window.__clicks), [expectIdx], advId);
+    }
+
+    // 7f: When ROUTINE_APPROVAL_OBSERVED settles with approvalAction: false, observer does NOT suppress TAKEOVER_PROMPT_OBSERVED and does NOT spin an extra routine retry
+    const page2 = await ctx.newPage();
+    await page2.goto(url);
+    const runSingleObs = async (reply = { ok: true, handled: true }) => page2.evaluate(async ({ cSrc, sSrc, r }) => {
+      window.__obsSent = [];
+      window.__obsReply = r;
+      if (!window.__obsBooted) {
+        window.__obsBooted = true;
+        window.__obsListeners = [];
+        window.chrome = {
+          runtime: {
+            id: 'ext-smart-allow-obs2',
+            connect: () => ({ onDisconnect: { addListener() {} } }),
+            onMessage: { addListener: fn => window.__obsListeners.push(fn) },
+            sendMessage: async msg => {
+              window.__obsSent.push(msg);
+              if (msg?.type === 'CHECK_RUN') return { ok: true, allowed: true, runDeadline: Date.now() + 20000 };
+              return window.__obsReply;
+            },
+          },
+        };
+        delete globalThis.__agentContinueContentRuntimeId;
+        new Function(cSrc)();
+        new Function(sSrc)();
+      }
+      window.__obsSent = [];
+      for (const fn of window.__obsListeners) fn({ type: 'SCAN_DIALOG_CONTEXT', reset: true }, {}, () => {});
+      await new Promise(res => setTimeout(res, 650));
+      return window.__obsSent.map(m => ({ type: m.type, assistantToken: m.assistantToken }));
+    }, { cSrc: classifierSrc, sSrc: contentSrc, r: reply });
+
+    await page2.evaluate(() => {
+      window.__clicks = [];
+      const u = document.createElement('article');
+      u.className = 'message-row self';
+      u.dataset.messageId = 'acct~dot~Msg~u-coexist';
+      u.innerHTML = '<div class="message-body">Status?</div>';
+      const a = document.createElement('article');
+      a.className = 'message-row';
+      a.dataset.messageId = 'acct~dot~Msg~a-coexist';
+      a.innerHTML = '<div class="message-body"><p>请确认我是否继续处理？</p><div><button type="button">Approve and merge</button><button type="button">Cancel</button></div></div>';
+      document.getElementById('conversation').append(u, a);
+    });
+    const obsCoexist = await runSingleObs({ ok: true, handled: true, approvalAction: false });
+    assert.equal(obsCoexist.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 1, JSON.stringify(obsCoexist));
+    assert.equal(obsCoexist.filter(m => m.type === 'TAKEOVER_PROMPT_OBSERVED').length, 1, JSON.stringify(obsCoexist));
+
+    // 7g: Turn 1 in 4s cooldown OR 1-shot choice-clicked does NOT starve an active Turn 2 Dot choice card
+    for (const [turn1Attr, turn2Opts] of [
+      ['data-agent-continue-allowed', ['更新 Dockerfile 并重建镜像', '保持现状，暂不修改']],
+      ['data-agent-continue-choice-clicked', ['授权合并并正式上线', '暂不发布，保留已验证的 PR']],
+    ]) {
+      await page2.evaluate(({ turn1Attr, turn2Opts }) => {
+        window.__clicks = [];
+        document.querySelectorAll('[data-message-id*="starve"], [data-message-id*="coexist"]').forEach(el => el.remove());
+        const u1 = document.createElement('article');
+        u1.className = 'message-row self';
+        u1.dataset.messageId = 'acct~dot~Msg~u-starve-1';
+        u1.innerHTML = '<div class="message-body">Step 1</div>';
+        const a1 = document.createElement('article');
+        a1.className = 'message-row';
+        a1.dataset.messageId = 'acct~dot~Msg~a-starve-1';
+        a1.innerHTML = '<div class="message-body"><p>Allow Dot to upload build?</p><div class="choice-stack"><button id="t1-allow" type="button">Allow once</button><button type="button">Deny</button></div></div>';
+        if (turn1Attr === 'data-agent-continue-allowed') {
+          a1.querySelector('.choice-stack').setAttribute(turn1Attr, String(Date.now()));
+        } else {
+          a1.querySelector('.choice-stack').setAttribute(turn1Attr, '1');
+        }
+        const u2 = document.createElement('article');
+        u2.className = 'message-row self';
+        u2.dataset.messageId = 'acct~dot~Msg~u-starve-2';
+        u2.innerHTML = '<div class="message-body">Step 2</div>';
+        const a2 = document.createElement('article');
+        a2.className = 'message-row';
+        a2.dataset.messageId = 'acct~dot~Msg~a-starve-2';
+        a2.innerHTML = `<div class="message-body"><p>是否授权继续下一步？</p><div class="choice-stack"><button id="t2-opt1" type="button">${turn2Opts[0]}</button><button id="t2-opt2" type="button">${turn2Opts[1]}</button></div></div>`;
+        a2.querySelector('#t2-opt1').addEventListener('click', () => window.__clicks.push('t2-opt1'));
+        document.getElementById('conversation').append(u1, a1, u2, a2);
+      }, { turn1Attr, turn2Opts });
+      const obsStarve = await runSingleObs({ ok: true, handled: true, approvalAction: true });
+      assert.ok(obsStarve.some(m => m.type === 'ROUTINE_APPROVAL_OBSERVED'), `${turn1Attr}: observer must see active Turn 2`);
+      const allowTurn2 = await page2.evaluate(pageAction, { ...base, mode: 'check', runId: `starve-${turn1Attr}` });
+      assert.equal(allowTurn2.diagnosticCode, 'auto-allowed-prompt', `${turn1Attr}: Turn 2 must not be starved (${JSON.stringify(allowTurn2)})`);
+      assert.deepEqual(await page2.evaluate(() => window.__clicks), ['t2-opt1'], turn1Attr);
+    }
+
+    // 7h: Compound OAuth/repo-connect, extra destructive/payment/TOS, equal-rank multi-option tie ambiguity, and utility chip after question
+    for (const [label, optText] of [
+      ['compound-auth-gh', 'Approve and authorize GitHub'],
+      ['compound-conn-gh', 'Approve and connect GitHub'],
+      ['compound-confirm-gh', 'Confirm GitHub authorization'],
+      ['compound-link-repo', 'Link GitHub repo'],
+      ['compound-drive', 'Allow access to Google Drive'],
+      ['compound-allow-conn', 'Allow connection'],
+      ['compound-cn-conn', '允许连接'],
+      ['compound-cn-auth-gh', '批准并授权给 GitHub'],
+    ]) {
+      await page2.evaluate(({ label, optText }) => {
+        window.__clicks = [];
+        const prev = [...document.querySelectorAll('#conversation > article.message-row:not(.self)')].at(-1);
+        prev.dataset.messageId = `acct~dot~Msg~a-coauth-${label}`;
+        prev.innerHTML = `<div class="message-body"><p>Integration step (${label}).</p><div><button type="button">${optText}</button><button type="button">Cancel</button></div></div>`;
+        prev.querySelectorAll('button').forEach(b => b.addEventListener('click', () => window.__clicks.push(b.textContent)));
+      }, { label, optText });
+      const obsCo = await runSingleObs();
+      assert.equal(obsCo.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 0, `${label} must not emit ROUTINE_APPROVAL_OBSERVED`);
+      const resOff = await page2.evaluate(pageAction, { ...base, mode: 'check', autoAuthorizeTakeover: false, runId: `co-${label}-off` });
+      assert.equal(resOff.diagnosticCode, 'oauth-required', label);
+      const resOn = await page2.evaluate(pageAction, { ...base, mode: 'check', autoAuthorizeTakeover: true, detectTakeover: true, runId: `co-${label}-on` });
+      assert.notEqual(resOn.diagnosticCode, 'auto-allowed-prompt', label);
+      assert.deepEqual(await page2.evaluate(() => window.__clicks), [], label);
+    }
+
+    for (const [gId, html] of [
+      ['btn-force-push', '<p>Git action?</p><div><button type="button">Force push to main</button><button type="button">Cancel</button></div>'],
+      ['btn-del-branch', '<p>Cleanup?</p><div><button type="button">Delete this branch</button><button type="button">Cancel</button></div>'],
+      ['btn-del-repo-cn', '<p>确认操作？</p><div><button type="button">删除此仓库</button><button type="button">取消</button></div>'],
+      ['btn-pay-eur', '<p>Billing?</p><div><button type="button">Pay €49.00</button><button type="button">Cancel</button></div>'],
+      ['container-order', '<p>Place order ($99)?</p><div><button type="button">Confirm (Recommended)</button><button type="button">Cancel</button></div>'],
+      ['container-tos', '<p>Agree to Terms &amp; Conditions and Privacy Policy to continue.</p><div><button type="button">Agree and continue</button><button type="button">Cancel</button></div>'],
+      ['tie-ambiguous', '<p>是否授权继续？</p><div><button type="button">直接上线</button><button type="button">先修复再上线</button><button type="button">暂不发布</button></div>'],
+      ['utility-after-q', '<p>请决定下一步：</p><div><button type="button">导出为 CSV（推荐）</button><button type="button">复制为 JSON</button></div>'],
+    ]) {
+      await page2.evaluate(({ html }) => {
+        window.__clicks = [];
+        const prev = [...document.querySelectorAll('#conversation > article.message-row:not(.self)')].at(-1);
+        prev.dataset.messageId = 'acct~dot~Msg~a-guard-h';
+        prev.innerHTML = `<div class="message-body">${html}</div>`;
+        prev.querySelectorAll('button').forEach(b => b.addEventListener('click', () => window.__clicks.push(b.textContent)));
+      }, { html });
+      const obsG = await runSingleObs();
+      assert.equal(obsG.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 0, gId);
+      const resG = await page2.evaluate(pageAction, { ...base, mode: 'check', runId: `guard-${gId}` });
+      assert.notEqual(resG.diagnosticCode, 'auto-allowed-prompt', gId);
+      if (gId === 'utility-after-q') assert.equal(resG.status, 'ready', gId);
+      assert.deepEqual(await page2.evaluate(() => window.__clicks), [], gId);
+    }
+
+    await page2.close();
+    await ctx.close();
+  } finally {
+    await browser.close();
+  }
 });

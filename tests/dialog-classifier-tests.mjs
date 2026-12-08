@@ -858,3 +858,50 @@ test('TC-16: Non-modal Radix popover with composer never emits unknown-modal whi
     Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
   }
 });
+
+test('TC-17: Expanded classifyButtonText handles Allow for this site, Chinese/English authorization synonyms, sentence-length deny, and Floating UI / HoverCard popovers', () => {
+  const classifyBtn = globalThis.__agentContinueClassifyButtonText;
+  assert.equal(classifyBtn('Allow for this site')?.kind, 'always-allow');
+  assert.equal(classifyBtn('始终允许此网站')?.kind, 'always-allow');
+  assert.equal(classifyBtn('授权合并并正式上线')?.kind, 'allow');
+  assert.equal(classifyBtn('Approve and merge PR #26 (Recommended)')?.kind, 'allow');
+  assert.equal(classifyBtn('Authorize merge and deploy')?.kind, 'allow');
+  assert.equal(classifyBtn('暂不发布，保留已验证的 PR')?.kind, 'deny');
+  assert.equal(classifyBtn('保留课程锁定版本，暂不发布网站')?.kind, 'deny');
+  assert.equal(classifyBtn('Hold release for now')?.kind, 'deny');
+  assert.equal(classifyBtn('Not now, keep current PR')?.kind, 'deny');
+  assert.equal(classifyBtn('Delete account permanently'), null);
+  assert.equal(classifyBtn('Force push to main'), null);
+  assert.equal(classifyBtn('删除此仓库'), null);
+  assert.equal(classifyBtn('Pay €49.00'), null);
+  assert.equal(classifyBtn('1允许')?.kind, 'allow');
+  assert.equal(classifyBtn('2FA code'), null);
+  assert.equal(classifyBtn('a confirm'), null);
+  assert.equal(classifyBtn('1 reply'), null);
+  assert.equal(classifyBtn('Copy'), null);
+
+  doc.title = 'ChatGPT';
+  window.location.hostname = 'chatgpt.com';
+  window.location.pathname = '/dots/floating-popover';
+  const origPerfNow = performance.now;
+  let fakePerfNow = 400_000;
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => fakePerfNow });
+  try {
+    doc.body = new FakeElement('body');
+    doc.elementsById.clear();
+    const composer = new FakeElement('div', { 'data-composer-markdown': '', role: 'textbox', contenteditable: 'true' });
+    composer.getBoundingClientRect = () => ({ width: 600, height: 40 });
+    doc.body.appendChild(composer);
+
+    const floatingWrap = new FakeElement('div', { 'data-floating-ui-portal': '' });
+    const hoverDlg = new FakeElement('div', { role: 'dialog', 'data-radix-hover-card-content': '' }, 'Branch preview');
+    hoverDlg.getBoundingClientRect = () => ({ width: 220, height: 120 });
+    floatingWrap.appendChild(hoverDlg);
+    doc.body.appendChild(floatingWrap);
+    assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    fakePerfNow += 6500;
+    assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+  } finally {
+    Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
+  }
+});
