@@ -1691,8 +1691,11 @@ export async function pageAction(args) {
     if (isDot) {
       const feedNode = latestAssistantTurn?.parentElement?.closest?.('main')
         || latestAssistantTurn?.parentElement
-        || document;
-      const candidateButtons = feedNode.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]');
+        || document.querySelector?.('main')
+        || (typeof document.body?.querySelectorAll === 'function' ? document.body : null);
+      const candidateButtons = feedNode?.querySelectorAll
+        ? feedNode.querySelectorAll('button, [role="button"], [role="option"], [role="radio"]')
+        : [];
       const isActionableControl = btn => Boolean(
         btn?.isConnected
         && !btn.disabled
