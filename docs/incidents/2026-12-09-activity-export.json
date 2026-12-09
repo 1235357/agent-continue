@@ -1,0 +1,30 @@
+{
+  "format": "agent-continue-activity",
+  "version": 7,
+  "extensionVersion": "5.3.0",
+  "timestampMode": "relative-ms",
+  "excludedEntries": 5,
+  "retention": {
+    "logs": 200,
+    "deliveries": 20,
+    "incidentLogs": 200,
+    "incidentDeliveries": 20
+  },
+  "logs": [],
+  "deliveries": [],
+  "coverage": {
+    "logs": {
+      "retained": 0,
+      "omitted": 5
+    },
+    "deliveries": {
+      "retained": 0,
+      "omitted": 0,
+      "activeSnapshots": 0
+    }
+  },
+  "diagnosticsHealth": {
+    "writeFailures": 0,
+    "persistence": "unknown"
+  }
+}

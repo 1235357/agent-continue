@@ -188,6 +188,7 @@ export default {
   "未能导出诊断日志。没有上传文件。": "Diagnostics could not be exported. No file was uploaded.",
   "部分本机偏好未能载入。": "Some local preferences could not be loaded.",
   "连接器自检": "Bridge self-heal",
+  "一键打通 · 后台编排": "One-click connect · background orchestration",
   "已连接 · 26 工具就绪": "Connected · 26 tools ready",
   "已暂停（后台自动恢复中）": "Paused (auto-recovering in the background)",
   "连接器需要重新配对": "Connector needs re-pairing",

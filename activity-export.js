@@ -9,6 +9,10 @@ const EVENTS = new Set([
   'reply-complete', 'limit-reached', 'queue-complete', 'marker-reached',
   'target-closed', 'quiet', 'skipped', 'done', 'stopped', 'browser-restored',
   'interrupted', 'cancelled', 'ready', 'replaced', 'scheduler-error', 'timing-diagnostics', 'auto-allowed', 'takeover-replied', 'exception-detected', 'bridge-heal',
+  // Background one-click orchestration trail (permissions, port discovery,
+  // /readyz, pairing, self-heal activation). Without this entry every
+  // autoConnectOrchestrator log is silently dropped from exports and the Logs tab.
+  'bridge-auto',
 ]);
 const DIAGNOSTICS = new Set([
   'adapter-result', 'execution-exception', 'execution-timeout', 'no-valid-result', 'existing-draft',

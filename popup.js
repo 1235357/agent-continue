@@ -101,6 +101,7 @@ const eventLabels = () => ({
   'timing-diagnostics': t('只读计时诊断'), 'auto-allowed': t('自动确认权限'),
   'exception-detected': t('检测到未知对话框，需要手动检查。'),
   'bridge-heal': t('连接器自检'),
+  'bridge-auto': t('一键打通 · 后台编排'),
 });
 
 if (fullView) {
@@ -1462,6 +1463,14 @@ $('fillMaintenancePrompt')?.addEventListener('click', () => {
   hidePrompt(); closeQueueEditor(); saveDraft(); queueSignature = ''; paint(latestJob);
   tell(t('已将交接提示词填入当前草稿（不会自动发送）。'));
 });
+// Only the full console view uses this helper. The device/wizard pages were
+// absorbed into the background orchestrator and are never opened from the UI.
+// Embedded browsers may drop an extension tab request without throwing.
+async function openExtensionPage(url) {
+  try { if (Number.isInteger((await chrome.tabs.create({ url }))?.id)) return; }
+  catch { /* Same-tab navigation is available when a new tab is not. */ }
+  location.assign(url);
+}
 $('expand').addEventListener('click', async () => {
   let target;
   try {

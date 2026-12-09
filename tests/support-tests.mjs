@@ -543,3 +543,44 @@ test('bridge-heal event and all 6 bridge-* diagnostic codes export cleanly via b
     assert.equal(report.logs[i].message, undefined);
   }
 });
+
+test('bridge-auto orchestration trail survives export (regression: one-click logs silently dropped)', async () => {
+  const { buildActivityExport } = await module('activity-export.js');
+  // Mirrors autoConnectOrchestrator() mark() calls: permissions, port discovery,
+  // /readyz, pairing command, self-heal activation.
+  const codes = [
+    'bridge-healthy',
+    'bridge-healthy',
+    'bridge-unreachable',
+    'bridge-degraded',
+    'bridge-repaired',
+  ];
+  const logs = codes.map((code, idx) => ({
+    at: 1000 + idx * 10,
+    event: 'bridge-auto',
+    message: 'redacted synthetic one-click orchestration message',
+    diagnostic: { code, trigger: 'user' },
+  }));
+  const report = buildActivityExport({ logs, extensionVersion: '5.3.0', now: 2000 });
+  assert.equal(report.version, 7);
+  assert.equal(report.excludedEntries, 0);
+  assert.equal(report.logs.length, codes.length);
+  assert.deepEqual(report.coverage.logs, { retained: codes.length, omitted: 0 });
+  for (let i = 0; i < codes.length; i++) {
+    assert.equal(report.logs[i].event, 'bridge-auto');
+    assert.equal(report.logs[i].diagnostic?.code, codes[i]);
+    assert.equal(report.logs[i].diagnostic?.trigger, 'user');
+    assert.equal(report.logs[i].message, undefined);
+  }
+});
+
+test('popup.js defines every bare helper it calls (regression: expand button lost openExtensionPage)', async () => {
+  const popup = fs.readFileSync(new URL('../popup.js', import.meta.url), 'utf8');
+  assert.match(popup, /async function openExtensionPage\(url\)/);
+  assert.match(popup, /await openExtensionPage\(url\.href\)/);
+  // The device/wizard page opener must stay removed: the device page is absorbed.
+  assert.doesNotMatch(popup, /openConnectWizardPage/);
+  assert.doesNotMatch(popup, /getURL\('connect\.html'\)/);
+  const labels = fs.readFileSync(new URL('../i18n-popup.js', import.meta.url), 'utf8');
+  assert.match(labels, /"一键打通 · 后台编排":/);
+});
