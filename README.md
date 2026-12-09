@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.4.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.5.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">Assistants Guide</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
@@ -34,8 +34,9 @@
 ---
 
 > [!TIP]
-> **v5.4.0 — Fresh-PC Loopback Port Fallback (`39140..39150`), Silent Non-Admin Startup, Keyless Unpacked Pairing & Unified 3-Browser Load-Unpacked:**
-> Built on `v5.3.0`'s Swiss Studio Craft (`op7418/dsh-guizang-design`) multi-accent UI and `v5.2.0`'s sanitized diagnostic logging (`ac.log`, `install.log`, `daemon.log`, `tray.log`, `/ext/logs`, `/api/logs`), **v5.4.0** eliminates fresh-Windows friction: automatic `39140..39150` port fallback persisted via `bridge-port.json` and discovered via [`bridge-origin.mjs`](https://github.com/1235357/agent-continue/blob/main/bridge-origin.mjs) (never fooled by unrelated apps occupying `39140`), quiet Current-User Startup persistence when non-admin (no noisy red `Access is denied` errors), origin-bound pairing for unpacked Chromium IDs (`chrome-extension://[a-p]{32}`), synchronous click-gesture permission requests, and a clean single developer ZIP (`agent-continue-5.4.0.zip`) with [`scripts/switch-manifest.mjs`](https://github.com/1235357/agent-continue/blob/main/scripts/switch-manifest.mjs) + [`LOAD-UNPACKED.md`](https://github.com/1235357/agent-continue/blob/main/LOAD-UNPACKED.md) for Chrome, Edge, and Firefox.
+> **v5.5.0 — Smart Auto-Open on Reload/Update, Orbital-Bridge Porcelain/Indigo UI & Fixed Public Pages:**
+> Built on `v5.4.0`'s loopback port fallback (`39140..39150`) and 3-browser Load Unpacked architecture, **v5.5.0** automatically checks Bridge/tunnel readiness on extension install, reload, and update (`connect.html` opens only when disconnected), replaces the 4-square logo with a bespoke Orbital-Bridge SVG emblem and vibrant Porcelain Light / Midnight Indigo Dark UI across all 5 surfaces, and links the live [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html) architecture showcase.
+> Built on `v5.3.0`'s Swiss Studio Craft (`op7418/dsh-guizang-design`) multi-accent UI and `v5.2.0`'s sanitized diagnostic logging (`ac.log`, `install.log`, `daemon.log`, `tray.log`, `/ext/logs`, `/api/logs`), **v5.4.0** eliminates fresh-Windows friction: automatic `39140..39150` port fallback persisted via `bridge-port.json` and discovered via [`bridge-origin.mjs`](https://github.com/1235357/agent-continue/blob/main/bridge-origin.mjs) (never fooled by unrelated apps occupying `39140`), quiet Current-User Startup persistence when non-admin (no noisy red `Access is denied` errors), origin-bound pairing for unpacked Chromium IDs (`chrome-extension://[a-p]{32}`), synchronous click-gesture permission requests, and a clean single developer ZIP (`agent-continue-5.5.0.zip`) with [`scripts/switch-manifest.mjs`](https://github.com/1235357/agent-continue/blob/main/scripts/switch-manifest.mjs) + [`LOAD-UNPACKED.md`](https://github.com/1235357/agent-continue/blob/main/LOAD-UNPACKED.md) for Chrome, Edge, and Firefox.
 
 ---
 
@@ -89,7 +90,7 @@ flowchart LR
 
 | Capability | Product A · Chrome Web Store Pure | Product B · Standalone Windows Bridge | GitHub Full Edition |
 | --- | :---: | :---: | :---: |
-| **Target Package** | `agent-continue-5.4.0.zip` (Unified Chrome / Edge / Firefox Load Unpacked) | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.4.0.zip` |
+| **Target Package** | `agent-continue-5.5.0.zip` (Unified Chrome / Edge / Firefox Load Unpacked) | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.5.0.zip` |
 | **ChatGPT, Your Dot & Optional Gemini/Claude Scheduler** | ✅ | — *(OS Daemon)* | ✅ |
 | **Local PDF / DOCX / Markdown / HTML Import** | ✅ | — | ✅ |
 | **`nativeMessaging` Permission** | ❌ Zero *(CWS Pure)* | ❌ Zero *(No Browser Needed)* | Optional |

@@ -17,6 +17,8 @@ WORKFLOW = ROOT / ".github/workflows/pages.yml"
 PUBLIC_LINKS = {
     "https://github.com/1235357/agent-continue",
     "https://github.com/1235357/agent-continue/issues",
+    "https://1235357.github.io/",
+    "https://1235357.github.io/agent-continue.html",
     "mailto:zhentongye2028@u.northwestern.edu",
     "https://www.linkedin.com/in/tony-zhentong-ye/",
 }
@@ -125,6 +127,15 @@ class PublicSiteTests(unittest.TestCase):
         self.builder["build_site"](self.output)
         self.assertEqual(before, {name: (self.output / name).read_bytes() for name in self.pages})
         self.assertLess(sum(map(len, before.values())), 128 * 1024)
+
+    def test_dark_mode_media_query_appears_after_base_light_rules(self):
+        styles = re.findall(r"<style>(.*?)</style>", self.pages["index.html"], re.S)
+        self.assertEqual(len(styles), 1)
+        css = styles[0]
+        dark_pos = css.index("@media (prefers-color-scheme: dark)")
+        self.assertGreater(dark_pos, css.index("main {"))
+        self.assertGreater(dark_pos, css.index(".card {"))
+        self.assertGreater(dark_pos, css.index("a {"))
 
     def test_output_with_unexpected_files_is_rejected_without_deletion(self):
         unexpected = self.output / "runtime.key"

@@ -362,7 +362,7 @@ export function createOAuth21Server(options = {}) {
       return {
         status: checked.status,
         contentType: 'text/html; charset=utf-8',
-        body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Authorization Error — Agent Continue Bridge</title><style>:root{--grey-1:#f0f0ee;--paper:#fafaf8;--ink:#0a0a0a;--body:#252524;--line:#d4d4d2;--danger:#9a3409}@media (prefers-color-scheme:dark){:root{--grey-1:#111110;--paper:#1b1b1a;--ink:#f2f2f0;--body:#dcdcda;--line:#3a3a38;--danger:#ffb088}}*{box-sizing:border-box;border-radius:0}body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;background:var(--grey-1);color:var(--ink);display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;margin:0}main{width:100%;max-width:460px;background:var(--paper);border:1px solid var(--line);border-top:3px solid var(--danger);padding:24px}h1{margin:0 0 10px;font-size:20px;font-weight:500;color:var(--danger)}p{margin:0;color:var(--body);font-size:14px;line-height:1.55}</style></head><body><main><h1>Authorization Error</h1><p>${escapeHtml(checked.message)}</p></main></body></html>`,
+        body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Authorization Error — Agent Continue Bridge</title><style>:root{--grey-1:#f4f6fb;--paper:#ffffff;--ink:#0f172a;--body:#1e293b;--line:#c7d2e6;--danger:#c2410c}@media (prefers-color-scheme:dark){:root{--grey-1:#0b1020;--paper:#12192e;--ink:#f1f5f9;--body:#e2e8f0;--line:#33446e;--danger:#fda4af}}*{box-sizing:border-box}body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;background:var(--grey-1);color:var(--ink);display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;margin:0}main{width:100%;max-width:460px;background:var(--paper);border:1px solid var(--line);border-top:3px solid var(--danger);border-radius:8px;padding:24px;box-shadow:0 4px 16px rgba(15,23,42,.08)}h1{margin:0 0 10px;font-size:20px;font-weight:600;color:var(--danger)}p{margin:0;color:var(--body);font-size:14px;line-height:1.55}</style></head><body><main><h1>Authorization Error</h1><p>${escapeHtml(checked.message)}</p></main></body></html>`,
       };
     }
     pruneExpired();
@@ -390,48 +390,54 @@ export function createOAuth21Server(options = {}) {
     :root {
       --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
       --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, Menlo, monospace;
-      --grey-1: #f0f0ee;
-      --paper: #fafaf8;
-      --paper-2: #f0f0ee;
-      --ink: #0a0a0a;
-      --body: #252524;
-      --secondary: #525252;
-      --helper: #6e6e6b;
-      --line: #d4d4d2;
-      --line-subtle: #e0e0e0;
+      --grey-1: #f4f6fb;
+      --paper: #ffffff;
+      --paper-2: #eef2fa;
+      --ink: #0f172a;
+      --body: #1e293b;
+      --secondary: #475569;
+      --helper: #64748b;
+      --line: #c7d2e6;
+      --line-subtle: #dce3f0;
       --accent: #002FA7;
+      --accent-hover: #1d4ed8;
       --accent-on: #ffffff;
       --accent-border: #002FA7;
-      --warn: #7a5f00;
-      --warn-soft: #fbf6e1;
-      --warn-line: #d4b200;
-      --danger: #9a3409;
-      --danger-soft: #fee8de;
-      --danger-line: #FF6B35;
+      --accent-soft: #e0e7ff;
+      --ok: #059669;
+      --warn: #b45309;
+      --warn-soft: #fffbeb;
+      --warn-line: #fcd34d;
+      --danger: #c2410c;
+      --danger-soft: #fff1eb;
+      --danger-line: #fb923c;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --grey-1: #111110;
-        --paper: #1b1b1a;
-        --paper-2: #232322;
-        --ink: #f2f2f0;
-        --body: #dcdcda;
-        --secondary: #c2c2bf;
-        --helper: #b6b6b3;
-        --line: #3a3a38;
-        --line-subtle: #2b2b2a;
-        --accent: #002FA7;
+        --grey-1: #0b1020;
+        --paper: #12192e;
+        --paper-2: #18223d;
+        --ink: #f1f5f9;
+        --body: #e2e8f0;
+        --secondary: #94a3b8;
+        --helper: #94a3b8;
+        --line: #33446e;
+        --line-subtle: #233052;
+        --accent: #2563eb;
+        --accent-hover: #3b82f6;
         --accent-on: #ffffff;
-        --accent-border: #5B7BFF;
-        --warn: #FFE34D;
-        --warn-soft: rgba(255, 213, 0, 0.13);
-        --warn-line: rgba(255, 213, 0, 0.42);
-        --danger: #ffb088;
-        --danger-soft: rgba(255, 107, 53, 0.15);
-        --danger-line: rgba(255, 107, 53, 0.48);
+        --accent-border: #60a5fa;
+        --accent-soft: rgba(59, 130, 246, 0.20);
+        --ok: #34d399;
+        --warn: #fcd34d;
+        --warn-soft: rgba(245, 158, 11, 0.14);
+        --warn-line: rgba(252, 211, 77, 0.45);
+        --danger: #fda4af;
+        --danger-soft: rgba(249, 115, 22, 0.16);
+        --danger-line: rgba(251, 146, 60, 0.50);
       }
     }
-    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    *, *::before, *::after { box-sizing: border-box; }
     body {
       font-family: var(--font-sans);
       background: var(--grey-1);
@@ -445,60 +451,49 @@ export function createOAuth21Server(options = {}) {
       -webkit-font-smoothing: antialiased;
     }
     main {
-      width: 100%;
-      max-width: 488px;
-      background: var(--paper);
-      border: 1px solid var(--line-subtle);
-      border-top: 3px solid var(--accent-border);
-      padding: 24px;
-    }
-    .head-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-    .brand-mark {
-      width: 26px;
-      height: 26px;
-      flex: 0 0 26px;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      grid-template-rows: 1fr 1fr;
-      gap: 2px;
-      padding: 2px;
-      border: 1px solid var(--ink);
-      background: var(--paper);
-    }
-    .bm-q { display: block; width: 100%; height: 100%; }
-    .bm-1 { background: #002FA7; }
-    .bm-2 { background: #FF6B35; }
-    .bm-3 { background: #C5E803; }
-    .bm-4 { background: #FFD500; }
-    .eyebrow {
-      display: inline-block;
       position: relative;
-      padding: 2px 8px;
-      font-family: var(--font-mono);
-      font-size: 10.5px;
-      font-weight: 500;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--secondary);
+      width: 100%;
+      max-width: 496px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      padding: 26px 24px 24px;
+      box-shadow: 0 6px 24px rgba(15, 23, 42, 0.08);
     }
-    .eyebrow::before, .eyebrow::after {
+    main::before {
       content: "";
       position: absolute;
-      top: 0;
-      bottom: 0;
-      width: 4px;
-      border: 1px solid var(--ink);
+      inset: 0 0 auto 0;
+      height: 3px;
+      background: linear-gradient(90deg, #002FA7 0%, #10B981 55%, #FF6B35 100%);
     }
-    .eyebrow::before { left: 0; border-right: 0; }
-    .eyebrow::after { right: 0; border-left: 0; }
-    h1 { margin: 0 0 8px; font-size: 24px; font-weight: 300; letter-spacing: -0.025em; line-height: 1.2; }
+    .head-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .brand-mark { width: 30px; height: 30px; flex: 0 0 30px; display: inline-flex; }
+    .brand-mark svg { width: 100%; height: 100%; display: block; }
+    .eyebrow {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border: 1px solid var(--line);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+    h1 { margin: 0 0 8px; font-size: 23px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; }
     p { margin: 0 0 16px; font-size: 13.5px; line-height: 1.55; color: var(--secondary); }
     .meta {
       background: var(--paper-2);
       border: 1px solid var(--line);
-      border-top: 1px solid var(--ink);
+      border-top: 2px solid var(--accent-border);
+      border-radius: 6px;
       margin-bottom: 16px;
       font-size: 12.5px;
+      overflow: hidden;
     }
     .meta-row {
       display: grid;
@@ -518,18 +513,20 @@ export function createOAuth21Server(options = {}) {
       background: var(--warn-soft);
       border: 1px solid var(--warn-line);
       border-left: 3px solid #FF6B35;
+      border-radius: 6px;
       color: var(--ink);
       padding: 10px 12px;
       font-size: 12.5px;
       line-height: 1.55;
       margin-bottom: 16px;
     }
-    .warn-sq { width: 8px; height: 8px; flex: 0 0 8px; margin-top: 5px; background: #FF6B35; }
-    .warn code { font-family: var(--font-mono); font-size: 12px; background: var(--paper); padding: 1px 5px; border: 1px solid var(--line); }
+    .warn-sq { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 8px; margin-top: 5px; background: #FF6B35; }
+    .warn code { font-family: var(--font-mono); font-size: 12px; background: var(--paper); padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; }
     .err {
       background: var(--danger-soft);
       border: 1px solid var(--danger-line);
       border-left: 3px solid var(--danger);
+      border-radius: 6px;
       color: var(--danger);
       padding: 10px 12px;
       font-size: 13px;
@@ -540,6 +537,7 @@ export function createOAuth21Server(options = {}) {
       width: 100%;
       padding: 10px 12px;
       border: 1px solid var(--line);
+      border-radius: 6px;
       background: var(--paper-2);
       color: var(--ink);
       font-size: 14.5px;
@@ -548,28 +546,30 @@ export function createOAuth21Server(options = {}) {
       font-variant-numeric: tabular-nums;
       margin-bottom: 16px;
     }
-    input[type="password"]:focus { outline: none; border-color: var(--ink); background: var(--paper); }
+    input[type="password"]:focus { outline: none; border-color: var(--accent-border); background: var(--paper); }
     .actions { display: flex; gap: 10px; }
     button {
       flex: 1;
       padding: 10px 14px;
+      border-radius: 6px;
       font-family: var(--font-sans);
       font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
       border: 1px solid var(--line);
+      transition: background-color 0.15s, border-color 0.15s;
     }
     button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
-    .approve { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-    .approve:hover { background: var(--accent); border-color: var(--accent-border); color: var(--accent-on); }
+    .approve { background: var(--accent); color: var(--accent-on); border-color: var(--accent); }
+    .approve:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
     .deny { background: var(--paper); color: var(--ink); border-color: var(--line); }
-    .deny:hover { background: var(--paper-2); border-color: var(--ink); }
+    .deny:hover { background: var(--paper-2); border-color: var(--secondary); }
   </style>
 </head>
 <body>
   <main>
     <div class="head-row">
-      <span class="brand-mark" aria-hidden="true"><span class="bm-q bm-1"></span><span class="bm-q bm-2"></span><span class="bm-q bm-3"></span><span class="bm-q bm-4"></span></span>
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#002FA7"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs><rect x="2" y="2" width="32" height="32" rx="8" fill="url(#ac-mark-g)"/><path d="M9.5 18a8.5 8.5 0 0 1 13.7-6.7" stroke="#34D399" stroke-width="2.4" stroke-linecap="round"/><path d="M26.5 18a8.5 8.5 0 0 1-13.7 6.7" stroke="#A5B4FC" stroke-width="2.4" stroke-linecap="round"/><path d="M14.5 13l5 5-5 5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24.5" cy="11.5" r="2.6" fill="#FF6B35" stroke="#ffffff" stroke-width="1.2"/></svg></span>
       <span class="eyebrow">Agent Continue Bridge · OAuth 2.1</span>
     </div>
     <h1>Authorize Remote Windows Control?</h1>

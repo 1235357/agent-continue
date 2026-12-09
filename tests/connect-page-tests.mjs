@@ -35,6 +35,12 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   assert.equal(isBridgeStatusReady({ ok: true, oneClick: { ok: false, tunnelReady: false } }), false);
   assert.equal(isBridgeStatusReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: true }, tunnelHealth: { ready: true } }), true);
   assert.equal(isBridgeStatusReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: true }, tunnelHealth: { ready: false } }), false);
+  assert.equal(isBridgeStatusReady({ ok: true, publicEndpoint: { enabled: true, state: 'running', url: 'https://relay.example.workers.dev', mcpUrl: 'https://relay.example.workers.dev/mcp' } }), true);
+  assert.equal(isBridgeStatusReady({ ok: true, publicEndpoint: { enabled: true, state: 'failover_active', url: '', mcpUrl: '', backup: { enabled: true, activeFailover: true, mcpUrl: 'https://backup.trycloudflare.com/mcp' } } }), true);
+  assert.equal(isBridgeStatusReady({ ok: true, publicEndpoint: { enabled: true, state: 'stopped', url: '', mcpUrl: '' } }), false);
+
+  const connectCss = fs.readFileSync(path.join(root, 'connect.css'), 'utf8');
+  assert.ok(connectCss.includes('--grey-1: #f4f6fb;') && !connectCss.includes('#f0f0ee') && !connectCss.includes('#111110'), 'connect.css must use Porcelain Light / Midnight Indigo tokens consistently');
 
   const connectJs = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
   const connectHtml = fs.readFileSync(path.join(root, 'connect.html'), 'utf8');
@@ -422,7 +428,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
   let pairedToken = '';
   const fakeStatus = {
     ok: true,
-    version: '5.4.0',
+    version: '5.5.0',
     tunnelMode: 'openai',
     officialProfile: { exists: true, valid: true, hasApiKeyRef: true, hasFullMcp: true, initGateEnabled: true, tunnelId: 'tunnel_live_99' },
     tunnelHealth: { ready: true, healthy: true, mode: 'openai', status: 200 },
@@ -462,7 +468,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.4.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.5.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -484,7 +490,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
-            version: '5.4.0',
+            version: '5.5.0',
             generatedAt: '2026-12-09T01:00:00.000Z',
             tunnelMode: 'openai',
             tunnelHealth: fakeStatus.tunnelHealth,
@@ -630,5 +636,121 @@ test('connect.html logs synchronous host-permission denial and invokes chrome.pe
   } finally {
     if (context) await context.close().catch(() => {});
     fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('background.js onInstalled auto-opens or focuses connect.html on install/update when disconnected, and skips when healthy', async () => {
+  const { pathToFileURL } = await import('node:url');
+  const origChrome = globalThis.chrome;
+  const origFetch = globalThis.fetch;
+  const listeners = { onMessage: [], onAlarm: [], onRemoved: [], onUpdated: [], onStartup: [], onCommand: [], onInstalled: [], onConnect: [] };
+  const state = {
+    session: {},
+    local: {},
+    openTabs: [{ id: 1, url: 'https://chatgpt.com/', active: true, windowId: 10 }],
+    createdUrls: [],
+    updatedTabs: [],
+    focusedWindows: [],
+  };
+  let hostPermGranted = false;
+  let fetchResponse = { ok: false, status: 503, body: {} };
+  const copy = v => (v === undefined ? undefined : structuredClone(v));
+  const mkArea = area => ({
+    async get(k) {
+      if (k === null) return copy(state[area]);
+      const keys = Array.isArray(k) ? k : (typeof k === 'string' ? [k] : Object.keys(k || {}));
+      return Object.fromEntries(keys.map(key => [key, copy(state[area][key])]));
+    },
+    async set(v) { Object.assign(state[area], copy(v)); },
+    async remove(k) { for (const key of (Array.isArray(k) ? k : [k])) delete state[area][key]; },
+    async setAccessLevel() {},
+  });
+
+  try {
+    globalThis.fetch = async url => {
+      if (String(url).includes('/ext/hello')) {
+        return new Response(JSON.stringify({ bridge: true, version: '5.5.0', paired: true, port: 39140 }), { status: 200 });
+      }
+      return new Response(JSON.stringify(fetchResponse.body), { status: fetchResponse.status });
+    };
+    globalThis.chrome = {
+      storage: { session: mkArea('session'), local: mkArea('local') },
+      action: { async setBadgeText() {}, async setBadgeBackgroundColor() {}, async setTitle() {} },
+      alarms: { async get() { return null; }, async clear() { return false; }, async create() {}, onAlarm: { addListener: fn => listeners.onAlarm.push(fn) } },
+      permissions: { async contains() { return hostPermGranted; } },
+      power: { requestKeepAwake() {}, releaseKeepAwake() {} },
+      windows: { async update(id, upd) { state.focusedWindows.push({ id, ...upd }); return { id }; } },
+      tabs: {
+        async query() { return state.openTabs.map(copy); },
+        async create(opts) {
+          state.createdUrls.push(opts.url);
+          const tab = { id: state.openTabs.length + 10, url: opts.url, active: true, windowId: 10 };
+          state.openTabs.push(tab);
+          return copy(tab);
+        },
+        async update(id, upd) {
+          state.updatedTabs.push({ id, ...upd });
+          const target = state.openTabs.find(t => t.id === id);
+          if (target) Object.assign(target, upd);
+          return copy(target);
+        },
+        async sendMessage() { return {}; },
+        onRemoved: { addListener: fn => listeners.onRemoved.push(fn) },
+        onUpdated: { addListener: fn => listeners.onUpdated.push(fn) },
+      },
+      scripting: { async executeScript() { return [{ frameId: 0, result: { status: 'ready' } }]; } },
+      runtime: {
+        id: 'ext-smart-open',
+        getManifest: () => ({ version: '5.5.0', optional_host_permissions: ['http://127.0.0.1/*'] }),
+        getURL: p => 'chrome-extension://ext-smart-open/' + p,
+        onMessage: { addListener: fn => listeners.onMessage.push(fn) },
+        onStartup: { addListener: fn => listeners.onStartup.push(fn) },
+        onInstalled: { addListener: fn => listeners.onInstalled.push(fn) },
+        onConnect: { addListener: fn => listeners.onConnect.push(fn) },
+        async sendMessage() {},
+      },
+      commands: { onCommand: { addListener: fn => listeners.onCommand.push(fn) } },
+    };
+
+    await import(pathToFileURL(path.join(root, 'background.js')).href + '?smart-autoopen-test=1');
+    assert.equal(listeners.onInstalled.length, 1);
+
+    const flush = async () => { await new Promise(r => setTimeout(r, 40)); };
+
+    // 1. Reload/update without host permission opens connect.html once (and skips unrelated ChatGPT tab)
+    listeners.onInstalled[0]({ reason: 'update' });
+    await flush();
+    assert.deepEqual(state.createdUrls, ['chrome-extension://ext-smart-open/connect.html']);
+    assert.equal(state.updatedTabs.length, 0);
+    assert.ok(fs.readFileSync(path.join(root, 'connect.js'), 'utf8').includes('permissionMissingHint'));
+
+    // 2. Reload/update again when connect.html is already open focuses existing tab instead of duplicating
+    hostPermGranted = true;
+    state.local.acExtToken = 'tok_test_1';
+    fetchResponse = { ok: false, status: 503, body: { ok: false } };
+    listeners.onInstalled[0]({ reason: 'update' });
+    await flush();
+    assert.equal(state.createdUrls.length, 1);
+    assert.equal(state.updatedTabs.length, 1);
+    assert.equal(state.updatedTabs[0].active, true);
+    assert.equal(state.focusedWindows[0]?.focused, true);
+
+    // 3. Reload/update or install when connected & active publicEndpoint is running stays silent
+    state.openTabs = [{ id: 1, url: 'https://chatgpt.com/', active: true, windowId: 10 }];
+    state.createdUrls.length = 0;
+    state.updatedTabs.length = 0;
+    fetchResponse = {
+      ok: true,
+      status: 200,
+      body: { ok: true, security: { paused: false }, publicEndpoint: { enabled: true, state: 'running', url: 'https://relay.example.workers.dev', mcpUrl: 'https://relay.example.workers.dev/mcp' } },
+    };
+    listeners.onInstalled[0]({ reason: 'update' });
+    listeners.onInstalled[0]({ reason: 'install' });
+    await flush();
+    assert.equal(state.createdUrls.length, 0, 'must not open connect.html when tunnel is already ready');
+    assert.equal(state.updatedTabs.length, 0);
+  } finally {
+    globalThis.chrome = origChrome;
+    globalThis.fetch = origFetch;
   }
 });

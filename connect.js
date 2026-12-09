@@ -30,8 +30,19 @@ export function buildInstallCommand(pairCode) {
   return `powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairCode}';irm ${INSTALL_PS1_URL}|iex}catch{''+$_|tee ~\\ac.log;pause}"`;
 }
 
+export function isPublicEndpointActive(pe) {
+  if (!pe || typeof pe !== 'object') return false;
+  const state = String(pe.state || pe.status || '').toLowerCase();
+  const primaryUrl = String(pe.mcpUrl || pe.url || '').trim();
+  const backupUrl = pe.backup?.activeFailover === true
+    ? String(pe.backup?.mcpUrl || pe.backup?.url || '').trim()
+    : '';
+  return Boolean(primaryUrl || backupUrl) && (state === 'running' || state === 'failover_active' || pe.backup?.activeFailover === true);
+}
+
 export function isBridgeStatusReady(status) {
   if (!status || status.ok !== true || status.security?.paused === true) return false;
+  if (isPublicEndpointActive(status.publicEndpoint)) return true;
   if (status.tunnelHealth && typeof status.tunnelHealth === 'object') {
     return Boolean(status.tunnelHealth.ready || status.tunnelHealth.healthy)
       && (status.tunnelMode !== 'openai' || Boolean(status.officialProfile?.valid));
@@ -226,6 +237,7 @@ const I18N = {
     statusOnline: '已在线',
     statusPairing: '等待运行命令',
     statusOffline: '未运行',
+    statusNeedPerm: '待授权',
     statusReady: '已接通',
     statusNeedKey: '待配置 Key',
     statusDegraded: '需修复',
@@ -237,6 +249,7 @@ const I18N = {
     persistUnknown: '未确认',
     toolsUnit: '{0} 个工具',
     waitPolling: '命令已复制到剪贴板！请按 Win+R → Ctrl+V → Enter，安装完成后这里会自动变成“已完成”。',
+    permissionMissingHint: '当前尚未授予访问本机连接器（http://127.0.0.1:39140..39150）的浏览器权限。请点击上方“一键复制安装命令”或“检测 / 连接已安装的连接器”，并在弹窗中选择“允许”。',
     permissionDenied: '需要先允许访问本机连接器地址（http://127.0.0.1:39140），请点击重试并选择“允许”。',
     enterKeyPrompt: '请先输入你的 OpenAI API Key（sk-admin-... 或 sk-proj-...）。',
     pairingSuccess: '本机连接器已自动配对！现在填入 API Key 并点击“一键配置并接通”即可。',
@@ -459,6 +472,7 @@ const I18N = {
     statusOnline: 'Online',
     statusPairing: 'Waiting for command',
     statusOffline: 'Not running',
+    statusNeedPerm: 'Grant Access',
     statusReady: 'Connected',
     statusNeedKey: 'Needs Key',
     statusDegraded: 'Needs repair',
@@ -470,6 +484,7 @@ const I18N = {
     persistUnknown: 'Not verified',
     toolsUnit: '{0} tools',
     waitPolling: 'Command copied! Press Win+R → Ctrl+V → Enter. This step will complete automatically.',
+    permissionMissingHint: 'Local connector host access (http://127.0.0.1:39140..39150) has not been granted yet. Click "Copy Install Command" or "Detect / Connect Existing Connector" above and click "Allow" to finish linking.',
     permissionDenied: 'Permission to access http://127.0.0.1:39140 is required. Click the button again and allow access.',
     enterKeyPrompt: 'Enter your OpenAI API Key first (sk-admin-... or sk-proj-...).',
     pairingSuccess: 'Local connector paired automatically! Enter your API Key and click "One-Click Setup & Connect".',
@@ -915,7 +930,7 @@ function initConnectPage() {
     }
   }
 
-  function renderState({ hello = null, unreachable = false } = {}) {
+  function renderState({ hello = null, unreachable = false, permissionMissing = false } = {}) {
     if (unreachable) {
       lastHello = null;
     } else if (hello !== null) {
@@ -939,6 +954,9 @@ function initConnectPage() {
     if (unreachable) {
       setDot('dotConnector', extToken ? 'amber' : 'muted');
       $('valConnector').textContent = t('statusOffline');
+    } else if (permissionMissing && !connected) {
+      setDot('dotConnector', 'amber');
+      $('valConnector').textContent = t('statusNeedPerm');
     } else if (connected && isPaused) {
       setDot('dotConnector', 'amber');
       $('valConnector').textContent = t('statusPaused');
@@ -983,6 +1001,13 @@ function initConnectPage() {
     // Step 1
     const showRepairBox = Boolean(!unreachable && !connected && effectiveHello?.bridge && !extToken);
     if ($('existingBridgeRepairBox')) $('existingBridgeRepairBox').hidden = !showRepairBox;
+    if ($('step1WaitHint') && $('cmdPreviewWrap')?.hidden !== false) {
+      if (permissionMissing && !connected) {
+        $('step1WaitHint').textContent = t('permissionMissingHint');
+      } else if ($('step1WaitHint').textContent === I18N.zh_CN.permissionMissingHint || $('step1WaitHint').textContent === I18N.en.permissionMissingHint) {
+        $('step1WaitHint').textContent = '';
+      }
+    }
     $('cardStep1').classList.toggle('is-done', connected);
     $('badgeStep1').className = `step-badge ${connected ? 'done' : (showRepairBox ? 'warn' : 'pending')}`;
     $('badgeStep1').textContent = connected ? t('badgeDone') : (showRepairBox ? t('badgeRunningNeedPair') : t('badgePending'));
@@ -1329,7 +1354,7 @@ function initConnectPage() {
   function buildDiagSummaryMarkdown() {
     const d = lastLogsData;
     const lines = [
-      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.4.0'})`,
+      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.5.0'})`,
       `- Generated: ${new Date().toISOString()}`,
       `- Mode: ${d?.tunnelMode || lastStatus?.tunnelMode || 'offline'} | Ready: ${Boolean(d?.tunnelHealth?.ready ?? lastStatus?.tunnelHealth?.ready)}`,
       d?.runtime ? `- Runtime: Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid} · Uptime ${d.runtime.uptimeSec}s` : '- Runtime: Daemon unreachable from browser',
@@ -1384,7 +1409,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: true,
-          version: d.version || '5.4.0',
+          version: d.version || '5.5.0',
           generatedAt: d.generatedAt || new Date().toISOString(),
           tunnelMode: d.tunnelMode || null,
           tunnelDetail: d.tunnelDetail || null,
@@ -1407,7 +1432,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: false,
-          version: '5.4.0',
+          version: '5.5.0',
           hostPermission: permitted,
           lastHello: lastHello ? { bridge: Boolean(lastHello.bridge), version: lastHello.version || null, paired: Boolean(lastHello.paired), pairingOpen: Boolean(lastHello.pairingOpen) } : null,
           probeTimeline: probeLog,
@@ -1472,7 +1497,7 @@ function initConnectPage() {
   async function refreshBridgeState() {
     const permitted = await hasHostPermission();
     if (!permitted) {
-      renderState({ unreachable: false });
+      renderState({ unreachable: false, permissionMissing: true });
       return;
     }
     try {

@@ -1,6 +1,6 @@
 # Unified Load Unpacked Extension Guide (Chrome / Edge / Firefox)
 
-This single archive (`agent-continue-5.4.0.zip`) supports **Google Chrome**, **Microsoft Edge**, and **Mozilla Firefox** out of the box without splitting into separate extension downloads.
+This single archive (`agent-continue-5.5.0.zip`) supports **Google Chrome**, **Microsoft Edge**, and **Mozilla Firefox** out of the box without splitting into separate extension downloads.
 
 ## 1. Chrome & Edge (Default Ready)
 
