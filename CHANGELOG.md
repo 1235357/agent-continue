@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.1.0] - 2026-12-09
+
+### Changed
+- **Swiss International Design System Refactor (`popup.css`, `popup.html`, `connect.css`, `connect.html`, `connect.js`, `support.css`, `bridge/streamable-http-server.mjs`, `bridge/oauth-server.mjs`, `i18n-html.js`)**:
+  - Installed and applied `op7418/dsh-guizang-design`'s unified Swiss Software-UI design tokens across all 5 user-facing interfaces: warm Swiss Paper (`#fafaf8` / `#f0f0ee` light) and Obsidian Graphite (`#1b1b1a` / `#111110` dark), International Klein Blue (`#002FA7` light / `#adc2ff` + `#5B7BFF` dark) single-accent hierarchy, APCA/WCAG-verified text & operational status contrast, `0px` architectural corners, hairline grid framing, bracketed mono eyebrows, tabular numerals, and CWS-pure offline system font stacks.
+  - Added synced Light / Dark toggle (`#themeToggle`) in `connect.html` and localhost `/ui`, sharing `uiTheme` cleanly with Popup & Settings while removing decorative glow/gradient artifacts and tightening UI copy with `humanizer-zh` rules.
+
 ## [5.0.2] - 2026-12-09
 
 ### Fixed

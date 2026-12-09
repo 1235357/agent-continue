@@ -362,7 +362,7 @@ export function createOAuth21Server(options = {}) {
       return {
         status: checked.status,
         contentType: 'text/html; charset=utf-8',
-        body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorization Error</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;margin:0}main{max-width:460px;background:#1e293b;border:1px solid #334155;border-radius:14px;padding:24px}h1{margin:0 0 12px;font-size:20px;color:#f87171}</style></head><body><main><h1>Authorization Error</h1><p>${escapeHtml(checked.message)}</p></main></body></html>`,
+        body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Authorization Error — Agent Continue Bridge</title><style>:root{--grey-1:#f0f0ee;--paper:#fafaf8;--ink:#0a0a0a;--body:#252524;--line:#d4d4d2;--danger:#9a3409}@media (prefers-color-scheme:dark){:root{--grey-1:#111110;--paper:#1b1b1a;--ink:#f2f2f0;--body:#dcdcda;--line:#3a3a38;--danger:#ffb088}}*{box-sizing:border-box;border-radius:0}body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;background:var(--grey-1);color:var(--ink);display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;margin:0}main{width:100%;max-width:460px;background:var(--paper);border:1px solid var(--line);border-top:3px solid var(--danger);padding:24px}h1{margin:0 0 10px;font-size:20px;font-weight:500;color:var(--danger)}p{margin:0;color:var(--body);font-size:14px;line-height:1.55}</style></head><body><main><h1>Authorization Error</h1><p>${escapeHtml(checked.message)}</p></main></body></html>`,
       };
     }
     pruneExpired();
@@ -384,40 +384,177 @@ export function createOAuth21Server(options = {}) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Authorize Windows Bridge — Agent Continue</title>
   <style>
-    * { box-sizing: border-box; }
-    body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
-    main { width: 100%; max-width: 480px; background: #111827; border: 1px solid #334155; border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }
-    .badge { display: inline-block; font-size: 12px; font-weight: 600; color: #34d399; background: rgba(16,185,129,0.14); border: 1px solid rgba(52,211,153,0.35); border-radius: 999px; padding: 4px 10px; margin-bottom: 12px; }
-    h1 { margin: 0 0 8px; font-size: 20px; line-height: 1.3; }
-    p { margin: 0 0 14px; font-size: 14px; line-height: 1.5; color: #94a3b8; }
-    .meta { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; font-size: 13px; }
-    .meta div { margin-bottom: 6px; word-break: break-all; }
-    .meta div:last-child { margin-bottom: 0; }
-    .meta strong { color: #cbd5e1; }
-    .warn { background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.35); color: #fcd34d; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 16px; }
-    .err { background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.4); color: #fca5a5; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 14px; }
-    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: #f8fafc; }
-    input[type="password"] { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 15px; font-family: ui-monospace, Consolas, monospace; letter-spacing: 1px; margin-bottom: 16px; }
+    :root {
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, Menlo, monospace;
+      --grey-1: #f0f0ee;
+      --paper: #fafaf8;
+      --paper-2: #f0f0ee;
+      --ink: #0a0a0a;
+      --body: #252524;
+      --secondary: #525252;
+      --helper: #6e6e6b;
+      --line: #d4d4d2;
+      --line-subtle: #e0e0e0;
+      --accent: #002FA7;
+      --accent-on: #ffffff;
+      --accent-border: #002FA7;
+      --warn: #7a5f00;
+      --warn-soft: #fbf6e1;
+      --warn-line: #d4b200;
+      --danger: #9a3409;
+      --danger-soft: #fee8de;
+      --danger-line: #FF6B35;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --grey-1: #111110;
+        --paper: #1b1b1a;
+        --paper-2: #232322;
+        --ink: #f2f2f0;
+        --body: #dcdcda;
+        --secondary: #c2c2bf;
+        --helper: #b6b6b3;
+        --line: #3a3a38;
+        --line-subtle: #2b2b2a;
+        --accent: #002FA7;
+        --accent-on: #ffffff;
+        --accent-border: #5B7BFF;
+        --warn: #FFE34D;
+        --warn-soft: rgba(255, 213, 0, 0.13);
+        --warn-line: rgba(255, 213, 0, 0.42);
+        --danger: #ffb088;
+        --danger-soft: rgba(255, 107, 53, 0.15);
+        --danger-line: rgba(255, 107, 53, 0.48);
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
+    body {
+      font-family: var(--font-sans);
+      background: var(--grey-1);
+      color: var(--ink);
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 16px;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      width: 100%;
+      max-width: 488px;
+      background: var(--paper);
+      border: 1px solid var(--line-subtle);
+      border-top: 3px solid var(--accent-border);
+      padding: 24px;
+    }
+    .eyebrow {
+      display: inline-block;
+      position: relative;
+      padding: 2px 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--secondary);
+      margin-bottom: 12px;
+    }
+    .eyebrow::before, .eyebrow::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 4px;
+      border: 1px solid var(--ink);
+    }
+    .eyebrow::before { left: 0; border-right: 0; }
+    .eyebrow::after { right: 0; border-left: 0; }
+    h1 { margin: 0 0 8px; font-size: 22px; font-weight: 400; letter-spacing: -0.02em; line-height: 1.25; }
+    p { margin: 0 0 16px; font-size: 13.5px; line-height: 1.55; color: var(--secondary); }
+    .meta {
+      background: var(--paper-2);
+      border: 1px solid var(--line);
+      border-top: 1px solid var(--ink);
+      margin-bottom: 16px;
+      font-size: 12.5px;
+    }
+    .meta-row {
+      display: grid;
+      grid-template-columns: 112px minmax(0, 1fr);
+      gap: 10px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--line-subtle);
+      word-break: break-all;
+    }
+    .meta-row:last-child { border-bottom: 0; }
+    .meta-k { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--helper); padding-top: 2px; }
+    .meta-v { color: var(--ink); font-family: var(--font-mono); font-size: 12px; }
+    .warn {
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-line);
+      border-left: 3px solid var(--warn-line);
+      color: var(--ink);
+      padding: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      margin-bottom: 16px;
+    }
+    .warn code { font-family: var(--font-mono); font-size: 12px; background: var(--paper); padding: 1px 5px; border: 1px solid var(--line); }
+    .err {
+      background: var(--danger-soft);
+      border: 1px solid var(--danger-line);
+      border-left: 3px solid var(--danger);
+      color: var(--danger);
+      padding: 10px 12px;
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+    label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; color: var(--ink); }
+    input[type="password"] {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      background: var(--paper-2);
+      color: var(--ink);
+      font-size: 14.5px;
+      font-family: var(--font-mono);
+      letter-spacing: 0.08em;
+      font-variant-numeric: tabular-nums;
+      margin-bottom: 16px;
+    }
+    input[type="password"]:focus { outline: none; border-color: var(--ink); background: var(--paper); }
     .actions { display: flex; gap: 10px; }
-    button { flex: 1; padding: 11px 14px; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
-    .approve { background: #10b981; color: #052e16; }
-    .approve:hover { background: #34d399; }
-    .deny { background: #1e293b; color: #cbd5e1; border-color: #334155; }
-    .deny:hover { background: #334155; }
+    button {
+      flex: 1;
+      padding: 10px 14px;
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--line);
+    }
+    button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+    .approve { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+    .approve:hover { background: var(--accent); border-color: var(--accent-border); color: var(--accent-on); }
+    .deny { background: var(--paper); color: var(--ink); border-color: var(--line); }
+    .deny:hover { background: var(--paper-2); border-color: var(--ink); }
   </style>
 </head>
 <body>
   <main>
-    <span class="badge">Agent Continue Windows Bridge · OAuth 2.1</span>
+    <span class="eyebrow">Agent Continue Bridge · OAuth 2.1</span>
     <h1>Authorize Remote Windows Control?</h1>
     <p>An AI client is requesting permission to call your local Windows Bridge (PowerShell, files, SSH, and optional Desktop Computer Use) on this PC.</p>
     <div class="meta">
-      <div><strong>Client:</strong> ${escapeHtml(checked.client.client_name)}</div>
-      <div><strong>Redirect host:</strong> ${escapeHtml((() => { try { return new URL(checked.redirectUri).host; } catch { return checked.redirectUri; } })())}</div>
-      <div><strong>Redirect:</strong> ${escapeHtml(checked.redirectUri)}</div>
-      <div><strong>Scope:</strong> ${escapeHtml(checked.scope)}</div>
+      <div class="meta-row"><span class="meta-k">Client</span><span class="meta-v">${escapeHtml(checked.client.client_name)}</span></div>
+      <div class="meta-row"><span class="meta-k">Redirect Host</span><span class="meta-v">${escapeHtml((() => { try { return new URL(checked.redirectUri).host; } catch { return checked.redirectUri; } })())}</span></div>
+      <div class="meta-row"><span class="meta-k">Redirect URI</span><span class="meta-v">${escapeHtml(checked.redirectUri)}</span></div>
+      <div class="meta-row"><span class="meta-k">Scope</span><span class="meta-v">${escapeHtml(checked.scope)}</span></div>
     </div>
     <div class="warn">Only approve if you initiated this connection from your own ChatGPT / Gemini / Claude / MCP account. Enter the local Operator PIN from your Windows system tray or <code>operator-pin.txt</code>.</div>
     ${errorMessage ? `<div class="err">${escapeHtml(errorMessage)}</div>` : ''}

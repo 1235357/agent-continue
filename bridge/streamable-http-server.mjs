@@ -9,7 +9,7 @@ import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing, writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, discoverOfficialProfiles, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '5.0.2';
+const BRIDGE_VERSION = '5.1.0';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
@@ -937,93 +937,372 @@ export function createStreamableHttpBridge(options = {}) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="dark light">
+  <meta name="color-scheme" content="light dark">
   <title>Agent Continue · Windows Control Center</title>
   <style>
     :root {
-      --bg: #070b14; --surface: #0f172a; --surface-2: #162033; --border: #24324a;
-      --text: #f1f5f9; --muted: #94a3b8; --accent: #10b981; --accent-hover: #059669;
-      --accent-ink: #032219; --warn: #f59e0b; --danger: #ef4444; --info: #38bdf8;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'SF Mono', Consolas, ui-monospace, Menlo, monospace;
+      --grey-1: #f0f0ee;
+      --paper: #fafaf8;
+      --paper-2: #f0f0ee;
+      --ink: #0a0a0a;
+      --body: #252524;
+      --secondary: #525252;
+      --helper: #6e6e6b;
+      --line-strong: #a3a3a3;
+      --line: #d4d4d2;
+      --line-subtle: #e0e0e0;
+      --accent: #002FA7;
+      --accent-hover: #001d6b;
+      --accent-on: #ffffff;
+      --accent-ink: #002FA7;
+      --accent-bright: #5B7BFF;
+      --accent-border: #002FA7;
+      --accent-soft: #d5deef;
+      --warn: #7a5f00;
+      --warn-solid: #FFD500;
+      --warn-soft: #fbf6e1;
+      --warn-line: #d4b200;
+      --danger: #9a3409;
+      --danger-solid: #9a3409;
+      --danger-on: #ffffff;
+      --danger-soft: #fee8de;
+      --danger-line: #FF6B35;
     }
-    @media (prefers-color-scheme: light) {
-      :root {
-        --bg: #f4f7fb; --surface: #ffffff; --surface-2: #f8fafc; --border: #dbe3ee;
-        --text: #0f172a; --muted: #475569; --accent: #0f766e; --accent-hover: #0d5e58;
-        --accent-ink: #ffffff; --warn: #b45309; --danger: #b91c1c; --info: #0369a1;
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --grey-1: #111110;
+      --paper: #1b1b1a;
+      --paper-2: #232322;
+      --ink: #f2f2f0;
+      --body: #dcdcda;
+      --secondary: #c2c2bf;
+      --helper: #b6b6b3;
+      --line-strong: #5c5c5a;
+      --line: #3a3a38;
+      --line-subtle: #2b2b2a;
+      --accent: #002FA7;
+      --accent-hover: #001d6b;
+      --accent-on: #ffffff;
+      --accent-ink: #adc2ff;
+      --accent-bright: #5B7BFF;
+      --accent-border: #5B7BFF;
+      --accent-soft: rgba(91, 123, 255, 0.16);
+      --warn: #FFE34D;
+      --warn-solid: #FFD500;
+      --warn-soft: rgba(255, 213, 0, 0.13);
+      --warn-line: rgba(255, 213, 0, 0.42);
+      --danger: #ffb088;
+      --danger-solid: #c2410c;
+      --danger-on: #ffffff;
+      --danger-soft: rgba(255, 107, 53, 0.15);
+      --danger-line: rgba(255, 107, 53, 0.48);
+    }
+    @media (prefers-color-scheme: dark) {
+      html:not([data-theme="light"]) {
+        color-scheme: dark;
+        --grey-1: #111110;
+        --paper: #1b1b1a;
+        --paper-2: #232322;
+        --ink: #f2f2f0;
+        --body: #dcdcda;
+        --secondary: #c2c2bf;
+        --helper: #b6b6b3;
+        --line-strong: #5c5c5a;
+        --line: #3a3a38;
+        --line-subtle: #2b2b2a;
+        --accent: #002FA7;
+        --accent-hover: #001d6b;
+        --accent-on: #ffffff;
+        --accent-ink: #adc2ff;
+        --accent-bright: #5B7BFF;
+        --accent-border: #5B7BFF;
+        --accent-soft: rgba(91, 123, 255, 0.16);
+        --warn: #FFE34D;
+        --warn-solid: #FFD500;
+        --warn-soft: rgba(255, 213, 0, 0.13);
+        --warn-line: rgba(255, 213, 0, 0.42);
+        --danger: #ffb088;
+        --danger-solid: #c2410c;
+        --danger-on: #ffffff;
+        --danger-soft: rgba(255, 107, 53, 0.15);
+        --danger-line: rgba(255, 107, 53, 0.48);
       }
     }
-    * { box-sizing: border-box; }
+    *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
     [hidden] { display: none !important; }
-    body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; background: var(--bg); color: var(--text); line-height: 1.55; overflow-x: hidden; }
-    .wrap { max-width: 820px; margin: 0 auto; padding: 24px 16px 48px; }
-    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
-    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-    .mark { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, #10b981, #06b6d4); color: #032219; display: grid; place-items: center; font-weight: 800; font-size: 15px; flex: 0 0 auto; }
-    h1 { margin: 0; font-size: 19px; letter-spacing: -0.01em; }
-    .sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+    :lang(zh) { line-break: strict; text-spacing-trim: normal; overflow-wrap: break-word; }
+    :lang(zh) h1, :lang(zh) h2, :lang(zh) h3 { letter-spacing: 0; line-break: strict; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      background: var(--grey-1);
+      color: var(--ink);
+      line-height: 1.55;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 26px 20px 56px; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 16px;
+      margin-bottom: 18px;
+      border-bottom: 2px solid var(--ink);
+    }
+    .brand { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
+    .mark {
+      width: 38px;
+      height: 38px;
+      background: var(--ink);
+      color: var(--paper);
+      border: 1px solid var(--ink);
+      display: grid;
+      place-items: center;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 14px;
+      flex: 0 0 auto;
+      margin-top: 2px;
+    }
+    .eyebrow {
+      display: inline-block;
+      position: relative;
+      padding: 2px 8px;
+      margin-bottom: 5px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--secondary);
+    }
+    .eyebrow::before, .eyebrow::after { content: ""; position: absolute; top: 0; bottom: 0; width: 4px; border: 1px solid var(--ink); }
+    .eyebrow::before { left: 0; border-right: 0; }
+    .eyebrow::after { right: 0; border-left: 0; }
+    h1 { margin: 0; font-size: 22px; font-weight: 400; letter-spacing: -0.02em; line-height: 1.2; }
+    .sub { margin: 4px 0 0; font-size: 12.5px; color: var(--secondary); }
     .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .pill { padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid var(--border); background: var(--surface); display: inline-flex; align-items: center; gap: 6px; }
-    .pill.ok { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
-    .pill.paused { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); }
-    .pill.warn { color: var(--warn); border-color: var(--warn); }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-    .lang-btn { padding: 5px 10px; border-radius: 999px; font-size: 12px; min-height: 28px; }
-    .hero { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 22px; margin-bottom: 16px; box-shadow: 0 8px 30px rgba(0,0,0,0.16); }
+    .pill {
+      padding: 4px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .pill.ok { color: var(--accent-ink); border-color: var(--accent-border); background: var(--accent-soft); }
+    .pill.paused { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
+    .pill.warn { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
+    .dot { width: 7px; height: 7px; background: currentColor; }
+    .lang-btn { padding: 5px 11px; font-size: 12px; min-height: 30px; }
+
+    .hero {
+      background: var(--paper);
+      border: 1px solid var(--line-subtle);
+      border-top: 2px solid var(--accent-border);
+      padding: 20px 22px;
+      margin-bottom: 18px;
+    }
     .hero-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-    .hero h2 { margin: 0; font-size: 17px; }
-    .hero-desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
-    .meta-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
-    .chip { font-size: 12px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; }
-    .chip strong { color: var(--text); font-weight: 600; }
-    .cta-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-    button { padding: 10px 15px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 13.5px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s; }
-    button:hover:not(:disabled) { border-color: var(--accent); }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
-    button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; padding: 12px 20px; font-size: 14.5px; font-weight: 700; }
-    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
-    button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
-    button.ghost { background: transparent; color: var(--muted); font-size: 12.5px; padding: 7px 11px; }
-    .status-note { font-size: 13px; color: var(--muted); margin-top: 12px; min-height: 20px; }
-    .cred-box { margin-top: 16px; padding: 16px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); }
-    .cred-box h3 { margin: 0 0 6px; font-size: 14px; }
-    .cred-links { font-size: 12.5px; color: var(--muted); margin: 0 0 12px; }
-    .cred-links a { color: var(--accent); text-decoration: none; }
+    .hero h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--ink); }
+    .hero-desc { margin: 4px 0 0; font-size: 13px; color: var(--secondary); line-height: 1.6; }
+
+    /* Shared-hairline 4-cell telemetry grid */
+    .meta-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border: 1px solid var(--line-subtle);
+      background: var(--paper-2);
+      margin: 14px 0 18px;
+    }
+    .chip {
+      font-size: 12px;
+      color: var(--ink);
+      padding: 10px 12px;
+      border-left: 1px solid var(--line-subtle);
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .chip:first-child { border-left: 0; }
+    .chip strong {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--helper);
+    }
+    .chip span {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cta-row { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
+    button {
+      padding: 9px 14px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color .15s, border-color .15s, color .15s;
+    }
+    button:hover:not(:disabled) { border-color: var(--ink); background: var(--paper-2); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+    button.primary {
+      background: var(--ink);
+      color: var(--paper);
+      border-color: var(--ink);
+      padding: 10px 18px;
+      font-size: 13.5px;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--accent);
+      border-color: var(--accent-border);
+      color: var(--accent-on);
+    }
+    button.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: var(--danger-line);
+    }
+    button.danger:hover:not(:disabled) {
+      background: var(--danger-solid);
+      color: var(--danger-on);
+      border-color: var(--danger-solid);
+    }
+    button.ghost { background: transparent; color: var(--secondary); font-size: 12.5px; padding: 7px 12px; }
+    button.ghost:hover:not(:disabled) { color: var(--ink); border-color: var(--ink); }
+
+    .status-note { font-size: 12.5px; color: var(--accent-ink); margin-top: 12px; min-height: 20px; font-weight: 500; }
+
+    .cred-box { margin-top: 16px; padding: 16px; background: var(--paper-2); border: 1px solid var(--line); border-left: 3px solid var(--accent-border); }
+    .cred-box h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+    .cred-links { font-size: 12.5px; color: var(--secondary); margin: 0 0 12px; }
+    .cred-links a { color: var(--accent-ink); text-decoration: none; font-weight: 500; }
     .cred-links a:hover { text-decoration: underline; }
     .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
-    .field input { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 13px ui-monospace, Consolas, monospace; }
-    .field input:focus { outline: 2px solid var(--accent); border-color: transparent; }
-    .pipeline { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 8px; }
-    .step-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; }
-    .step-title { font-weight: 600; color: var(--text); }
-    .step-detail { font-size: 12px; color: var(--muted); margin-top: 2px; word-break: break-word; }
-    .badge { flex: 0 0 auto; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.03em; }
-    .b-pass { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
-    .b-fixed { background: color-mix(in srgb, var(--info) 20%, transparent); color: var(--info); }
-    .b-warn, .b-action_needed { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
-    .b-fail { background: color-mix(in srgb, var(--danger) 20%, transparent); color: var(--danger); }
-    details.drawer { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px; }
-    details.drawer > summary { cursor: pointer; font-weight: 700; font-size: 14px; color: var(--text); list-style: none; display: flex; align-items: center; justify-content: space-between; }
+    .field label { display: block; font-size: 12px; color: var(--secondary); margin-bottom: 4px; font-weight: 600; }
+    .field input, .field select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+    .field input:focus, .field select:focus { outline: none; border-color: var(--ink); }
+
+    .pipeline { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 0; border-top: 1px solid var(--ink); }
+    .step-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      background: var(--paper-2);
+      border-bottom: 1px solid var(--line-subtle);
+      font-size: 13px;
+    }
+    .step-title { font-weight: 600; color: var(--ink); }
+    .step-detail { font-size: 12px; color: var(--secondary); margin-top: 2px; word-break: break-word; }
+    .badge {
+      flex: 0 0 auto;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      border: 1px solid var(--line);
+    }
+    .b-pass, .b-fixed { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent-border); }
+    .b-warn, .b-action_needed { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+    .b-fail { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-line); }
+
+    details.drawer { background: var(--paper); border: 1px solid var(--line-subtle); padding: 14px 18px; }
+    details.drawer > summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13.5px;
+      color: var(--ink);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
     details.drawer > summary::-webkit-details-marker { display: none; }
-    details.drawer > summary::after { content: '+'; font-size: 18px; color: var(--muted); }
-    details.drawer[open] > summary::after { content: '−'; }
-    .drawer-body { margin-top: 16px; display: grid; gap: 16px; }
-    .subcard { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; min-width: 0; }
-    .subcard h3 { margin: 0 0 8px; font-size: 13.5px; }
-    .kv { font-size: 12.5px; margin: 0 0 6px; word-break: break-all; color: var(--muted); }
-    .kv strong { color: var(--text); font-weight: 600; }
-    code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; background: var(--surface); padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border); word-break: break-all; }
+    details.drawer > summary::after { content: '+'; font-family: var(--font-mono); font-size: 16px; color: var(--helper); }
+    details.drawer[open] > summary::after { content: '-'; }
+    .drawer-body { margin-top: 16px; display: grid; gap: 14px; }
+
+    .subcard { background: var(--paper-2); border: 1px solid var(--line); padding: 14px 16px; min-width: 0; }
+    .subcard h3 { margin: 0 0 8px; font-size: 13.5px; font-weight: 600; }
+    .kv { font-size: 12.5px; margin: 0 0 6px; word-break: break-all; color: var(--secondary); }
+    .kv strong { color: var(--ink); font-weight: 600; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: var(--paper);
+      padding: 2px 6px;
+      border: 1px solid var(--line);
+      color: var(--ink);
+      word-break: break-all;
+    }
     .doctor-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .doc-pill { font-size: 11.5px; font-family: ui-monospace, Consolas, monospace; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); }
-    .doc-pass { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
-    .doc-fail { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
+    .doc-pill {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      padding: 3px 8px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--secondary);
+    }
+    .doc-pass { color: var(--accent-ink); border-color: var(--accent-border); background: var(--accent-soft); }
+    .doc-fail { color: var(--danger); border-color: var(--danger-line); background: var(--danger-soft); }
+
     .table-wrap { width: 100%; overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border); vertical-align: top; word-break: break-word; }
-    th { color: var(--muted); font-weight: 600; }
-    .tag-ok { color: var(--accent); font-weight: 600; }
-    .tag-blocked { color: var(--warn); font-weight: 600; }
-    .tag-error { color: var(--danger); font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; border-top: 1px solid var(--ink); }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line-subtle); vertical-align: top; word-break: break-word; font-variant-numeric: tabular-nums; }
+    th { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--helper); font-weight: 500; }
+    .tag-ok { color: var(--accent-ink); font-weight: 600; font-family: var(--font-mono); }
+    .tag-blocked { color: var(--warn); font-weight: 600; font-family: var(--font-mono); }
+    .tag-error { color: var(--danger); font-weight: 600; font-family: var(--font-mono); }
+
+    @media (max-width: 720px) {
+      .meta-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .chip:nth-child(3) { border-left: 0; }
+      .chip:nth-child(n+3) { border-top: 1px solid var(--line-subtle); }
+    }
+    @media (max-width: 440px) {
+      .meta-strip { grid-template-columns: 1fr; }
+      .chip { border-left: 0; border-top: 1px solid var(--line-subtle); }
+      .chip:first-child { border-top: 0; }
+    }
   </style>
 </head>
 <body>
@@ -1032,12 +1311,14 @@ export function createStreamableHttpBridge(options = {}) {
       <div class="brand">
         <div class="mark">AC</div>
         <div>
-          <h1 data-i18n="title">Agent Continue · Windows 统一控制台</h1>
-          <p class="sub" data-i18n="subtitle">默认 OpenAI 官方托管隧道 · 26 工具 Windows/SSH/Computer Use MCP · 系统级开机常驻自愈</p>
+          <span class="eyebrow" data-i18n="eyebrow">WINDOWS BRIDGE · LOCAL</span>
+          <h1 data-i18n="title">Agent Continue · Windows 控制台</h1>
+          <p class="sub" data-i18n="subtitle">OpenAI 官方托管隧道 · 26 工具 Windows / SSH / Computer Use MCP · 开机常驻自愈</p>
         </div>
       </div>
       <div class="header-right">
         <span id="statusPill" class="pill ok"><span class="dot"></span><span id="statusPillText">在线 · 26 工具就绪</span></span>
+        <button id="themeToggle" class="lang-btn" type="button" aria-pressed="false">深色</button>
         <button id="langToggle" class="lang-btn" type="button">EN</button>
       </div>
     </header>
@@ -1045,22 +1326,22 @@ export function createStreamableHttpBridge(options = {}) {
     <section class="hero">
       <div class="hero-head">
         <div>
-          <h2 data-i18n="heroTitle">字面意义的一键打通、安装、诊断与自愈</h2>
-          <p class="hero-desc" data-i18n="heroDesc">自动完成环境检测、OpenAI 官方 tunnel-client 安装升级、26 工具 MCP 配置、开机计划任务注册、官方 doctor 体检与隧道自愈。</p>
+          <h2 data-i18n="heroTitle">一键配置、体检与自愈</h2>
+          <p class="hero-desc" data-i18n="heroDesc">自动检查运行环境，安装或升级官方 tunnel-client，配置 26 工具 MCP 与开机恢复任务，并运行 doctor 校验隧道健康。</p>
         </div>
       </div>
 
       <div class="meta-strip">
-        <span class="chip"><strong data-i18n="chipMode">托管模式</strong>: <span id="tunnelMode">${escapeHtml(tunnelMode)}</span></span>
-        <span class="chip"><strong data-i18n="chipProfile">官方配置</strong>: <span id="profileChip">${escapeHtml(openaiProfile)}</span></span>
-        <span class="chip"><strong data-i18n="chipTools">MCP 工具</strong>: <span id="toolsChip">26</span></span>
-        <span class="chip"><strong data-i18n="chipPersist">系统常驻</strong>: <span id="persistChip">Windows Task Scheduler</span></span>
+        <div class="chip"><strong data-i18n="chipMode">托管模式</strong><span id="tunnelMode">${escapeHtml(tunnelMode)}</span></div>
+        <div class="chip"><strong data-i18n="chipProfile">官方配置</strong><span id="profileChip">${escapeHtml(openaiProfile)}</span></div>
+        <div class="chip"><strong data-i18n="chipTools">MCP 工具</strong><span id="toolsChip">26</span></div>
+        <div class="chip"><strong data-i18n="chipPersist">系统常驻</strong><span id="persistChip">Task Scheduler</span></div>
       </div>
 
       <div class="cta-row">
-        <button id="oneClickBtn" class="primary" type="button" data-i18n="oneClickBtn">⚡ 一键全自动配置、诊断与自愈</button>
+        <button id="oneClickBtn" class="primary" type="button" data-i18n="oneClickBtn">自动配置与自愈</button>
         <button id="copyPromptBtn" type="button" data-i18n="copyPromptBtn">复制 Dot 操控提示词</button>
-        <button id="genPairBtn" type="button" data-i18n="genPairBtn">生成浏览器配对码 (3分钟)</button>
+        <button id="genPairBtn" type="button" data-i18n="genPairBtn">生成浏览器配对码 (3 分钟)</button>
         <button id="togglePauseBtn" type="button" data-i18n="pauseBtn">急停暂停</button>
         <button id="toggleCredBtn" class="ghost" type="button" data-i18n="editCredBtn">填写 / 更换密钥</button>
       </div>
@@ -1071,9 +1352,9 @@ export function createStreamableHttpBridge(options = {}) {
       </div>
 
       <div id="credBox" class="cred-box" hidden>
-        <h3 data-i18n="credTitle">仅需填入 2 项（OpenAI 官方托管隧道）</h3>
+        <h3 data-i18n="credTitle">填写 OpenAI Tunnel ID 与 API Key</h3>
         <p class="cred-links">
-          <a href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer" data-i18n="linkTunnels">1. 创建/查看 OpenAI Tunnel ID ↗</a> ·
+          <a href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer" data-i18n="linkTunnels">1. 查看或创建 Tunnel ID ↗</a> ·
           <a href="https://platform.openai.com/settings/organization/api-keys" target="_blank" rel="noopener noreferrer" data-i18n="linkKeys">2. 创建 OpenAI API Key ↗</a> ·
           <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer" data-i18n="linkPlugins">3. 在 ChatGPT Plugins 刷新绑定 ↗</a>
         </p>
@@ -1083,7 +1364,7 @@ export function createStreamableHttpBridge(options = {}) {
             <input id="tunnelIdInput" type="text" placeholder="tunnel_xxxxxxxxxxxxxxxx" autocomplete="off" spellcheck="false">
           </div>
           <div class="field">
-            <label for="apiKeyInput" data-i18n="lblApiKey">OpenAI API Key（或 file:/env: 引用，仅本机加密权限保存）</label>
+            <label for="apiKeyInput" data-i18n="lblApiKey">OpenAI API Key（或 file:/env: 引用，仅本机受限权限保存）</label>
             <input id="apiKeyInput" type="password" placeholder="sk-... / file:C:/path/key.txt" autocomplete="off" spellcheck="false">
           </div>
         </div>
@@ -1136,7 +1417,7 @@ export function createStreamableHttpBridge(options = {}) {
               <input id="backupTokenInput" type="password" placeholder="Backup Tunnel Token (ACL protected)" autocomplete="off" spellcheck="false">
             </div>
           </div>
-          <div class="cta-row">
+          <div class="cta-row" style="margin-top:10px">
             <button id="enablePublicBtn" type="button">Enable Public HTTPS MCP</button>
             <button id="disablePublicBtn" type="button">Disable Public Endpoint</button>
           </div>
@@ -1144,7 +1425,7 @@ export function createStreamableHttpBridge(options = {}) {
         <div class="subcard">
           <h3 data-i18n="docTitle">官方 tunnel-client doctor 检查项</h3>
           <p class="kv" id="tunnelDetail">${escapeHtml(tunnelDetail)}</p>
-          <div id="doctorChecks" class="doctor-grid"><span class="kv" data-i18n="docEmpty">点击上方「一键全自动配置、诊断与自愈」后自动显示全部官方 doctor 检查结果。</span></div>
+          <div id="doctorChecks" class="doctor-grid"><span class="kv" data-i18n="docEmpty">运行上方的自动配置与自愈后，此处会显示所有 doctor 检查项。</span></div>
         </div>
 
         <div class="subcard">
@@ -1186,32 +1467,34 @@ export function createStreamableHttpBridge(options = {}) {
     let pinVisible = false;
     let userSelectedProvider = false;
     let userSelectedBackup = false;
+    let uiTheme = 'system';
     let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 
     const I18N = {
       zh: {
-        title: 'Agent Continue · Windows 统一控制台',
-        subtitle: '默认 OpenAI 官方托管隧道 · 26 工具 Windows/SSH/Computer Use MCP · 系统级开机常驻自愈',
-        heroTitle: '字面意义的一键打通、安装、诊断与自愈',
-        heroDesc: '自动完成环境检测、OpenAI 官方 tunnel-client 安装升级、26 工具 MCP 配置、开机计划任务注册、官方 doctor 体检与隧道自愈。',
+        eyebrow: '本机控制桥 · WINDOWS',
+        title: 'Agent Continue · Windows 控制台',
+        subtitle: 'OpenAI 官方托管隧道 · 26 工具 Windows / SSH / Computer Use MCP · 开机常驻自愈',
+        heroTitle: '一键配置、体检与自愈',
+        heroDesc: '自动检查运行环境，安装或升级官方 tunnel-client，配置 26 工具 MCP 与开机恢复任务，并运行 doctor 校验隧道健康。',
         chipMode: '托管模式', chipProfile: '官方配置', chipTools: 'MCP 工具', chipPersist: '系统常驻',
-        oneClickBtn: '⚡ 一键全自动配置、诊断与自愈',
-        oneClickBusy: '⏳ 正在全自动检测、安装、运行官方 doctor 与自愈…',
+        oneClickBtn: '自动配置与自愈',
+        oneClickBusy: '正在检测环境、运行官方 doctor 并修复隧道…',
         copyPromptBtn: '复制 Dot 操控提示词',
-        genPairBtn: '生成浏览器配对码 (3分钟)',
+        genPairBtn: '生成浏览器配对码 (3 分钟)',
         pairCodeTitle: '一次性浏览器配对码（3 分钟内有效）：',
         copyPairCodeBtn: '复制配对码',
         pauseBtn: '急停暂停', resumeBtn: '恢复远程访问',
         editCredBtn: '填写 / 更换密钥',
-        credTitle: '仅需填入 2 项（OpenAI 官方托管隧道）',
-        linkTunnels: '1. 创建/查看 OpenAI Tunnel ID ↗',
+        credTitle: '填写 OpenAI Tunnel ID 与 API Key',
+        linkTunnels: '1. 查看或创建 Tunnel ID ↗',
         linkKeys: '2. 创建 OpenAI API Key ↗',
         linkPlugins: '3. 在 ChatGPT Plugins 刷新绑定 ↗',
         lblTunnelId: 'OpenAI Tunnel ID（必填）',
         lblApiKey: 'OpenAI API Key（或 file:/env: 引用，仅本机受限权限保存）',
         advancedTitle: '高级选项、官方 Doctor 明细与审计日志',
         docTitle: '官方 tunnel-client doctor 检查项',
-        docEmpty: '点击上方「一键全自动配置、诊断与自愈」后自动显示全部官方 doctor 检查结果。',
+        docEmpty: '运行上方的自动配置与自愈后，此处会显示所有 doctor 检查项。',
         oauthTitle: '独立个人通道（Streamable HTTP + OAuth 2.1 PKCE）与安全护栏',
         lblMcpUrl: 'MCP 地址:', lblPin: 'OAuth 2.1 Operator PIN:',
         lblScope: '权限范围 / 敏感保护 / 调用统计:',
@@ -1220,22 +1503,25 @@ export function createStreamableHttpBridge(options = {}) {
         auditTitle: '最近工具调用审计（已脱敏）',
         onlinePill: '在线 · 26 工具就绪', pausedPill: '已暂停（急停生效）', needInputPill: '待填入 Tunnel ID & Key',
         langNext: 'EN',
+        themeToDark: '深色',
+        themeToLight: '浅色',
       },
       en: {
+        eyebrow: 'LOCAL BRIDGE · WINDOWS',
         title: 'Agent Continue · Windows Control Center',
-        subtitle: 'OpenAI Official Tunnel Default · 26-Tool Windows/SSH/Computer Use MCP · OS-Level Reboot Watchdog',
-        heroTitle: 'Literal One-Click Setup, Doctor & Auto-Heal',
-        heroDesc: 'Automatically verifies environment, installs/upgrades official tunnel-client, configures 26-tool MCP, registers OS Task Scheduler watchdog, runs official doctor, and heals the tunnel.',
+        subtitle: 'OpenAI Official Tunnel · 26-Tool Windows / SSH / Computer Use MCP · Reboot Watchdog',
+        heroTitle: 'One-Click Setup, Doctor & Auto-Heal',
+        heroDesc: 'Verifies the environment, installs or updates tunnel-client, configures the 26-tool MCP and startup task, and runs official doctor checks.',
         chipMode: 'Mode', chipProfile: 'Profile', chipTools: 'MCP Tools', chipPersist: 'OS Service',
-        oneClickBtn: '⚡ One-Click Auto-Setup, Doctor & Heal',
-        oneClickBusy: '⏳ Running environment check, official tunnel-client, doctor & auto-heal...',
+        oneClickBtn: 'Run Auto-Setup & Heal',
+        oneClickBusy: 'Checking environment, running official doctor and auto-heal...',
         copyPromptBtn: 'Copy Dot Prompt',
         genPairBtn: 'Generate Browser Pair Code (3 min)',
         pairCodeTitle: 'One-time browser pair code (expires in 3 min):',
         copyPairCodeBtn: 'Copy Pair Code',
         pauseBtn: 'Pause (Kill Switch)', resumeBtn: 'Resume Access',
         editCredBtn: 'Edit Tunnel ID / Key',
-        credTitle: 'Only 2 Required Fields (OpenAI Official Managed Tunnel)',
+        credTitle: 'Enter OpenAI Tunnel ID & API Key',
         linkTunnels: '1. OpenAI Tunnels ↗',
         linkKeys: '2. OpenAI API Keys ↗',
         linkPlugins: '3. Refresh ChatGPT Plugins ↗',
@@ -1243,7 +1529,7 @@ export function createStreamableHttpBridge(options = {}) {
         lblApiKey: 'OpenAI API Key (or file:/env: ref — saved locally with user-only ACL)',
         advancedTitle: 'Advanced Options, Official Doctor Details & Audit Log',
         docTitle: 'Official tunnel-client doctor checks',
-        docEmpty: 'Click "One-Click Auto-Setup, Doctor & Heal" above to inspect every official doctor check.',
+        docEmpty: 'Run Auto-Setup & Heal above to inspect every official doctor check.',
         oauthTitle: 'Personal Direct Channel (Streamable HTTP + OAuth 2.1 PKCE) & Guardrails',
         lblMcpUrl: 'MCP Endpoint:', lblPin: 'OAuth 2.1 Operator PIN:',
         lblScope: 'Scope / Sensitive Guard / Calls:',
@@ -1252,10 +1538,33 @@ export function createStreamableHttpBridge(options = {}) {
         auditTitle: 'Recent Tool Audit Log (Sanitized)',
         onlinePill: 'Online · 26 Tools Ready', pausedPill: 'Paused (Kill Switch)', needInputPill: 'Needs Tunnel ID & Key',
         langNext: '中文',
+        themeToDark: 'Dark',
+        themeToLight: 'Light',
       },
     };
 
     function t(key) { return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key; }
+
+    function resolveEffectiveDark() {
+      if (uiTheme === 'dark') return true;
+      if (uiTheme === 'light') return false;
+      return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    }
+
+    function applyTheme() {
+      const root = document.documentElement;
+      if (uiTheme === 'dark' || uiTheme === 'light') {
+        root.dataset.theme = uiTheme;
+      } else {
+        delete root.dataset.theme;
+      }
+      const dark = resolveEffectiveDark();
+      const btn = document.getElementById('themeToggle');
+      if (btn) {
+        btn.textContent = dark ? t('themeToLight') : t('themeToDark');
+        btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+      }
+    }
 
     function applyLocale() {
       document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
@@ -1265,6 +1574,7 @@ export function createStreamableHttpBridge(options = {}) {
       }
       document.getElementById('langToggle').textContent = t('langNext');
       document.getElementById('togglePinBtn').textContent = pinVisible ? t('hidePinBtn') : t('revealPinBtn');
+      applyTheme();
       if (currentStatus) renderStatus(currentStatus);
     }
 
@@ -1477,6 +1787,10 @@ export function createStreamableHttpBridge(options = {}) {
     document.getElementById('toggleCredBtn').addEventListener('click', () => {
       const box = document.getElementById('credBox');
       box.hidden = !box.hidden;
+    });
+    document.getElementById('themeToggle').addEventListener('click', () => {
+      uiTheme = resolveEffectiveDark() ? 'light' : 'dark';
+      applyTheme();
     });
     document.getElementById('langToggle').addEventListener('click', () => {
       lang = lang === 'zh' ? 'en' : 'zh';

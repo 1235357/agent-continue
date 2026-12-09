@@ -8,12 +8,12 @@
 
 <br/>
 
-[![GitHub Release](https://img.shields.io/github/v/release/1235357/agent-continue?style=for-the-badge&logo=github&color=10b981)](https://github.com/1235357/agent-continue/releases/latest)
-[![Extension CI](https://img.shields.io/github/actions/workflow/status/1235357/agent-continue/test.yml?branch=main&style=for-the-badge&logo=githubactions&label=CI)](https://github.com/1235357/agent-continue/actions/workflows/test.yml)
-[![Chrome 应用商店](https://img.shields.io/badge/Chrome_应用商店-Manifest_V3_纯净版-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)
-[![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25_Streamable_HTTP-06b6d4?style=for-the-badge)](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)
-[![OpenAI 官方隧道](https://img.shields.io/badge/OpenAI_官方隧道-v0.0.22_全自动托管-0f766e?style=for-the-badge)](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/1235357/agent-continue?style=flat-square&logo=github&color=002FA7)](https://github.com/1235357/agent-continue/releases/latest)
+[![Extension CI](https://img.shields.io/github/actions/workflow/status/1235357/agent-continue/test.yml?branch=main&style=flat-square&logo=githubactions&label=CI&color=0a0a0a)](https://github.com/1235357/agent-continue/actions/workflows/test.yml)
+[![Chrome 应用商店](https://img.shields.io/badge/Chrome_应用商店-Manifest_V3_纯净版-002FA7?style=flat-square&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)
+[![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25_Streamable_HTTP-0a0a0a?style=flat-square)](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)
+[![OpenAI 官方隧道](https://img.shields.io/badge/OpenAI_官方隧道-v0.0.22_全自动托管-002FA7?style=flat-square)](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-525252?style=flat-square)](LICENSE)
 
 <p>
   <a href="README.md">English</a> · <strong>简体中文</strong>
@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.0.2)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.1.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -34,9 +34,9 @@
 ---
 
 > [!TIP]
-> **v5.0.2 — 单一极简 3 步连接向导 + 后台静默自愈与多账号守护 + 一等公民实时日志（彻底收纳旧版“设备”面板）：**
-> 1. **Product A · Chrome 扩展（含商店纯净版）**：彻底移除顶部「设备」及设置页「Windows 设备」等旧入口，将所有 Windows 连接、多助手接入与后台诊断收纳进唯一的 [`connect.html`](connect.html) 3 步向导（支持**检测/连接已运行的连接器** + 本机 `/ui` 3 分钟配对码直连、顶部状态圆点、底部折叠诊断抽屉）；将 **「交给 Dot 或 ChatGPT 维护」** 整合至「提示词」页签最底部，在「日志」页签新增后台自愈与 MCP 审计面板；安装期权限仍严格限于 `https://chatgpt.com/*` 与零 `nativeMessaging`（Gemini / Claude 仍为按需点击授权）。
-> 2. **Product B · 独立 Windows 守护服务（`bridge/`）**：严格以当前登录 Windows 用户身份运行（绝不静默提权），支持标准缩进 YAML 1.2 配置与双路径健康探测、严格进程围栏（自动识别已有管理员/旧隧道进程绝不重复拉起）、已校验多账号 `fleet` 并行守护、开机 3 秒非阻塞自检与 15 分钟后台自愈看门狗（全链路严格服从 Kill Switch 急停与 `HTTP 423`）、脱敏 `bridge-events.jsonl` 与 `/ext/logs`・`/api/logs`，以及强制同源 + 随机 Nonce CSP 的本机 `/ui` 控制台。
+> **v5.1.0 — 接入 `op7418/dsh-guizang-design` 瑞士国际主义设计系统（浅/深双色同步 + 克制排版 + 去 AI 味文案）：**
+> 1. **统一瑞士视觉规范与 APCA 对比度校验**：扩展弹窗（`650×585`）、完整控制台（`popup.html?view=full`）、3 步接入向导（`connect.html`）、支持页（`support.html`）、本机 Windows 控制台（`/ui`）与 OAuth 2.1 授权页全部改用瑞士纸白（`#fafaf8` / `#f0f0ee`）与石墨黑（`#1b1b1a` / `#111110`）、克莱因蓝单一强调色（`#002FA7` / `#adc2ff`）、直角细线栏位、等宽方括号标签及本地离线字体栈，去掉渐变、发光与多余圆角。
+> 2. **保留原有功能与安全边界**：同步增加 `connect.html` 与 `/ui` 浅深主题切换、保留 3 步一键打通、后台静默自愈、多账号守护、非提权约束及 `--cws-pure` 零 `nativeMessaging` 合规架构。
 
 ---
 
@@ -90,7 +90,7 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-5.0.2.zip`（Chrome / Edge / Firefox 三端统一解压安装） | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.0.2.zip` |
+| **交付产物** | `agent-continue-5.1.0.zip`（Chrome / Edge / Firefox 三端统一解压安装） | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.1.0.zip` |
 | **ChatGPT / Your Dot / 按需 Gemini & Claude 定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |
@@ -113,7 +113,7 @@ flowchart LR
 3. **在 AI 助手完成连接** — 默认保留在 **ChatGPT / Dot**（开发者模式 → Create → Tunnel 保存即可），也可切换到 **Google Gemini**（Connectors → + Custom → Connect to an MCP server，Additional settings 留空直接 Next 并输入 Operator PIN）、**Anthropic Claude** 或 **DeepSeek · Kimi · GLM · MiniMax**（CLI/API/Agent 客户端 `mcpServers` Bearer JSON 配置；其网页版聊天框通常不提供自定义远程 MCP 弹窗）。详见 [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md)。
 
 ### 1. 安装定时续发扩展（Chrome / Edge）
-- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载唯一统一的开发者解压安装包 `agent-continue-5.0.2.zip`（同时兼容 Chrome、Edge 与 Firefox），搭配其余 3 个守护桥引导文件（`agent-continue-windows-bridge.zip`、`install-bridge.ps1`、`SHA256SUMS`）即可开箱即用。
+- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载唯一统一的开发者解压安装包 `agent-continue-5.1.0.zip`（同时兼容 Chrome、Edge 与 Firefox），搭配其余 3 个守护桥引导文件（`agent-continue-windows-bridge.zip`、`install-bridge.ps1`、`SHA256SUMS`）即可开箱即用。
 - 打开任意 `chatgpt.com` 对话或 Your Dot 标签页（或点击控制台 / `connect.html` 授权访问 Google Gemini 与 Claude 后绑定已有 `/app/<id>` 或 `/chat/<id>` 会话），输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
 
 ### 2. 全新 Windows 电脑免 Git 一行直装（默认 OpenAI 官方托管）
@@ -132,7 +132,7 @@ irm https://github.com/1235357/agent-continue/releases/latest/download/install-b
 3. 自动创建或升级 OpenAI 官方配置，切换为内置 **26 工具 Windows + OpenSSH + Computer Use MCP** 并开启 `mcp.stdio_send_initialized_notification: true`（根除 HTTP 409 初始化拦截）。
 4. 注册 **`AgentContinue Bridge Daemon`** Windows 计划任务（`AtLogOn` + 管理员模式附带 `AtStartup` + 失败无限重启）以及系统托盘急停图标。
 5. 自动执行集成版官方 **`tunnel-client doctor --json`** 与 26 工具 MCP 实时握手校验。
-6. 打开本机统一控制台 `http://127.0.0.1:39140/ui` —— 全新电脑只需填入 **OpenAI Tunnel ID** 与 **API Key**，点击 **⚡ 一键全自动配置、诊断与自愈** 即可全绿就绪。
+6. 打开本机统一控制台 `http://127.0.0.1:39140/ui` —— 全新电脑只需填入 **OpenAI Tunnel ID** 与 **API Key**，点击**「自动配置与自愈」**即可完成配置。
 
 > [!IMPORTANT]
 > **没有 OpenAI Organization 的独立个人 ChatGPT Plus/Pro 账号怎么连？**

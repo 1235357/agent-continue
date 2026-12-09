@@ -51,7 +51,10 @@ export function buildBearerMcpSnippet(mcpUrl, bearerToken = '') {
 
 const I18N = {
   zh_CN: {
-    pageSubtitle: '3 步从浏览器一键打通本地 Windows · 支持 ChatGPT、Gemini、Claude 与 CLI / Agent',
+    connectEyebrow: '本地接入 · 03 步',
+    themeToDark: '深色',
+    themeToLight: '浅色',
+    pageSubtitle: '3 步从浏览器连接本地 Windows · 支持 ChatGPT、Gemini、Claude 与 CLI / Agent',
     langToggle: 'English',
     lblConnector: '连接器',
     lblTunnel: '隧道 / 通道',
@@ -261,6 +264,9 @@ const I18N = {
     stepStatus: { pass: '通过', fixed: '已修复', action_needed: '待输入', warn: '注意', fail: '失败' },
   },
   en: {
+    connectEyebrow: 'CONNECT · 03 STEPS',
+    themeToDark: 'Dark',
+    themeToLight: 'Light',
     pageSubtitle: '3-step browser-guided Windows setup — ChatGPT, Gemini, Claude & MCP clients',
     langToggle: '简体中文',
     lblConnector: 'Connector',
@@ -492,6 +498,7 @@ const DEFAULT_DOT_PROMPT = [
 function initConnectPage() {
   const $ = id => document.getElementById(id);
   let lang = 'zh_CN';
+  let uiTheme = 'system';
   let extToken = '';
   let lastStatus = null;
   let lastHello = null;
@@ -545,7 +552,7 @@ function initConnectPage() {
   function applyStaticCopy() {
     document.documentElement.lang = lang === 'zh_CN' ? 'zh-CN' : 'en';
     const textIds = [
-      'pageSubtitle', 'langToggle', 'lblConnector', 'lblTunnel', 'lblTools', 'lblPersist',
+      'connectEyebrow', 'pageSubtitle', 'langToggle', 'lblConnector', 'lblTunnel', 'lblTools', 'lblPersist',
       'repairBtn', 'offlineTitle', 'offlineDesc', 'repairCopyCmdBtn', 'step1Title', 'step1Desc',
       'copyInstallBtn', 'detectBridgeBtn', 'zipFallbackLink', 'kbd1Label', 'kbd2Label', 'kbd3Label',
       'existingBridgeDesc', 'submitManualPairBtn', 'openLocalUiLink',
@@ -587,7 +594,34 @@ function initConnectPage() {
     if (workerSecretInput) workerSecretInput.placeholder = t('publicWorkerSecretPlaceholder');
     const backupHostInput = $('backupHostnameInput');
     if (backupHostInput) backupHostInput.placeholder = t('backupHostnamePlaceholder');
+    applyConnectTheme(uiTheme);
     renderState();
+  }
+
+  function resolveEffectiveDark(themePref) {
+    if (themePref === 'dark') return true;
+    if (themePref === 'light') return false;
+    return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  }
+
+  function applyConnectTheme(themePref) {
+    uiTheme = ['system', 'light', 'dark'].includes(themePref) ? themePref : 'system';
+    const root = document.documentElement;
+    if (uiTheme === 'light' || uiTheme === 'dark') {
+      root.dataset.theme = uiTheme;
+      if (document.body) document.body.dataset.theme = uiTheme;
+      root.style.colorScheme = uiTheme;
+    } else {
+      delete root.dataset.theme;
+      if (document.body) delete document.body.dataset.theme;
+      root.style.colorScheme = 'light dark';
+    }
+    const themeBtn = $('themeToggle');
+    if (themeBtn) {
+      const dark = resolveEffectiveDark(uiTheme);
+      themeBtn.textContent = dark ? t('themeToLight') : t('themeToDark');
+      themeBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+    }
   }
 
   async function hasHostPermission() {
@@ -1040,7 +1074,7 @@ function initConnectPage() {
     const payload = {
       format: 'agent-continue-bridge-diagnostics',
       exportedAt: new Date().toISOString(),
-      version: d.version || '5.0.2',
+      version: d.version || '5.1.0',
       generatedAt: d.generatedAt || new Date().toISOString(),
       tunnelMode: d.tunnelMode || null,
       tunnelDetail: d.tunnelDetail || null,
@@ -1585,6 +1619,11 @@ function initConnectPage() {
     void runControlAction('/ext/revoke', undefined, t('revokedMsg'));
   });
 
+  $('themeToggle')?.addEventListener('click', async () => {
+    const next = resolveEffectiveDark(uiTheme) ? 'light' : 'dark';
+    applyConnectTheme(next);
+    await chrome.storage.local.set({ uiTheme: next }).catch(() => undefined);
+  });
   $('langToggle').addEventListener('click', async () => {
     lang = lang === 'zh_CN' ? 'en' : 'zh_CN';
     await chrome.storage.local.set({ uiLanguage: lang }).catch(() => undefined);
@@ -1625,11 +1664,22 @@ function initConnectPage() {
   if (typeof chrome !== 'undefined') {
     chrome.permissions?.onAdded?.addListener?.(() => { void refreshOptionalSitePermissions(); });
     chrome.permissions?.onRemoved?.addListener?.(() => { void refreshOptionalSitePermissions(); });
+    chrome.storage?.onChanged?.addListener?.((changes, area) => {
+      if (area !== 'local') return;
+      if (Object.hasOwn(changes, 'uiTheme')) {
+        applyConnectTheme(changes.uiTheme.newValue);
+      }
+      if (Object.hasOwn(changes, 'uiLanguage')) {
+        lang = resolveConnectLocale(changes.uiLanguage.newValue, navigator.language);
+        applyStaticCopy();
+      }
+    });
   }
 
   (async () => {
-    const stored = await chrome.storage.local.get(['uiLanguage', 'acExtToken', 'acPairCode']).catch(() => ({}));
+    const stored = await chrome.storage.local.get(['uiLanguage', 'uiTheme', 'acExtToken', 'acPairCode']).catch(() => ({}));
     lang = resolveConnectLocale(stored?.uiLanguage, navigator.language);
+    uiTheme = ['system', 'light', 'dark'].includes(stored?.uiTheme) ? stored.uiTheme : 'system';
     if (typeof stored?.acExtToken === 'string') extToken = stored.acExtToken;
     applyStaticCopy();
     await Promise.all([refreshBridgeState(), refreshOptionalSitePermissions()]);
