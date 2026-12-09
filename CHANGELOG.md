@@ -2,6 +2,9 @@
 
 ## [5.3.0] - 2026-12-09
 
+### Development Log
+- **Complete 2026-12-09 development log archived under [`docs/devlog/`](docs/devlog/README.md)**: full cause-and-effect timeline, verbatim 22-message conversation record (185 KB, with credentials redacted), the raw same-day work log, technical decisions D1-D15, evidence/commit/release-digest tables, two user screenshots, the user-provided activity export, and two end-to-end verification scripts. Covers the full path from the fresh-Windows one-click install failure through the unified dev load-unpacked package, the `e45a7895` stale release bridge, the Git Data API push, and the final `openExtensionPage` / `bridge-auto` fixes.
+
 ### Changed & Polished
 - **Swiss Studio Craft Overhaul (`op7418/dsh-guizang-design`) across all 5 surfaces + SVGs (`connect.html`, `popup.html`, `support.html`, `bridge/streamable-http-server.mjs`, `bridge/oauth-server.mjs`, `docs/assets/hero-light.svg`, `docs/assets/hero-dark.svg`)**:
   - Replaced monochrome fatigue with calibrated **4-accent Swiss color blocks** (`ikb` `#002FA7`, `safety-orange` `#FF6B35`, `lemon-green` `#C5E803`, `lemon` `#FFD500`), a **4-quadrant Bauhaus brand mark**, **8×8px semantic squares**, and **1.5px geometric SVG icons** on top of quiet Light/Dark gallery neutrals (`#fafaf8` / `#1b1b1a`).
