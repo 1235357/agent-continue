@@ -10,7 +10,7 @@
 <body>
   <header class="top-bar">
     <div class="brand-wrap">
-      <div class="brand-mark" aria-hidden="true">↻</div>
+      <div class="brand-mark" aria-hidden="true"></div>
       <div>
         <span id="connectEyebrow" class="eyebrow">本地接入 · 03 步</span>
         <h1>Agent Continue</h1>
@@ -18,12 +18,18 @@
       </div>
     </div>
     <div class="top-actions">
+      <div class="accent-swatches" id="accentSwatches" role="group" aria-label="Accent color">
+        <button type="button" class="swatch active" data-accent-pick="ikb" aria-pressed="true" aria-label="Klein Blue" title="Klein Blue (#002FA7)"><span class="swatch-chip swatch-ikb"></span></button>
+        <button type="button" class="swatch" data-accent-pick="safety-orange" aria-pressed="false" aria-label="Safety Orange" title="Safety Orange (#FF6B35)"><span class="swatch-chip swatch-orange"></span></button>
+        <button type="button" class="swatch" data-accent-pick="lemon-green" aria-pressed="false" aria-label="Lemon Green" title="Lemon Green (#C5E803)"><span class="swatch-chip swatch-green"></span></button>
+        <button type="button" class="swatch" data-accent-pick="lemon" aria-pressed="false" aria-label="Lemon Yellow" title="Lemon Yellow (#FFD500)"><span class="swatch-chip swatch-lemon"></span></button>
+      </div>
       <button id="themeToggle" type="button" class="ghost-btn" aria-pressed="false">深色</button>
       <button id="langToggle" type="button" class="ghost-btn">English</button>
     </div>
   </header>
 
-  <section class="status-bar" aria-label="实时状态栏">
+  <section id="statusBarSection" class="status-bar" aria-label="实时状态栏">
     <div class="status-chips">
       <div class="chip">
         <span class="dot dot-muted" id="dotConnector"></span>
@@ -65,7 +71,7 @@
     <!-- Step 1 -->
     <section class="step-card" id="cardStep1" aria-labelledby="step1Title">
       <div class="step-head">
-        <span class="step-num">1</span>
+        <span class="step-num">01</span>
         <div class="step-title-group">
           <h2 id="step1Title">安装本机连接器</h2>
           <p id="step1Desc">授予本地连接权限并复制一键安装命令（免 Git、免手动装 Node、自动配置开机自启和重启自愈）。</p>
@@ -118,7 +124,7 @@
     <!-- Step 2 -->
     <section class="step-card" id="cardStep2" aria-labelledby="step2Title">
       <div class="step-head">
-        <span class="step-num">2</span>
+        <span class="step-num">02</span>
         <div class="step-title-group">
           <h2 id="step2Title">填入你的 OpenAI API Key</h2>
           <p id="step2Desc">连接器配对完成后，只需填入你自己的 API Key，即可全自动完成客户端安装、隧道创建、26 工具 MCP 校验与官方 Doctor 体检。</p>
@@ -156,7 +162,7 @@
     <!-- Step 3 -->
     <section class="step-card" id="cardStep3" aria-labelledby="step3Title">
       <div class="step-head">
-        <span class="step-num">3</span>
+        <span class="step-num">03</span>
         <div class="step-title-group">
           <h2 id="step3Title">在 AI 助手完成连接与授权</h2>
           <p id="step3Desc">支持 ChatGPT / Dot（OpenAI 官方托管隧道）、Google Gemini、Anthropic Claude，以及 DeepSeek / Kimi / GLM / MiniMax CLI 与 Agent 客户端。</p>
@@ -166,10 +172,50 @@
 
       <div class="step-body">
         <div class="assistant-tabs" role="tablist" aria-label="AI Assistants">
-          <button id="tabChatgpt" type="button" role="tab" class="tab-btn active" data-assistant="chatgpt" aria-selected="true">ChatGPT / Dot</button>
-          <button id="tabGemini" type="button" role="tab" class="tab-btn" data-assistant="gemini" aria-selected="false">Google Gemini</button>
-          <button id="tabClaude" type="button" role="tab" class="tab-btn" data-assistant="claude" aria-selected="false">Anthropic Claude</button>
-          <button id="tabCustomMcp" type="button" role="tab" class="tab-btn" data-assistant="custom-mcp" aria-selected="false">DeepSeek · Kimi · GLM · MiniMax</button>
+          <button id="tabChatgpt" type="button" role="tab" class="tab-btn banner active" data-assistant="chatgpt" data-banner-theme="ikb" aria-selected="true">
+            <span class="b-text">
+              <span class="b-title" id="tabChatgptTitle">ChatGPT / Dot</span>
+              <span class="b-desc" id="tabChatgptDesc">OpenAI 官方托管隧道 · 26 工具直连 Windows</span>
+              <span class="b-cmd" id="tabChatgptCmd">OPENAI TUNNEL</span>
+            </span>
+            <span class="b-art">
+              <canvas class="b-canvas" aria-hidden="true"></canvas>
+              <span class="b-go" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+            </span>
+          </button>
+          <button id="tabGemini" type="button" role="tab" class="tab-btn banner" data-assistant="gemini" data-banner-theme="safety-orange" aria-selected="false">
+            <span class="b-text">
+              <span class="b-title" id="tabGeminiTitle">Google Gemini</span>
+              <span class="b-desc" id="tabGeminiDesc">OAuth 2.1 自动接入 · Custom Connectors</span>
+              <span class="b-cmd" id="tabGeminiCmd">HTTPS MCP · PKCE</span>
+            </span>
+            <span class="b-art">
+              <canvas class="b-canvas" aria-hidden="true"></canvas>
+              <span class="b-go" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+            </span>
+          </button>
+          <button id="tabClaude" type="button" role="tab" class="tab-btn banner" data-assistant="claude" data-banner-theme="lemon-green" aria-selected="false">
+            <span class="b-text">
+              <span class="b-title" id="tabClaudeTitle">Anthropic Claude</span>
+              <span class="b-desc" id="tabClaudeDesc">远程自定义连接器 · 自动 PKCE 授权回调</span>
+              <span class="b-cmd" id="tabClaudeCmd">CLAUDE CONNECTOR</span>
+            </span>
+            <span class="b-art">
+              <canvas class="b-canvas" aria-hidden="true"></canvas>
+              <span class="b-go" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+            </span>
+          </button>
+          <button id="tabCustomMcp" type="button" role="tab" class="tab-btn banner" data-assistant="custom-mcp" data-banner-theme="lemon" aria-selected="false">
+            <span class="b-text">
+              <span class="b-title" id="tabCustomMcpTitle">DeepSeek · Kimi · GLM · MiniMax</span>
+              <span class="b-desc" id="tabCustomMcpDesc">本机回环直连与标准 Bearer JSON 片段</span>
+              <span class="b-cmd" id="tabCustomMcpCmd">LOCAL HTTP MCP</span>
+            </span>
+            <span class="b-art">
+              <canvas class="b-canvas" aria-hidden="true"></canvas>
+              <span class="b-go" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+            </span>
+          </button>
         </div>
 
         <div id="panelChatgpt" class="assistant-panel">
@@ -392,7 +438,7 @@
           </div>
         </div>
         <div class="diag-filter-row">
-          <div class="filter-pills" role="group" aria-label="日志筛选">
+          <div id="diagFilterGroup" class="filter-pills" role="group" aria-label="日志筛选">
             <button id="diagFilterAll" type="button" class="filter-pill active">全部日志</button>
             <button id="diagFilterWarn" type="button" class="filter-pill">仅告警与错误</button>
             <button id="diagFilterSystem" type="button" class="filter-pill">安装与守护进程</button>

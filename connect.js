@@ -99,10 +99,21 @@ const I18N = {
     tunnelIdHint: '填入已有 Tunnel ID 后再次点击“一键配置并接通”。',
     step3Title: '在 AI 助手完成连接与授权',
     step3Desc: '支持 ChatGPT / Dot（OpenAI 官方托管隧道）、Google Gemini、Anthropic Claude，以及 DeepSeek / Kimi / GLM / MiniMax CLI 与 Agent 客户端。',
-    tabChatgpt: 'ChatGPT / Dot',
-    tabGemini: 'Google Gemini',
-    tabClaude: 'Anthropic Claude',
-    tabCustomMcp: 'DeepSeek · Kimi · GLM · MiniMax',
+    accentSwatchesAria: '主题强调色',
+    statusBarAria: '实时状态栏',
+    diagFilterGroupAria: '日志筛选',
+    tabChatgptTitle: 'ChatGPT / Dot',
+    tabChatgptDesc: 'OpenAI 官方托管隧道 · 26 工具直连 Windows',
+    tabChatgptCmd: 'OPENAI TUNNEL',
+    tabGeminiTitle: 'Google Gemini',
+    tabGeminiDesc: 'OAuth 2.1 自动接入 · Custom Connectors',
+    tabGeminiCmd: 'HTTPS MCP · PKCE',
+    tabClaudeTitle: 'Anthropic Claude',
+    tabClaudeDesc: '远程自定义连接器 · 自动 PKCE 授权回调',
+    tabClaudeCmd: 'CLAUDE CONNECTOR',
+    tabCustomMcpTitle: 'DeepSeek · Kimi · GLM · MiniMax',
+    tabCustomMcpDesc: '本机回环直连与标准 Bearer JSON 片段',
+    tabCustomMcpCmd: 'LOCAL HTTP MCP',
     lblCurrentTunnel: '当前 Tunnel ID：',
     copyTunnelIdBtn: '复制',
     chk1: '打开 ChatGPT 设置 → <strong>Connectors（连接器）</strong> → 开启 <strong>Developer mode（开发者模式）</strong>',
@@ -321,10 +332,21 @@ const I18N = {
     tunnelIdHint: 'Enter an existing Tunnel ID, then click "One-Click Setup & Connect" again.',
     step3Title: 'Connect AI assistants & authorize',
     step3Desc: 'Attach ChatGPT / Dot (OpenAI Managed Tunnel), Google Gemini, Anthropic Claude, or DeepSeek / Kimi / GLM / MiniMax CLI & MCP hosts.',
-    tabChatgpt: 'ChatGPT / Dot',
-    tabGemini: 'Google Gemini',
-    tabClaude: 'Anthropic Claude',
-    tabCustomMcp: 'DeepSeek · Kimi · GLM · MiniMax',
+    accentSwatchesAria: 'Color accent',
+    statusBarAria: 'Live status bar',
+    diagFilterGroupAria: 'Log filter',
+    tabChatgptTitle: 'ChatGPT / Dot',
+    tabChatgptDesc: 'OpenAI Managed Tunnel · 26 Windows & SSH tools',
+    tabChatgptCmd: 'OPENAI TUNNEL',
+    tabGeminiTitle: 'Google Gemini',
+    tabGeminiDesc: 'OAuth 2.1 DCR · Custom Connectors setup',
+    tabGeminiCmd: 'HTTPS MCP · PKCE',
+    tabClaudeTitle: 'Anthropic Claude',
+    tabClaudeDesc: 'Remote custom connector · PKCE auth callback',
+    tabClaudeCmd: 'CLAUDE CONNECTOR',
+    tabCustomMcpTitle: 'DeepSeek · Kimi · GLM · MiniMax',
+    tabCustomMcpDesc: 'Local loopback MCP & Bearer JSON snippet',
+    tabCustomMcpCmd: 'LOCAL HTTP MCP',
     lblCurrentTunnel: 'Tunnel ID:',
     copyTunnelIdBtn: 'Copy',
     chk1: 'Open ChatGPT Settings → <strong>Connectors</strong> → enable <strong>Developer mode</strong>',
@@ -533,6 +555,7 @@ function initConnectPage() {
   const $ = id => document.getElementById(id);
   let lang = 'zh_CN';
   let uiTheme = 'system';
+  let uiAccent = 'ikb';
   let extToken = '';
   let lastStatus = null;
   let lastHello = null;
@@ -597,7 +620,10 @@ function initConnectPage() {
       'existingBridgeDesc', 'submitManualPairBtn', 'openLocalUiLink',
       'step2Title', 'step2Desc', 'lblApiKey', 'adminKeyLink', 'configureBtn', 'apiKeyHint',
       'lblTunnelId', 'tunnelsLink', 'tunnelIdHint', 'step3Title', 'step3Desc',
-      'tabChatgpt', 'tabGemini', 'tabClaude', 'tabCustomMcp',
+      'tabChatgptTitle', 'tabChatgptDesc', 'tabChatgptCmd',
+      'tabGeminiTitle', 'tabGeminiDesc', 'tabGeminiCmd',
+      'tabClaudeTitle', 'tabClaudeDesc', 'tabClaudeCmd',
+      'tabCustomMcpTitle', 'tabCustomMcpDesc', 'tabCustomMcpCmd',
       'lblCurrentTunnel', 'copyTunnelIdBtn', 'openChatGptBtn', 'copyDotPromptBtn',
       'lblPublicStatus', 'lblPublicMcpUrl', 'copyPublicMcpUrlBtn', 'publicProviderLabel',
       'optCloudflareQuick', 'optCloudflareWorker', 'optCloudflareNamed', 'optTailscaleFunnel',
@@ -636,8 +662,135 @@ function initConnectPage() {
     if (workerSecretInput) workerSecretInput.placeholder = t('publicWorkerSecretPlaceholder');
     const backupHostInput = $('backupHostnameInput');
     if (backupHostInput) backupHostInput.placeholder = t('backupHostnamePlaceholder');
+    $('accentSwatches')?.setAttribute('aria-label', t('accentSwatchesAria'));
+    $('statusBarSection')?.setAttribute('aria-label', t('statusBarAria'));
+    $('diagFilterGroup')?.setAttribute('aria-label', t('diagFilterGroupAria'));
     applyConnectTheme(uiTheme);
+    applyConnectAccent(uiAccent);
     renderState();
+  }
+
+  function applyConnectAccent(accentPref) {
+    uiAccent = ['ikb', 'safety-orange', 'lemon-green', 'lemon'].includes(accentPref) ? accentPref : 'ikb';
+    document.documentElement.dataset.accent = uiAccent;
+    document.querySelectorAll('[data-accent-pick]').forEach(btn => {
+      const match = btn.dataset.accentPick === uiAccent;
+      btn.classList.toggle('active', match);
+      btn.setAttribute('aria-pressed', match ? 'true' : 'false');
+    });
+  }
+
+  function mountAssistantBanners() {
+    const GLYPHS = ' .·:-=+*#';
+    const reduceMotion = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    document.querySelectorAll('.tab-btn.banner').forEach((banner, idx) => {
+      const art = banner.querySelector('.b-art');
+      const canvas = banner.querySelector('.b-canvas');
+      if (!art || !canvas || typeof canvas.getContext !== 'function') return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const seed = idx + 1;
+      const cell = 8;
+      const rnd = i => {
+        const x = Math.sin(seed * 97.13 + i * 12.9898) * 43758.5453;
+        return x - Math.floor(x);
+      };
+      const blobs = Array.from({ length: 5 }, (_, i) => ({
+        bx: 0.25 + rnd(i) * 0.5,
+        by: 0.3 + rnd(i + 9) * 0.45,
+        ax: 0.12 + rnd(i + 3) * 0.14,
+        ay: 0.12 + rnd(i + 5) * 0.16,
+        sp: 0.35 + rnd(i + 7) * 0.45,
+        ph: rnd(i + 11) * 6.28,
+        r: 0.11 + rnd(i + 13) * 0.07,
+      }));
+      let phase = 4 + seed * 2.3;
+      let speed = 0;
+      let target = 0;
+      let raf = 0;
+      let lastTs = 0;
+      let w = 0;
+      let h = 0;
+      let dpr = 1;
+      let rgb = [255, 255, 255];
+
+      function measure() {
+        const rect = art.getBoundingClientRect();
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        w = Math.round(rect.width);
+        h = Math.round(rect.height);
+        if (!w || !h) return;
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        const hex = (getComputedStyle(banner).getPropertyValue('--banner-fg').trim() || '#ffffff').replace('#', '');
+        if (/^[0-9a-f]{6}$/i.test(hex)) {
+          rgb = [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+        }
+      }
+
+      function draw() {
+        if (!w || !h) return;
+        const scale = Math.min(w, h * 1.6);
+        const pts = blobs.map(b => [
+          w * (b.bx + b.ax * Math.sin(phase * b.sp + b.ph)),
+          h * (b.by + b.ay * Math.cos(phase * b.sp * 0.8 + b.ph * 1.3)),
+          (b.r * scale) ** 2,
+        ]);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        ctx.font = '500 8px "JetBrains Mono", Consolas, ui-monospace, monospace';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        for (let y = cell / 2; y < h; y += cell) {
+          for (let x = cell / 2; x < w; x += cell) {
+            let f = 0;
+            for (const [bx, by, r2] of pts) {
+              const dx = x - bx;
+              const dy = y - by;
+              f += r2 / (dx * dx + dy * dy + 1);
+            }
+            if (f < 0.58) continue;
+            const v = Math.min(1, (f - 0.58) / 2.5);
+            ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.35 + v * 0.6).toFixed(3)})`;
+            const gi = 1 + Math.min(GLYPHS.length - 2, Math.floor(Math.sqrt(v) * (GLYPHS.length - 1)));
+            ctx.fillText(GLYPHS[gi], x, y);
+          }
+        }
+      }
+
+      function loop(now) {
+        const dt = lastTs ? Math.min(0.05, (now - lastTs) / 1000) : 0;
+        lastTs = now;
+        speed += (target - speed) * Math.min(1, dt * 4);
+        phase += dt * speed;
+        draw();
+        if (target > 0 || speed > 0.01) {
+          raf = requestAnimationFrame(loop);
+        } else {
+          raf = 0;
+          lastTs = 0;
+        }
+      }
+
+      const activate = on => {
+        if (reduceMotion) return;
+        target = on ? 1 : 0;
+        if (!raf) {
+          lastTs = 0;
+          raf = requestAnimationFrame(loop);
+        }
+      };
+
+      banner.addEventListener('mouseenter', () => activate(true));
+      banner.addEventListener('mouseleave', () => activate(false));
+      banner.addEventListener('focus', () => activate(true));
+      banner.addEventListener('blur', () => activate(false));
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(() => { measure(); draw(); }).observe(art);
+      }
+      measure();
+      draw();
+    });
   }
 
   function resolveEffectiveDark(themePref) {
@@ -1162,7 +1315,7 @@ function initConnectPage() {
   function buildDiagSummaryMarkdown() {
     const d = lastLogsData;
     const lines = [
-      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.2.0'})`,
+      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.3.0'})`,
       `- Generated: ${new Date().toISOString()}`,
       `- Mode: ${d?.tunnelMode || lastStatus?.tunnelMode || 'offline'} | Ready: ${Boolean(d?.tunnelHealth?.ready ?? lastStatus?.tunnelHealth?.ready)}`,
       d?.runtime ? `- Runtime: Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid} · Uptime ${d.runtime.uptimeSec}s` : '- Runtime: Daemon unreachable from browser',
@@ -1217,7 +1370,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: true,
-          version: d.version || '5.2.0',
+          version: d.version || '5.3.0',
           generatedAt: d.generatedAt || new Date().toISOString(),
           tunnelMode: d.tunnelMode || null,
           tunnelDetail: d.tunnelDetail || null,
@@ -1240,7 +1393,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: false,
-          version: '5.2.0',
+          version: '5.3.0',
           hostPermission: permitted,
           lastHello: lastHello ? { bridge: Boolean(lastHello.bridge), version: lastHello.version || null, paired: Boolean(lastHello.paired), pairingOpen: Boolean(lastHello.pairingOpen) } : null,
           probeTimeline: probeLog,
@@ -1807,6 +1960,14 @@ function initConnectPage() {
     applyConnectTheme(next);
     await chrome.storage.local.set({ uiTheme: next }).catch(() => undefined);
   });
+  document.querySelectorAll('[data-accent-pick]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const next = btn.dataset.accentPick;
+      if (!next) return;
+      applyConnectAccent(next);
+      await chrome.storage.local.set({ uiAccent: next }).catch(() => undefined);
+    });
+  });
   $('langToggle').addEventListener('click', async () => {
     lang = lang === 'zh_CN' ? 'en' : 'zh_CN';
     await chrome.storage.local.set({ uiLanguage: lang }).catch(() => undefined);
@@ -1885,6 +2046,9 @@ function initConnectPage() {
       if (Object.hasOwn(changes, 'uiTheme')) {
         applyConnectTheme(changes.uiTheme.newValue);
       }
+      if (Object.hasOwn(changes, 'uiAccent')) {
+        applyConnectAccent(changes.uiAccent.newValue);
+      }
       if (Object.hasOwn(changes, 'uiLanguage')) {
         lang = resolveConnectLocale(changes.uiLanguage.newValue, navigator.language);
         applyStaticCopy();
@@ -1893,12 +2057,14 @@ function initConnectPage() {
   }
 
   (async () => {
-    const stored = await chrome.storage.local.get(['uiLanguage', 'uiTheme', 'acExtToken', 'acPairCode', 'acConnectProbeLog']).catch(() => ({}));
+    const stored = await chrome.storage.local.get(['uiLanguage', 'uiTheme', 'uiAccent', 'acExtToken', 'acPairCode', 'acConnectProbeLog']).catch(() => ({}));
     lang = resolveConnectLocale(stored?.uiLanguage, navigator.language);
     uiTheme = ['system', 'light', 'dark'].includes(stored?.uiTheme) ? stored.uiTheme : 'system';
+    uiAccent = ['ikb', 'safety-orange', 'lemon-green', 'lemon'].includes(stored?.uiAccent) ? stored.uiAccent : 'ikb';
     if (typeof stored?.acExtToken === 'string') extToken = stored.acExtToken;
     if (Array.isArray(stored?.acConnectProbeLog)) probeLog = stored.acConnectProbeLog.slice(-40);
     applyStaticCopy();
+    mountAssistantBanners();
     renderDiagLogs(null);
     await Promise.all([refreshBridgeState(), refreshOptionalSitePermissions()]);
     if (typeof stored?.acPairCode === 'string' && stored.acPairCode && (!extToken || !lastStatus?.ok)) {

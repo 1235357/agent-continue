@@ -422,7 +422,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
   let pairedToken = '';
   const fakeStatus = {
     ok: true,
-    version: '5.2.0',
+    version: '5.3.0',
     tunnelMode: 'openai',
     officialProfile: { exists: true, valid: true, hasApiKeyRef: true, hasFullMcp: true, initGateEnabled: true, tunnelId: 'tunnel_live_99' },
     tunnelHealth: { ready: true, healthy: true, mode: 'openai', status: 200 },
@@ -462,7 +462,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.2.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.3.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -484,7 +484,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
-            version: '5.2.0',
+            version: '5.3.0',
             generatedAt: '2026-12-09T01:00:00.000Z',
             tunnelMode: 'openai',
             tunnelHealth: fakeStatus.tunnelHealth,
@@ -579,6 +579,14 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
     const parsedExport = JSON.parse(exportedJson);
     assert.equal(parsedExport.format, 'agent-continue-bridge-diagnostics');
     assert.ok(parsedExport.online === true && Array.isArray(parsedExport.daemonLog) && parsedExport.daemonLog.length >= 1);
+    const canvasDims = await page.evaluate(() => Array.from(document.querySelectorAll('.tab-btn.banner .b-canvas')).map(c => ({ w: c.width, h: c.height })));
+    assert.equal(canvasDims.length, 4);
+    assert.ok(canvasDims.every(d => d.w > 0 && d.h > 0), 'connect.html 2x2 banner canvases must render non-zero dimensions');
+    await page.click('[data-accent-pick="safety-orange"]');
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.accent), 'safety-orange');
+    const savedAccent = await page.evaluate(() => chrome.storage.local.get(['uiAccent']));
+    assert.equal(savedAccent.uiAccent, 'safety-orange');
+    await page.click('[data-accent-pick="ikb"]');
     assert.deepEqual(errors, []);
   } finally {
     if (context) await context.close().catch(() => {});

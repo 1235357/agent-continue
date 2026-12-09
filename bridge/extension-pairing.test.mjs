@@ -102,7 +102,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '5.2.0',
+      version: '5.3.0',
       paired: false,
       pairingOpen: false,
       port,
@@ -677,10 +677,15 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
     const uiHtml = await uiRes.text();
     assert.ok(uiHtml.includes(`<script nonce="${nonceMatch[1]}">`), 'inline script must match response CSP nonce');
     assert.ok(uiHtml.includes('id="sysLogPre"'), '/ui must render sysLogPre container');
+    assert.ok(uiHtml.includes('studio-shell') && uiHtml.includes('cap-canvas') && uiHtml.includes('data-bridge-accent'), '/ui must render Studio rail, capability ASCII canvas banners, and accent swatches');
     assert.equal(/\.innerHTML\s*=/.test(uiHtml), false, '/ui script must not assign .innerHTML');
     const uiScriptMatch = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(uiHtml);
     assert.ok(uiScriptMatch, 'missing inline <script> in /ui');
     new vm.Script(uiScriptMatch[1]);
+    const authHeadersRes = await fetch(`${base}/oauth/authorize`);
+    assert.ok((authHeadersRes.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'"), '/oauth/authorize must enforce CSP frame-ancestors none');
+    assert.equal(authHeadersRes.headers.get('x-frame-options'), 'DENY');
+    assert.equal(authHeadersRes.headers.get('x-content-type-options'), 'nosniff');
 
     // Seed install.log & daemon.log containing sensitive tokens to test sanitization & filtering
     fs.writeFileSync(path.join(dataDir, 'install.log'), '2026-12-09T01:00:00Z [ERROR] Failed Authorization: Bearer secret_leak_token_999\n', 'utf8');
@@ -714,7 +719,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
     })).json();
     assert.equal(extLogs.ok, true);
-    assert.equal(extLogs.version, '5.2.0');
+    assert.equal(extLogs.version, '5.3.0');
     assert.equal(extLogs.tunnelHealth.ready, true);
     assert.equal(extLogs.fleet.totalProfiles, 2);
     assert.ok(Array.isArray(extLogs.events) && extLogs.events.length <= 10);
@@ -732,7 +737,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
     })).json();
     assert.equal(apiLogs.ok, true);
-    assert.equal(apiLogs.version, '5.2.0');
+    assert.equal(apiLogs.version, '5.3.0');
     assert.ok(Array.isArray(apiLogs.daemonLog) && apiLogs.daemonLog.length >= 1);
 
     // 6. Pause triggers onPauseChanged(true) & Kill Switch enforces HTTP 423 on one-click, repair, and public-endpoint

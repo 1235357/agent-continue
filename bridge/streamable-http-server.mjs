@@ -18,7 +18,7 @@ import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing, writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, discoverOfficialProfiles, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '5.2.0';
+const BRIDGE_VERSION = '5.3.0';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
@@ -1010,7 +1010,7 @@ export function createStreamableHttpBridge(options = {}) {
     const mcpUrl = `${origin}/mcp`;
     const promptText = buildDotMaintenancePrompt(mcpUrl, 'en');
     return `<!doctype html>
-<html lang="zh-CN">
+<html lang="en" data-accent="ikb">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1042,10 +1042,41 @@ export function createStreamableHttpBridge(options = {}) {
       --warn-soft: #fbf6e1;
       --warn-line: #d4b200;
       --danger: #9a3409;
-      --danger-solid: #9a3409;
+      --danger-solid: #FF6B35;
       --danger-on: #ffffff;
       --danger-soft: #fee8de;
       --danger-line: #FF6B35;
+      --sw-ikb: #002FA7;
+      --sw-orange: #FF6B35;
+      --sw-green: #C5E803;
+      --sw-yellow: #FFD500;
+    }
+    html[data-accent="safety-orange"] {
+      --accent: #FF6B35;
+      --accent-hover: #d84d1a;
+      --accent-on: #ffffff;
+      --accent-ink: #c2410c;
+      --accent-bright: #FF9A6C;
+      --accent-border: #FF6B35;
+      --accent-soft: #fee8de;
+    }
+    html[data-accent="lemon-green"] {
+      --accent: #C5E803;
+      --accent-hover: #b2d400;
+      --accent-on: #0a0a0a;
+      --accent-ink: #4a6400;
+      --accent-bright: #D4F040;
+      --accent-border: #4a6400;
+      --accent-soft: #f2f8e1;
+    }
+    html[data-accent="lemon"] {
+      --accent: #FFD500;
+      --accent-hover: #eac200;
+      --accent-on: #0a0a0a;
+      --accent-ink: #7a5f00;
+      --accent-bright: #FFE34D;
+      --accent-border: #b39200;
+      --accent-soft: #fbf6e1;
     }
     html[data-theme="dark"] {
       color-scheme: dark;
@@ -1075,6 +1106,32 @@ export function createStreamableHttpBridge(options = {}) {
       --danger-on: #ffffff;
       --danger-soft: rgba(255, 107, 53, 0.15);
       --danger-line: rgba(255, 107, 53, 0.48);
+    }
+    html[data-theme="dark"][data-accent="safety-orange"] {
+      --accent: #FF6B35;
+      --accent-hover: #d84d1a;
+      --accent-on: #ffffff;
+      --accent-ink: #FF9A6C;
+      --accent-bright: #FF9A6C;
+      --accent-border: #FF6B35;
+      --accent-soft: rgba(255, 107, 53, 0.18);
+    }
+    html[data-theme="dark"][data-accent="lemon-green"] {
+      --accent: #C5E803;
+      --accent-hover: #d4f040;
+      --accent-on: #0a0a0a;
+      --accent-ink: #D4F040;
+      --accent-bright: #D4F040;
+      --accent-border: #C5E803;
+      --accent-soft: rgba(197, 232, 3, 0.16);
+    }
+    html[data-theme="dark"][data-accent="lemon"] {
+      --accent: #FFD500;
+      --accent-hover: #ffe34d;
+      --accent-on: #0a0a0a;
+      --accent-ink: #FFE34D;
+      --accent-bright: #FFE34D;
+      --accent-soft: rgba(255, 213, 0, 0.16);
     }
     @media (prefers-color-scheme: dark) {
       html:not([data-theme="light"]) {
@@ -1106,6 +1163,32 @@ export function createStreamableHttpBridge(options = {}) {
         --danger-soft: rgba(255, 107, 53, 0.15);
         --danger-line: rgba(255, 107, 53, 0.48);
       }
+      html:not([data-theme="light"])[data-accent="safety-orange"] {
+        --accent: #FF6B35;
+        --accent-hover: #d84d1a;
+        --accent-on: #ffffff;
+        --accent-ink: #FF9A6C;
+        --accent-bright: #FF9A6C;
+        --accent-border: #FF6B35;
+        --accent-soft: rgba(255, 107, 53, 0.18);
+      }
+      html:not([data-theme="light"])[data-accent="lemon-green"] {
+        --accent: #C5E803;
+        --accent-hover: #d4f040;
+        --accent-on: #0a0a0a;
+        --accent-ink: #D4F040;
+        --accent-bright: #D4F040;
+        --accent-border: #C5E803;
+        --accent-soft: rgba(197, 232, 3, 0.16);
+      }
+      html:not([data-theme="light"])[data-accent="lemon"] {
+        --accent: #FFD500;
+        --accent-hover: #ffe34d;
+        --accent-on: #0a0a0a;
+        --accent-ink: #FFE34D;
+        --accent-bright: #FFE34D;
+        --accent-soft: rgba(255, 213, 0, 0.16);
+      }
     }
     *, *::before, *::after { box-sizing: border-box; border-radius: 0; }
     [hidden] { display: none !important; }
@@ -1121,80 +1204,159 @@ export function createStreamableHttpBridge(options = {}) {
       overflow-x: hidden;
       -webkit-font-smoothing: antialiased;
     }
-    .wrap { max-width: 880px; margin: 0 auto; padding: 26px 20px 56px; }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 14px;
-      padding-bottom: 16px;
-      margin-bottom: 18px;
-      border-bottom: 2px solid var(--ink);
-    }
-    .brand { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
-    .mark {
-      width: 38px;
-      height: 38px;
-      background: var(--ink);
-      color: var(--paper);
-      border: 1px solid var(--ink);
+    .studio-shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 22px 20px 56px;
       display: grid;
-      place-items: center;
-      font-family: var(--font-mono);
-      font-weight: 700;
-      font-size: 14px;
-      flex: 0 0 auto;
+      grid-template-columns: 216px minmax(0, 1fr);
+      gap: 22px;
+      align-items: start;
+    }
+    .rail {
+      position: sticky;
+      top: 18px;
+      background: var(--paper);
+      border: 1px solid var(--line-subtle);
+      border-top: 2px solid var(--ink);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .rail-brand {
+      padding: 16px 14px 14px;
+      border-bottom: 1px solid var(--line-subtle);
+    }
+    .brand { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      flex: 0 0 32px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 2px;
+      padding: 3px;
+      border: 1px solid var(--ink);
+      background: var(--paper);
       margin-top: 2px;
     }
+    .bm-q { display: block; width: 100%; height: 100%; }
+    .bm-1 { background: #002FA7; }
+    .bm-2 { background: #FF6B35; }
+    .bm-3 { background: #C5E803; }
+    .bm-4 { background: #FFD500; }
     .eyebrow {
       display: inline-block;
       position: relative;
-      padding: 2px 8px;
-      margin-bottom: 5px;
+      padding: 1px 7px;
+      margin-bottom: 6px;
       font-family: var(--font-mono);
-      font-size: 10.5px;
+      font-size: 9px;
       font-weight: 500;
-      letter-spacing: 0.12em;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
+      white-space: nowrap;
       color: var(--secondary);
     }
     .eyebrow::before, .eyebrow::after { content: ""; position: absolute; top: 0; bottom: 0; width: 4px; border: 1px solid var(--ink); }
     .eyebrow::before { left: 0; border-right: 0; }
     .eyebrow::after { right: 0; border-left: 0; }
-    h1 { margin: 0; font-size: 22px; font-weight: 400; letter-spacing: -0.02em; line-height: 1.2; }
-    .sub { margin: 4px 0 0; font-size: 12.5px; color: var(--secondary); }
-    .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 18px; font-weight: 400; letter-spacing: -0.02em; line-height: 1.2; }
+    .sub { margin: 8px 0 0; font-size: 11.5px; color: var(--secondary); line-height: 1.45; }
+
+    .rail-nav-list {
+      display: grid;
+      gap: 0;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--line-subtle);
+    }
+    .rail-nav {
+      width: 100%;
+      border: 0;
+      border-left: 3px solid transparent;
+      background: transparent;
+      color: var(--secondary);
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-align: left;
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .rail-nav:hover:not(:disabled) { background: var(--paper-2); color: var(--ink); border-left-color: var(--line-strong); }
+    .rail-nav.active { background: var(--paper-2); color: var(--ink); font-weight: 600; border-left-color: var(--accent-border); }
+    .rail-idx { font-family: var(--font-mono); font-size: 10px; color: var(--helper); flex: 0 0 auto; }
+    .rail-nav.active .rail-idx { color: var(--accent-ink); }
+
+    .rail-foot { padding: 12px 14px 14px; display: grid; gap: 10px; }
     .pill {
-      padding: 4px 10px;
+      width: 100%;
+      padding: 5px 8px;
       font-family: var(--font-mono);
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 500;
       letter-spacing: 0.04em;
       text-transform: uppercase;
       border: 1px solid var(--line);
-      background: var(--paper);
+      background: var(--paper-2);
       color: var(--ink);
       display: inline-flex;
       align-items: center;
       gap: 7px;
+      min-width: 0;
     }
     .pill.ok { color: var(--accent-ink); border-color: var(--accent-border); background: var(--accent-soft); }
-    .pill.paused { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
-    .pill.warn { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
-    .dot { width: 7px; height: 7px; background: currentColor; }
-    .lang-btn { padding: 5px 11px; font-size: 12px; min-height: 30px; }
+    .pill.paused { color: #ffffff; border-color: #FF6B35; background: #FF6B35; }
+    .pill.warn { color: #0a0a0a; border-color: #b39200; background: #FFD500; }
+    .pill span#statusPillText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dot { width: 8px; height: 8px; flex: 0 0 8px; background: currentColor; }
+
+    .accent-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .accent-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--helper); }
+    .accent-swatches { display: flex; align-items: center; gap: 6px; }
+    .swatch {
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      border: 1px solid var(--line-strong);
+      background: var(--sw, #002FA7);
+      flex: 0 0 16px;
+    }
+    .swatch[data-bridge-accent="ikb"] { --sw: var(--sw-ikb); }
+    .swatch[data-bridge-accent="safety-orange"] { --sw: var(--sw-orange); }
+    .swatch[data-bridge-accent="lemon-green"] { --sw: var(--sw-green); }
+    .swatch[data-bridge-accent="lemon"] { --sw: var(--sw-yellow); }
+    .swatch:hover:not(:disabled) { border-color: var(--ink); background: var(--sw, #002FA7); }
+    .swatch.is-active { outline: 2px solid var(--ink); outline-offset: 2px; border-color: var(--ink); }
+
+    .rail-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .lang-btn { padding: 5px 8px; font-family: var(--font-mono); font-size: 11px; min-height: 29px; width: 100%; }
+
+    .stage { min-width: 0; display: grid; gap: 16px; }
 
     .hero {
       background: var(--paper);
       border: 1px solid var(--line-subtle);
       border-top: 2px solid var(--accent-border);
-      padding: 20px 22px;
-      margin-bottom: 18px;
+      padding: 18px 20px;
     }
-    .hero-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-    .hero h2 { margin: 0; font-size: 17px; font-weight: 600; color: var(--ink); }
-    .hero-desc { margin: 4px 0 0; font-size: 13px; color: var(--secondary); line-height: 1.6; }
+    .hero-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    .hero h2 { margin: 0; font-size: 18px; font-weight: 400; letter-spacing: -0.015em; color: var(--ink); }
+    .hero-desc { margin: 4px 0 0; font-size: 13px; color: var(--secondary); line-height: 1.55; }
+    .hero-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 2px 8px;
+      border: 1px solid var(--line);
+      background: var(--paper-2);
+      color: var(--secondary);
+      flex: 0 0 auto;
+    }
 
     /* Shared-hairline 4-cell telemetry grid */
     .meta-strip {
@@ -1202,7 +1364,7 @@ export function createStreamableHttpBridge(options = {}) {
       grid-template-columns: repeat(4, minmax(0, 1fr));
       border: 1px solid var(--line-subtle);
       background: var(--paper-2);
-      margin: 14px 0 18px;
+      margin: 14px 0 16px;
     }
     .chip {
       font-size: 12px;
@@ -1225,13 +1387,83 @@ export function createStreamableHttpBridge(options = {}) {
     }
     .chip span {
       font-family: var(--font-mono);
-      font-size: 12.5px;
-      font-weight: 500;
+      font-size: 14px;
+      font-weight: 400;
       color: var(--ink);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       font-variant-numeric: tabular-nums;
+    }
+
+    /* 2x2 Swiss ASCII-metaball capability showcase */
+    .cap-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .cap-banner {
+      --cap-bg: #002FA7;
+      --cap-fg: #ffffff;
+      --cap-sub: rgba(255, 255, 255, 0.84);
+      position: relative;
+      display: flex;
+      align-items: stretch;
+      justify-content: space-between;
+      padding: 0;
+      min-height: 98px;
+      border: 1px solid var(--line);
+      background: var(--cap-bg);
+      color: var(--cap-fg);
+      text-align: left;
+      overflow: hidden;
+      transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .cap-banner[data-cap-theme="ikb"] { --cap-bg: #002FA7; --cap-fg: #ffffff; --cap-sub: rgba(255, 255, 255, 0.86); }
+    .cap-banner[data-cap-theme="safety-orange"] { --cap-bg: #FF6B35; --cap-fg: #ffffff; --cap-sub: rgba(255, 255, 255, 0.92); }
+    .cap-banner[data-cap-theme="lemon-green"] { --cap-bg: #C5E803; --cap-fg: #0a0a0a; --cap-sub: rgba(10, 10, 10, 0.78); }
+    .cap-banner[data-cap-theme="lemon"] { --cap-bg: #FFD500; --cap-fg: #0a0a0a; --cap-sub: rgba(10, 10, 10, 0.78); }
+    .cap-banner:hover:not(:disabled) { border-color: var(--ink); background: var(--cap-bg); transform: translateY(-1px); }
+    .cap-body {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 12px 10px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .cap-tag {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--cap-sub);
+    }
+    .cap-title { font-size: 14px; font-weight: 600; line-height: 1.25; color: var(--cap-fg); }
+    .cap-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .cap-sub { font-family: var(--font-mono); font-size: 11px; color: var(--cap-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cap-go {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      background: #fafaf8;
+      color: #0a0a0a;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .cap-canvas {
+      flex: 0 0 92px;
+      width: 92px;
+      height: 98px;
+      display: block;
+      align-self: stretch;
+      pointer-events: none;
     }
 
     .cta-row { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; }
@@ -1382,201 +1614,268 @@ export function createStreamableHttpBridge(options = {}) {
     .event-msg { color: var(--ink); word-break: break-word; }
     .sys-log { margin: 0; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--body); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
 
+    @media (max-width: 880px) {
+      .studio-shell { grid-template-columns: 1fr; padding: 14px 12px 44px; gap: 14px; }
+      .rail { position: static; }
+      .rail-nav-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .rail-nav { border-left: 0; border-bottom: 2px solid transparent; padding: 8px 10px; }
+      .rail-nav.active { border-left: 0; border-bottom-color: var(--accent-border); }
+    }
     @media (max-width: 720px) {
       .meta-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .chip:nth-child(3) { border-left: 0; }
       .chip:nth-child(n+3) { border-top: 1px solid var(--line-subtle); }
+      .cap-grid { grid-template-columns: 1fr; }
     }
     @media (max-width: 440px) {
       .meta-strip { grid-template-columns: 1fr; }
       .chip { border-left: 0; border-top: 1px solid var(--line-subtle); }
       .chip:first-child { border-top: 0; }
+      .rail-nav-list { grid-template-columns: 1fr; }
+      .cap-canvas { flex-basis: 72px; width: 72px; }
     }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <div class="brand">
-        <div class="mark">AC</div>
-        <div>
-          <span class="eyebrow" data-i18n="eyebrow">WINDOWS BRIDGE · LOCAL</span>
-          <h1 data-i18n="title">Agent Continue · Windows 控制台</h1>
-          <p class="sub" data-i18n="subtitle">OpenAI 官方托管隧道 · 26 工具 Windows / SSH / Computer Use MCP · 开机常驻自愈</p>
-        </div>
-      </div>
-      <div class="header-right">
-        <span id="statusPill" class="pill ok"><span class="dot"></span><span id="statusPillText">在线 · 26 工具就绪</span></span>
-        <button id="themeToggle" class="lang-btn" type="button" aria-pressed="false">深色</button>
-        <button id="langToggle" class="lang-btn" type="button">EN</button>
-      </div>
-    </header>
-
-    <section class="hero">
-      <div class="hero-head">
-        <div>
-          <h2 data-i18n="heroTitle">一键配置、体检与自愈</h2>
-          <p class="hero-desc" data-i18n="heroDesc">自动检查运行环境，安装或升级官方 tunnel-client，配置 26 工具 MCP 与开机恢复任务，并运行 doctor 校验隧道健康。</p>
-        </div>
-      </div>
-
-      <div class="meta-strip">
-        <div class="chip"><strong data-i18n="chipMode">托管模式</strong><span id="tunnelMode">${escapeHtml(tunnelMode)}</span></div>
-        <div class="chip"><strong data-i18n="chipProfile">官方配置</strong><span id="profileChip">${escapeHtml(openaiProfile)}</span></div>
-        <div class="chip"><strong data-i18n="chipTools">MCP 工具</strong><span id="toolsChip">26</span></div>
-        <div class="chip"><strong data-i18n="chipPersist">系统常驻</strong><span id="persistChip">Task Scheduler</span></div>
-      </div>
-
-      <div class="cta-row">
-        <button id="oneClickBtn" class="primary" type="button" data-i18n="oneClickBtn">自动配置与自愈</button>
-        <button id="copyPromptBtn" type="button" data-i18n="copyPromptBtn">复制 Dot 操控提示词</button>
-        <button id="genPairBtn" type="button" data-i18n="genPairBtn">生成浏览器配对码 (3 分钟)</button>
-        <button id="togglePauseBtn" type="button" data-i18n="pauseBtn">急停暂停</button>
-        <button id="toggleCredBtn" class="ghost" type="button" data-i18n="editCredBtn">填写 / 更换密钥</button>
-      </div>
-      <div id="pairCodeBox" class="cred-box" hidden>
-        <strong data-i18n="pairCodeTitle">一次性浏览器配对码（3 分钟内有效）：</strong>
-        <code id="pairCodeVal"></code>
-        <button id="copyPairCodeBtn" type="button" data-i18n="copyPairCodeBtn" style="margin-left:8px;padding:4px 10px;font-size:12px">复制配对码</button>
-      </div>
-
-      <div id="credBox" class="cred-box" hidden>
-        <h3 data-i18n="credTitle">填写 OpenAI Tunnel ID 与 API Key</h3>
-        <p class="cred-links">
-          <a href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer" data-i18n="linkTunnels">1. 查看或创建 Tunnel ID ↗</a> ·
-          <a href="https://platform.openai.com/settings/organization/api-keys" target="_blank" rel="noopener noreferrer" data-i18n="linkKeys">2. 创建 OpenAI API Key ↗</a> ·
-          <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer" data-i18n="linkPlugins">3. 在 ChatGPT Plugins 刷新绑定 ↗</a>
-        </p>
-        <div class="field-grid">
-          <div class="field">
-            <label for="tunnelIdInput" data-i18n="lblTunnelId">OpenAI Tunnel ID（必填）</label>
-            <input id="tunnelIdInput" type="text" placeholder="tunnel_xxxxxxxxxxxxxxxx" autocomplete="off" spellcheck="false">
-          </div>
-          <div class="field">
-            <label for="apiKeyInput" data-i18n="lblApiKey">OpenAI API Key（或 file:/env: 引用，仅本机受限权限保存）</label>
-            <input id="apiKeyInput" type="password" placeholder="sk-... / file:C:/path/key.txt" autocomplete="off" spellcheck="false">
+  <div class="studio-shell">
+    <aside class="rail">
+      <div class="rail-brand">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"><span class="bm-q bm-1"></span><span class="bm-q bm-2"></span><span class="bm-q bm-3"></span><span class="bm-q bm-4"></span></div>
+          <div>
+            <span class="eyebrow" data-i18n="eyebrow">BRIDGE · V5.3.0</span>
+            <h1 data-i18n="title">Agent Continue</h1>
           </div>
         </div>
+        <p class="sub" data-i18n="subtitle">OpenAI Official Tunnel · 26-Tool Windows / SSH / Computer Use MCP · Reboot Watchdog</p>
       </div>
+      <nav class="rail-nav-list" aria-label="Control Center Sections">
+        <button type="button" class="rail-nav active" data-jump="heroSection"><span class="rail-idx">01</span><span data-i18n="navOverview">Overview &amp; Auto-Heal</span></button>
+        <button type="button" class="rail-nav" data-jump="publicCard"><span class="rail-idx">02</span><span data-i18n="navPublic">Multi-Assistant Relay</span></button>
+        <button type="button" class="rail-nav" data-jump="oauthCard"><span class="rail-idx">03</span><span data-i18n="navOAuth">OAuth 2.1 &amp; Audit</span></button>
+        <button type="button" class="rail-nav" data-jump="logsCard"><span class="rail-idx">04</span><span data-i18n="navLogs">Telemetry &amp; Doctor</span></button>
+      </nav>
+      <div class="rail-foot">
+        <span id="statusPill" class="pill ok"><span class="dot"></span><span id="statusPillText" data-i18n="onlinePill">Online · 26 Tools Ready</span></span>
+        <div class="accent-row">
+          <span class="accent-label" data-i18n="accentLabel">Accent</span>
+          <div class="accent-swatches" role="group" aria-label="Accent Palette">
+            <button type="button" class="swatch is-active" data-bridge-accent="ikb" title="IKB Blue" aria-label="IKB Blue" aria-pressed="true"></button>
+            <button type="button" class="swatch" data-bridge-accent="safety-orange" title="Safety Orange" aria-label="Safety Orange" aria-pressed="false"></button>
+            <button type="button" class="swatch" data-bridge-accent="lemon-green" title="Lemon Green" aria-label="Lemon Green" aria-pressed="false"></button>
+            <button type="button" class="swatch" data-bridge-accent="lemon" title="Lemon Yellow" aria-label="Lemon Yellow" aria-pressed="false"></button>
+          </div>
+        </div>
+        <div class="rail-toggles">
+          <button id="themeToggle" class="lang-btn" type="button" aria-pressed="false">Dark</button>
+          <button id="langToggle" class="lang-btn" type="button">中文</button>
+        </div>
+      </div>
+    </aside>
 
-      <div id="feedback" class="status-note" role="status" aria-live="polite"></div>
-      <ul id="pipelineList" class="pipeline" hidden></ul>
-    </section>
+    <main class="stage">
+      <section id="heroSection" class="hero">
+        <div class="hero-head">
+          <div>
+            <h2 data-i18n="heroTitle">One-Click Setup, Doctor &amp; Auto-Heal</h2>
+            <p class="hero-desc" data-i18n="heroDesc">Verifies the environment, installs or updates tunnel-client, configures the 26-tool MCP and startup task, and runs official doctor checks.</p>
+          </div>
+          <span class="hero-tag">WINDOWS · V5.3.0</span>
+        </div>
 
-    <details id="advancedDrawer" class="drawer">
-      <summary data-i18n="advancedTitle">高级选项、官方 Doctor 明细与审计日志</summary>
-      <div class="drawer-body">
-        <div class="subcard">
-          <h3 id="publicTitleHeading">多助手公网 HTTPS 通道（Gemini / Claude / DeepSeek · Kimi · GLM · MiniMax）</h3>
-          <p class="kv"><strong>Status:</strong> <span id="publicEndpointStatus">stopped</span> · <code><span id="publicMcpUrl">-</span></code></p>
-          <p class="kv"><strong>Backup Failover:</strong> <span id="publicBackupStatus">stopped</span> · <code><span id="publicBackupUrl">-</span></code></p>
+        <div class="meta-strip">
+          <div class="chip"><strong data-i18n="chipMode">Mode</strong><span id="tunnelMode">${escapeHtml(tunnelMode)}</span></div>
+          <div class="chip"><strong data-i18n="chipProfile">Profile</strong><span id="profileChip">${escapeHtml(openaiProfile)}</span></div>
+          <div class="chip"><strong data-i18n="chipTools">MCP Tools</strong><span id="toolsChip">26</span></div>
+          <div class="chip"><strong data-i18n="chipPersist">OS Service</strong><span id="persistChip">Task Scheduler</span></div>
+        </div>
+
+        <div class="cta-row">
+          <button id="oneClickBtn" class="primary" type="button" data-i18n="oneClickBtn">Run Auto-Setup &amp; Heal</button>
+          <button id="copyPromptBtn" type="button" data-i18n="copyPromptBtn">Copy Dot Prompt</button>
+          <button id="genPairBtn" type="button" data-i18n="genPairBtn">Generate Browser Pair Code (3 min)</button>
+          <button id="togglePauseBtn" type="button" data-i18n="pauseBtn">Pause (Kill Switch)</button>
+          <button id="toggleCredBtn" class="ghost" type="button" data-i18n="editCredBtn">Edit Tunnel ID / Key</button>
+        </div>
+        <div id="pairCodeBox" class="cred-box" hidden>
+          <strong data-i18n="pairCodeTitle">One-time browser pair code (expires in 3 min):</strong>
+          <code id="pairCodeVal"></code>
+          <button id="copyPairCodeBtn" type="button" data-i18n="copyPairCodeBtn" style="margin-left:8px;padding:4px 10px;font-size:12px">Copy Pair Code</button>
+        </div>
+
+        <div id="credBox" class="cred-box" hidden>
+          <h3 data-i18n="credTitle">Enter OpenAI Tunnel ID &amp; API Key</h3>
+          <p class="cred-links">
+            <a href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer" data-i18n="linkTunnels">1. OpenAI Tunnels ↗</a> ·
+            <a href="https://platform.openai.com/settings/organization/api-keys" target="_blank" rel="noopener noreferrer" data-i18n="linkKeys">2. OpenAI API Keys ↗</a> ·
+            <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer" data-i18n="linkPlugins">3. Refresh ChatGPT Plugins ↗</a>
+          </p>
           <div class="field-grid">
             <div class="field">
-              <label for="publicProviderSelect">Provider</label>
-              <select id="publicProviderSelect">
-                <option value="cloudflare-worker">Cloudflare Workers Relay (Permanent workers.dev URL)</option>
-                <option value="cloudflare-quick">Cloudflare Quick Tunnel (trycloudflare.com · ephemeral)</option>
-                <option value="cloudflare-named">Cloudflare Named Tunnel (Token + custom hostname)</option>
-                <option value="tailscale-funnel">Tailscale Funnel (tailscale.ts.net)</option>
-              </select>
+              <label for="tunnelIdInput" data-i18n="lblTunnelId">OpenAI Tunnel ID (required)</label>
+              <input id="tunnelIdInput" type="text" placeholder="tunnel_xxxxxxxxxxxxxxxx" autocomplete="off" spellcheck="false">
             </div>
             <div class="field">
-              <label for="publicHostnameInput">Custom Hostname / Worker URL</label>
-              <input id="publicHostnameInput" type="text" placeholder="https://agent-continue-relay.subdomain.workers.dev or mcp.example.com" autocomplete="off" spellcheck="false">
+              <label for="apiKeyInput" data-i18n="lblApiKey">OpenAI API Key (or file:/env: ref — saved locally with user-only ACL)</label>
+              <input id="apiKeyInput" type="password" placeholder="sk-... / file:C:/path/key.txt" autocomplete="off" spellcheck="false">
             </div>
-            <div class="field">
-              <label for="publicTokenInput">Tunnel Token / Worker RELAY_SECRET</label>
-              <input id="publicTokenInput" type="password" placeholder="Secret / Token (saved locally with ACL)" autocomplete="off" spellcheck="false">
-            </div>
-            <div class="field">
-              <label for="backupProviderSelect">Standby / Auto-Failover Backup</label>
-              <select id="backupProviderSelect">
-                <option value="">None (Primary only)</option>
-                <option value="cloudflare-quick">Auto-Failover Cloudflare Quick Tunnel (zero-quota standby)</option>
-                <option value="tailscale-funnel">Dual-Active Tailscale Funnel (zero Cloudflare quota)</option>
-                <option value="cloudflare-named">Dual-Active Cloudflare Named Tunnel (zero Workers quota)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="backupHostnameInput">Backup Named Hostname (optional)</label>
-              <input id="backupHostnameInput" type="text" placeholder="backup-mcp.example.com" autocomplete="off" spellcheck="false">
-            </div>
-            <div class="field">
-              <label for="backupTokenInput">Backup Named Token (optional)</label>
-              <input id="backupTokenInput" type="password" placeholder="Backup Tunnel Token (ACL protected)" autocomplete="off" spellcheck="false">
-            </div>
-          </div>
-          <div class="cta-row" style="margin-top:10px">
-            <button id="enablePublicBtn" type="button">Enable Public HTTPS MCP</button>
-            <button id="disablePublicBtn" type="button">Disable Public Endpoint</button>
-          </div>
-        </div>
-        <div class="subcard">
-          <h3 data-i18n="docTitle">官方 tunnel-client doctor 检查项</h3>
-          <p class="kv" id="tunnelDetail">${escapeHtml(tunnelDetail)}</p>
-          <div id="doctorChecks" class="doctor-grid"><span class="kv" data-i18n="docEmpty">运行上方的自动配置与自愈后，此处会显示所有 doctor 检查项。</span></div>
-        </div>
-
-        <div class="subcard">
-          <h3 data-i18n="oauthTitle">独立个人通道（Streamable HTTP + OAuth 2.1 PKCE）与安全护栏</h3>
-          <p class="kv"><strong data-i18n="lblMcpUrl">MCP 地址:</strong> <code id="mcpUrl">${escapeHtml(mcpUrl)}</code></p>
-          <p class="kv"><strong data-i18n="lblPin">OAuth 2.1 Operator PIN:</strong> <code id="pinValue">••••-••••-••••</code></p>
-          <p class="kv"><strong data-i18n="lblScope">权限范围 / 敏感保护 / 调用统计:</strong> <span id="accessScope">Full current-user access</span> · <span id="sensitiveGuard">Enabled</span> · <span id="callStats">0 / 0</span></p>
-          <div id="clientsList" class="kv">No external OAuth clients authorized yet.</div>
-          <div class="cta-row" style="margin-top:10px">
-            <button id="copyUrlBtn" type="button" data-i18n="copyUrlBtn">复制 MCP URL</button>
-            <button id="togglePinBtn" type="button" data-i18n="revealPinBtn">显示 PIN</button>
-            <button id="copyPinBtn" type="button" data-i18n="copyPinBtn">复制 PIN</button>
-            <button id="rotatePinBtn" type="button" data-i18n="rotatePinBtn">轮换 PIN</button>
-            <button id="revokeAllBtn" class="danger" type="button" data-i18n="revokeBtn">撤销全部 OAuth 会话</button>
           </div>
         </div>
 
-        <div class="subcard">
-          <div class="log-toolbar">
-            <h3 style="margin:0" data-i18n="runtimeLogTitle">运行遥测与全链路诊断日志（已脱敏）</h3>
-            <div class="cta-row">
-              <button id="refreshLogsBtn" class="ghost" type="button" data-i18n="refreshLogsBtn">刷新日志</button>
-              <button id="copyDiagMdBtn" class="ghost" type="button" data-i18n="copyDiagMdBtn">复制诊断摘要 (MD)</button>
-              <button id="exportDiagJsonBtn" class="ghost" type="button" data-i18n="exportDiagJsonBtn">导出诊断 JSON</button>
-            </div>
-          </div>
-          <div id="runtimeStrip" class="meta-strip" style="margin:8px 0 12px">
-            <div class="chip"><strong>Node</strong><span id="rtNode">--</span></div>
-            <div class="chip"><strong>PID</strong><span id="rtPid">--</span></div>
-            <div class="chip"><strong data-i18n="chipUptime">运行时长</strong><span id="rtUptime">--</span></div>
-            <div class="chip"><strong data-i18n="chipAlerts">告警 / 错误</strong><span id="rtAlerts">0 / 0</span></div>
-          </div>
-          <div class="log-toolbar">
-            <div class="filter-pills">
-              <button id="logFilterAll" class="filter-pill active" type="button" data-i18n="filterAll">全部事件</button>
-              <button id="logFilterWarn" class="filter-pill" type="button" data-i18n="filterWarn">仅告警与错误</button>
-            </div>
-            <span id="logFileMetaNote" class="kv" style="margin:0"></span>
-          </div>
-          <h3 style="margin-top:8px" data-i18n="eventsTitle">后台自愈与桥接事件</h3>
-          <ol id="eventsList" class="event-list">
-            <li class="event-item" data-i18n="eventsEmpty">暂无后台事件记录。</li>
-          </ol>
-          <h3 style="margin-top:12px" data-i18n="sysLogTitle">安装与守护进程日志（install.log · daemon.log）</h3>
-          <pre id="sysLogPre" class="sys-log">--</pre>
-        </div>
+        <div id="feedback" class="status-note" role="status" aria-live="polite"></div>
+        <ul id="pipelineList" class="pipeline" hidden></ul>
+      </section>
 
-        <div class="subcard">
-          <h3 data-i18n="auditTitle">最近工具调用审计（已脱敏）</h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Time</th><th>Principal</th><th>Tool</th><th>Outcome</th><th>Summary</th></tr>
-              </thead>
-              <tbody id="auditBody">
-                <tr><td colspan="5">No tool calls recorded yet.</td></tr>
-              </tbody>
-            </table>
+      <section class="cap-grid" aria-label="Bridge Capabilities">
+        <button type="button" class="cap-banner" data-cap-theme="ikb" data-jump="doctorCard">
+          <div class="cap-body">
+            <span class="cap-tag" data-i18n="cap1Tag">01 · OPENAI OFFICIAL</span>
+            <div class="cap-title" data-i18n="cap1Title">ChatGPT / Dot Full Control</div>
+            <div class="cap-foot"><span class="cap-sub" data-i18n="cap1Sub">26 Tools · PowerShell &amp; SSH</span><span class="cap-go" aria-hidden="true">-&gt;</span></div>
+          </div>
+          <canvas class="cap-canvas" data-cap-art="0" aria-hidden="true"></canvas>
+        </button>
+        <button type="button" class="cap-banner" data-cap-theme="safety-orange" data-jump="publicCard">
+          <div class="cap-body">
+            <span class="cap-tag" data-i18n="cap2Tag">02 · MULTI-ASSISTANT</span>
+            <div class="cap-title" data-i18n="cap2Title">Gemini / Claude HTTPS Relay</div>
+            <div class="cap-foot"><span class="cap-sub" data-i18n="cap2Sub">Workers · Tailscale · Quick</span><span class="cap-go" aria-hidden="true">-&gt;</span></div>
+          </div>
+          <canvas class="cap-canvas" data-cap-art="1" aria-hidden="true"></canvas>
+        </button>
+        <button type="button" class="cap-banner" data-cap-theme="lemon-green" data-jump="oauthCard">
+          <div class="cap-body">
+            <span class="cap-tag" data-i18n="cap3Tag">03 · SECURITY &amp; OAUTH</span>
+            <div class="cap-title" data-i18n="cap3Title">OAuth 2.1 PKCE + PIN Guard</div>
+            <div class="cap-foot"><span class="cap-sub" data-i18n="cap3Sub">Kill Switch · Sensitive Paths</span><span class="cap-go" aria-hidden="true">-&gt;</span></div>
+          </div>
+          <canvas class="cap-canvas" data-cap-art="2" aria-hidden="true"></canvas>
+        </button>
+        <button type="button" class="cap-banner" data-cap-theme="lemon" data-jump="logsCard">
+          <div class="cap-body">
+            <span class="cap-tag" data-i18n="cap4Tag">04 · TELEMETRY &amp; DOCTOR</span>
+            <div class="cap-title" data-i18n="cap4Title">Logs, Watchdog &amp; Doctor</div>
+            <div class="cap-foot"><span class="cap-sub" data-i18n="cap4Sub">install.log · daemon · JSON</span><span class="cap-go" aria-hidden="true">-&gt;</span></div>
+          </div>
+          <canvas class="cap-canvas" data-cap-art="3" aria-hidden="true"></canvas>
+        </button>
+      </section>
+
+      <details id="advancedDrawer" class="drawer">
+        <summary data-i18n="advancedTitle">Advanced Options, Official Doctor Details &amp; Audit Log</summary>
+        <div class="drawer-body">
+          <div id="publicCard" class="subcard">
+            <h3 id="publicTitleHeading" data-i18n="publicTitle">Multi-Assistant Public HTTPS Endpoint (Gemini / Claude / DeepSeek · Kimi · GLM · MiniMax)</h3>
+            <p class="kv"><strong>Status:</strong> <span id="publicEndpointStatus">stopped</span> · <code><span id="publicMcpUrl">-</span></code></p>
+            <p class="kv"><strong>Backup Failover:</strong> <span id="publicBackupStatus">stopped</span> · <code><span id="publicBackupUrl">-</span></code></p>
+            <div class="field-grid">
+              <div class="field">
+                <label for="publicProviderSelect">Provider</label>
+                <select id="publicProviderSelect">
+                  <option value="cloudflare-worker">Cloudflare Workers Relay (Permanent workers.dev URL)</option>
+                  <option value="cloudflare-quick">Cloudflare Quick Tunnel (trycloudflare.com · ephemeral)</option>
+                  <option value="cloudflare-named">Cloudflare Named Tunnel (Token + custom hostname)</option>
+                  <option value="tailscale-funnel">Tailscale Funnel (tailscale.ts.net)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="publicHostnameInput">Custom Hostname / Worker URL</label>
+                <input id="publicHostnameInput" type="text" placeholder="https://agent-continue-relay.subdomain.workers.dev or mcp.example.com" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="publicTokenInput">Tunnel Token / Worker RELAY_SECRET</label>
+                <input id="publicTokenInput" type="password" placeholder="Secret / Token (saved locally with ACL)" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="backupProviderSelect">Standby / Auto-Failover Backup</label>
+                <select id="backupProviderSelect">
+                  <option value="">None (Primary only)</option>
+                  <option value="cloudflare-quick">Auto-Failover Cloudflare Quick Tunnel (zero-quota standby)</option>
+                  <option value="tailscale-funnel">Dual-Active Tailscale Funnel (zero Cloudflare quota)</option>
+                  <option value="cloudflare-named">Dual-Active Cloudflare Named Tunnel (zero Workers quota)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="backupHostnameInput">Backup Named Hostname (optional)</label>
+                <input id="backupHostnameInput" type="text" placeholder="backup-mcp.example.com" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="backupTokenInput">Backup Named Token (optional)</label>
+                <input id="backupTokenInput" type="password" placeholder="Backup Tunnel Token (ACL protected)" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+            <div class="cta-row" style="margin-top:10px">
+              <button id="enablePublicBtn" type="button" data-i18n="enablePublicBtn">Enable Public HTTPS MCP</button>
+              <button id="disablePublicBtn" type="button" data-i18n="disablePublicBtn">Disable Public Endpoint</button>
+            </div>
+          </div>
+          <div id="doctorCard" class="subcard">
+            <h3 data-i18n="docTitle">Official tunnel-client doctor checks</h3>
+            <p class="kv" id="tunnelDetail">${escapeHtml(tunnelDetail)}</p>
+            <div id="doctorChecks" class="doctor-grid"><span class="kv" data-i18n="docEmpty">Run Auto-Setup &amp; Heal above to inspect every official doctor check.</span></div>
+          </div>
+
+          <div id="oauthCard" class="subcard">
+            <h3 data-i18n="oauthTitle">Personal Direct Channel (Streamable HTTP + OAuth 2.1 PKCE) &amp; Guardrails</h3>
+            <p class="kv"><strong data-i18n="lblMcpUrl">MCP Endpoint:</strong> <code id="mcpUrl">${escapeHtml(mcpUrl)}</code></p>
+            <p class="kv"><strong data-i18n="lblPin">OAuth 2.1 Operator PIN:</strong> <code id="pinValue">••••-••••-••••</code></p>
+            <p class="kv"><strong data-i18n="lblScope">Scope / Sensitive Guard / Calls:</strong> <span id="accessScope">Full current-user access</span> · <span id="sensitiveGuard">Enabled</span> · <span id="callStats">0 / 0</span></p>
+            <div id="clientsList" class="kv">No external OAuth clients authorized yet.</div>
+            <div class="cta-row" style="margin-top:10px">
+              <button id="copyUrlBtn" type="button" data-i18n="copyUrlBtn">Copy MCP URL</button>
+              <button id="togglePinBtn" type="button" data-i18n="revealPinBtn">Reveal PIN</button>
+              <button id="copyPinBtn" type="button" data-i18n="copyPinBtn">Copy PIN</button>
+              <button id="rotatePinBtn" type="button" data-i18n="rotatePinBtn">Rotate PIN</button>
+              <button id="revokeAllBtn" class="danger" type="button" data-i18n="revokeBtn">Revoke All OAuth Sessions</button>
+            </div>
+          </div>
+
+          <div id="logsCard" class="subcard">
+            <div class="log-toolbar">
+              <h3 style="margin:0" data-i18n="runtimeLogTitle">Runtime Telemetry &amp; Diagnostic Logs (Sanitized)</h3>
+              <div class="cta-row">
+                <button id="refreshLogsBtn" class="ghost" type="button" data-i18n="refreshLogsBtn">Refresh Logs</button>
+                <button id="copyDiagMdBtn" class="ghost" type="button" data-i18n="copyDiagMdBtn">Copy Diagnostics (MD)</button>
+                <button id="exportDiagJsonBtn" class="ghost" type="button" data-i18n="exportDiagJsonBtn">Export Diagnostics JSON</button>
+              </div>
+            </div>
+            <div id="runtimeStrip" class="meta-strip" style="margin:8px 0 12px">
+              <div class="chip"><strong>Node</strong><span id="rtNode">--</span></div>
+              <div class="chip"><strong>PID</strong><span id="rtPid">--</span></div>
+              <div class="chip"><strong data-i18n="chipUptime">Uptime</strong><span id="rtUptime">--</span></div>
+              <div class="chip"><strong data-i18n="chipAlerts">Warn / Error</strong><span id="rtAlerts">0 / 0</span></div>
+            </div>
+            <div class="log-toolbar">
+              <div class="filter-pills">
+                <button id="logFilterAll" class="filter-pill active" type="button" data-i18n="filterAll">All Events</button>
+                <button id="logFilterWarn" class="filter-pill" type="button" data-i18n="filterWarn">Warn &amp; Error</button>
+              </div>
+              <span id="logFileMetaNote" class="kv" style="margin:0"></span>
+            </div>
+            <h3 style="margin-top:8px" data-i18n="eventsTitle">Bridge &amp; Auto-Heal Events</h3>
+            <ol id="eventsList" class="event-list">
+              <li class="event-item" data-i18n="eventsEmpty">No events matching the current filter.</li>
+            </ol>
+            <h3 style="margin-top:12px" data-i18n="sysLogTitle">Install &amp; Daemon Log Tail (install.log · daemon.log)</h3>
+            <pre id="sysLogPre" class="sys-log">--</pre>
+          </div>
+
+          <div id="auditCard" class="subcard">
+            <h3 data-i18n="auditTitle">Recent Tool Audit Log (Sanitized)</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Time</th><th>Principal</th><th>Tool</th><th>Outcome</th><th>Summary</th></tr>
+                </thead>
+                <tbody id="auditBody">
+                  <tr><td colspan="5">No tool calls recorded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-      </div>
-    </details>
+      </details>
+    </main>
   </div>
 
   <script nonce="${escapeHtml(nonce)}">
@@ -1589,15 +1888,40 @@ export function createStreamableHttpBridge(options = {}) {
     let userSelectedProvider = false;
     let userSelectedBackup = false;
     let uiTheme = 'system';
+    let uiAccent = 'ikb';
+    try {
+      const savedAccent = localStorage.getItem('acBridgeAccent');
+      if (['ikb', 'safety-orange', 'lemon-green', 'lemon'].includes(savedAccent)) uiAccent = savedAccent;
+    } catch { /* ignore */ }
     let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 
     const I18N = {
       zh: {
-        eyebrow: '本机控制桥 · WINDOWS',
-        title: 'Agent Continue · Windows 控制台',
+        eyebrow: '控制桥 · V5.3.0',
+        title: 'Agent Continue',
         subtitle: 'OpenAI 官方托管隧道 · 26 工具 Windows / SSH / Computer Use MCP · 开机常驻自愈',
+        navOverview: '概览与自愈',
+        navPublic: '多助手公网通道',
+        navOAuth: 'OAuth 2.1 与审计',
+        navLogs: '遥测与 Doctor',
+        accentLabel: '强调色',
         heroTitle: '一键配置、体检与自愈',
         heroDesc: '自动检查运行环境，安装或升级官方 tunnel-client，配置 26 工具 MCP 与开机恢复任务，并运行 doctor 校验隧道健康。',
+        cap1Tag: '01 · OPENAI 官方通道',
+        cap1Title: 'ChatGPT / Dot 完整控制',
+        cap1Sub: '26 工具 · PowerShell 与 SSH',
+        cap2Tag: '02 · 多平台接入',
+        cap2Title: 'Gemini / Claude HTTPS 中继',
+        cap2Sub: 'Workers · Tailscale · Quick',
+        cap3Tag: '03 · 安全与授权',
+        cap3Title: 'OAuth 2.1 PKCE 与 PIN 防护',
+        cap3Sub: '急停开关 · 敏感路径保护',
+        cap4Tag: '04 · 全链路遥测',
+        cap4Title: '日志、守护进程与 Doctor',
+        cap4Sub: 'install.log · daemon · JSON',
+        publicTitle: '多助手公网 HTTPS 通道（Gemini / Claude / DeepSeek · Kimi · GLM · MiniMax）',
+        enablePublicBtn: '启用公网 HTTPS MCP',
+        disablePublicBtn: '停止公网通道',
         chipMode: '托管模式', chipProfile: '官方配置', chipTools: 'MCP 工具', chipPersist: '系统常驻',
         oneClickBtn: '自动配置与自愈',
         oneClickBusy: '正在检测环境、运行官方 doctor 并修复隧道…',
@@ -1640,11 +1964,31 @@ export function createStreamableHttpBridge(options = {}) {
         themeToLight: '浅色',
       },
       en: {
-        eyebrow: 'LOCAL BRIDGE · WINDOWS',
-        title: 'Agent Continue · Windows Control Center',
+        eyebrow: 'BRIDGE · V5.3.0',
+        title: 'Agent Continue',
         subtitle: 'OpenAI Official Tunnel · 26-Tool Windows / SSH / Computer Use MCP · Reboot Watchdog',
+        navOverview: 'Overview & Auto-Heal',
+        navPublic: 'Multi-Assistant Relay',
+        navOAuth: 'OAuth 2.1 & Audit',
+        navLogs: 'Telemetry & Doctor',
+        accentLabel: 'Accent',
         heroTitle: 'One-Click Setup, Doctor & Auto-Heal',
         heroDesc: 'Verifies the environment, installs or updates tunnel-client, configures the 26-tool MCP and startup task, and runs official doctor checks.',
+        cap1Tag: '01 · OPENAI OFFICIAL',
+        cap1Title: 'ChatGPT / Dot Full Control',
+        cap1Sub: '26 Tools · PowerShell & SSH',
+        cap2Tag: '02 · MULTI-ASSISTANT',
+        cap2Title: 'Gemini / Claude HTTPS Relay',
+        cap2Sub: 'Workers · Tailscale · Quick',
+        cap3Tag: '03 · SECURITY & OAUTH',
+        cap3Title: 'OAuth 2.1 PKCE + PIN Guard',
+        cap3Sub: 'Kill Switch · Sensitive Paths',
+        cap4Tag: '04 · TELEMETRY & DOCTOR',
+        cap4Title: 'Logs, Watchdog & Doctor',
+        cap4Sub: 'install.log · daemon · JSON',
+        publicTitle: 'Multi-Assistant Public HTTPS Endpoint (Gemini / Claude / DeepSeek · Kimi · GLM · MiniMax)',
+        enablePublicBtn: 'Enable Public HTTPS MCP',
+        disablePublicBtn: 'Disable Public Endpoint',
         chipMode: 'Mode', chipProfile: 'Profile', chipTools: 'MCP Tools', chipPersist: 'OS Service',
         oneClickBtn: 'Run Auto-Setup & Heal',
         oneClickBusy: 'Checking environment, running official doctor and auto-heal...',
@@ -1694,6 +2038,18 @@ export function createStreamableHttpBridge(options = {}) {
       if (uiTheme === 'dark') return true;
       if (uiTheme === 'light') return false;
       return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    }
+
+    function applyAccent() {
+      const next = ['ikb', 'safety-orange', 'lemon-green', 'lemon'].includes(uiAccent) ? uiAccent : 'ikb';
+      uiAccent = next;
+      document.documentElement.dataset.accent = next;
+      for (const btn of document.querySelectorAll('[data-bridge-accent]')) {
+        const active = btn.dataset.bridgeAccent === next;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+      try { localStorage.setItem('acBridgeAccent', next); } catch { /* ignore */ }
     }
 
     function applyTheme() {
@@ -1849,11 +2205,7 @@ export function createStreamableHttpBridge(options = {}) {
       if (status.oneClick) renderOneClick(status.oneClick);
       const pe = status.publicEndpoint || {};
       const peTitleEl = document.getElementById('publicTitleHeading');
-      if (peTitleEl) {
-        peTitleEl.textContent = lang === 'zh'
-          ? '多助手公网 HTTPS 通道（Gemini / Claude / DeepSeek · Kimi · GLM · MiniMax）'
-          : 'Multi-Assistant Public HTTPS Endpoint (Gemini / Claude / DeepSeek · Kimi · GLM · MiniMax)';
-      }
+      if (peTitleEl) peTitleEl.textContent = t('publicTitle');
       const peStatusEl = document.getElementById('publicEndpointStatus');
       const peUrlEl = document.getElementById('publicMcpUrl');
       const peSelect = document.getElementById('publicProviderSelect');
@@ -1976,7 +2328,7 @@ export function createStreamableHttpBridge(options = {}) {
       const d = logsData || currentLogs || {};
       const s = currentStatus || {};
       const lines = [
-        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.2.0'),
+        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.3.0'),
         'Generated: ' + String(d.generatedAt || new Date().toISOString()),
         'Mode: ' + String(d.tunnelMode || s.tunnelMode || '--') + ' | Ready: ' + String(Boolean(d.tunnelHealth?.ready ?? s.tunnelHealth?.ready)),
         'Runtime: Node ' + String(d.runtime?.nodeVersion || '--') + ' · PID ' + String(d.runtime?.pid || '--') + ' · Uptime ' + String(d.runtime?.uptimeSec ?? '--') + 's',
@@ -2160,7 +2512,91 @@ export function createStreamableHttpBridge(options = {}) {
       await refresh();
     });
 
+    function drawCapabilityCanvases() {
+      const CHARS = ' .·:-=+*#';
+      const SETS = [
+        [{ bx: 0.25, by: 0.35, r: 0.22 }, { bx: 0.72, by: 0.28, r: 0.19 }, { bx: 0.52, by: 0.58, r: 0.25 }, { bx: 0.74, by: 0.74, r: 0.17 }],
+        [{ bx: 0.35, by: 0.28, r: 0.23 }, { bx: 0.72, by: 0.48, r: 0.21 }, { bx: 0.32, by: 0.72, r: 0.20 }, { bx: 0.68, by: 0.78, r: 0.16 }],
+        [{ bx: 0.50, by: 0.28, r: 0.22 }, { bx: 0.28, by: 0.55, r: 0.21 }, { bx: 0.74, by: 0.55, r: 0.20 }, { bx: 0.50, by: 0.78, r: 0.18 }],
+        [{ bx: 0.26, by: 0.32, r: 0.19 }, { bx: 0.66, by: 0.32, r: 0.22 }, { bx: 0.36, by: 0.68, r: 0.24 }, { bx: 0.74, by: 0.70, r: 0.18 }],
+      ];
+      for (const canvas of document.querySelectorAll('.cap-canvas')) {
+        if (!canvas || typeof canvas.getContext !== 'function') continue;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) continue;
+        const banner = canvas.closest('.cap-banner');
+        const rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
+        const cssW = Math.max(68, Math.round((rect && rect.width) || canvas.clientWidth || 92));
+        const cssH = Math.max(82, Math.round((rect && rect.height) || canvas.clientHeight || 98));
+        const dpr = Math.min(2, Math.max(1, Number(window.devicePixelRatio) || 1));
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cssW, cssH);
+        const idx = Number(canvas.getAttribute('data-cap-art') || 0) % SETS.length;
+        const blobs = SETS[idx];
+        const fg = banner ? (getComputedStyle(banner).color || '#ffffff') : '#ffffff';
+        const cw = 6.8;
+        const chH = 10.6;
+        const cols = Math.max(8, Math.floor(cssW / cw));
+        const rows = Math.max(6, Math.floor(cssH / chH));
+        const ox = (cssW - cols * cw) * 0.5 + cw * 0.5;
+        const oy = (cssH - rows * chH) * 0.5 + chH * 0.55;
+        ctx.font = '500 9.5px ui-monospace, "Cascadia Mono", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = fg;
+        for (let r = 0; r < rows; r++) {
+          const ny = (r + 0.5) / rows;
+          for (let c = 0; c < cols; c++) {
+            const nx = (c + 0.5) / cols;
+            let energy = 0;
+            for (let i = 0; i < blobs.length; i++) {
+              const dx = nx - blobs[i].bx;
+              const dy = ny - blobs[i].by;
+              energy += (blobs[i].r * blobs[i].r) / (dx * dx + dy * dy + 0.01);
+            }
+            if (energy < 0.8) continue;
+            const ci = Math.min(CHARS.length - 1, Math.max(1, Math.floor((energy - 0.8) * 2.9)));
+            const glyph = CHARS[ci];
+            if (!glyph || glyph === ' ') continue;
+            ctx.globalAlpha = ci >= 7 ? 0.94 : ci >= 5 ? 0.72 : 0.44;
+            ctx.fillText(glyph, ox + c * cw, oy + r * chH);
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    function jumpToSection(targetId) {
+      if (!targetId) return;
+      for (const navBtn of document.querySelectorAll('.rail-nav')) {
+        navBtn.classList.toggle('active', navBtn.getAttribute('data-jump') === targetId);
+      }
+      if (targetId !== 'heroSection') {
+        const drawer = document.getElementById('advancedDrawer');
+        if (drawer) drawer.open = true;
+      }
+      const target = document.getElementById(targetId);
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    for (const jumpBtn of document.querySelectorAll('[data-jump]')) {
+      jumpBtn.addEventListener('click', () => jumpToSection(jumpBtn.getAttribute('data-jump')));
+    }
+    for (const swBtn of document.querySelectorAll('[data-bridge-accent]')) {
+      swBtn.addEventListener('click', () => {
+        uiAccent = swBtn.getAttribute('data-bridge-accent') || 'ikb';
+        applyAccent();
+      });
+    }
+    window.addEventListener('resize', drawCapabilityCanvases, { passive: true });
+
+    applyAccent();
     applyLocale();
+    drawCapabilityCanvases();
     refresh();
     setInterval(refresh, 5000);
   </script>
@@ -2505,7 +2941,13 @@ export function createStreamableHttpBridge(options = {}) {
       }
       if (req.method === 'GET' && pathname === '/oauth/authorize') {
         const out = oauth.renderAuthorizeGet(url.searchParams);
-        res.writeHead(out.status, { 'Content-Type': out.contentType, 'Cache-Control': 'no-store' });
+        res.writeHead(out.status, {
+          'Content-Type': out.contentType,
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+          'X-Frame-Options': 'DENY',
+          'X-Content-Type-Options': 'nosniff',
+        });
         res.end(out.body);
         return;
       }
@@ -2513,12 +2955,23 @@ export function createStreamableHttpBridge(options = {}) {
         const raw = await readBody(req, 65536);
         const out = oauth.handleAuthorizePost(new URLSearchParams(raw), resolvePublicOrigin(req));
         if (out.status === 302) {
-          res.writeHead(302, { Location: out.location, 'Cache-Control': 'no-store' });
+          res.writeHead(302, {
+            Location: out.location,
+            'Cache-Control': 'no-store',
+            'X-Frame-Options': 'DENY',
+            'X-Content-Type-Options': 'nosniff',
+          });
           res.end();
           return;
         }
         eventLog.record({ level: 'warn', category: 'security', code: 'oauth.authorize_rejected', message: `OAuth authorization submission rejected (HTTP ${out.status}).` });
-        res.writeHead(out.status, { 'Content-Type': out.contentType || 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.writeHead(out.status, {
+          'Content-Type': out.contentType || 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+          'X-Frame-Options': 'DENY',
+          'X-Content-Type-Options': 'nosniff',
+        });
         res.end(out.body);
         return;
       }

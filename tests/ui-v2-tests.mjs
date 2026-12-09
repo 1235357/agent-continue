@@ -1104,7 +1104,7 @@ try {
     assert.equal(await page.evaluate(() => Object.hasOwn(__uiMock, 'uiLanguage')), false);
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
     assert.equal(await page.locator('#language').inputValue(), 'en');
-    assert.equal((await page.locator('#tab-settings').textContent()).trim(), '⌘Settings');
+    assert.equal((await page.locator('#tab-settings').textContent()).trim(), 'Settings');
     const initialRequests = await page.evaluate(() => __uiMock.requests.filter(r => /^(START|SEND)/.test(r.type)));
     const targetBefore = await page.locator('#target').textContent();
     const optionBefore = await page.locator('#targetSelect option[value="41"]').textContent();
@@ -1117,7 +1117,7 @@ try {
       if (language !== 'en' || await page.evaluate(() => Object.hasOwn(__uiMock, 'uiLanguage'))) {
         assert.equal(await page.evaluate(() => __uiMock.uiLanguage), language);
       }
-      assert.equal((await page.locator('#tab-settings').textContent()).trim(), language === 'en' ? '⌘Settings' : '⌘设置');
+      assert.equal((await page.locator('#tab-settings').textContent()).trim(), language === 'en' ? 'Settings' : '设置');
       assert.equal(await page.locator('#composerPriorityNotice').textContent(), priorityNotices[language]);
       assert.equal(await page.locator('#composerPriorityNotice').isVisible(), true);
       await page.locator('#tab-logs').click();
@@ -1881,7 +1881,7 @@ try {
         contentType: 'application/json',
         body: JSON.stringify({
           ok: true,
-          version: '5.2.0',
+          version: '5.3.0',
           tunnelHealth: { ready: true, healthy: true },
           doctor: { ok: true, passed: 3, failed: 0 },
           fleet: { totalProfiles: 1, healthyProfiles: 1 },
@@ -1910,15 +1910,31 @@ try {
       assert.ok((await page.locator('#bridgeEventList').textContent()).includes('heal.sample_warn'));
       await page.locator('#bridgeFilterAll').click();
       await page.evaluate(() => {
-        for (const listener of __uiMock.listeners) listener({ uiTheme: { oldValue: 'system', newValue: 'dark' } }, 'local');
+        for (const listener of __uiMock.listeners) listener({
+          uiTheme: { oldValue: 'system', newValue: 'dark' },
+          uiAccent: { oldValue: 'ikb', newValue: 'lemon-green' },
+        }, 'local');
       });
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
-      for (const vp of [{ width: 380, height: 700 }, { width: 1280, height: 820 }]) {
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.accent), 'lemon-green');
+      await page.locator('#tab-settings').click();
+      await page.locator('[data-accent-pick="safety-orange"]').click();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.accent), 'safety-orange');
+      const storedAccent = await page.evaluate(() => chrome.storage.local.get(['uiAccent']));
+      assert.equal(storedAccent.uiAccent, 'safety-orange');
+      await page.locator('[data-accent-pick="ikb"]').click();
+      await page.locator('#tab-task').click();
+      const heroCanvasDims = await page.evaluate(() => {
+        const c = document.getElementById('heroArtCanvas');
+        return c ? { w: c.width, h: c.height } : null;
+      });
+      assert.ok(heroCanvasDims && heroCanvasDims.w > 0 && heroCanvasDims.h > 0, 'Popup #heroArtCanvas must render cleanly');
+      for (const vp of [{ width: 380, height: 700 }, { width: 650, height: 585 }, { width: 1280, height: 820 }]) {
         await page.setViewportSize(vp);
         const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
-        assert.equal(overflow, 0, `Horizontal overflow on full console v5.0.0 cards at ${vp.width}x${vp.height}: ${overflow}px`);
+        assert.equal(overflow, 0, `Horizontal overflow on full console v5.3.0 cards at ${vp.width}x${vp.height}: ${overflow}px`);
       }
-      pass('Full console v5.2.0 paired Bridge Logs, system tail, filters & live uiTheme sync render cleanly with 0px overflow at 380x700 and 1280x820.');
+      pass('Full console v5.3.0 paired Bridge Logs, system tail, filters, 4-accent uiAccent sync & hero canvas render cleanly with 0px overflow at 380x700, 650x585, and 1280x820.');
     } finally { await pairedFull.context.close(); }
   }
   {
