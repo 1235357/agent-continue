@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 import { createStreamableHttpBridge } from './streamable-http-server.mjs';
 import { createSecurityGuard } from './mcp-security.mjs';
 import { parseQuickTunnelUrl, parseTailscaleDnsName, startTunnelSupervisor } from './tunnel-supervisor.mjs';
@@ -1108,5 +1114,72 @@ test('YAML 1.2 profile parsing, dual health paths, OS process fence, fail-closed
     fs.rmSync(profileDir, { recursive: true, force: true });
     fs.rmSync(localAppData, { recursive: true, force: true });
     fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verifies bridge/ layout, and logs without leaking AC_PAIR', { skip: process.platform !== 'win32' }, async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const tmpRoot = makeTempDir('ac-winr-iex-e2e-');
+  const serveDir = path.join(tmpRoot, 'serve');
+  const localAppData = path.join(tmpRoot, 'localappdata');
+  const tmpEnvDir = path.join(tmpRoot, 'tmp');
+  fs.mkdirSync(serveDir, { recursive: true });
+  fs.mkdirSync(localAppData, { recursive: true });
+  fs.mkdirSync(tmpEnvDir, { recursive: true });
+
+  let server = null;
+  try {
+    execFileSync('python', [path.join(repoRoot, 'scripts/package.py'), '--windows-bridge', '--output-dir', serveDir], { cwd: repoRoot });
+    const bridgeZipPath = path.join(serveDir, 'agent-continue-windows-bridge.zip');
+    const installPs1Path = path.join(serveDir, 'install-bridge.ps1');
+    const rawPs1 = fs.readFileSync(path.join(repoRoot, 'bridge/install-bridge.ps1'));
+    assert.ok(!(rawPs1[0] === 0xEF && rawPs1[1] === 0xBB && rawPs1[2] === 0xBF), 'install-bridge.ps1 must not contain a UTF-8 BOM (breaks irm|iex)');
+    assert.equal([...rawPs1].some(b => b > 127), false, 'install-bridge.ps1 must stay pure 7-bit ASCII for PS 5.1 irm|iex safety');
+    fs.writeFileSync(installPs1Path, rawPs1);
+    const zipHash = crypto.createHash('sha256').update(fs.readFileSync(bridgeZipPath)).digest('hex').toLowerCase();
+    fs.writeFileSync(path.join(serveDir, 'SHA256SUMS'), `${zipHash}  agent-continue-windows-bridge.zip\n`, 'utf8');
+
+    server = http.createServer((req, res) => {
+      const cleanName = String(req.url || '/').replace(/^\/+/, '').split('?')[0];
+      if (!['install-bridge.ps1', 'SHA256SUMS', 'agent-continue-windows-bridge.zip'].includes(cleanName)) {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      const target = path.join(serveDir, cleanName);
+      res.writeHead(200, { 'Content-Type': cleanName.endsWith('.zip') ? 'application/zip' : 'text/plain; charset=utf-8' });
+      fs.createReadStream(target).pipe(res);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+
+    const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const pairSecret = 'TestPairSecret_AbCdEfGh0123456789';
+    const psCmd = `try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairSecret}';$env:AC_TEST_BASE_URL='http://127.0.0.1:${port}';$env:AC_INSTALL_NO_START='1';$env:AC_INSTALL_NO_PERSIST='1';$env:AC_NONINTERACTIVE='1';irm http://127.0.0.1:${port}/install-bridge.ps1|iex}catch{$_;exit 1}`;
+    await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-c', psCmd], {
+      env: { ...process.env, LOCALAPPDATA: localAppData, TEMP: tmpEnvDir, TMP: tmpEnvDir },
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+
+    const installedRoot = path.join(localAppData, 'AgentContinueBridge');
+    for (const rel of [
+      'app/bridge/windows-bridge-cli.mjs',
+      'app/bridge/bridge-events.mjs',
+      'app/bridge/AgentContinueBridgeTray.ps1',
+      'app/bridge/Run-HiddenBridge.vbs',
+      'app/native/desktop-commander/windows-full-mcp.mjs',
+      'extension-pairing.json',
+      'install.log',
+    ]) {
+      assert.ok(fs.existsSync(path.join(installedRoot, rel)), `Missing installed artifact: ${rel}`);
+    }
+    const logText = fs.readFileSync(path.join(installedRoot, 'install.log'), 'utf8');
+    assert.ok(logText.includes('Agent Continue Bridge bootstrap starting'), 'install.log missing start header');
+    assert.ok(logText.includes('Bootstrap completed successfully.'), 'install.log missing completion line');
+    assert.ok(!logText.includes(pairSecret), 'install.log must NEVER expose raw AC_PAIR secret');
+  } finally {
+    await new Promise(resolve => (server ? server.close(resolve) : resolve()));
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

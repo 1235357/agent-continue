@@ -20,7 +20,7 @@ export function generatePairCode() {
 }
 
 export function buildInstallCommand(pairCode) {
-  return `powershell -NoP -EP Bypass -c "$env:AC_PAIR='${pairCode}';irm ${INSTALL_PS1_URL}|iex"`;
+  return `powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairCode}';irm ${INSTALL_PS1_URL}|iex}catch{$_;pause}"`;
 }
 
 export function isBridgeStatusReady(status) {
@@ -1040,7 +1040,7 @@ function initConnectPage() {
     const payload = {
       format: 'agent-continue-bridge-diagnostics',
       exportedAt: new Date().toISOString(),
-      version: d.version || '5.0.1',
+      version: d.version || '5.0.2',
       generatedAt: d.generatedAt || new Date().toISOString(),
       tunnelMode: d.tunnelMode || null,
       tunnelDetail: d.tunnelDetail || null,

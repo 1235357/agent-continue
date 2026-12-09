@@ -70,6 +70,24 @@ CWS_PURE_FORBIDDEN_LOOPBACK_RE = re.compile(
 SOURCE_SCOPE = "SOURCE-SCOPE.md"
 SOURCE_REPOSITORY = "https://github.com/1235357/agent-continue"
 FIREFOX_GECKO_ID = "agent-continue@zhentongye.dev"
+BRIDGE_PACKAGE_ENTRIES = (
+    ("bridge/Install-AgentContinue-Bridge.cmd", "Install-AgentContinue-Bridge.cmd"),
+    ("bridge/Install-WindowsBridge.ps1", "bridge/Install-WindowsBridge.ps1"),
+    ("bridge/AgentContinueBridgeTray.ps1", "bridge/AgentContinueBridgeTray.ps1"),
+    ("bridge/Run-HiddenBridge.vbs", "bridge/Run-HiddenBridge.vbs"),
+    ("bridge/bridge-events.mjs", "bridge/bridge-events.mjs"),
+    ("bridge/extension-pairing.mjs", "bridge/extension-pairing.mjs"),
+    ("bridge/mcp-security.mjs", "bridge/mcp-security.mjs"),
+    ("bridge/oauth-server.mjs", "bridge/oauth-server.mjs"),
+    ("bridge/one-click-engine.mjs", "bridge/one-click-engine.mjs"),
+    ("bridge/public-endpoint.mjs", "bridge/public-endpoint.mjs"),
+    ("bridge/streamable-http-server.mjs", "bridge/streamable-http-server.mjs"),
+    ("bridge/tunnel-supervisor.mjs", "bridge/tunnel-supervisor.mjs"),
+    ("bridge/worker-relay-client.mjs", "bridge/worker-relay-client.mjs"),
+    ("bridge/windows-bridge-cli.mjs", "bridge/windows-bridge-cli.mjs"),
+    ("bridge/README.md", "bridge/README.md"),
+    ("native/desktop-commander/windows-full-mcp.mjs", "native/desktop-commander/windows-full-mcp.mjs"),
+)
 
 RUNTIME_FILES = (
     "manifest.json", "background.js", "official-browser-recovery.js", "browser-wake.js", "admin-browser.js", "admin-control.js", "admin-installation-pause.js", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js", "config.js", "preset.js",
@@ -763,6 +781,59 @@ def package_private_chatgpt(app_id, output_directory):
     return output
 
 
+def package_windows_bridge(root, output_directory=None):
+    """Build the canonical standalone Windows Bridge archive with exact bridge/ layout."""
+    root = Path(root)
+    if root.is_symlink() or not root.is_dir():
+        raise PackageError("The project root must be a regular directory, not a symlink.")
+    out_dir = root / "dist" if output_directory is None else Path(output_directory)
+    if out_dir.is_symlink():
+        raise PackageError("The release output directory must not be a symlink.")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if not stat.S_ISDIR(out_dir.lstat().st_mode):
+        raise PackageError("The release output path must be a directory.")
+    output = out_dir / "agent-continue-windows-bridge.zip"
+    if output.is_symlink() or (output.exists() and not output.is_file()):
+        raise PackageError("Refusing to overwrite a non-file bridge archive output.")
+
+    staged_bytes = {}
+    for rel_src, arcname in BRIDGE_PACKAGE_ENTRIES:
+        src_path = safe_path(root, rel_src)
+        descriptor = os.open(src_path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise PackageError(f"Windows Bridge entry is not a regular file: {rel_src}")
+            staged_bytes[arcname] = stream.read()
+
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix=".agent-continue-bridge-", suffix=".tmp", dir=out_dir, delete=False) as stream:
+            temporary = Path(stream.name)
+            with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+                for _, arcname in BRIDGE_PACKAGE_ENTRIES:
+                    member = zipfile.ZipInfo(arcname, date_time=ZIP_TIMESTAMP)
+                    member.create_system = 3
+                    member.external_attr = (stat.S_IFREG | 0o644) << 16
+                    member.compress_type = zipfile.ZIP_DEFLATED
+                    member.extra = b""
+                    member.comment = b""
+                    archive.writestr(member, shipped_bytes(arcname, staged_bytes[arcname]),
+                                     compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        with zipfile.ZipFile(temporary) as verify:
+            if verify.testzip() is not None:
+                raise PackageError("Invalid Windows Bridge ZIP checksum.")
+            present = set(verify.namelist())
+            expected = {arcname for _, arcname in BRIDGE_PACKAGE_ENTRIES}
+            if present != expected:
+                raise PackageError(f"Windows Bridge archive inventory mismatch: {sorted(expected - present)}")
+        os.replace(temporary, output)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return output
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", action="store_true", help="Add extension-scoped development files, not a full Windows source kit")
@@ -773,14 +844,25 @@ def main():
     modes.add_argument("--firefox", action="store_true", help="Build a Firefox-compatible MV3 ZIP with background.scripts and Gecko metadata")
     modes.add_argument("--cws-pure", action="store_true", help="Build a Chrome Web Store Single-Purpose pure scheduler ZIP with zero nativeMessaging, GitHub host permissions, or device setup pages")
     modes.add_argument("--dev-unpacked", action="store_true", help="Build a unified Chrome, Edge, and Firefox developer Load Unpacked ZIP (flat root with deterministic Chromium key + Gecko metadata)")
+    modes.add_argument("--windows-bridge", action="store_true", help="Build agent-continue-windows-bridge.zip with canonical bridge/ directory layout")
     modes.add_argument("--chatgpt-app-id", help="Build a separate private ZIP using a verified registered ChatGPT app ID; requires an external --output-dir")
     parser.add_argument("--source-revision", help="Reviewed full repository commit (40 lowercase hex characters); required for Windows --source")
     parser.add_argument("--setup-release-dir", type=Path, help="Completed combined Windows setup asset directory")
     parser.add_argument("--setup-release-receipt", type=Path, help="Matching completed combined build receipt")
     parser.add_argument("--output-dir", type=Path, help="Write to this directory instead of the project dist directory")
     args = parser.parse_args()
+    if args.windows_bridge:
+        if args.source or args.store or any(value is not None for value in (
+                args.source_revision, args.setup_release_dir, args.setup_release_receipt)):
+            parser.error("The Windows Bridge ZIP cannot be combined with extension packaging flags.")
+        try:
+            output = package_windows_bridge(ROOT, output_directory=args.output_dir)
+        except (PackageError, OSError, UnicodeError) as error:
+            parser.exit(1, f"Windows Bridge packaging failed: {error}\n")
+        print(output)
+        return
     if args.chatgpt_app_id is not None:
-        if args.source or args.store or args.firefox or args.cws_pure or args.dev_unpacked or any(value is not None for value in (
+        if args.source or args.store or args.firefox or args.cws_pure or args.dev_unpacked or args.windows_bridge or any(value is not None for value in (
                 args.source_revision, args.setup_release_dir, args.setup_release_receipt)):
             parser.error("The private ChatGPT ZIP cannot be combined with public packaging options.")
         try:

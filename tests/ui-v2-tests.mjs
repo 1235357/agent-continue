@@ -1881,7 +1881,7 @@ try {
         contentType: 'application/json',
         body: JSON.stringify({
           ok: true,
-          version: '5.0.1',
+          version: '5.0.2',
           tunnelHealth: { ready: true, healthy: true },
           doctor: { ok: true, passed: 3, failed: 0 },
           fleet: { totalProfiles: 1, healthyProfiles: 1 },
