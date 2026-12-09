@@ -15,15 +15,32 @@ param(
   [switch]$NoStart,
   [switch]$NoOpenBrowser,
   [switch]$SkipOneClick,
+  [switch]$NoPersist,
   [switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $taskName = 'AgentContinue Bridge Daemon'
 $startupDir = [Environment]::GetFolderPath('Startup')
 $trayShortcut = Join-Path $startupDir 'AgentContinue Bridge Tray.lnk'
 $daemonShortcut = Join-Path $startupDir 'AgentContinue Bridge Daemon.lnk'
 $legacyOfficialShortcut = Join-Path $startupDir 'AgentContinue Official Runtime.lnk'
+$installLogPath = Join-Path $InstallDir 'install.log'
+
+function Write-BridgeInstallLog {
+  param(
+    [string]$Message,
+    [string]$Level = 'INFO'
+  )
+  $line = "$([DateTimeOffset]::Now.ToString('yyyy-MM-ddTHH:mm:ss.fffK')) [$Level] [BridgeSetup] $Message"
+  try {
+    if (-not (Test-Path -LiteralPath $InstallDir)) {
+      New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+    }
+    [System.IO.File]::AppendAllText($installLogPath, $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+  } catch { }
+}
 
 if ($Uninstall) {
   Write-Host 'Uninstalling Agent Continue Windows Bridge persistence...'
@@ -120,8 +137,10 @@ if (-not $nodeExe) {
   }
 }
 if (-not $nodeExe) {
-  throw 'Node.js (>= 20) is required. Install Node.js LTS or check internet connectivity.'
+  Write-BridgeInstallLog 'Node.js >= 22 missing; throwing fatal error.' 'ERROR'
+  throw 'Node.js (>= 22) is required. Install Node.js LTS or check internet connectivity.'
 }
+Write-BridgeInstallLog "Resolved Node.js executable: $nodeExe"
 $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
 
 $appDir = Join-Path $InstallDir 'app'
@@ -147,15 +166,20 @@ $bridgeFiles = @(
 )
 foreach ($file in $bridgeFiles) {
   $srcPath = Join-Path $scriptRoot $file
-  if (Test-Path -LiteralPath $srcPath) {
-    Copy-Item -LiteralPath $srcPath -Destination (Join-Path $bridgeDst $file) -Force
+  if (-not (Test-Path -LiteralPath $srcPath)) {
+    throw "Required Windows Bridge runtime file missing from bundle: $srcPath"
   }
+  Copy-Item -LiteralPath $srcPath -Destination (Join-Path $bridgeDst $file) -Force
 }
 $mcpSrc = Join-Path $repoRoot 'native\desktop-commander\windows-full-mcp.mjs'
 if (-not (Test-Path -LiteralPath $mcpSrc)) {
   $mcpSrc = Join-Path $appDir 'native\desktop-commander\windows-full-mcp.mjs'
 }
+if (-not (Test-Path -LiteralPath $mcpSrc)) {
+  throw "Required Windows MCP runtime missing: $mcpSrc"
+}
 Copy-Item -LiteralPath $mcpSrc -Destination (Join-Path $mcpDst 'windows-full-mcp.mjs') -Force
+Write-BridgeInstallLog "Synced $($bridgeFiles.Count) bridge files and windows-full-mcp.mjs into $appDir"
 
 $effectiveMode = if ($Mode -eq 'auto') { 'openai' } else { $Mode }
 $cliEntry = Join-Path $bridgeDst 'windows-bridge-cli.mjs'
@@ -188,58 +212,65 @@ if ($effectivePair.Length -ge 16) {
   $pairingPath = Join-Path $InstallDir 'extension-pairing.json'
   [System.IO.File]::WriteAllText($pairingPath, $pairingJson, [System.Text.UTF8Encoding]::new($false))
   Write-Host 'Wrote one-time browser extension pairing challenge (SHA-256 hash only).'
+  Write-BridgeInstallLog 'Wrote extension-pairing.json pairing challenge.'
 }
 
 # 2. Register OS-level persistent Windows Scheduled Task (AtLogOn + optional AtStartup when elevated + infinite RestartOnFailure)
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $taskRegistered = $false
-try {
-  $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $daemonArgs -WorkingDirectory $InstallDir
-  $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
-  if ($isAdmin) {
-    $triggers += (New-ScheduledTaskTrigger -AtStartup)
+if (-not $NoPersist) {
+  try {
+    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $daemonArgs -WorkingDirectory $InstallDir
+    $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
+    if ($isAdmin) {
+      $triggers += (New-ScheduledTaskTrigger -AtStartup)
+    }
+    $settings = New-ScheduledTaskSettingsSet `
+      -AllowStartIfOnBatteries `
+      -DontStopIfGoingOnBatteries `
+      -StartWhenAvailable `
+      -RestartInterval (New-TimeSpan -Minutes 1) `
+      -RestartCount 999 `
+      -ExecutionTimeLimit ([TimeSpan]::Zero) `
+      -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings -Force | Out-Null
+    $taskRegistered = $true
+    $scopeLabel = if ($isAdmin) { 'AtStartup + AtLogOn + RestartOnFailure' } else { 'AtLogOn + RestartOnFailure' }
+    Write-Host "Registered OS-level Windows Scheduled Task '$taskName' ($scopeLabel, mode: $effectiveMode)."
+    Write-BridgeInstallLog "Registered Scheduled Task '$taskName' ($scopeLabel, mode=$effectiveMode)"
+  } catch {
+    $wsh = New-Object -ComObject WScript.Shell
+    $sc = $wsh.CreateShortcut($daemonShortcut)
+    $sc.TargetPath = $wscriptExe
+    $sc.Arguments = $daemonArgs
+    $sc.WorkingDirectory = $InstallDir
+    $sc.WindowStyle = 7
+    $sc.Save()
+    Write-Host "Registered Startup Folder persistence: $daemonShortcut"
+    Write-BridgeInstallLog "Scheduled Task denied ($($_.Exception.Message)); registered Startup shortcut instead."
   }
-  $settings = New-ScheduledTaskSettingsSet `
-    -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable `
-    -RestartInterval (New-TimeSpan -Minutes 1) `
-    -RestartCount 999 `
-    -ExecutionTimeLimit ([TimeSpan]::Zero) `
-    -MultipleInstances IgnoreNew
-  Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings -Force | Out-Null
-  $taskRegistered = $true
-  $scopeLabel = if ($isAdmin) { 'AtStartup + AtLogOn + RestartOnFailure' } else { 'AtLogOn + RestartOnFailure' }
-  Write-Host "Registered OS-level Windows Scheduled Task '$taskName' ($scopeLabel, mode: $effectiveMode)."
-} catch {
-  $wsh = New-Object -ComObject WScript.Shell
-  $sc = $wsh.CreateShortcut($daemonShortcut)
-  $sc.TargetPath = $wscriptExe
-  $sc.Arguments = $daemonArgs
-  $sc.WorkingDirectory = $InstallDir
-  $sc.WindowStyle = 7
-  $sc.Save()
-  Write-Host "Registered Startup Folder persistence: $daemonShortcut"
-}
 
-# Avoid split-brain duplicate tunnel-client launches on reboot when Bridge Daemon supervises OpenAI Official Tunnel
-if ($taskRegistered -and $effectiveMode -eq 'openai' -and (Test-Path -LiteralPath $legacyOfficialShortcut)) {
-  Remove-Item -LiteralPath $legacyOfficialShortcut -Force -ErrorAction SilentlyContinue
-  Write-Host 'Consolidated legacy one-shot Startup shortcut into unified OS-level Bridge Watchdog.'
-}
+  # Avoid split-brain duplicate tunnel-client launches on reboot when Bridge Daemon supervises OpenAI Official Tunnel
+  if ($taskRegistered -and $effectiveMode -eq 'openai' -and (Test-Path -LiteralPath $legacyOfficialShortcut)) {
+    Remove-Item -LiteralPath $legacyOfficialShortcut -Force -ErrorAction SilentlyContinue
+    Write-Host 'Consolidated legacy one-shot Startup shortcut into unified OS-level Bridge Watchdog.'
+  }
 
-if (-not $NoTray) {
-  $trayScript = Join-Path $bridgeDst 'AgentContinueBridgeTray.ps1'
-  $trayEngine = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $trayArgs = '//B //NoLogo "{0}" "{1}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{2}" -Port {3} -DataDir "{4}"' -f $hiddenLauncher,$trayEngine,$trayScript,$Port,$InstallDir
-  $wsh = New-Object -ComObject WScript.Shell
-  $sc = $wsh.CreateShortcut($trayShortcut)
-  $sc.TargetPath = $wscriptExe
-  $sc.Arguments = $trayArgs
-  $sc.WorkingDirectory = $InstallDir
-  $sc.WindowStyle = 7
-  $sc.Save()
-  Write-Host "Registered System Tray auto-start: $trayShortcut"
+  if (-not $NoTray) {
+    $trayScript = Join-Path $bridgeDst 'AgentContinueBridgeTray.ps1'
+    $trayEngine = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $trayArgs = '//B //NoLogo "{0}" "{1}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{2}" -Port {3} -DataDir "{4}"' -f $hiddenLauncher,$trayEngine,$trayScript,$Port,$InstallDir
+    $wsh = New-Object -ComObject WScript.Shell
+    $sc = $wsh.CreateShortcut($trayShortcut)
+    $sc.TargetPath = $wscriptExe
+    $sc.Arguments = $trayArgs
+    $sc.WorkingDirectory = $InstallDir
+    $sc.WindowStyle = 7
+    $sc.Save()
+    Write-Host "Registered System Tray auto-start: $trayShortcut"
+  }
+} else {
+  Write-BridgeInstallLog 'Skipped OS persistence registration (-NoPersist).'
 }
 
 if (-not $NoStart) {
@@ -258,26 +289,54 @@ if (-not $NoStart) {
 
   if ($taskRegistered) {
     Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    Write-BridgeInstallLog "Started Scheduled Task '$taskName'"
   } else {
     Start-Process -FilePath $wscriptExe -ArgumentList $daemonArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
+    Write-BridgeInstallLog 'Started Bridge daemon directly via wscript.exe'
   }
 
   $ready = $null
-  for ($i = 0; $i -lt 20; $i++) {
+  for ($i = 0; $i -lt 10; $i++) {
     Start-Sleep -Milliseconds 500
     try {
-      $ready = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/readyz" -TimeoutSec 3
+      $ready = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/readyz" -TimeoutSec 2
       if ($ready.ok) { break }
     } catch { }
   }
 
-  # 3. Auto-run unified One-Click Setup, Official tunnel-client v0.0.22 Upgrade, 26-Tool MCP & Doctor!
+  if (-not ($ready -and $ready.ok) -and $taskRegistered) {
+    Write-BridgeInstallLog 'Scheduled Task did not respond on /readyz within 5s; falling back to direct wscript.exe launch.' 'WARN'
+    Start-Process -FilePath $wscriptExe -ArgumentList $daemonArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
+    for ($i = 0; $i -lt 14; $i++) {
+      Start-Sleep -Milliseconds 500
+      try {
+        $ready = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/readyz" -TimeoutSec 2
+        if ($ready.ok) { break }
+      } catch { }
+    }
+  }
+
+  if (-not ($ready -and $ready.ok)) {
+    $syntaxOut = ''
+    try { $syntaxOut = (& $nodeExe --check $cliEntry 2>&1 | Out-String).Trim() } catch { $syntaxOut = $_.Exception.Message }
+    Write-BridgeInstallLog "Daemon failed to respond on /readyz within 12s. node --check output: $syntaxOut" 'ERROR'
+    throw "Windows Bridge daemon failed to listen on http://127.0.0.1:$Port/readyz within 12s. Check $installLogPath"
+  }
+  Write-BridgeInstallLog "Bridge /readyz healthy on port $Port (mode=$($ready.tunnelMode))"
+
+  # 3. Auto-run unified One-Click Setup when not browser Step 1
   if (-not $SkipOneClick) {
-    $ocArgs = @($cliEntry, 'one-click', '--port', "$Port", '--data-dir', $InstallDir, '--profile', $OpenAIProfile, '--skip-persistence')
-    if ($TunnelId) { $ocArgs += @('--tunnel-id', $TunnelId) }
-    if ($ApiKey) { $ocArgs += @('--api-key', $ApiKey) }
-    Write-Host 'Running integrated One-Click Setup, Official tunnel-client check, 26-tool MCP & Doctor...'
-    & $nodeExe @ocArgs
+    try {
+      $ocArgs = @($cliEntry, 'one-click', '--port', "$Port", '--data-dir', $InstallDir, '--profile', $OpenAIProfile, '--skip-persistence')
+      if ($TunnelId) { $ocArgs += @('--tunnel-id', $TunnelId) }
+      if ($ApiKey) { $ocArgs += @('--api-key', $ApiKey) }
+      Write-Host 'Running integrated One-Click Setup, Official tunnel-client check, 26-tool MCP & Doctor...'
+      Write-BridgeInstallLog 'Running standalone one-click self-check...'
+      & $nodeExe @ocArgs
+    } catch {
+      Write-BridgeInstallLog "Standalone one-click warning (daemon stays running): $($_.Exception.Message)" 'WARN'
+      Write-Warning "One-click initialization reported: $($_.Exception.Message)"
+    }
   }
 
   Write-Host ''

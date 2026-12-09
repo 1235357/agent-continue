@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.0.2] - 2026-12-09
+
+### Fixed
+- **Fresh-Windows Step 1 `Win+R` (`irm | iex`) Crash & Bridge ZIP Path Fix (`bridge/install-bridge.ps1`, `bridge/Install-WindowsBridge.ps1`, `connect.js`, `scripts/package.py`)**:
+  - Removed the top-level `param(...)` block in `bridge/install-bridge.ps1` (wrapping execution cleanly inside `& { ... } @args`), resolving the PowerShell 5.1 `ParserError: InvalidLeftHandSide` crash when piping `irm ... | iex` from `Win+R`.
+  - Fixed canonical `--windows-bridge` packaging in `scripts/package.py` (`BRIDGE_PACKAGE_ENTRIES`) so `Install-WindowsBridge.ps1`, `AgentContinueBridgeTray.ps1`, and `Run-HiddenBridge.vbs` are consistently archived under `bridge/` alongside `Install-AgentContinue-Bridge.cmd` at root and `native/desktop-commander/windows-full-mcp.mjs`.
+  - Hardened `connect.js` `buildInstallCommand()` (`242` chars <= `259` Win+R limit) with pre-request TLS 1.2 activation (`SecurityProtocol=3072`) and `try { ... } catch { $_; pause }` so errors remain visible before closing; disabled slow PS 5.1 progress UI, added persistent secret-free install logging (`%LOCALAPPDATA%\AgentContinueBridge\install.log` + `%TEMP%\agent-continue-install.log`), skipped blocking `one-click` during browser-initiated `-PairCode` Step 1, and added direct `wscript.exe` fallback + `node --check` diagnostics if Scheduled Task startup delays `/readyz`.
+
 ## [5.0.1] - 2026-12-09
 
 ### Fixed
