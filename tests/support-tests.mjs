@@ -517,3 +517,29 @@ test('store Description includes the approved plain-text support contacts', () =
   assert.match(text, /Historical v2\.2\.1 is a separate scheduler-only release/);
   assert.match(text, /does not change a saved Store listing, submit a package, publish a release/);
 });
+
+test('bridge-heal event and all 6 bridge-* diagnostic codes export cleanly via buildActivityExport', async () => {
+  const { buildActivityExport } = await module('activity-export.js');
+  const bridgeCodes = [
+    'bridge-healthy',
+    'bridge-degraded',
+    'bridge-unreachable',
+    'bridge-repaired',
+    'bridge-repair-failed',
+    'bridge-paused',
+  ];
+  const logs = bridgeCodes.map((code, idx) => ({
+    at: 1000 + idx * 10,
+    event: 'bridge-heal',
+    message: 'redacted synthetic bridge status message',
+    diagnostic: { code, trigger: 'alarm' },
+  }));
+  const report = buildActivityExport({ logs, extensionVersion: '5.0.0', now: 2000 });
+  assert.equal(report.version, 7);
+  assert.equal(report.logs.length, bridgeCodes.length);
+  for (let i = 0; i < bridgeCodes.length; i++) {
+    assert.equal(report.logs[i].event, 'bridge-heal');
+    assert.equal(report.logs[i].diagnostic?.code, bridgeCodes[i]);
+    assert.equal(report.logs[i].message, undefined);
+  }
+});

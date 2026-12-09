@@ -452,6 +452,7 @@ jobs:
               ("bridge/Install-WindowsBridge.ps1", "bridge/Install-WindowsBridge.ps1"),
               ("bridge/AgentContinueBridgeTray.ps1", "bridge/AgentContinueBridgeTray.ps1"),
               ("bridge/Run-HiddenBridge.vbs", "bridge/Run-HiddenBridge.vbs"),
+              ("bridge/bridge-events.mjs", "bridge/bridge-events.mjs"),
               ("bridge/extension-pairing.mjs", "bridge/extension-pairing.mjs"),
               ("bridge/mcp-security.mjs", "bridge/mcp-security.mjs"),
               ("bridge/oauth-server.mjs", "bridge/oauth-server.mjs"),

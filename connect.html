@@ -74,6 +74,7 @@
       <div class="step-body">
         <div class="cta-row">
           <button id="copyInstallBtn" type="button" class="primary-btn">一键复制安装命令</button>
+          <button id="detectBridgeBtn" type="button" class="secondary-btn">检测 / 连接已安装的连接器</button>
           <a id="zipFallbackLink" class="subtle-link" href="https://github.com/1235357/agent-continue/releases/latest/download/agent-continue-windows-bridge.zip" target="_blank" rel="noopener noreferrer">下载安装包 (ZIP)</a>
         </div>
 
@@ -98,6 +99,17 @@
           <code id="cmdPreviewCode" class="cmd-code"></code>
         </div>
         <p id="step1WaitHint" class="muted-hint"></p>
+        <div id="existingBridgeRepairBox" class="repair-box" hidden>
+          <p id="existingBridgeDesc" class="muted-hint">检测到本机连接器已在后台运行，但当前浏览器配置文件尚未配对。点击下方“打开本机控制台获取配对码”，在本地控制台生成 3 分钟一次性配对码后粘贴到此处即可直接接通：</p>
+          <div class="input-action-row">
+            <input id="manualPairCodeInput" type="text" placeholder="粘贴本机控制台生成的配对码..." autocomplete="off" spellcheck="false">
+            <button id="submitManualPairBtn" type="button" class="primary-btn">验证并配对</button>
+          </div>
+          <div class="cta-row">
+            <a id="openLocalUiLink" class="secondary-btn small link-btn" href="http://127.0.0.1:39140/ui" target="_blank" rel="noopener noreferrer">打开本机控制台获取配对码 ↗</a>
+          </div>
+          <p id="manualPairFeedback" class="muted-hint" hidden></p>
+        </div>
       </div>
     </section>
 
@@ -215,7 +227,7 @@
                 </div>
                 <div>
                   <label for="publicWorkerSecretInput" id="lblPublicWorkerSecret">Worker RELAY_SECRET（仅本机 ACL 保存，不存入扩展）</label>
-                  <input id="publicWorkerSecretInput" type="password" autocomplete="off" spellcheck="false" placeholder="32+ char RELAY_SECRET (已保存可留空)">
+                  <input id="publicWorkerSecretInput" type="password" autocomplete="off" spellcheck="false" placeholder="32+ 位 RELAY_SECRET（已保存可留空）">
                 </div>
               </div>
 
@@ -362,6 +374,41 @@
         <button id="revokeBtn" type="button" class="danger-btn">撤销全部授权</button>
       </div>
     </section>
+
+    <details class="diag-drawer" id="diagDrawer">
+      <summary class="diag-summary">
+        <span id="diagTitle">后台运行日志与诊断（Doctor · 多账号队列 · 审计）</span>
+        <span id="diagBadge" class="quiet-tag">未配对</span>
+      </summary>
+      <div class="diag-body">
+        <div class="diag-toolbar">
+          <span id="diagSummaryLine" class="muted-hint">展开后加载最新后台日志；导出文件仅保留非敏感状态。</span>
+          <div class="cta-row">
+            <button id="refreshDiagLogsBtn" type="button" class="secondary-btn small">刷新日志</button>
+            <button id="exportDiagLogsBtn" type="button" class="secondary-btn small">导出非敏感诊断 JSON</button>
+          </div>
+        </div>
+        <div class="diag-grid">
+          <div class="diag-panel">
+            <h3 id="diagDoctorTitle">官方 CLI 体检（tunnel-client doctor --json）</h3>
+            <ul id="diagDoctorList" class="diag-list"></ul>
+          </div>
+          <div class="diag-panel">
+            <h3 id="diagFleetTitle">多 Profile 平行守护状态</h3>
+            <ul id="diagFleetList" class="diag-list"></ul>
+            <p id="diagRelaySummary" class="muted-hint"></p>
+          </div>
+        </div>
+        <div class="diag-panel">
+          <h3 id="diagEventsTitle">后台自愈与桥接事件（最近 100 条）</h3>
+          <ol id="diagEventList" class="diag-list"></ol>
+        </div>
+        <div class="diag-panel">
+          <h3 id="diagAuditTitle">MCP 工具调用审计</h3>
+          <ol id="diagAuditList" class="diag-list"></ol>
+        </div>
+      </div>
+    </details>
   </main>
 
   <script type="module" src="connect.js"></script>

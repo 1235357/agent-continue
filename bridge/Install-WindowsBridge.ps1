@@ -131,6 +131,7 @@ New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
 New-Item -ItemType Directory -Path $mcpDst -Force | Out-Null
 
 $bridgeFiles = @(
+  'bridge-events.mjs',
   'extension-pairing.mjs',
   'mcp-security.mjs',
   'oauth-server.mjs',

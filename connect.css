@@ -666,3 +666,130 @@ input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 2px r
   border: 1px solid var(--line);
   background: var(--surface-alt);
 }
+
+.repair-box {
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.diag-drawer {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.diag-summary {
+  cursor: pointer;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  list-style: none;
+}
+
+.diag-summary::-webkit-details-marker { display: none; }
+
+.quiet-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.diag-body {
+  border-top: 1px solid var(--line);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.diag-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.diag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.diag-panel {
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.diag-panel h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.diag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.diag-item {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.diag-item.warn { border-color: rgba(245, 158, 11, 0.45); }
+.diag-item.error { border-color: rgba(244, 63, 94, 0.45); }
+
+.diag-item-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: Consolas, ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.diag-item-body {
+  margin-top: 2px;
+  color: var(--text);
+}

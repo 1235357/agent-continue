@@ -1,5 +1,24 @@
 # Changelog
 
+## [5.0.0] - 2026-12-09
+
+### Added
+- **Unified 3-Step `connect.html` Experience & Legacy Device UI Retirement (`popup.html`, `popup.css`, `popup.js`, `i18n-*.js`, `scripts/package.py`)**:
+  - Removed user-facing legacy `设备` (`#manageDevices` -> `devices.html`) and `Windows 设备` / `设置 Windows` (`#setupWindows` / `#checkDeviceMcp` -> `setup.html`) controls from the extension popup and settings tab, consolidating every Windows Bridge & multi-assistant capability behind the single `#connectComputer` (`connect.html`) flow while retaining internal CI harnesses untouched for `windows-preview-kit` and `native-runtime-tests.yml`.
+  - Moved **"交给 Dot 或 ChatGPT 维护" / Hand off maintenance to Dot or ChatGPT** (`#maintenancePromptCard`) to the bottom of the **Prompt** (`#panel-prompt`) tab with localized EN/ZH 26-tool Windows + SSH + Computer Use + Tunnel handoff copy, collapsible preview, one-click Copy, and `canEdit()`-gated **Use as active prompt** button.
+  - Added header connector health indicator `#connectStatusDot`, Settings `#bridgeStatusCard` (`#bridgeSummaryState`, `#openConnectWizard`), and first-class read-only Bridge/Auto-Heal & MCP Audit viewer `#bridgeLogsCard` in the **Logs** (`#panel-logs`) tab backed by `GET /ext/logs`.
+  - Made `popup.html` and `popup.js` natively CWS-pure (`CWS_PURE_STRIP_FILES = ("background.js", "activity-export.js")`).
+- **Silent Bridge Auto-Heal, YAML 1.2 + Process Fence, Multi-Profile Fleet & First-Class Logs (`bridge/bridge-events.mjs`, `bridge/one-click-engine.mjs`, `bridge/tunnel-supervisor.mjs`, `bridge/streamable-http-server.mjs`, `bridge/windows-bridge-cli.mjs`)**:
+  - Added `bridge/bridge-events.mjs` (`bridge-events.jsonl`, 200-entry sanitized ring buffer) plus `GET /ext/logs`, `GET /api/logs`, and `POST /api/open-pairing` (3-minute one-time pair codes from localhost `/ui`, backward-compatible `ttlMs` in `bridge/extension-pairing.mjs`).
+  - Upgraded `bridge/one-click-engine.mjs` and `bridge/tunnel-supervisor.mjs` with genuine indented YAML 1.2 profile parsing, dual `%LOCALAPPDATA%\state` + `.local\state` health path discovery, strict `windows-full-mcp.mjs` command check, OS process fence (`tunnel-client*` matching `--profile`, `--profile=`, `--profile-file`) so existing elevated instances (`PID 22740`) are recognized and never duplicated, parallel supervision of validated multi-account profiles, fail-closed `readBridgePausedFailClosed()` / `discoverOfficialProfiles()`, async `runOfficialDoctorJsonAsync`, `bootVerifyOnly`, 3s boot verification + 15-minute watchdog in `windows-bridge-cli.mjs`, and dynamic 26-tool tray status in `bridge/AgentContinueBridgeTray.ps1`.
+- **Existing-Bridge Repair Flow & Collapsible Diagnostic Drawer (`connect.html`, `connect.css`, `connect.js`, `background.js`, `activity-export.js`)**:
+  - Added `#detectBridgeBtn` and `#existingBridgeRepairBox` (`#manualPairCodeInput`, `#submitManualPairBtn`, `#openLocalUiLink`) so fresh browser profiles detect a running local Bridge instead of showing `待安装`, plus collapsed-by-default `#diagDrawer` (Doctor checks, Fleet status, Relay summary, Events, Audit, and sanitized `agent-continue-bridge-diagnostics.json` export).
+  - Synchronized `activity-export.js` and `background.js` with `'bridge-heal'` + 6 `'bridge-*'` diagnostic codes, `bridgeClearEpoch` Clear Data race guard, strictly boolean `isBridgePayloadReady`, and active-job badge precedence.
+
+### Security
+- Enforced strict same-port `Origin` verification (`403` on mismatch), zero `CORS` headers, per-response CSPRNG nonce `Content-Security-Policy`, and pure DOM `.textContent` rendering (eliminating `.innerHTML` injection sinks) on `/`, `/ui`, and `/api/*`.
+- Enforced fail-closed Kill Switch parity (`HTTP 423` on `/ext/one-click`, `/ext/repair`, `/api/one-click`, and `/ext/public-endpoint` / `/api/public-endpoint` enablement when paused), immediate `onPauseChanged(true)` supervisor teardown across `/ext/pause`, `/api/pause`, `/ext/revoke`, and `/api/revoke-all`, and expanded secret redaction across `sanitizeAuditString`.
+
 ## [4.8.0] - 2026-12-08
 
 ### Added

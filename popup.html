@@ -12,8 +12,7 @@
     <div class="brand-mark" aria-hidden="true">↻</div>
     <div class="brand"><h1>Agent Continue</h1><p>让工作，继续向前。</p></div>
     <span id="badge" class="badge">未开始</span>
-    <button id="connectComputer" type="button" class="connect-header-btn">连接这台电脑</button>
-    <!-- @cws-device-start --><button id="manageDevices" type="button">设备</button><!-- @cws-device-end -->
+    <button id="connectComputer" type="button" class="connect-header-btn"><span id="connectStatusDot" class="connect-status-dot" hidden aria-hidden="true"></span><span>连接这台电脑</span></button>
     <button id="expand" class="icon-button" aria-label="打开完整控制台" title="打开完整控制台">↗</button>
   </header>
   <div class="workspace">
@@ -85,9 +84,15 @@
           <label for="templateName">将当前提示词另存为</label><div class="inline-field"><input id="templateName" maxlength="80" placeholder="例如：项目持续推进"><button id="saveTemplate">保存</button></div>
           <p class="helper">模板保存正文及队列，不保存目标会话。载入模板不会自动开始发送。</p>
         </section>
+        <section class="card maintenance-card" id="maintenancePromptCard">
+          <div class="section-heading"><h3>交给 Dot 或 ChatGPT 维护</h3><span class="quiet-tag">Windows · SSH · 26 工具</span></div>
+          <p class="helper">隧道打通后，复制或填入下方提示词，让 Dot / ChatGPT 自检并维护本地 Windows 与 SSH 环境。</p>
+          <details class="small-details"><summary>预览交接提示词正文</summary><pre id="maintenancePromptPreview" class="maintenance-preview"></pre></details>
+          <div class="button-row"><button id="copyMaintenancePrompt" type="button" class="primary">复制交接提示词</button><button id="fillMaintenancePrompt" type="button">填入当前提示词</button></div>
+        </section>
       </section>
       <section id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
-        <!-- @cws-device-start --><section class="card"><h3>Windows 设备</h3><p id="deviceMcpState">未观测</p><p id="deviceStartupState">未观测</p><div class="button-row"><button id="checkDeviceMcp" type="button">检查 MCP 与隧道</button><button id="setupWindows" type="button" class="primary">设置 Windows</button></div></section><!-- @cws-device-end -->
+        <section class="card" id="bridgeStatusCard"><h3>本地 Windows 连接器</h3><p id="bridgeSummaryState" class="helper">未配对 · 打开向导 3 步一键打通</p><div class="button-row"><button id="openConnectWizard" type="button" class="primary">打开一键连接向导</button></div></section>
         <section class="card"><h3>Language / 语言</h3><label for="language">界面语言</label><select id="language"><option value="en">English</option><option value="zh_CN">简体中文</option></select></section>
         <div class="panel-intro"><span class="eyebrow">PREFERENCES / 自定义</span><h2>按你的方式运行。</h2></div>
         <section class="support-entry"><h3>开发者与支持</h3><p>Zhentong Ye</p><a class="developer-email" href="mailto:zhentongye2028@u.northwestern.edu">zhentongye2028@u.northwestern.edu</a><p><a href="support.html" target="_blank" rel="noopener">支持与反馈</a> · <a href="https://github.com/1235357/agent-continue" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://www.linkedin.com/in/tony-zhentong-ye/" target="_blank" rel="noopener noreferrer">LinkedIn</a></p></section>
@@ -106,6 +111,18 @@
         <h3>发送阶段诊断</h3><p class="helper">诊断保留最近 20 轮；每轮最多 64 个阶段变化。不含提示词或聊天正文。</p>
         <p id="deliveryDiagnosticHealth" role="status"></p><div id="deliveryDiagnosticList"></div>
         <ol id="logList" class="log-list"></ol><div id="logsEmpty" class="empty-state">任务开始后，运行状态会显示在这里。</div>
+        <section class="card bridge-logs-card" id="bridgeLogsCard">
+          <div class="section-heading"><h3>本机连接器与后台自愈日志</h3><span id="bridgeLogBadge" class="quiet-tag">未配对</span></div>
+          <p id="bridgeLogMeta" class="helper">尚未配对本机连接器。</p>
+          <div id="bridgeLogsUnpaired" class="empty-state">
+            <p id="bridgeLogsEmptyText">打开一键连接向导完成本机连接器配对后，可在此实时查看自愈事件、Doctor 体检与 MCP 审计日志。</p>
+            <button id="openConnectFromLogs" type="button" class="small-button">打开一键连接向导</button>
+          </div>
+          <div id="bridgeLogsBody" hidden>
+            <ol id="bridgeEventList" class="bridge-log-list"></ol>
+            <details class="small-details"><summary>最近 MCP 工具审计记录</summary><ol id="bridgeAuditList" class="bridge-log-list"></ol></details>
+          </div>
+        </section>
         <p><a href="support.html" target="_blank" rel="noopener">支持与反馈</a></p>
         <details class="card help-card"><summary>运行中遇到等待怎么办？</summary><p>默认到点打断并发送；只有开启“等待 Agent 空闲”才因 Agent 忙碌等待。发送前会替换未发送文字并移除待发送附件。输入框重绘、重新挂载或发送按钮暂不可用时，任务可在原绑定会话中继续准备和检查；仅在明确未提交时自动重试发送，不会改向其他会话发送；无法确认原会话时不发送。手动暂停优先，但无法撤回已提交的操作。发送轮终态未知时，任务会自动暂停，无论是否记录到提交；未知不代表服务端未接受。回复检查结果未知时会继续等待，不属于发送轮未知。请先检查目标会话，再决定是否继续原任务；继续可能重发并造成重复。</p><p>暂停时，在途 MAIN 页面提交可能保留许可截止时间作为栅栏，暂时阻止开始或继续任务；清空数据后也可能保留。截止时间到期不证明消息未发送，也无法撤回已发出的操作；请先检查会话。</p><p>浏览器和电脑必须运行，并保持目标会话已登录。浏览器重启后的恢复取决于原目标页可用性，且不会覆盖手动暂停。</p><p>快捷键 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Y</kbd> 可暂停或继续；可在浏览器扩展快捷键页面修改。</p></details>
       </section>

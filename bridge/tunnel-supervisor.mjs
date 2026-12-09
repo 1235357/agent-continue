@@ -1,6 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import {
+  discoverOfficialProfiles,
+  inspectOfficialProfile,
+  inspectRunningTunnelProcesses,
+  probeTunnelLoopbackHealth,
+  readBridgePausedFailClosed,
+  resolveHealthUrlCandidates,
+  resolveProfileDir,
+} from './one-click-engine.mjs';
+import { sanitizeAuditString } from './mcp-security.mjs';
 
 const QUICK_TUNNEL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
 
@@ -96,16 +106,56 @@ export async function startTunnelSupervisor(options = {}) {
   const detected = options.detected ?? detectAvailableTransports(options);
   const runSpawn = options.spawn ?? spawn;
   const runSpawnSync = options.spawnSync ?? spawnSync;
+  const dataDir = options.dataDir || null;
+  const onEvent = typeof options.onEvent === 'function' ? options.onEvent : () => {};
+  const checkPaused = () => Boolean(options.paused === true)
+    || Boolean(typeof options.isPaused === 'function' && options.isPaused())
+    || (dataDir ? readBridgePausedFailClosed(dataDir) : false);
   let child = null;
   let stopped = false;
+
+  function createPausedStandbyHandle(standbyMode, baseUrl = `http://127.0.0.1:${port}`) {
+    const info = {
+      mode: standbyMode,
+      baseUrl,
+      detail: 'Tunnel paused by Kill Switch; click Resume to start.',
+    };
+    onUpdate(info);
+    return {
+      info,
+      getHealth: () => ({
+        ready: false,
+        reachable: false,
+        mcpState: 'not_observed',
+        healthy: false,
+        paused: checkPaused(),
+        managed: false,
+        restarts: 0,
+        profile: options.openaiProfile || null,
+        checkedAt: Date.now(),
+      }),
+      getFleetStatus: () => ({ totalProfiles: 0, healthyProfiles: 0, managedChildren: 0, profiles: [] }),
+      stopManagedOnlyForPause() {},
+      async stop() { stopped = true; },
+    };
+  }
 
   if (mode === 'local' || !mode) {
     const info = { mode: 'local', baseUrl: `http://127.0.0.1:${port}`, detail: 'Loopback only (use Tailscale Funnel, Cloudflare Tunnel, or OpenAI tunnel-client for remote ChatGPT/Dot access).' };
     onUpdate(info);
-    return { info, async stop() { stopped = true; } };
+    return {
+      info,
+      getHealth: () => ({ ready: true, reachable: true, mcpState: 'not_applicable', healthy: true, managed: false, restarts: 0, profile: null, checkedAt: Date.now() }),
+      getFleetStatus: () => ({ totalProfiles: 0, healthyProfiles: 0, managedChildren: 0, profiles: [] }),
+      stopManagedOnlyForPause() {},
+      async stop() { stopped = true; },
+    };
   }
 
   if (mode === 'tailscale') {
+    if (checkPaused()) {
+      return createPausedStandbyHandle('tailscale');
+    }
     const exe = detected.tailscale?.path;
     if (!exe) {
       throw new Error('tailscale_not_installed: Install Tailscale (winget install Tailscale.Tailscale) and sign in.');
@@ -117,13 +167,16 @@ export async function startTunnelSupervisor(options = {}) {
     }
     const funnelRes = runSpawnSync(exe, ['funnel', '--bg', `http://127.0.0.1:${port}`], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
     if (funnelRes.status !== 0) {
-      throw new Error(`tailscale_funnel_failed: ${(funnelRes.stderr || funnelRes.stdout || '').trim().slice(0, 240)}`);
+      throw new Error(`tailscale_funnel_failed: ${sanitizeAuditString((funnelRes.stderr || funnelRes.stdout || '').trim(), 240)}`);
     }
     const baseUrl = `https://${dnsName}`;
     const info = { mode: 'tailscale', baseUrl, detail: 'Tailscale Funnel (native Windows Service, persists across reboots)' };
     onUpdate(info);
     return {
       info,
+      getHealth: () => ({ ready: true, reachable: true, mcpState: 'not_applicable', healthy: true, managed: false, restarts: 0, profile: null, checkedAt: Date.now() }),
+      getFleetStatus: () => ({ totalProfiles: 0, healthyProfiles: 0, managedChildren: 0, profiles: [] }),
+      stopManagedOnlyForPause() {},
       async stop() {
         stopped = true;
         // Intentionally leave tailscale funnel --bg configured so reboot recovery remains active unless explicitly reset.
@@ -132,6 +185,9 @@ export async function startTunnelSupervisor(options = {}) {
   }
 
   if (mode === 'cloudflare') {
+    if (checkPaused()) {
+      return createPausedStandbyHandle('cloudflare');
+    }
     const exe = detected.cloudflared?.path;
     if (!exe) {
       throw new Error('cloudflared_not_installed: Install Cloudflare Tunnel (winget install Cloudflare.cloudflared).');
@@ -153,6 +209,9 @@ export async function startTunnelSupervisor(options = {}) {
       onUpdate(info);
       return {
         info,
+        getHealth: () => ({ ready: Boolean(child && !stopped), reachable: true, mcpState: 'not_applicable', healthy: Boolean(child && !stopped), managed: Boolean(child), restarts: 0, profile: null, checkedAt: Date.now() }),
+        getFleetStatus: () => ({ totalProfiles: 0, healthyProfiles: 0, managedChildren: child ? 1 : 0, profiles: [] }),
+        stopManagedOnlyForPause() { try { child?.kill(); } catch { /* ignore */ } child = null; },
         async stop() {
           stopped = true;
           try { child?.kill(); } catch { /* ignore */ }
@@ -195,6 +254,9 @@ export async function startTunnelSupervisor(options = {}) {
     onUpdate(info);
     return {
       info,
+      getHealth: () => ({ ready: Boolean(child && !stopped), reachable: true, mcpState: 'not_applicable', healthy: Boolean(child && !stopped), managed: Boolean(child), restarts: 0, profile: null, checkedAt: Date.now() }),
+      getFleetStatus: () => ({ totalProfiles: 0, healthyProfiles: 0, managedChildren: child ? 1 : 0, profiles: [] }),
+      stopManagedOnlyForPause() { try { child?.kill(); } catch { /* ignore */ } child = null; },
       async stop() {
         stopped = true;
         try { child?.kill(); } catch { /* ignore */ }
@@ -207,157 +269,434 @@ export async function startTunnelSupervisor(options = {}) {
     const profile = options.openaiProfile || 'private-research';
     const env = options.env ?? process.env;
     const platform = options.platform ?? process.platform;
-    const profileDir = options.profileDir || (platform === 'win32' && env.APPDATA
-      ? path.join(env.APPDATA, 'tunnel-client')
-      : path.join(env.HOME || '', '.config', 'tunnel-client'));
-    const policyFilePath = options.policyFilePath || (options.dataDir ? path.join(options.dataDir, 'bridge-policy.json') : null);
+    const profileDir = options.profileDir || resolveProfileDir(env, platform);
+    const policyFilePath = options.policyFilePath || (dataDir ? path.join(dataDir, 'bridge-policy.json') : null);
     let activeExe = options.tunnelClientPath || detected.openai?.path || null;
 
-    const readHealthUrlFile = () => {
-      try {
-        const p = path.join(profileDir, `${profile}.yaml`);
-        if (!fs.existsSync(p)) return null;
-        const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
-        return parsed?.health?.url_file || null;
-      } catch {
-        return null;
-      }
-    };
-
-    const isLoopbackReady = async () => {
-      const urlFile = readHealthUrlFile();
-      if (!urlFile || !fs.existsSync(urlFile) || typeof fetchImpl !== 'function') return false;
-      try {
-        const base = fs.readFileSync(urlFile, 'utf8').trim().replace(/\/+$/, '');
-        if (!/^http:\/\/127\.0\.0\.1:\d+$/i.test(base)) return false;
-        const r = await fetchImpl(`${base}/readyz`, { signal: AbortSignal.timeout(2500) });
-        return Boolean(r && r.ok);
-      } catch {
-        return false;
-      }
-    };
-
-    const profileExists = () => fs.existsSync(path.join(profileDir, `${profile}.yaml`));
-    let restartTimer = null;
+    const slots = new Map();
     let healthTimer = null;
-    let backoffMs = options.initialBackoffMs ?? 3000;
+    const initialBackoffMs = options.initialBackoffMs ?? 3000;
     const maxBackoffMs = options.maxBackoffMs ?? 30000;
-    let restartCount = 0;
 
-    const emitState = (detail, extra = {}) => {
+    function normPathKey(p) {
+      if (!p) return '';
+      const resolved = path.resolve(p);
+      return platform === 'win32' ? resolved.toLowerCase() : resolved;
+    }
+
+    function createEmptySlot(alias, meta = {}) {
+      return {
+        alias,
+        tunnelId: meta.tunnelId || null,
+        valid: Boolean(meta.valid),
+        paused: Boolean(meta.paused),
+        hasFullMcp: Boolean(meta.hasFullMcp),
+        initGateEnabled: Boolean(meta.initGateEnabled),
+        isPrimary: alias === profile,
+        healthUrlCandidates: meta.healthUrlCandidates || resolveHealthUrlCandidates(alias, meta.healthUrlFile || null, { env, platform }),
+        child: null,
+        restartTimer: null,
+        backoffMs: initialBackoffMs,
+        consecutiveFailures: 0,
+        restarts: 0,
+        ready: false,
+        reachable: false,
+        mcpState: 'not_observed',
+        healthy: false,
+        managed: false,
+        lastAnnouncedHealthy: null,
+        checkedAt: null,
+        busy: false,
+      };
+    }
+
+    function refreshFleetRegistry() {
+      const discovered = discoverOfficialProfiles({ profileDir, env, platform });
+      const byAlias = new Map(discovered.map(p => [p.alias, p]));
+      if (!slots.has(profile)) {
+        const primaryMeta = byAlias.get(profile) || inspectOfficialProfile({ profile, profileDir, env, platform });
+        slots.set(profile, createEmptySlot(profile, primaryMeta));
+      } else {
+        const pMeta = byAlias.get(profile) || inspectOfficialProfile({ profile, profileDir, env, platform });
+        const primarySlot = slots.get(profile);
+        primarySlot.tunnelId = pMeta.tunnelId || null;
+        primarySlot.valid = Boolean(pMeta.valid);
+        primarySlot.paused = Boolean(pMeta.paused);
+        primarySlot.hasFullMcp = Boolean(pMeta.hasFullMcp);
+        primarySlot.initGateEnabled = Boolean(pMeta.initGateEnabled);
+        primarySlot.healthUrlCandidates = pMeta.healthUrlCandidates || primarySlot.healthUrlCandidates;
+      }
+      for (const p of discovered) {
+        if (!slots.has(p.alias)) {
+          slots.set(p.alias, createEmptySlot(p.alias, p));
+        } else {
+          const s = slots.get(p.alias);
+          s.tunnelId = p.tunnelId || null;
+          s.valid = Boolean(p.valid);
+          s.paused = Boolean(p.paused);
+          s.hasFullMcp = Boolean(p.hasFullMcp);
+          s.initGateEnabled = Boolean(p.initGateEnabled);
+          s.healthUrlCandidates = p.healthUrlCandidates || s.healthUrlCandidates;
+        }
+      }
+    }
+
+    function emitPrimaryState(detail, extra = {}) {
+      const cleanDetail = sanitizeAuditString(detail, 240);
       onUpdate({
         mode: 'openai',
         baseUrl: `http://127.0.0.1:${port}`,
-        detail,
+        detail: cleanDetail,
         profile,
-        restarts: restartCount,
+        restarts: slots.get(profile)?.restarts || 0,
         ...extra,
       });
-    };
+    }
 
-    const spawnManagedClient = () => {
-      if (stopped) return;
-      if (!activeExe) {
-        emitState(`OpenAI Official Tunnel awaiting binary (click One-Click Auto-Setup in /ui).`);
+    function canAutoSuperviseSlot(slot) {
+      if (stopped || checkPaused() || slot.paused) return false;
+      if (!activeExe || !fs.existsSync(path.join(profileDir, `${slot.alias}.yaml`))) return false;
+      if (slot.isPrimary) return true;
+      if (!slot.valid || !slot.hasFullMcp || !slot.tunnelId) return false;
+      // Ensure distinct tunnel_id & health_url_file from higher-priority/primary active slots
+      const seenTunnels = new Set();
+      const seenUrls = new Set();
+      for (const other of slots.values()) {
+        if (other.alias === slot.alias) continue;
+        if (other.isPrimary || other.healthy || other.child) {
+          if (other.tunnelId) seenTunnels.add(other.tunnelId);
+          for (const u of other.healthUrlCandidates || []) {
+            seenUrls.add(normPathKey(u));
+          }
+        }
+      }
+      if (seenTunnels.has(slot.tunnelId)) return false;
+      if (slot.healthUrlCandidates?.[0] && seenUrls.has(normPathKey(slot.healthUrlCandidates[0]))) return false;
+      return true;
+    }
+
+    function spawnSlotChild(slot, runningProcs) {
+      if (!canAutoSuperviseSlot(slot) || slot.child) return;
+      if (runningProcs?.ok && runningProcs.entries.some(e => e.alias === slot.alias)) {
+        slot.managed = false;
         return;
       }
-      if (!profileExists()) {
-        emitState(`OpenAI Official Tunnel awaiting profile '${profile}' (enter Tunnel ID & API Key in /ui).`);
-        return;
-      }
-      if (child) return;
       const spawnEnv = policyFilePath ? { ...env, AC_BRIDGE_POLICY_FILE: policyFilePath } : env;
-      child = runSpawn(activeExe, ['run', '--profile-dir', profileDir, '--profile', profile, '--log.file', ''], {
+      const proc = runSpawn(activeExe, ['run', '--profile-dir', profileDir, '--profile', slot.alias, '--log.file', ''], {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         env: spawnEnv,
       });
-      emitState(`OpenAI Official Secure MCP Tunnel active (profile: ${profile}, OS watchdog supervised).`, { healthy: true });
-      child.once('exit', code => {
-        child = null;
-        if (stopped) return;
-        restartCount += 1;
-        const delay = backoffMs;
-        backoffMs = Math.min(maxBackoffMs, Math.round(backoffMs * 1.8));
-        emitState(`OpenAI tunnel-client exited (code ${code}); auto-reconnecting in ${Math.round(delay / 1000)}s (attempt #${restartCount}).`, { healthy: false });
-        restartTimer = setTimeout(async () => {
-          restartTimer = null;
-          if (stopped) return;
-          if (await isLoopbackReady()) {
-            backoffMs = options.initialBackoffMs ?? 3000;
-            emitState(`OpenAI Official Secure MCP Tunnel healthy (profile: ${profile}, watchdog monitoring).`, { healthy: true });
-            return;
-          }
-          spawnManagedClient();
-        }, delay);
-        restartTimer.unref?.();
+      slot.child = proc;
+      slot.managed = true;
+      slot.healthy = true;
+      slot.ready = true;
+      if (slot.isPrimary) {
+        emitPrimaryState(`OpenAI Official Secure MCP Tunnel active (profile: ${slot.alias}, OS watchdog supervised).`, { healthy: true });
+      }
+      onEvent({
+        level: 'info',
+        category: slot.isPrimary ? 'tunnel' : 'fleet',
+        code: slot.isPrimary ? 'tunnel_started' : 'fleet_tunnel_started',
+        message: `Supervised OpenAI tunnel started for profile '${slot.alias}'.`,
       });
-    };
+      proc.once('exit', code => {
+        if (slot.child === proc) slot.child = null;
+        if (stopped || checkPaused() || slot.paused) {
+          slot.healthy = false;
+          slot.ready = false;
+          slot.managed = false;
+          return;
+        }
+        slot.restarts += 1;
+        const delay = slot.backoffMs;
+        slot.backoffMs = Math.min(maxBackoffMs, Math.round(slot.backoffMs * 1.8));
+        if (slot.isPrimary) {
+          emitPrimaryState(`OpenAI tunnel-client exited (code ${code}); auto-reconnecting in ${Math.round(delay / 1000)}s (attempt #${slot.restarts}).`, { healthy: false });
+        }
+        onEvent({
+          level: 'warn',
+          category: slot.isPrimary ? 'tunnel' : 'fleet',
+          code: 'tunnel_exited',
+          message: `Tunnel '${slot.alias}' exited (code ${code}); scheduling reconnect in ${Math.round(delay / 1000)}s.`,
+        });
+        if (slot.restartTimer) clearTimeout(slot.restartTimer);
+        slot.restartTimer = setTimeout(async () => {
+          slot.restartTimer = null;
+          if (stopped || checkPaused() || slot.paused || slot.busy) return;
+          slot.busy = true;
+          try {
+            const h = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
+            const procs = inspectRunningTunnelProcesses({ platform, env, inspectProcesses: options.inspectProcesses, spawnSync: runSpawnSync });
+            const hasExt = procs.ok && procs.entries.some(e => e.alias === slot.alias);
+            if (h.ready || hasExt) {
+              slot.ready = h.ready;
+              slot.reachable = h.reachable;
+              slot.mcpState = h.mcpState;
+              slot.healthy = h.ready;
+              slot.managed = Boolean(slot.child);
+              slot.backoffMs = initialBackoffMs;
+              slot.consecutiveFailures = 0;
+              if (slot.isPrimary) {
+                emitPrimaryState(`OpenAI Official Secure MCP Tunnel healthy (profile: ${slot.alias}, watchdog monitoring).`, { healthy: h.ready });
+              }
+              return;
+            }
+            spawnSlotChild(slot, procs);
+          } finally {
+            slot.busy = false;
+          }
+        }, delay);
+        slot.restartTimer.unref?.();
+      });
+    }
 
-    const alreadyHealthy = await isLoopbackReady();
-    if (alreadyHealthy) {
-      emitState(`OpenAI Official Secure MCP Tunnel healthy (profile: ${profile}, watchdog monitoring).`, { healthy: true });
-    } else if (!activeExe) {
-      emitState('OpenAI Official Tunnel ready for 1-click auto-install in /ui (no manual download needed).', { healthy: false });
-    } else if (!profileExists()) {
-      emitState(`OpenAI Official Tunnel ready for initial Tunnel ID & API Key in /ui (profile: ${profile}).`, { healthy: false });
-    } else {
-      spawnManagedClient();
+    async function probeAndMaintainSlot(slot, runningProcs, { isStartup = false } = {}) {
+      if (stopped || slot.busy) return;
+      slot.busy = true;
+      try {
+        const h = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
+        slot.ready = h.ready;
+        slot.reachable = h.reachable;
+        slot.mcpState = h.mcpState;
+        slot.checkedAt = Date.now();
+        const hasProc = Boolean(slot.child) || Boolean(runningProcs?.ok && runningProcs.entries.some(e => e.alias === slot.alias));
+
+        if (h.ready) {
+          slot.healthy = true;
+          slot.managed = Boolean(slot.child);
+          slot.consecutiveFailures = 0;
+          slot.backoffMs = initialBackoffMs;
+          if (slot.lastAnnouncedHealthy !== true) {
+            slot.lastAnnouncedHealthy = true;
+            if (slot.isPrimary) {
+              emitPrimaryState(`OpenAI Official Secure MCP Tunnel healthy (profile: ${slot.alias}, watchdog monitoring).`, { healthy: true });
+            }
+            if (!isStartup) {
+              onEvent({
+                level: 'info',
+                category: slot.isPrimary ? 'tunnel' : 'fleet',
+                code: 'tunnel_healthy',
+                message: `Tunnel '${slot.alias}' health restored (/readyz 200).`,
+              });
+            }
+          }
+          return;
+        }
+
+        slot.healthy = false;
+        if (checkPaused() || slot.paused) {
+          if (slot.child) {
+            try { slot.child.kill(); } catch { /* ignore */ }
+            slot.child = null;
+          }
+          slot.managed = false;
+          return;
+        }
+
+        if (hasProc) {
+          // Existing external or starting process already running; do not duplicate.
+          slot.managed = Boolean(slot.child);
+          return;
+        }
+
+        slot.consecutiveFailures += 1;
+        if (!isStartup && slot.consecutiveFailures < 2) {
+          return;
+        }
+        if (slot.lastAnnouncedHealthy === true) {
+          slot.lastAnnouncedHealthy = false;
+          if (slot.isPrimary) {
+            emitPrimaryState(`OpenAI tunnel heartbeat missed; OS watchdog auto-healing '${slot.alias}'...`, { healthy: false });
+          }
+          onEvent({
+            level: 'warn',
+            category: slot.isPrimary ? 'tunnel' : 'fleet',
+            code: 'tunnel_unhealthy',
+            message: `Tunnel '${slot.alias}' heartbeat missed; attempting watchdog recovery.`,
+          });
+        }
+        if (!slot.restartTimer && canAutoSuperviseSlot(slot)) {
+          if (!isStartup) slot.restarts += 1;
+          spawnSlotChild(slot, runningProcs);
+        }
+      } finally {
+        slot.busy = false;
+      }
+    }
+
+    refreshFleetRegistry();
+    const initialProcs = inspectRunningTunnelProcesses({ platform, env, inspectProcesses: options.inspectProcesses, spawnSync: runSpawnSync });
+    for (const slot of slots.values()) {
+      await probeAndMaintainSlot(slot, initialProcs, { isStartup: true });
+    }
+    const primarySlotInit = slots.get(profile);
+    if (checkPaused()) {
+      emitPrimaryState(`OpenAI Official Tunnel paused by Kill Switch (profile: ${profile}).`, { healthy: false });
+    } else if (!primarySlotInit?.healthy) {
+      if (!activeExe) {
+        emitPrimaryState('OpenAI Official Tunnel awaiting binary (connect via Agent Continue extension).', { healthy: false });
+      } else if (!fs.existsSync(path.join(profileDir, `${profile}.yaml`))) {
+        emitPrimaryState(`OpenAI Official Tunnel awaiting profile '${profile}' (configure via Agent Continue extension).`, { healthy: false });
+      }
     }
 
     const healthIntervalMs = options.healthIntervalMs ?? 30000;
     if (healthIntervalMs > 0) {
       healthTimer = setInterval(async () => {
-        if (stopped || restartTimer) return;
-        const ok = await isLoopbackReady();
-        if (ok) {
-          backoffMs = options.initialBackoffMs ?? 3000;
-          emitState(`OpenAI Official Secure MCP Tunnel active (profile: ${profile}, OS watchdog verified).`, { healthy: true });
-          return;
-        }
-        if (!child && activeExe && profileExists()) {
-          restartCount += 1;
-          emitState(`OpenAI tunnel heartbeat missed; OS watchdog auto-healing '${profile}'...`, { healthy: false });
-          spawnManagedClient();
+        if (stopped) return;
+        refreshFleetRegistry();
+        const procs = inspectRunningTunnelProcesses({ platform, env, inspectProcesses: options.inspectProcesses, spawnSync: runSpawnSync });
+        for (const slot of slots.values()) {
+          if (slot.restartTimer) continue;
+          await probeAndMaintainSlot(slot, procs, { isStartup: false });
         }
       }, healthIntervalMs);
       healthTimer.unref?.();
     }
 
+    const getHealth = () => {
+      const p = slots.get(profile);
+      return {
+        ready: Boolean(p?.ready),
+        reachable: Boolean(p?.reachable),
+        mcpState: p?.mcpState || 'not_observed',
+        healthy: Boolean(p?.healthy),
+        paused: checkPaused() || Boolean(p?.paused),
+        managed: Boolean(p?.managed),
+        restarts: p?.restarts || 0,
+        profile,
+        checkedAt: p?.checkedAt ?? null,
+      };
+    };
+
+    const getFleetStatus = () => {
+      const list = [...slots.values()].map(s => ({
+        alias: s.alias,
+        tunnelId: s.tunnelId || null,
+        valid: Boolean(s.valid),
+        paused: Boolean(s.paused),
+        hasFullMcp: Boolean(s.hasFullMcp),
+        initGateEnabled: Boolean(s.initGateEnabled),
+        ready: Boolean(s.ready),
+        reachable: Boolean(s.reachable),
+        mcpState: s.mcpState || 'not_observed',
+        healthy: Boolean(s.healthy),
+        managed: Boolean(s.managed),
+        restarts: s.restarts || 0,
+        isPrimary: Boolean(s.isPrimary),
+      }));
+      const healthyProfiles = list.filter(item => item.healthy).length;
+      const managedChildren = list.filter(item => item.managed).length;
+      return {
+        totalProfiles: list.length,
+        healthyProfiles,
+        managedChildren,
+        profiles: list,
+      };
+    };
+
+    const stopManagedOnlyForPause = () => {
+      for (const slot of slots.values()) {
+        if (slot.restartTimer) {
+          clearTimeout(slot.restartTimer);
+          slot.restartTimer = null;
+        }
+        if (slot.child) {
+          const proc = slot.child;
+          slot.child = null;
+          slot.managed = false;
+          slot.healthy = false;
+          slot.ready = false;
+          try { proc.kill(); } catch { /* ignore */ }
+        }
+      }
+      emitPrimaryState(`OpenAI Official Tunnel paused by Kill Switch (profile: ${profile}).`, { healthy: false });
+    };
+
     const info = {
       mode: 'openai',
       baseUrl: `http://127.0.0.1:${port}`,
-      detail: alreadyHealthy
+      detail: primarySlotInit?.healthy
         ? `OpenAI Official Secure MCP Tunnel active (profile: ${profile}, OS watchdog monitoring).`
         : `OpenAI Official Secure MCP Tunnel (profile: ${profile}, OS watchdog supervised).`,
     };
+
     return {
       info,
+      getHealth,
+      getFleetStatus,
+      stopManagedOnlyForPause,
       async restart(nextOpts = {}) {
         if (nextOpts.tunnelClientPath) activeExe = nextOpts.tunnelClientPath;
-        if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
-        if (child) {
-          const prev = child;
-          child = null;
-          try { prev.kill(); } catch { /* ignore */ }
-          await new Promise(r => setTimeout(r, 600));
+        if (stopped || checkPaused()) {
+          stopManagedOnlyForPause();
+          return { healthy: false, paused: checkPaused() };
         }
-        backoffMs = options.initialBackoffMs ?? 3000;
-        if (!(await isLoopbackReady())) {
-          spawnManagedClient();
-          for (let i = 0; i < 12; i++) {
-            await new Promise(r => setTimeout(r, 500));
-            if (await isLoopbackReady()) break;
+        refreshFleetRegistry();
+        const targetAlias = (typeof nextOpts.targetProfile === 'string' && nextOpts.targetProfile.trim())
+          ? nextOpts.targetProfile.trim()
+          : profile;
+        if (!slots.has(targetAlias)) {
+          slots.set(targetAlias, createEmptySlot(targetAlias, inspectOfficialProfile({ profile: targetAlias, profileDir, env, platform })));
+        }
+        const slot = slots.get(targetAlias);
+        if (slot.restartTimer) { clearTimeout(slot.restartTimer); slot.restartTimer = null; }
+        // Acquire mutex before restarting to prevent race with healthTimer
+        while (slot.busy) {
+          await new Promise(r => setTimeout(r, 50));
+        }
+        slot.busy = true;
+        try {
+          if (slot.child) {
+            const prev = slot.child;
+            slot.child = null;
+            slot.managed = false;
+            try { prev.kill(); } catch { /* ignore */ }
+            await new Promise(r => setTimeout(r, 600));
           }
+          slot.backoffMs = initialBackoffMs;
+          slot.consecutiveFailures = 0;
+          const procs = inspectRunningTunnelProcesses({ platform, env, inspectProcesses: options.inspectProcesses, spawnSync: runSpawnSync });
+          const preHealth = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
+          if (preHealth.ready) {
+            slot.ready = true;
+            slot.reachable = true;
+            slot.mcpState = preHealth.mcpState;
+            slot.healthy = true;
+            slot.checkedAt = Date.now();
+            return { healthy: true };
+          }
+          if (!checkPaused() && canAutoSuperviseSlot(slot)) {
+            spawnSlotChild(slot, procs);
+            for (let i = 0; i < 12; i++) {
+              await new Promise(r => setTimeout(r, 500));
+              const h = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
+              if (h.ready) {
+                slot.ready = true;
+                slot.reachable = true;
+                slot.mcpState = h.mcpState;
+                slot.healthy = true;
+                slot.checkedAt = Date.now();
+                return { healthy: true };
+              }
+            }
+          }
+          return { healthy: false };
+        } finally {
+          slot.busy = false;
         }
-        return { healthy: await isLoopbackReady() };
       },
       async stop() {
         stopped = true;
-        if (restartTimer) clearTimeout(restartTimer);
         if (healthTimer) clearInterval(healthTimer);
-        try { child?.kill(); } catch { /* ignore */ }
-        child = null;
+        for (const slot of slots.values()) {
+          if (slot.restartTimer) clearTimeout(slot.restartTimer);
+          if (slot.child) {
+            try { slot.child.kill(); } catch { /* ignore */ }
+            slot.child = null;
+          }
+        }
       },
     };
   }

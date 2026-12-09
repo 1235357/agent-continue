@@ -74,15 +74,23 @@ export function loadAllowedExtensionOrigins(dataDir, baseOrigins = ALLOWED_EXTEN
   return allowed;
 }
 
-export function writePairCodeFile(dataDir, pairCode, nowMs = Date.now()) {
+export function writePairCodeFile(dataDir, pairCode, nowOrOptions = Date.now(), extraOptions = {}) {
   const clean = typeof pairCode === 'string' ? pairCode.trim() : '';
   if (clean.length < 16 || clean.length > 256) {
     throw new Error('invalid_pair_code');
   }
+  const hasOptsObj = nowOrOptions !== null && typeof nowOrOptions === 'object';
+  const rawNow = hasOptsObj ? nowOrOptions.nowMs : nowOrOptions;
+  const nowMs = Number.isFinite(rawNow) ? Number(rawNow) : Date.now();
+  const rawTtl = hasOptsObj ? nowOrOptions.ttlMs : extraOptions?.ttlMs;
+  const ttlMs = (Number.isFinite(rawTtl) && rawTtl >= 1000)
+    ? Math.min(Math.round(rawTtl), PAIRING_TTL_MS)
+    : PAIRING_TTL_MS;
   const pairingPath = path.join(dataDir, PAIRING_FILENAME);
   atomicWritePrivateJson(pairingPath, {
     codeSha256: hashSecretSha256(clean),
-    createdAt: Number(nowMs),
+    createdAt: nowMs,
+    ...(ttlMs < PAIRING_TTL_MS ? { ttlMs } : {}),
   });
   return pairingPath;
 }
@@ -112,9 +120,12 @@ export function createExtensionPairing(options = {}) {
     const createdAt = parseTimestampMs(raw.createdAt);
     if (!/^[a-f0-9]{64}$/i.test(codeSha256) || !Number.isFinite(createdAt)) return null;
     const currentNow = now();
+    const effectiveTtlMs = (Number.isFinite(raw.ttlMs) && raw.ttlMs >= 1000)
+      ? Math.min(raw.ttlMs, PAIRING_TTL_MS)
+      : PAIRING_TTL_MS;
     if (createdAt > currentNow + 60_000) return null;
-    if (currentNow - createdAt > PAIRING_TTL_MS) return null;
-    return { codeSha256, createdAt };
+    if (currentNow - createdAt > effectiveTtlMs) return null;
+    return { codeSha256, createdAt, ttlMs: effectiveTtlMs };
   }
 
   function readTokenRecords() {

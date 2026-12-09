@@ -8,7 +8,7 @@ const EVENTS = new Set([
   'draft', 'unknown', 'blocked', 'error', 'restored', 'recovered', 'unconfirmed',
   'reply-complete', 'limit-reached', 'queue-complete', 'marker-reached',
   'target-closed', 'quiet', 'skipped', 'done', 'stopped', 'browser-restored',
-  'interrupted', 'cancelled', 'ready', 'replaced', 'scheduler-error', 'timing-diagnostics', 'auto-allowed', 'takeover-replied', 'exception-detected',
+  'interrupted', 'cancelled', 'ready', 'replaced', 'scheduler-error', 'timing-diagnostics', 'auto-allowed', 'takeover-replied', 'exception-detected', 'bridge-heal',
 ]);
 const DIAGNOSTICS = new Set([
   'adapter-result', 'execution-exception', 'execution-timeout', 'no-valid-result', 'existing-draft',
@@ -21,6 +21,7 @@ const DIAGNOSTICS = new Set([
   'target-replaced', 'session-expired', 'activation-interrupted', 'pause-restored', 'alarm-unavailable',
   'pause-unconfirmed', 'target-closed', 'target-changed', 'task-started', 'task-resumed',
   'browser-session-restored', 'rebound-tab', 'worker-interrupted', 'reply-check-complete', 'unknown-modal', 'oauth-popup', 'native-bridge',
+  'bridge-healthy', 'bridge-degraded', 'bridge-unreachable', 'bridge-repaired', 'bridge-repair-failed', 'bridge-paused',
 ]);
 const TARGET_KINDS = new Set(['dot', 'chatgpt', 'gemini', 'claude']);
 const RUN_KINDS = new Set(['send', 'takeover-reply', 'reply-check', 'approval-check', 'check']);

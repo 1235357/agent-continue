@@ -1,6 +1,6 @@
-# Chrome Web Store Pure Listing Copy (v4.8.0 — Single-Purpose Edition)
+# Chrome Web Store Pure Listing Copy (v5.0.0 — Single-Purpose Edition)
 
-Use this listing copy together with **`agent-continue-4.8.0-cws-store.zip`** (built by `python scripts/package.py --cws-pure`).
+Use this listing copy together with **`agent-continue-5.0.0-cws-store.zip`** (built by `python scripts/package.py --cws-pure`).
 
 ## Single Purpose Statement (Chrome Web Store Privacy Tab)
 Schedule and send user-authored prompts to a single user-selected ChatGPT, Your dot, or optionally authorized Google Gemini / Anthropic Claude web conversation, with local prompt queues, pause/resume controls, and optional routine confirmation assistance.
@@ -19,7 +19,7 @@ Schedule your own prompts in a chosen ChatGPT or Your dot conversation. Repeat a
 
 Key features:
 - Background scheduled sending without switching tabs or touching your system clipboard.
-- Prompt queue (loop or run once), local templates, quiet hours, and optional unlimited progression mode.
+- **Prompt queue, local templates & handoff card**: Repeat or run queues once, save local templates, and copy or fill a localized 26-tool maintenance handoff prompt at the bottom of the Prompt tab; plus live connector/auto-heal logs on the Logs tab when paired.
 - Optional off-by-default controls for routine tool confirmations (pausing automatically on sign-in, OAuth, or CAPTCHA challenges).
 - Supports English and Simplified Chinese interfaces with Light and Dark themes.
 - 100% local in your browser: no developer backend, no analytics, no telemetry.

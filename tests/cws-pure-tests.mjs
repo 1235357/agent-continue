@@ -77,6 +77,8 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
       hasSetupWindows: Boolean(document.getElementById('setupWindows')),
       hasCheckDeviceMcp: Boolean(document.getElementById('checkDeviceMcp')),
       hasConnectComputer: Boolean(document.getElementById('connectComputer')),
+      hasMaintenanceCard: Boolean(document.getElementById('maintenancePromptCard')),
+      hasBridgeLogsCard: Boolean(document.getElementById('bridgeLogsCard')),
       hasStartBtn: Boolean(document.getElementById('start')),
       hasUnlimitedBtn: Boolean(document.getElementById('enableUnlimitedMode')),
       overflowX: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
@@ -85,6 +87,8 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
     assert.equal(domAudit.hasSetupWindows, false);
     assert.equal(domAudit.hasCheckDeviceMcp, false);
     assert.equal(domAudit.hasConnectComputer, true);
+    assert.equal(domAudit.hasMaintenanceCard, true);
+    assert.equal(domAudit.hasBridgeLogsCard, true);
     assert.equal(domAudit.hasStartBtn, true);
     assert.equal(domAudit.hasUnlimitedBtn, true);
     assert.equal(domAudit.overflowX, 0);
@@ -120,15 +124,22 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
     await page.waitForSelector('#copyInstallBtn', { timeout: 10000 });
     const connectDesktopAudit = await page.evaluate(() => {
       const cleaned = (document.body.innerText || '').replace(/简体中文/g, '');
+      const drawer = document.getElementById('diagDrawer');
       return {
         hasCjk: /[\u4e00-\u9fff]/.test(cleaned),
         overflowX: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
         hasCopyBtn: Boolean(document.getElementById('copyInstallBtn')),
+        hasDetectBtn: Boolean(document.getElementById('detectBridgeBtn')),
         hasConfigureBtn: Boolean(document.getElementById('configureBtn')),
+        hasDrawer: Boolean(drawer),
+        drawerOpen: Boolean(drawer?.open),
       };
     });
     assert.equal(connectDesktopAudit.hasCopyBtn, true);
+    assert.equal(connectDesktopAudit.hasDetectBtn, true);
     assert.equal(connectDesktopAudit.hasConfigureBtn, true);
+    assert.equal(connectDesktopAudit.hasDrawer, true);
+    assert.equal(connectDesktopAudit.drawerOpen, false);
     assert.equal(connectDesktopAudit.hasCjk, false, 'Untranslated CJK text found in English connect.html');
     assert.equal(connectDesktopAudit.overflowX, 0, `Horizontal overflow in connect.html 1280px: ${connectDesktopAudit.overflowX}px`);
 

@@ -57,6 +57,7 @@ const BRIDGE_HOST_PATTERN = 'http://127.0.0.1:39140/*';
 const BRIDGE_HEAL_INTERVAL_MIN = 5;
 const BRIDGE_REPAIR_COOLDOWN_MS = 15 * 60 * 1000;
 let bridgeHealInFlight = false;
+let bridgeClearEpoch = 0;
 const DRAFT_CLEAR_MARKER = 'draftClearPending';
 const ACTIVATION_MARKER = 'pendingActivationRun';
 const PAUSE_MARKER = 'mostRecentPausedRun';
@@ -684,7 +685,7 @@ async function logEvent(event, message, diagnostic = null, epoch = activityEpoch
   const stored = result.value.logs;
   const logs = !activityDiscardPrevious && Array.isArray(stored) ? stored.filter(entry => entry && typeof entry === 'object' && !Array.isArray(entry)
     && Number.isFinite(entry.at) && typeof entry.event === 'string' && entry.event.length > 0 && typeof entry.message === 'string') : [];
-  const codes = ['adapter-result', 'execution-exception', 'execution-timeout', 'no-valid-result', 'existing-draft', 'composer-changed', 'composer-unstable', 'composer-slow-write', 'chunk-unconfirmed', 'chunk-attachment', 'chunk-mismatch', 'timing-probe', 'send-not-ready', 'commit-not-dispatched', 'paste-unconfirmed', 'paste-attachment-unconfirmed', 'receipt-ambiguous', 'receipt-mismatch', 'document-replaced', 'unconfirmed-retry', 'auto-allowed-prompt', 'auto-continued-generation', 'auto-retried-error', 'approval-required', 'oauth-required', 'captcha-required', 'takeover-needed', 'takeover-replied', 'pre-dispatch-storage', 'agent-paused', 'agent-busy', 'composer-unavailable', 'manual-pause', 'command-pause', 'user-clear-data', 'limit-reached', 'queue-complete', 'marker-reached', 'target-replaced', 'session-expired', 'activation-interrupted', 'pause-restored', 'alarm-unavailable', 'pause-unconfirmed', 'target-closed', 'target-changed', 'task-started', 'task-resumed', 'browser-session-restored', 'rebound-tab', 'worker-interrupted', 'reply-check-complete', 'unknown-modal', 'oauth-popup', 'native-bridge'];
+  const codes = ['adapter-result', 'execution-exception', 'execution-timeout', 'no-valid-result', 'existing-draft', 'composer-changed', 'composer-unstable', 'composer-slow-write', 'chunk-unconfirmed', 'chunk-attachment', 'chunk-mismatch', 'timing-probe', 'send-not-ready', 'commit-not-dispatched', 'paste-unconfirmed', 'paste-attachment-unconfirmed', 'receipt-ambiguous', 'receipt-mismatch', 'document-replaced', 'unconfirmed-retry', 'auto-allowed-prompt', 'auto-continued-generation', 'auto-retried-error', 'approval-required', 'oauth-required', 'captcha-required', 'takeover-needed', 'takeover-replied', 'pre-dispatch-storage', 'agent-paused', 'agent-busy', 'composer-unavailable', 'manual-pause', 'command-pause', 'user-clear-data', 'limit-reached', 'queue-complete', 'marker-reached', 'target-replaced', 'session-expired', 'activation-interrupted', 'pause-restored', 'alarm-unavailable', 'pause-unconfirmed', 'target-closed', 'target-changed', 'task-started', 'task-resumed', 'browser-session-restored', 'rebound-tab', 'worker-interrupted', 'reply-check-complete', 'unknown-modal', 'oauth-popup', 'native-bridge', 'bridge-healthy', 'bridge-degraded', 'bridge-unreachable', 'bridge-repaired', 'bridge-repair-failed', 'bridge-paused'];
   const targetKinds = ['dot', 'chatgpt', 'gemini', 'claude'];
   const runKinds = ['send', 'takeover-reply', 'reply-check', 'approval-check', 'check'];
   const triggers = ['user', 'command', 'alarm', 'startup', 'rebind', 'observer', 'round', 'initialize', 'tab-removed', 'tab-updated', 'clear-data', 'manual-send'];
@@ -747,7 +748,8 @@ async function persistIncidentLogAndStats(event, message, diagnostic, at, epoch)
   try {
     const result = await readUntilInvalidated(() => chrome.storage.local.get(['incidentLogs', 'activityStats']), activityReadInvalidation);
     if (result.invalidated || epoch !== activityEpoch || activityDiscardPrevious || result.error) return;
-    const isIncident = !['sent', 'manual-sent'].includes(event);
+    const isIncident = !['sent', 'manual-sent'].includes(event)
+      && !(event === 'bridge-heal' && (diagnostic?.code === 'bridge-healthy' || diagnostic?.code === 'bridge-paused'));
     const prevIncidents = Array.isArray(result.value?.incidentLogs)
       ? result.value.incidentLogs.filter(e => e && typeof e === 'object' && !Array.isArray(e) && Number.isFinite(e.at) && typeof e.event === 'string' && typeof e.message === 'string')
       : [];
@@ -878,54 +880,106 @@ async function scheduleAndRunBridgeHealIfPaired() {
     await runBridgeSelfHealCheck();
   } catch { /* ignore */ }
 }
-async function applyBridgeStatusBadge(okState) {
+async function applyBridgeStatusBadge(bridgeState) {
   try {
     const job = await getJob().catch(() => null);
     if (job?.enabled) {
-      if (!okState && !job.needsAttention) {
-        await chrome.action.setBadgeText({ text: '!' });
-        await chrome.action.setBadgeBackgroundColor({ color: '#D97706' });
-      } else {
-        await updateBadge(job);
-      }
+      await updateBadge(job);
       return;
     }
-    await chrome.action.setBadgeText({ text: okState ? '' : '!' });
-    await chrome.action.setBadgeBackgroundColor({ color: okState ? '#156C52' : '#D97706' });
+    const normalized = typeof bridgeState === 'boolean' ? (bridgeState ? 'ok' : 'degraded') : bridgeState;
+    const needsWarn = normalized === 'needs-pair' || normalized === 'degraded' || normalized === 'unreachable';
+    await chrome.action.setBadgeText({ text: needsWarn ? '!' : '' });
+    await chrome.action.setBadgeBackgroundColor({ color: needsWarn ? '#D97706' : '#156C52' });
   } catch { /* ignore */ }
 }
 function isBridgePayloadReady(payload) {
-  if (!payload || payload.ok !== true) return false;
-  if (payload.oneClick) return payload.oneClick.ok === true || payload.oneClick.tunnelReady === true;
+  if (!payload || payload.ok !== true || payload.security?.paused === true) return false;
+  if (payload.tunnelHealth && typeof payload.tunnelHealth === 'object') {
+    return Boolean(payload.tunnelHealth.ready || payload.tunnelHealth.healthy)
+      && (payload.tunnelMode !== 'openai' || Boolean(payload.officialProfile?.valid));
+  }
+  if (payload.oneClick) return Boolean(payload.oneClick.ok === true || payload.oneClick.tunnelReady === true);
   return Boolean(payload.officialProfile?.valid && payload.tunnelMode);
+}
+function classifyBridgeHealth(payload) {
+  if (!payload || payload.ok !== true) return 'unreachable';
+  if (payload.security?.paused === true) return 'paused';
+  return isBridgePayloadReady(payload) ? 'ok' : 'degraded';
 }
 async function runBridgeSelfHealCheck() {
   if (bridgeHealInFlight) return;
+  const epoch = bridgeClearEpoch;
   bridgeHealInFlight = true;
   try {
-    const stored = await chrome.storage?.local?.get?.(['acExtToken', 'acBridgeLastHealAt']).catch(() => null);
+    const stored = await chrome.storage?.local?.get?.(['acExtToken', 'acBridgeLastHealAt', 'acBridgeHealth']).catch(() => null);
+    if (epoch !== bridgeClearEpoch) return;
     const token = typeof stored?.acExtToken === 'string' ? stored.acExtToken.trim() : '';
     if (!token) return;
     let granted = false;
     try { granted = (await chrome.permissions?.contains?.({ origins: [BRIDGE_HOST_PATTERN] })) === true; } catch { granted = false; }
-    if (!granted) return;
+    if (epoch !== bridgeClearEpoch || !granted) return;
 
+    const prevState = stored?.acBridgeHealth?.state || '';
     const statusRes = await fetch(`${BRIDGE_ORIGIN}/ext/status`, {
       method: 'GET',
       headers: { 'X-Agent-Continue-Ext-Token': token },
       signal: AbortSignal.timeout(5000),
     });
-    if (!statusRes.ok) {
-      await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'unreachable', checkedAt: Date.now() } }).catch(() => undefined);
-      await applyBridgeStatusBadge(false);
+    if (epoch !== bridgeClearEpoch) return;
+
+    if (statusRes.status === 401 || statusRes.status === 403) {
+      await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'needs-pair', checkedAt: Date.now() } }).catch(() => undefined);
+      await chrome.storage?.local?.remove?.('acExtToken').catch(() => undefined);
+      await chrome.alarms?.clear?.(BRIDGE_HEAL_ALARM)?.catch?.(() => undefined);
+      if (epoch !== bridgeClearEpoch) return;
+      await applyBridgeStatusBadge('needs-pair');
+      if (prevState !== 'needs-pair') {
+        await logEvent('bridge-heal', t('本机连接器配对凭据已失效，请重新配对。'), { code: 'bridge-degraded', trigger: 'alarm' }).catch(() => undefined);
+      }
       return;
     }
+
+    if (!statusRes.ok) {
+      await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'unreachable', checkedAt: Date.now() } }).catch(() => undefined);
+      if (epoch !== bridgeClearEpoch) return;
+      await applyBridgeStatusBadge('unreachable');
+      if (prevState !== 'unreachable') {
+        await logEvent('bridge-heal', t('本机连接器暂不可达。'), { code: 'bridge-unreachable', trigger: 'alarm' }).catch(() => undefined);
+      }
+      return;
+    }
+
     const statusData = await statusRes.json().catch(() => null);
-    if (isBridgePayloadReady(statusData)) {
+    if (epoch !== bridgeClearEpoch) return;
+    const healthState = classifyBridgeHealth(statusData);
+
+    if (healthState === 'paused') {
       await chrome.storage?.local?.set?.({
-        acBridgeHealth: { state: 'ok', checkedAt: Date.now(), tunnelId: statusData.officialProfile?.tunnelId || null },
+        acBridgeHealth: { state: 'paused', checkedAt: Date.now(), tunnelId: statusData?.officialProfile?.tunnelId || null },
       }).catch(() => undefined);
-      await applyBridgeStatusBadge(true);
+      if (epoch !== bridgeClearEpoch) return;
+      await applyBridgeStatusBadge('paused');
+      if (prevState !== 'paused') {
+        await logEvent('bridge-heal', t('本机连接器已暂停。'), { code: 'bridge-paused', trigger: 'alarm' }).catch(() => undefined);
+      }
+      return;
+    }
+
+    if (healthState === 'ok') {
+      await chrome.storage?.local?.set?.({
+        acBridgeHealth: {
+          state: 'ok',
+          checkedAt: Date.now(),
+          tunnelId: statusData.officialProfile?.tunnelId || null,
+          activeTools: statusData.capabilities?.activeTools || 26,
+        },
+      }).catch(() => undefined);
+      if (epoch !== bridgeClearEpoch) return;
+      await applyBridgeStatusBadge('ok');
+      if (prevState && prevState !== 'ok') {
+        await logEvent('bridge-heal', t('本机连接器状态正常。'), { code: 'bridge-healthy', trigger: 'alarm' }).catch(() => undefined);
+      }
       return;
     }
 
@@ -937,20 +991,54 @@ async function runBridgeSelfHealCheck() {
         headers: { 'X-Agent-Continue-Ext-Token': token },
         signal: AbortSignal.timeout(60000),
       }).catch(() => null);
+      if (epoch !== bridgeClearEpoch) return;
+
+      if (repairRes?.status === 423) {
+        await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'paused', checkedAt: Date.now() } }).catch(() => undefined);
+        if (epoch !== bridgeClearEpoch) return;
+        await applyBridgeStatusBadge('paused');
+        return;
+      }
+      if (repairRes?.status === 401 || repairRes?.status === 403) {
+        await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'needs-pair', checkedAt: Date.now() } }).catch(() => undefined);
+        await chrome.storage?.local?.remove?.('acExtToken').catch(() => undefined);
+        await chrome.alarms?.clear?.(BRIDGE_HEAL_ALARM)?.catch?.(() => undefined);
+        if (epoch !== bridgeClearEpoch) return;
+        await applyBridgeStatusBadge('needs-pair');
+        return;
+      }
+
       const repairData = repairRes ? await repairRes.json().catch(() => null) : null;
+      if (epoch !== bridgeClearEpoch) return;
+      if (repairData?.paused === true || repairData?.security?.paused === true) {
+        await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'paused', checkedAt: Date.now() } }).catch(() => undefined);
+        if (epoch !== bridgeClearEpoch) return;
+        await applyBridgeStatusBadge('paused');
+        return;
+      }
+
       const repaired = Boolean(repairRes?.ok && (repairData?.ok === true || repairData?.tunnelReady === true));
       await chrome.storage?.local?.set?.({
         acBridgeHealth: { state: repaired ? 'ok' : 'degraded', checkedAt: Date.now() },
       }).catch(() => undefined);
-      await applyBridgeStatusBadge(repaired);
+      if (epoch !== bridgeClearEpoch) return;
+      await applyBridgeStatusBadge(repaired ? 'ok' : 'degraded');
+      await logEvent(
+        'bridge-heal',
+        t(repaired ? '本机连接器已自动修复。' : '本机连接器自动修复未完成。'),
+        { code: repaired ? 'bridge-repaired' : 'bridge-repair-failed', trigger: 'alarm' }
+      ).catch(() => undefined);
       return;
     }
 
     await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'degraded', checkedAt: Date.now() } }).catch(() => undefined);
-    await applyBridgeStatusBadge(false);
+    if (epoch !== bridgeClearEpoch) return;
+    await applyBridgeStatusBadge('degraded');
   } catch {
+    if (epoch !== bridgeClearEpoch) return;
     await chrome.storage?.local?.set?.({ acBridgeHealth: { state: 'unreachable', checkedAt: Date.now() } }).catch(() => undefined);
-    await applyBridgeStatusBadge(false);
+    if (epoch !== bridgeClearEpoch) return;
+    await applyBridgeStatusBadge('unreachable');
   } finally {
     bridgeHealInFlight = false;
   }
@@ -3326,6 +3414,7 @@ async function dispatch(message, sender, version) {
       return { ok: true };
     }
     case 'CLEAR_DATA': {
+      bridgeClearEpoch += 1;
       let clearing, activityClearing, outcomes;
       let draftClearing;
       let stateError;
@@ -3344,7 +3433,8 @@ async function dispatch(message, sender, version) {
         await chrome.storage?.session?.remove?.(VERIFIED_TOP_DOCS_KEY).catch(() => undefined);
         clearing = clearDeliveryDiagnostics();
         activityClearing = clearActivityLog();
-        for (const key of ['uiTheme', /* @cws-device-start */ ADMIN_BROWSER_RESTORE, /* @cws-device-end */ PAUSE_MARKER]) await chrome.storage.local.remove(key);
+        await chrome.alarms?.clear?.(BRIDGE_HEAL_ALARM)?.catch?.(() => undefined);
+        for (const key of ['uiTheme', /* @cws-device-start */ ADMIN_BROWSER_RESTORE, /* @cws-device-end */ PAUSE_MARKER, 'acExtToken', 'acPairCode', 'acPairCreatedAt', 'acBridgeHealth', 'acBridgeLastHealAt']) await chrome.storage.local.remove(key);
         if (BUNDLED_PROMPT) await chrome.storage.local.set({ privatePresetImported: true });
       });
       draftClearing = draftQueue.then(async () => {
