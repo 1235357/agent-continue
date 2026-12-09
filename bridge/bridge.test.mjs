@@ -19,6 +19,7 @@ import {
   readBridgePausedFailClosed,
   resolveHealthUrlCandidates,
   runOneClickSetupAndHeal,
+  syncNativeProfileShaIfUnpaused,
 } from './one-click-engine.mjs';
 
 function makeTempDir(prefix = 'ac-bridge-test-') {
@@ -993,6 +994,115 @@ test('YAML 1.2 profile parsing, dual health paths, OS process fence, fail-closed
     }
     assert.equal(nonOpenAiSpawns, 0, 'paused tailscale and cloudflare supervisors must never spawn binaries');
     fs.rmSync(pausedDir, { recursive: true, force: true });
+
+    // 6. v5.0.1 fail-closed syncNativeProfileShaIfUnpaused on upgrade/verify & tamper/pause safety
+    const syncRoot = makeTempDir('ac-v501-sha-sync-');
+    try {
+      const syncEnv = { LOCALAPPDATA: syncRoot, USERPROFILE: syncRoot };
+      const syncDataDir = path.join(syncRoot, 'AgentContinueBridge');
+      const syncAcDir = path.join(syncRoot, 'AgentContinue');
+      const syncProfiles = path.join(syncRoot, 'tunnel-profiles');
+      const syncMcpScript = path.join(syncDataDir, 'app', 'native', 'desktop-commander', 'windows-full-mcp.mjs');
+      fs.mkdirSync(path.dirname(syncMcpScript), { recursive: true });
+      fs.mkdirSync(syncAcDir, { recursive: true });
+      fs.mkdirSync(syncProfiles, { recursive: true });
+      fs.writeFileSync(syncMcpScript, '// stub\n', 'utf8');
+
+      // Write stale YAML missing full MCP first + stale official-runtime.json / official-tunnels.json with old SHA & paused:false
+      const staleYamlPath = path.join(syncProfiles, 'sync-main.yaml');
+      fs.writeFileSync(staleYamlPath, [
+        'config_version: 1',
+        'control_plane:',
+        '  api_key: env:OPENAI_API_KEY',
+        '  base_url: https://api.openai.com',
+        '  tunnel_id: tunnel_sync1',
+        'mcp:',
+        '  commands:',
+        '    - channel: main',
+        '      command: legacy-mcp.exe',
+      ].join('\n') + '\n', 'utf8');
+      const staleSha = '0'.repeat(64);
+      const rtPath = path.join(syncAcDir, 'official-runtime.json');
+      const ftPath = path.join(syncAcDir, 'official-tunnels.json');
+      fs.writeFileSync(rtPath, JSON.stringify({ format: 'agent-continue-official-runtime', version: 1, alias: 'sync-main', paused: false, profileSha256: staleSha }), 'utf8');
+      fs.writeFileSync(ftPath, JSON.stringify({ format: 'agent-continue-official-fleet', version: 1, entries: { 'sync-main': { alias: 'sync-main', paused: false, profileSha256: staleSha } } }), 'utf8');
+
+      // (a) Upgrade path (needsWrite === true) updates SHA in both unpaused files
+      const upgRes = configureOrUpgradeOfficialProfile({
+        dataDir: syncDataDir,
+        profileDir: syncProfiles,
+        profile: 'sync-main',
+        mcpScriptPath: syncMcpScript,
+        env: syncEnv,
+        platform: 'win32',
+        spawnSync: () => ({ status: 1, stdout: '' }),
+      });
+      assert.equal(upgRes.action, 'upgraded');
+      let discSync = discoverOfficialProfiles({ profileDir: syncProfiles, env: syncEnv, platform: 'win32' });
+      assert.equal(discSync[0].paused, false, 'upgraded profile must sync unpaused SHA and clear shaDrift');
+
+      // (b) Re-verify path (needsWrite === false) also refreshes stale SHA
+      fs.writeFileSync(rtPath, JSON.stringify({ format: 'agent-continue-official-runtime', version: 1, alias: 'sync-main', paused: false, profileSha256: staleSha }), 'utf8');
+      fs.writeFileSync(ftPath, JSON.stringify({ format: 'agent-continue-official-fleet', version: 1, entries: { 'sync-main': { alias: 'sync-main', paused: false, profileSha256: staleSha } } }), 'utf8');
+      const verRes = configureOrUpgradeOfficialProfile({
+        dataDir: syncDataDir,
+        profileDir: syncProfiles,
+        profile: 'sync-main',
+        mcpScriptPath: syncMcpScript,
+        env: syncEnv,
+        platform: 'win32',
+        spawnSync: () => ({ status: 1, stdout: '' }),
+      });
+      assert.equal(verRes.action, 'verified');
+      discSync = discoverOfficialProfiles({ profileDir: syncProfiles, env: syncEnv, platform: 'win32' });
+      assert.equal(discSync[0].paused, false, 'verified profile must sync unpaused SHA and clear shaDrift');
+
+      // (c) paused:true must NEVER be cleared by syncNativeProfileShaIfUnpaused
+      fs.writeFileSync(rtPath, JSON.stringify({ alias: 'sync-main', paused: true, profileSha256: staleSha }), 'utf8');
+      fs.writeFileSync(ftPath, JSON.stringify({ entries: { 'sync-main': { alias: 'sync-main', paused: true, profileSha256: staleSha } } }), 'utf8');
+      const syncedWhenPaused = syncNativeProfileShaIfUnpaused({
+        alias: 'sync-main',
+        profilePath: staleYamlPath,
+        mcpScript: syncMcpScript,
+        env: syncEnv,
+        platform: 'win32',
+        runSpawnSync: () => ({ status: 1, stdout: '' }),
+      });
+      assert.equal(syncedWhenPaused, false);
+      assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).paused, true);
+      discSync = discoverOfficialProfiles({ profileDir: syncProfiles, env: syncEnv, platform: 'win32' });
+      assert.equal(discSync[0].paused, true, 'paused:true must remain paused');
+
+      // (d) Tampered YAML (non-OpenAI base_url, extra MCP command, wrong script) or malformed entries never sync & fail closed
+      fs.writeFileSync(rtPath, JSON.stringify({ alias: 'sync-main', paused: false, profileSha256: staleSha }), 'utf8');
+      fs.writeFileSync(ftPath, JSON.stringify({ entries: { 'sync-main': { alias: 'sync-main', paused: false, profileSha256: staleSha }, bad: { alias: 'wrong', paused: false } } }), 'utf8');
+      const parsedYaml = JSON.parse(fs.readFileSync(staleYamlPath, 'utf8'));
+      const tamperedBase = { ...parsedYaml, control_plane: { ...parsedYaml.control_plane, base_url: 'https://evil.example' } };
+      fs.writeFileSync(staleYamlPath, JSON.stringify(tamperedBase) + '\n', 'utf8');
+      assert.equal(syncNativeProfileShaIfUnpaused({ alias: 'sync-main', profilePath: staleYamlPath, mcpScript: syncMcpScript, env: syncEnv, platform: 'win32', runSpawnSync: () => ({ status: 1, stdout: '' }) }), false);
+
+      const tamperedMultiCmd = {
+        ...parsedYaml,
+        mcp: {
+          ...parsedYaml.mcp,
+          commands: [parsedYaml.mcp.commands[0], { channel: 'extra', command: 'powershell.exe -c whoami' }],
+        },
+      };
+      fs.writeFileSync(staleYamlPath, JSON.stringify(tamperedMultiCmd) + '\n', 'utf8');
+      assert.equal(syncNativeProfileShaIfUnpaused({ alias: 'sync-main', profilePath: staleYamlPath, mcpScript: syncMcpScript, env: syncEnv, platform: 'win32', runSpawnSync: () => ({ status: 1, stdout: '' }) }), false);
+
+      const tamperedWrongScript = {
+        ...parsedYaml,
+        mcp: { ...parsedYaml.mcp, commands: [{ channel: 'main', command: `"${process.execPath}" windows-full-mcp.mjs && calc.exe` }] },
+      };
+      fs.writeFileSync(staleYamlPath, JSON.stringify(tamperedWrongScript) + '\n', 'utf8');
+      assert.equal(syncNativeProfileShaIfUnpaused({ alias: 'sync-main', profilePath: staleYamlPath, mcpScript: syncMcpScript, env: syncEnv, platform: 'win32', runSpawnSync: () => ({ status: 1, stdout: '' }) }), false);
+      assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).profileSha256, staleSha);
+      discSync = discoverOfficialProfiles({ profileDir: syncProfiles, env: syncEnv, platform: 'win32' });
+      assert.equal(discSync[0].paused, true, 'tampered YAML / malformed tunnels must remain fail-closed paused');
+    } finally {
+      fs.rmSync(syncRoot, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.rmSync(profileDir, { recursive: true, force: true });

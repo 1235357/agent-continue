@@ -101,7 +101,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.0.0', paired: Boolean(pairedToken), pairingOpen, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.0.1', paired: Boolean(pairedToken), pairingOpen, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -421,7 +421,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
   let pairedToken = '';
   const fakeStatus = {
     ok: true,
-    version: '5.0.0',
+    version: '5.0.1',
     tunnelMode: 'openai',
     officialProfile: { exists: true, valid: true, hasApiKeyRef: true, hasFullMcp: true, initGateEnabled: true, tunnelId: 'tunnel_live_99' },
     tunnelHealth: { ready: true, healthy: true, mode: 'openai', status: 200 },
@@ -461,7 +461,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.0.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.0.1', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -483,7 +483,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
-            version: '5.0.0',
+            version: '5.0.1',
             generatedAt: '2026-12-09T01:00:00.000Z',
             tunnelMode: 'openai',
             tunnelHealth: fakeStatus.tunnelHealth,

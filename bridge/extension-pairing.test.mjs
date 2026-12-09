@@ -101,7 +101,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '5.0.0',
+      version: '5.0.1',
       paired: false,
       pairingOpen: false,
       port,
@@ -703,7 +703,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
     })).json();
     assert.equal(extLogs.ok, true);
-    assert.equal(extLogs.version, '5.0.0');
+    assert.equal(extLogs.version, '5.0.1');
     assert.equal(extLogs.tunnelHealth.ready, true);
     assert.equal(extLogs.fleet.totalProfiles, 2);
     assert.ok(Array.isArray(extLogs.events) && extLogs.events.length <= 5);
@@ -712,7 +712,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
     })).json();
     assert.equal(apiLogs.ok, true);
-    assert.equal(apiLogs.version, '5.0.0');
+    assert.equal(apiLogs.version, '5.0.1');
 
     // 6. Pause triggers onPauseChanged(true) & Kill Switch enforces HTTP 423 on one-click, repair, and public-endpoint
     const pauseRes = await fetch(`${base}/ext/pause`, {

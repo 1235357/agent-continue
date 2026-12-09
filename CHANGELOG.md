@@ -1,5 +1,10 @@
 # Changelog
 
+## [5.0.1] - 2026-12-09
+
+### Fixed
+- **Automatic Native Profile SHA Sync on Verified Bridge Upgrades (`bridge/one-click-engine.mjs`)**: Added fail-closed `syncNativeProfileShaIfUnpaused()` to `configureOrUpgradeOfficialProfile()` (on both upgraded and verified exact-command branches) so upgrading an existing Windows `%APPDATA%\tunnel-client\<alias>.yaml` profile to our strict 26-tool `windows-full-mcp.mjs` command updates `profileSha256` in existing unpaused `%LOCALAPPDATA%\AgentContinue\official-runtime.json` and `official-tunnels.json` entries. Prevents false-positive `shaDrift -> paused: true` blocking watchdog and reboot auto-heal, while strictly refusing to clear `paused: true` or sync any tampered/malformed YAML or runtime JSON.
+
 ## [5.0.0] - 2026-12-09
 
 ### Added

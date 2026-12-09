@@ -1,8 +1,8 @@
-# Multi-Assistant Connector & Browser Scheduler Hub (`v5.0.0`)
+# Multi-Assistant Connector & Browser Scheduler Hub (`v5.0.1`)
 
-Agent Continue (`v5.0.0`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot** while combining:
+Agent Continue (`v5.0.1`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot** while combining:
 1. An opt-in **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`) Hub** with **Standby Auto-Failover & Dual-Active Zero-Quota Backups** (`cloudflare-worker`, `cloudflare-quick`, `tailscale-funnel`, `cloudflare-named`) in `connect.html` & `/ui`.
-2. **Runtime Optional-Host Browser Scheduler & Smart Auto-Allow Adapters (`v5.0.0`)** in the Chrome extension for existing **Google Gemini** (`https://gemini.google.com/app/...`) and **Anthropic Claude** (`https://claude.ai/chat/...`) conversations alongside `https://chatgpt.com/*` — while keeping install-time `host_permissions` strictly `["https://chatgpt.com/*"]` and Dot takeover delegation strictly isolated to `chatgpt.com/dots/*`.
+2. **Runtime Optional-Host Browser Scheduler & Smart Auto-Allow Adapters (`v5.0.1`)** in the Chrome extension for existing **Google Gemini** (`https://gemini.google.com/app/...`) and **Anthropic Claude** (`https://claude.ai/chat/...`) conversations alongside `https://chatgpt.com/*` — while keeping install-time `host_permissions` strictly `["https://chatgpt.com/*"]` and Dot takeover delegation strictly isolated to `chatgpt.com/dots/*`.
 
 ---
 
@@ -17,7 +17,7 @@ Agent Continue (`v5.0.0`) keeps **OpenAI Official Managed Tunnel** as the zero-U
 | **External Agent Workstations / Linux Servers** | Local Windows Bridge + `ssh_exec` / `research_ssh` or `https://.../mcp` | `~/.ssh/config` + GitHub + Bearer MCP | Agents running locally or on remote hosts can invoke your Windows tools via Bearer MCP or reach your Linux/GPU nodes through `ssh_exec` without exposing SSH to the internet. |
 
 > [!NOTE]
-> **Runtime Optional-Host Scheduler Scope (`v5.0.0`):** Install-time `host_permissions` remains strictly `["https://chatgpt.com/*"]` across all builds (`manifest.json`, `--windows-release`, `--windows-preview`, `--firefox`, `--cws-pure`). `https://gemini.google.com/*` and `https://claude.ai/*` live strictly in `optional_host_permissions`, granted only upon explicit user click and enforced fail-closed across scheduler probing, tab discovery, and content-script registration (`ac-optional-sites`).
+> **Runtime Optional-Host Scheduler Scope (`v5.0.1`):** Install-time `host_permissions` remains strictly `["https://chatgpt.com/*"]` across all builds (`manifest.json`, `--windows-release`, `--windows-preview`, `--firefox`, `--cws-pure`). `https://gemini.google.com/*` and `https://claude.ai/*` live strictly in `optional_host_permissions`, granted only upon explicit user click and enforced fail-closed across scheduler probing, tab discovery, and content-script registration (`ac-optional-sites`).
 
 ---
 

@@ -534,7 +534,7 @@ test('bridge-heal event and all 6 bridge-* diagnostic codes export cleanly via b
     message: 'redacted synthetic bridge status message',
     diagnostic: { code, trigger: 'alarm' },
   }));
-  const report = buildActivityExport({ logs, extensionVersion: '5.0.0', now: 2000 });
+  const report = buildActivityExport({ logs, extensionVersion: '5.0.1', now: 2000 });
   assert.equal(report.version, 7);
   assert.equal(report.logs.length, bridgeCodes.length);
   for (let i = 0; i < bridgeCodes.length; i++) {

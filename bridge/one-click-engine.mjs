@@ -981,6 +981,161 @@ export function protectSecretFileWindows(filePath, runSpawnSync = spawnSync) {
   } catch { /* best-effort ACL tightening */ }
 }
 
+function normalizeComparePath(p, platform = process.platform) {
+  if (typeof p !== 'string' || !p) return '';
+  const slash = p.replace(/\\/g, '/').replace(/\/+$/, '');
+  return platform === 'win32' ? slash.toLowerCase() : slash;
+}
+
+function parseExactMcpCommandPair(cmd) {
+  if (typeof cmd !== 'string') return null;
+  const trimmed = cmd.trim();
+  if (!trimmed || /[&|;<>\r\n`$']/.test(trimmed)) return null;
+  const tokens = [];
+  let i = 0;
+  while (i < trimmed.length) {
+    while (i < trimmed.length && /\s/.test(trimmed[i])) i += 1;
+    if (i >= trimmed.length) break;
+    if (trimmed[i] === '"') {
+      const end = trimmed.indexOf('"', i + 1);
+      if (end < 0) return null;
+      tokens.push(trimmed.slice(i + 1, end));
+      i = end + 1;
+      if (i < trimmed.length && !/\s/.test(trimmed[i])) return null;
+    } else {
+      let end = i;
+      while (end < trimmed.length && !/\s/.test(trimmed[end]) && trimmed[end] !== '"') end += 1;
+      if (end < trimmed.length && trimmed[end] === '"') return null;
+      tokens.push(trimmed.slice(i, end));
+      i = end;
+    }
+    if (tokens.length > 2) return null;
+  }
+  return tokens.length === 2 && tokens[0] && tokens[1] ? tokens : null;
+}
+
+function isStrictBridgeManagedProfile(inspected, mcpScript, platform = process.platform, runSpawnSync = spawnSync) {
+  if (!inspected?.exists || !inspected.valid || !inspected.hasFullMcp || !inspected.initGateEnabled) {
+    return false;
+  }
+  const baseUrl = String(inspected.parsed?.control_plane?.base_url || 'https://api.openai.com').trim().replace(/\/+$/, '');
+  if (baseUrl !== 'https://api.openai.com') return false;
+  const cmds = inspected.parsed?.mcp?.commands;
+  if (!Array.isArray(cmds) || cmds.length !== 1) return false;
+  const pair = parseExactMcpCommandPair(cmds[0]?.command);
+  if (!pair) return false;
+  const [exeTok, scriptTok] = pair;
+  const exeNorm = normalizeComparePath(exeTok, platform);
+  const scriptNorm = normalizeComparePath(scriptTok, platform);
+  const allowedExes = new Set([
+    normalizeComparePath(process.execPath, platform),
+    normalizeComparePath(resolveShortPathIfSpaced(process.execPath, platform, runSpawnSync), platform),
+  ]);
+  const allowedScripts = new Set([
+    normalizeComparePath(mcpScript, platform),
+    normalizeComparePath(resolveShortPathIfSpaced(mcpScript, platform, runSpawnSync), platform),
+  ]);
+  return allowedExes.has(exeNorm) && allowedScripts.has(scriptNorm);
+}
+
+function isRegularNonSymlinkFile(filePath) {
+  try {
+    const st = fs.lstatSync(filePath);
+    return st.isFile() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+export function syncNativeProfileShaIfUnpaused({
+  alias,
+  profilePath,
+  mcpScript,
+  env = process.env,
+  platform = process.platform,
+  runSpawnSync = spawnSync,
+} = {}) {
+  try {
+    if (platform !== 'win32' || !env?.LOCALAPPDATA || !alias || !profilePath || !mcpScript) return false;
+    if (!isRegularNonSymlinkFile(profilePath)) return false;
+    const inspected = inspectOfficialProfile({
+      profile: alias,
+      profileDir: path.dirname(profilePath),
+      env,
+      platform,
+    });
+    if (!isStrictBridgeManagedProfile(inspected, mcpScript, platform, runSpawnSync)) {
+      return false;
+    }
+    const newSha = crypto.createHash('sha256').update(fs.readFileSync(profilePath)).digest('hex').toLowerCase();
+    const acDir = path.join(env.LOCALAPPDATA, 'AgentContinue');
+    let updated = false;
+
+    const rtPath = path.join(acDir, 'official-runtime.json');
+    if (isRegularNonSymlinkFile(rtPath)) {
+      try {
+        const rt = JSON.parse(fs.readFileSync(rtPath, 'utf8'));
+        if (
+          rt
+          && typeof rt === 'object'
+          && !Array.isArray(rt)
+          && rt.alias === alias
+          && rt.paused === false
+          && typeof rt.profileSha256 === 'string'
+          && rt.profileSha256.toLowerCase() !== newSha
+        ) {
+          const nextRt = { ...rt, profileSha256: newSha };
+          const tmpRt = `${rtPath}.tmp.${process.pid}`;
+          fs.writeFileSync(tmpRt, JSON.stringify(nextRt) + '\n', 'utf8');
+          fs.renameSync(tmpRt, rtPath);
+          updated = true;
+        }
+      } catch { /* ignore malformed or inaccessible official-runtime.json */ }
+    }
+
+    const tunnelsPath = path.join(acDir, 'official-tunnels.json');
+    if (isRegularNonSymlinkFile(tunnelsPath)) {
+      try {
+        const data = JSON.parse(fs.readFileSync(tunnelsPath, 'utf8'));
+        const entries = data?.entries;
+        if (data && typeof data === 'object' && !Array.isArray(data) && entries && typeof entries === 'object' && !Array.isArray(entries)) {
+          let allEntriesValid = true;
+          for (const [k, entry] of Object.entries(entries)) {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.paused !== 'boolean' || entry.alias !== k) {
+              allEntriesValid = false;
+              break;
+            }
+          }
+          const targetEntry = allEntriesValid ? entries[alias] : null;
+          if (
+            allEntriesValid
+            && targetEntry
+            && targetEntry.paused === false
+            && typeof targetEntry.profileSha256 === 'string'
+            && targetEntry.profileSha256.toLowerCase() !== newSha
+          ) {
+            const nextData = {
+              ...data,
+              entries: {
+                ...entries,
+                [alias]: { ...targetEntry, profileSha256: newSha },
+              },
+            };
+            const tmpTunnels = `${tunnelsPath}.tmp.${process.pid}`;
+            fs.writeFileSync(tmpTunnels, JSON.stringify(nextData) + '\n', 'utf8');
+            fs.renameSync(tmpTunnels, tunnelsPath);
+            updated = true;
+          }
+        }
+      } catch { /* ignore malformed or inaccessible official-tunnels.json */ }
+    }
+
+    return updated;
+  } catch {
+    return false;
+  }
+}
+
 export function configureOrUpgradeOfficialProfile(options = {}) {
   const dataDir = options.dataDir;
   const alias = String(options.profile || DEFAULT_OPENAI_PROFILE).trim() || DEFAULT_OPENAI_PROFILE;
@@ -1041,6 +1196,14 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
     || !existing.initGateEnabled;
 
   if (!needsWrite) {
+    syncNativeProfileShaIfUnpaused({
+      alias,
+      profilePath: existing.profilePath,
+      mcpScript,
+      env,
+      platform,
+      runSpawnSync,
+    });
     return {
       ok: true,
       action: 'verified',
@@ -1101,6 +1264,14 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
   const tmpFile = `${existing.profilePath}.tmp.${process.pid}`;
   fs.writeFileSync(tmpFile, JSON.stringify(nextProfile, null, 2) + '\n', 'utf8');
   fs.renameSync(tmpFile, existing.profilePath);
+  syncNativeProfileShaIfUnpaused({
+    alias,
+    profilePath: existing.profilePath,
+    mcpScript,
+    env,
+    platform,
+    runSpawnSync,
+  });
 
   return {
     ok: true,

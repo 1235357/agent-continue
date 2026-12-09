@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.0.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.0.1)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">Assistants Guide</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
@@ -34,7 +34,7 @@
 ---
 
 > [!TIP]
-> **v5.0.0 — Unified 3-Step Connect Hub, Silent Background Auto-Heal & First-Class Connector Logs (Legacy Device Modals Retired):**
+> **v5.0.1 — Unified 3-Step Connect Hub, Silent Background Auto-Heal & First-Class Connector Logs (Legacy Device Modals Retired):**
 > Agent Continue cleanly decouples into two purpose-built products that pair automatically in one click and heal silently across PC reboots:
 > 1. **Chrome Web Store Extension (`--cws-pure`)** — unifies all local connector & multi-assistant setup behind `connect.html`, removes cluttered legacy `Devices` / `Windows Device` settings panels, places the **"Hand off maintenance to Dot or ChatGPT"** 26-tool prompt card directly at the bottom of the **Prompt** tab, surfaces live connector status, sanitized background auto-heal events, Doctor checks, and MCP audit logs in both **Logs** and a collapsible diagnostic drawer in `connect.html`, and keeps install-time `host_permissions` strictly `https://chatgpt.com/*` (with opt-in runtime `https://gemini.google.com/*` and `https://claude.ai/*` adapters and zero `nativeMessaging`).
 > 2. **Standalone Windows Companion Bridge (`bridge/`)** — runs strictly as the current logged-in Windows user (zero silent admin escalation), keeps **OpenAI Official Tunnel (`v0.0.22`)** as the zero-URL default with YAML 1.2 + OS process fencing (recognizing existing elevated daemons without duplication), parallel multi-profile fleet supervision, 3s boot verification & 15m watchdog self-heal strictly gated on the Kill Switch, sanitized `bridge-events.jsonl` (`/ext/logs`, `/api/logs`), CSP nonce-hardened localhost `/ui` + 3-minute pair codes, on-demand **Public HTTPS Endpoint** + failovers, and **26-tool Windows/SSH/Desktop Computer Use MCP**.
@@ -91,7 +91,7 @@ flowchart LR
 
 | Capability | Product A · Chrome Web Store Pure | Product B · Standalone Windows Bridge | GitHub Full Edition |
 | --- | :---: | :---: | :---: |
-| **Target Package** | `agent-continue-5.0.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.0.0.zip` |
+| **Target Package** | `agent-continue-5.0.1-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.0.1.zip` |
 | **ChatGPT, Your Dot & Optional Gemini/Claude Scheduler** | ✅ | — *(OS Daemon)* | ✅ |
 | **Local PDF / DOCX / Markdown / HTML Import** | ✅ | — | ✅ |
 | **`nativeMessaging` Permission** | ❌ Zero *(CWS Pure)* | ❌ Zero *(No Browser Needed)* | Optional |
@@ -114,7 +114,7 @@ Open **Agent Continue** in Chrome or Edge (fresh installs open [`connect.html`](
 3. **Connect Your AI Assistant** — stay on **ChatGPT / Dot** (`Open ChatGPT Connector Settings` → `Developer mode` → `Create` → `Tunnel`), or switch to **Google Gemini** (`Connectors` → `+ Custom` → `Connect to an MCP server`, leave Additional settings empty, enter Operator PIN), **Anthropic Claude**, or **DeepSeek · Kimi · GLM · MiniMax** (CLI/API/agent `mcpServers` Bearer config; consumer web chats do not universally expose custom remote MCP dialogs). See [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md).
 
 ### 1. Install the Scheduler Extension (Chrome / Edge)
-- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download `agent-continue-5.0.0-cws-store.zip` / `agent-continue-5.0.0.zip` from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)**.
+- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download `agent-continue-5.0.1-cws-store.zip` / `agent-continue-5.0.1.zip` from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)**.
 - Open any ChatGPT or Your Dot tab on `chatgpt.com` (or click **Grant Gemini / Claude access** in the extension to bind existing `/app/<id>` or `/chat/<id>` conversations), enter a prompt (or import local PDF/DOCX/MD), bind the target, and start. Pause anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd>.
 
 ### 2. Zero-Git One-Command Windows + OpenSSH MCP Bridge (OpenAI Official Default)
