@@ -1881,7 +1881,7 @@ try {
         contentType: 'application/json',
         body: JSON.stringify({
           ok: true,
-          version: '5.4.0',
+          version: '5.5.0',
           tunnelHealth: { ready: true, healthy: true },
           doctor: { ok: true, passed: 3, failed: 0 },
           fleet: { totalProfiles: 1, healthyProfiles: 1 },
@@ -1932,9 +1932,9 @@ try {
       for (const vp of [{ width: 380, height: 700 }, { width: 650, height: 585 }, { width: 1280, height: 820 }]) {
         await page.setViewportSize(vp);
         const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
-        assert.equal(overflow, 0, `Horizontal overflow on full console v5.4.0 cards at ${vp.width}x${vp.height}: ${overflow}px`);
+        assert.equal(overflow, 0, `Horizontal overflow on full console v5.5.0 cards at ${vp.width}x${vp.height}: ${overflow}px`);
       }
-      pass('Full console v5.4.0 paired Bridge Logs, system tail, filters, 4-accent uiAccent sync & hero canvas render cleanly with 0px overflow at 380x700, 650x585, and 1280x820.');
+      pass('Full console v5.5.0 paired Bridge Logs, system tail, filters, 4-accent uiAccent sync & hero canvas render cleanly with 0px overflow at 380x700, 650x585, and 1280x820.');
     } finally { await pairedFull.context.close(); }
   }
   {

@@ -9,7 +9,16 @@
 </head>
 <body>
   <header class="app-header">
-    <div class="brand-mark" aria-hidden="true"></div>
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#002FA7"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs>
+        <rect x="2" y="2" width="32" height="32" rx="8" fill="url(#ac-mark-g)"/>
+        <path d="M9.5 18a8.5 8.5 0 0 1 13.7-6.7" stroke="#34D399" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M26.5 18a8.5 8.5 0 0 1-13.7 6.7" stroke="#A5B4FC" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M14.5 13l5 5-5 5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="24.5" cy="11.5" r="2.6" fill="#FF6B35" stroke="#ffffff" stroke-width="1.2"/>
+      </svg>
+    </div>
     <div class="brand"><h1>Agent Continue</h1><p>让工作，继续向前。</p></div>
     <span id="badge" class="badge">未开始</span>
     <button id="connectComputer" type="button" class="connect-header-btn"><span id="connectStatusDot" class="connect-status-dot" hidden aria-hidden="true"></span><span>连接这台电脑</span></button>
@@ -36,7 +45,7 @@
           </div>
           <div class="hero-art" aria-hidden="true">
             <canvas id="heroArtCanvas" class="hero-art-canvas"></canvas>
-            <span class="hero-art-tag">V5.4.0</span>
+            <span class="hero-art-tag">V5.5.0</span>
           </div>
         </section>
         <section class="card target-card">

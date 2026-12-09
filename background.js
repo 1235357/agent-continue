@@ -894,14 +894,87 @@ async function applyBridgeStatusBadge(bridgeState) {
     await chrome.action.setBadgeBackgroundColor({ color: needsWarn ? '#D97706' : '#156C52' });
   } catch { /* ignore */ }
 }
+function isPublicEndpointActive(pe) {
+  if (!pe || typeof pe !== 'object') return false;
+  const state = String(pe.state || pe.status || '').toLowerCase();
+  const primaryUrl = String(pe.mcpUrl || pe.url || '').trim();
+  const backupUrl = pe.backup?.activeFailover === true
+    ? String(pe.backup?.mcpUrl || pe.backup?.url || '').trim()
+    : '';
+  return Boolean(primaryUrl || backupUrl) && (state === 'running' || state === 'failover_active' || pe.backup?.activeFailover === true);
+}
 function isBridgePayloadReady(payload) {
   if (!payload || payload.ok !== true || payload.security?.paused === true) return false;
+  if (isPublicEndpointActive(payload.publicEndpoint)) return true;
   if (payload.tunnelHealth && typeof payload.tunnelHealth === 'object') {
     return Boolean(payload.tunnelHealth.ready || payload.tunnelHealth.healthy)
       && (payload.tunnelMode !== 'openai' || Boolean(payload.officialProfile?.valid));
   }
   if (payload.oneClick) return Boolean(payload.oneClick.ok === true || payload.oneClick.tunnelReady === true);
   return Boolean(payload.officialProfile?.valid && payload.tunnelMode);
+}
+async function hasBridgeOriginAccess() {
+  try {
+    return chrome.permissions?.contains
+      ? (await chrome.permissions.contains({ origins: [getDeclaredBridgeHostPattern()] })) === true
+      : true;
+  } catch {
+    return false;
+  }
+}
+async function isLocalBridgeAlreadyReady() {
+  const granted = await hasBridgeOriginAccess();
+  if (!granted) return false;
+
+  const stored = await chrome.storage?.local?.get?.(['acExtToken']).catch(() => null);
+  const token = typeof stored?.acExtToken === 'string' ? stored.acExtToken.trim() : '';
+  if (!token) return false;
+
+  let activeBridgeOrigin = BRIDGE_ORIGIN;
+  if (getSupportedBridgePorts().length > 1) {
+    const discovery = await discoverBridgeOrigin().catch(() => ({ ok: false, origin: BRIDGE_ORIGIN }));
+    activeBridgeOrigin = discovery?.origin || BRIDGE_ORIGIN;
+  }
+
+  try {
+    const res = await fetch(`${activeBridgeOrigin}/ext/status`, {
+      method: 'GET',
+      headers: { 'X-Agent-Continue-Ext-Token': token },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return false;
+    const payload = await res.json().catch(() => null);
+    return isBridgePayloadReady(payload);
+  } catch {
+    return false;
+  }
+}
+async function openOrFocusConnectPage() {
+  if (!chrome.tabs?.create || !chrome.runtime?.getURL) return { opened: false, reason: 'no_tabs_api' };
+  const connectUrl = chrome.runtime.getURL('connect.html');
+  let existing = null;
+  try {
+    const tabs = await chrome.tabs?.query?.({ url: connectUrl });
+    if (Array.isArray(tabs)) {
+      existing = tabs.find(tab => typeof tab?.url === 'string' && tab.url.startsWith(connectUrl)) || null;
+    }
+  } catch { existing = null; }
+  if (existing && Number.isInteger(existing.id)) {
+    await chrome.tabs?.update?.(existing.id, { active: true })?.catch?.(() => undefined);
+    if (Number.isInteger(existing.windowId)) {
+      await chrome.windows?.update?.(existing.windowId, { focused: true })?.catch?.(() => undefined);
+    }
+    return { opened: true, reused: true, tabId: existing.id };
+  }
+  const created = await chrome.tabs.create({ url: connectUrl }).catch(() => null);
+  return { opened: Boolean(created !== null), reused: false, tabId: created?.id ?? null };
+}
+async function ensureConnectPageIfDisconnected(reason) {
+  if (!chrome.tabs?.create || !chrome.runtime?.getURL) return { opened: false, reason: 'no_tabs_api' };
+  const ready = await isLocalBridgeAlreadyReady().catch(() => false);
+  if (ready) return { opened: false, reason: 'already_ready' };
+  const res = await openOrFocusConnectPage().catch(() => ({ opened: false, reason: 'open_failed' }));
+  return { ...res, trigger: reason || 'unknown' };
 }
 function classifyBridgeHealth(payload) {
   if (!payload || payload.ok !== true) return 'unreachable';
@@ -3722,8 +3795,9 @@ chrome.commands.onCommand.addListener(command => {
 
 chrome.runtime.onInstalled?.addListener?.(details => {
   ensureInitialized().then(async () => {
-    if (details?.reason === 'install') {
-      chrome.tabs?.create?.({ url: chrome.runtime.getURL('connect.html') })?.catch?.(() => undefined);
+    const reason = details?.reason;
+    if (reason === 'install' || reason === 'update') {
+      await ensureConnectPageIfDisconnected(reason);
     }
     void scheduleAndRunBridgeHealIfPaired();
     await syncOptionalSiteContentScripts({ injectAllGrantedTabs: true });

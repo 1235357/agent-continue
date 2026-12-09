@@ -7,32 +7,145 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/1235357/agent-continue"
+PORTFOLIO = "https://1235357.github.io/"
+PORTFOLIO_SHOWCASE = "https://1235357.github.io/agent-continue.html"
 EMAIL = "zhentongye2028@u.northwestern.edu"
 LINKEDIN = "https://www.linkedin.com/in/tony-zhentong-ye/"
 PAGE_NAMES = {"index.html", "privacy.html"}
 
 STYLE = """
-* { box-sizing: border-box; }
-:root { color-scheme: light dark; }
-body { margin: 0; color: #0f172a; background: #f8fafc; font: 1rem/1.65 system-ui, -apple-system, 'Segoe UI', sans-serif; }
-@media (prefers-color-scheme: dark) {
-  body { color: #f1f5f9; background: #070b14; }
-  main { background: #0f172a; border-color: #1e293b; }
-  nav { border-color: #1e293b; }
-  a { color: #34d399; }
-  .card { background: #162033; border-color: #24324a; }
+:root {
+  color-scheme: light dark;
+  --grey-1: #f4f6fb;
+  --paper: #ffffff;
+  --paper-2: #eef2fa;
+  --ink: #0f172a;
+  --body: #1e293b;
+  --secondary: #475569;
+  --line: #c7d2e6;
+  --line-subtle: #dce3f0;
+  --accent: #002FA7;
+  --accent-soft: #e0e7ff;
+  --ok: #059669;
+  --ok-soft: #ecfdf5;
+  --coral: #FF6B35;
 }
-main { max-width: 56rem; margin: 2rem auto; padding: 2rem 2rem 3rem; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; }
-h1 { font-size: 2rem; line-height: 1.2; margin: 1.25rem 0 0.5rem; letter-spacing: -0.02em; }
-h2 { font-size: 1.2rem; margin-top: 2rem; }
-a { color: #0f766e; text-underline-offset: 0.2em; overflow-wrap: anywhere; font-weight: 600; }
-a:focus-visible { outline: 2px solid #10b981; outline-offset: 3px; }
-nav { border-bottom: 1px solid #e2e8f0; padding-bottom: 1rem; display: flex; gap: 1.5rem; }
-ul { padding-left: 1.25rem; }
-li { margin: 0.5rem 0; }
-.card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1rem 1.25rem; margin-top: 1.25rem; }
-.policy { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--grey-1);
+  font: 1rem/1.65 system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  position: relative;
+  overflow: hidden;
+  max-width: 56rem;
+  margin: 2rem auto;
+  padding: 2.25rem 2rem 3rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
+}
+main::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: linear-gradient(90deg, #002FA7 0%, #10b981 55%, #FF6B35 100%);
+}
+nav {
+  border-bottom: 1px solid var(--line-subtle);
+  padding-bottom: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+}
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 700;
+  margin-right: auto;
+}
+.brand-link:hover { text-decoration: none; }
+.brand-svg { width: 28px; height: 28px; display: block; flex: none; }
+.eyebrow {
+  display: inline-block;
+  margin-top: 1.25rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  border: 1px solid var(--line);
+  font: 600 0.75rem/1.4 ui-monospace, Consolas, monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+h1 { font-size: 2rem; line-height: 1.2; margin: 0.75rem 0 0.5rem; letter-spacing: -0.02em; color: var(--ink); }
+h2 { font-size: 1.15rem; margin: 0 0 0.75rem; color: var(--ink); }
+p { color: var(--body); }
+a { color: var(--accent); text-underline-offset: 0.2em; overflow-wrap: anywhere; font-weight: 600; }
+a:hover { color: var(--ok); }
+a:focus-visible { outline: 2px solid var(--ok); outline-offset: 3px; }
+ul { padding-left: 1.25rem; margin: 0.75rem 0 0; }
+li { margin: 0.5rem 0; color: var(--body); }
+.card {
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--ok);
+  border-radius: 10px;
+  padding: 1.15rem 1.35rem;
+  margin-top: 1.5rem;
+}
+.policy {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9rem;
+  color: var(--body);
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 1.25rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --grey-1: #0b1020;
+    --paper: #12192e;
+    --paper-2: #18223d;
+    --ink: #f1f5f9;
+    --body: #e2e8f0;
+    --secondary: #94a3b8;
+    --line: #33446e;
+    --line-subtle: #233052;
+    --accent: #60a5fa;
+    --accent-soft: rgba(59, 130, 246, 0.20);
+    --ok: #34d399;
+    --ok-soft: rgba(16, 185, 129, 0.16);
+  }
+  main { box-shadow: 0 6px 24px rgba(2, 6, 23, 0.45); }
+}
+@media (max-width: 640px) {
+  main { margin: 0.75rem; padding: 1.5rem 1.15rem 2rem; }
+}
 """
+
+BRAND_MARK_SVG = (
+    '<svg class="brand-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">'
+    '<defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">'
+    '<stop offset="0%" stop-color="#002FA7"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs>'
+    '<rect x="2" y="2" width="32" height="32" rx="8" fill="url(#ac-mark-g)"/>'
+    '<path d="M9.5 18a8.5 8.5 0 0 1 13.7-6.7" stroke="#34D399" stroke-width="2.4" stroke-linecap="round"/>'
+    '<path d="M26.5 18a8.5 8.5 0 0 1-13.7 6.7" stroke="#A5B4FC" stroke-width="2.4" stroke-linecap="round"/>'
+    '<path d="M14.5 13l5 5-5 5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
+    '<circle cx="24.5" cy="11.5" r="2.6" fill="#FF6B35" stroke="#ffffff" stroke-width="1.2"/>'
+    '</svg>'
+)
 
 
 def render_page(title: str, content: str) -> str:
@@ -48,7 +161,7 @@ def render_page(title: str, content: str) -> str:
 </head>
 <body>
 <main>
-<nav aria-label="Documentation"><a href="index.html">Home</a><a href="privacy.html">Privacy</a></nav>
+<nav aria-label="Documentation"><a class="brand-link" href="index.html">{BRAND_MARK_SVG}<span>Agent Continue</span></a><a href="index.html">Home</a><a href="privacy.html">Privacy</a></nav>
 {content}
 </main>
 </body>
@@ -57,12 +170,15 @@ def render_page(title: str, content: str) -> str:
 
 
 def render_index() -> str:
-    return render_page("Agent Continue", f"""<h1>Agent Continue</h1>
-<p>Autonomous background prompt scheduler for ChatGPT &amp; Your Dot, paired with an optional OS-persistent Windows + OpenSSH MCP bridge.</p>
+    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE EXTENSION &amp; WINDOWS BRIDGE</span>
+<h1>Agent Continue</h1>
+<p>Autonomous background prompt scheduler for ChatGPT, Your Dot, Gemini, and Claude, paired with an optional OS-persistent Windows + OpenSSH MCP bridge.</p>
 <div class="card">
-<h2>Developer and Support</h2>
+<h2>Developer, Showcase &amp; Support</h2>
 <p>Developer: Zhentong Ye</p>
 <ul>
+<li><a href="{PORTFOLIO_SHOWCASE}">Agent Continue architecture showcase (Zhentong Ye portfolio)</a></li>
+<li><a href="{PORTFOLIO}">Zhentong Ye AI engineering &amp; research homepage</a></li>
 <li><a href="{REPOSITORY}">GitHub source repository</a></li>
 <li><a href="{REPOSITORY}/issues">GitHub issues</a></li>
 <li>Email: <a href="mailto:{EMAIL}">{EMAIL}</a></li>

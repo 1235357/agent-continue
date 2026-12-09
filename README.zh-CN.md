@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.4.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.5.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -34,10 +34,11 @@
 ---
 
 > [!TIP]
-> **v5.4.0 — 全新电脑端口自动避让 (`39140..39150`) + 非管理员静默开机常驻 + 三端统一纯洁解压包：**
-> 在 **v5.3.0** 瑞士工作室设计语言与 **v5.2.0** 全链路脱敏日志闭环基础上，**v5.4.0** 彻底解决新机 `Win+R` 实装常见障碍：
+> **v5.5.0 — 重载/更新智能检测自动弹窗 + 轨道桥专属标识与多彩 Porcelain/Indigo 界面：**
+> 在 **v5.4.0** 自动端口顺延与三端统一解压包基础上，**v5.5.0** 新增 `onInstalled` (`install` / `update`) 本地隧道就绪自动检测（仅在未配对或断线时自动打开/聚焦配置页），将四方块图标全面升级为专属 Orbital-Bridge 轨道桥标识与 Porcelain Light / Midnight Indigo Dark 多彩语义界面，并修复 GitHub Pages 暗色模式层叠问题及联动 [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html)。
+> 在 **v5.4.0** 的基础上，已具备：
 > 1. **端口占满自动顺延 & 连接器身份校验**：若默认 `39140` 已被本机其他软件占用，守护桥自动顺延绑定 `39140..39150` 空闲端口并写入 `bridge-port.json`；扩展通过 [`bridge-origin.mjs`](https://github.com/1235357/agent-continue/blob/main/bridge-origin.mjs) 校验 `/ext/hello` 响应体，不会被无关软件误判或卡死。
-> 2. **非管理员静默开机自启 + 无密钥解压配对 + 三端零报错加载**：普通 Windows 用户安装不再触发红色 `Register-ScheduledTask Access is denied` 报错（安静采用 Current-User Startup 快捷方式常驻）；同时允许解压版 Chromium (`chrome-extension://[a-p]{32}`) 与 Firefox (`moz-extension://`) 独立按源绑定配对，并在 [`agent-continue-5.4.0.zip`](https://github.com/1235357/agent-continue/blob/main/LOAD-UNPACKED.md) 中默认提供纯 Chromium `manifest.json`、附带 [`scripts/switch-manifest.mjs`](https://github.com/1235357/agent-continue/blob/main/scripts/switch-manifest.mjs) 一键切换 Firefox 临时扩展模式。
+> 2. **非管理员静默开机自启 + 无密钥解压配对 + 三端零报错加载**：普通 Windows 用户安装不再触发红色 `Register-ScheduledTask Access is denied` 报错（安静采用 Current-User Startup 快捷方式常驻）；同时允许解压版 Chromium (`chrome-extension://[a-p]{32}`) 与 Firefox (`moz-extension://`) 独立按源绑定配对，并在 [`agent-continue-5.5.0.zip`](https://github.com/1235357/agent-continue/blob/main/LOAD-UNPACKED.md) 中默认提供纯 Chromium `manifest.json`、附带 [`scripts/switch-manifest.mjs`](https://github.com/1235357/agent-continue/blob/main/scripts/switch-manifest.mjs) 一键切换 Firefox 临时扩展模式。
 
 ---
 
@@ -91,7 +92,7 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-5.4.0.zip`（Chrome / Edge / Firefox 三端统一解压安装） | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.4.0.zip` |
+| **交付产物** | `agent-continue-5.5.0.zip`（Chrome / Edge / Firefox 三端统一解压安装） | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.5.0.zip` |
 | **ChatGPT / Your Dot / 按需 Gemini & Claude 定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |

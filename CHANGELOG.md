@@ -1,5 +1,16 @@
 # Changelog
 
+## [5.5.0] - 2026-12-09
+
+### Added & Improved
+- **Smart Auto-Open & Tunnel Readiness Detection on Install / Reload / Update (`background.js`, `connect.js`)**:
+  - Updated `chrome.runtime.onInstalled` (`install` AND `update` — covering load-unpacked, extension reload, and Chrome/Edge/Firefox Web Store updates) to verify localhost Bridge host permission, pairing token, and live `/ext/status` readiness (`isBridgePayloadReady` supporting both OpenAI official tunnels and active `publicEndpoint` HTTPS relays), focusing an existing `connect.html` tab or opening `connect.html` only when disconnected or unconfigured.
+  - Added clear `permissionMissing` distinction (`Grant Access` / `待授权`) in `connect.js` so ungranted localhost host permissions are never misreported as an offline daemon.
+- **Bespoke Orbital-Bridge Emblem & Colorful Porcelain Light / Midnight Indigo Dark Redesign (`connect.css`, `popup.css`, `support.css`, `bridge/streamable-http-server.mjs`, `bridge/oauth-server.mjs`, `docs/assets/hero-{light,dark}.svg`)**:
+  - Replaced the 4-square grid `.brand-mark` with a bespoke orbital-bridge SVG emblem (Cobalt `#002FA7` -> Indigo `#4F46E5`, Emerald `#34D399` orbital arc, white forward chevron, Coral `#FF6B35` live node) and upgraded every surface from flat monochrome/`#111110` to Porcelain Light (`#F4F6FB`/`#FFFFFF`) and Midnight Indigo Dark (`#0B1020`/`#12192E`) with semantic Emerald, Cobalt, Coral, and Amber hierarchy.
+- **Public GitHub Pages Dark-Mode Fix & Portfolio Showcase Integration (`scripts/build-public-site.py`, `tests/test_public_site.py`)**:
+  - Fixed the `@media (prefers-color-scheme: dark)` cascade order bug on the public documentation portal (`https://spartina-technology.github.io/agent-continue/`), added the orbital-bridge emblem and colorful Porcelain/Indigo styling, and linked `https://1235357.github.io/` and `https://1235357.github.io/agent-continue.html`.
+
 ## [5.4.0] - 2026-12-09
 
 ### Added & Fixed
