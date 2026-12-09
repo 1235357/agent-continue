@@ -452,6 +452,24 @@ export function createOAuth21Server(options = {}) {
       border-top: 3px solid var(--accent-border);
       padding: 24px;
     }
+    .head-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .brand-mark {
+      width: 26px;
+      height: 26px;
+      flex: 0 0 26px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 2px;
+      padding: 2px;
+      border: 1px solid var(--ink);
+      background: var(--paper);
+    }
+    .bm-q { display: block; width: 100%; height: 100%; }
+    .bm-1 { background: #002FA7; }
+    .bm-2 { background: #FF6B35; }
+    .bm-3 { background: #C5E803; }
+    .bm-4 { background: #FFD500; }
     .eyebrow {
       display: inline-block;
       position: relative;
@@ -462,7 +480,6 @@ export function createOAuth21Server(options = {}) {
       letter-spacing: 0.1em;
       text-transform: uppercase;
       color: var(--secondary);
-      margin-bottom: 12px;
     }
     .eyebrow::before, .eyebrow::after {
       content: "";
@@ -474,7 +491,7 @@ export function createOAuth21Server(options = {}) {
     }
     .eyebrow::before { left: 0; border-right: 0; }
     .eyebrow::after { right: 0; border-left: 0; }
-    h1 { margin: 0 0 8px; font-size: 22px; font-weight: 400; letter-spacing: -0.02em; line-height: 1.25; }
+    h1 { margin: 0 0 8px; font-size: 24px; font-weight: 300; letter-spacing: -0.025em; line-height: 1.2; }
     p { margin: 0 0 16px; font-size: 13.5px; line-height: 1.55; color: var(--secondary); }
     .meta {
       background: var(--paper-2);
@@ -495,15 +512,19 @@ export function createOAuth21Server(options = {}) {
     .meta-k { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--helper); padding-top: 2px; }
     .meta-v { color: var(--ink); font-family: var(--font-mono); font-size: 12px; }
     .warn {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
       background: var(--warn-soft);
       border: 1px solid var(--warn-line);
-      border-left: 3px solid var(--warn-line);
+      border-left: 3px solid #FF6B35;
       color: var(--ink);
       padding: 10px 12px;
       font-size: 12.5px;
       line-height: 1.55;
       margin-bottom: 16px;
     }
+    .warn-sq { width: 8px; height: 8px; flex: 0 0 8px; margin-top: 5px; background: #FF6B35; }
     .warn code { font-family: var(--font-mono); font-size: 12px; background: var(--paper); padding: 1px 5px; border: 1px solid var(--line); }
     .err {
       background: var(--danger-soft);
@@ -547,7 +568,10 @@ export function createOAuth21Server(options = {}) {
 </head>
 <body>
   <main>
-    <span class="eyebrow">Agent Continue Bridge · OAuth 2.1</span>
+    <div class="head-row">
+      <span class="brand-mark" aria-hidden="true"><span class="bm-q bm-1"></span><span class="bm-q bm-2"></span><span class="bm-q bm-3"></span><span class="bm-q bm-4"></span></span>
+      <span class="eyebrow">Agent Continue Bridge · OAuth 2.1</span>
+    </div>
     <h1>Authorize Remote Windows Control?</h1>
     <p>An AI client is requesting permission to call your local Windows Bridge (PowerShell, files, SSH, and optional Desktop Computer Use) on this PC.</p>
     <div class="meta">
@@ -556,7 +580,7 @@ export function createOAuth21Server(options = {}) {
       <div class="meta-row"><span class="meta-k">Redirect URI</span><span class="meta-v">${escapeHtml(checked.redirectUri)}</span></div>
       <div class="meta-row"><span class="meta-k">Scope</span><span class="meta-v">${escapeHtml(checked.scope)}</span></div>
     </div>
-    <div class="warn">Only approve if you initiated this connection from your own ChatGPT / Gemini / Claude / MCP account. Enter the local Operator PIN from your Windows system tray or <code>operator-pin.txt</code>.</div>
+    <div class="warn"><span class="warn-sq" aria-hidden="true"></span><span>Only approve if you initiated this connection from your own ChatGPT / Gemini / Claude / MCP account. Enter the local Operator PIN from your Windows system tray or <code>operator-pin.txt</code>.</span></div>
     ${errorMessage ? `<div class="err">${escapeHtml(errorMessage)}</div>` : ''}
     <form method="POST" action="/oauth/authorize">
       <input type="hidden" name="nonce" value="${escapeHtml(nonce)}">

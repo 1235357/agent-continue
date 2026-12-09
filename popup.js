@@ -566,10 +566,12 @@ function renderBridgeLogPanels() {
   }));
 }
 
+let heroArt = null;
+
 function buildBridgeSummaryMarkdown(data) {
   const d = data || {};
   const lines = [
-    `Agent Continue Bridge v${String(d.version || '5.2.0')} (${String(d.tunnelMode || '--')})`,
+    `Agent Continue Bridge v${String(d.version || '5.3.0')} (${String(d.tunnelMode || '--')})`,
     `Ready: ${Boolean(d.tunnelHealth?.ready || d.tunnelHealth?.healthy)} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
   ];
   if (d.summary) {
@@ -681,7 +683,7 @@ async function refreshBridgeSummaryAndLogs() {
     const fleetTotal = Number(data.fleet?.totalProfiles || 0);
     const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
     const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
-    const metaParts = [`Bridge v${String(data.version || '5.2.0')}`, docSummary];
+    const metaParts = [`Bridge v${String(data.version || '5.3.0')}`, docSummary];
     if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
     const warnCnt = Number(data.summary?.warnCount || 0);
     const errCnt = Number(data.summary?.errorCount || 0);
@@ -705,6 +707,13 @@ function paint(job) {
   const busy = !!pendingAction || !!startPreparation || importing;
   const activating = !!startPreparation || pendingAction === 'START' || pendingAction === 'RESUME';
   const blocked = job?.needsAttention || ['waiting', 'blocked', 'unknown'].includes(job?.phase);
+  const heroState = !enabled ? (job ? 'paused' : 'idle') : (blocked ? 'attention' : 'running');
+  const heroStage = $('heroStage');
+  if (heroStage && heroStage.dataset.heroState !== heroState) {
+    heroStage.dataset.heroState = heroState;
+    heroArt?.renderNow?.();
+  }
+  heroArt?.setActive?.(enabled);
   $('badge').textContent = enabled ? blocked ? t('运行 · 等待') : t('运行中') : job ? t('已暂停') : t('未开始');
   $('badge').classList.toggle('on', enabled); $('badge').classList.toggle('attention', enabled && blocked);
   $('target').textContent = job?.title || t('选择你希望持续推进的页面');
@@ -1001,6 +1010,146 @@ async function importFiles(files, appendQueue = false) {
     importing = false; queueSignature = ''; $('promptFile').value = ''; $('queueFiles').value = ''; paint(latestJob);
   }
 }
+const VALID_ACCENTS = new Set(['ikb', 'safety-orange', 'lemon-green', 'lemon']);
+
+function normalizeAccent(accent) {
+  return VALID_ACCENTS.has(accent) ? accent : 'ikb';
+}
+
+function mountHeroArt() {
+  const canvas = $('heroArtCanvas');
+  if (!canvas || typeof canvas.getContext !== 'function') return null;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const CHARS = ' .·:-=+*#';
+  const BLOBS = [
+    { bx: 0.28, by: 0.34, ax: 0.16, ay: 0.14, sx: 1.0, sy: 0.85, ph: 0.2, r: 0.19 },
+    { bx: 0.68, by: 0.28, ax: 0.14, ay: 0.18, sx: 0.72, sy: 1.05, ph: 1.7, r: 0.17 },
+    { bx: 0.48, by: 0.54, ax: 0.18, ay: 0.14, sx: 0.9, sy: 0.65, ph: 3.1, r: 0.22 },
+    { bx: 0.74, by: 0.72, ax: 0.15, ay: 0.13, sx: 1.12, sy: 0.78, ph: 4.3, r: 0.16 },
+    { bx: 0.24, by: 0.76, ax: 0.14, ay: 0.11, sx: 0.8, sy: 1.15, ph: 5.2, r: 0.15 },
+  ];
+  const reducedMotion = typeof window?.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let active = false;
+  let phase = 1.15;
+  let rafId = 0;
+  let lastDraw = 0;
+
+  function drawFrame(t) {
+    const rect = canvas.getBoundingClientRect?.();
+    const cssW = Math.max(120, Math.round(rect?.width || canvas.clientWidth || 160));
+    const cssH = Math.max(88, Math.round(rect?.height || canvas.clientHeight || 120));
+    const dpr = Math.min(2, Math.max(1, Number(window?.devicePixelRatio) || 1));
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const stage = canvas.closest('.hero') || $('heroStage');
+    const stageStyle = stage ? getComputedStyle(stage) : null;
+    const canvasStyle = getComputedStyle(canvas);
+    const fg = (stageStyle?.getPropertyValue('--hero-art') || '').trim() || canvasStyle.color || '#ffffff';
+
+    const cellW = 7.2;
+    const cellH = 11.2;
+    const cols = Math.max(12, Math.floor(cssW / cellW));
+    const rows = Math.max(6, Math.floor(cssH / cellH));
+    const offX = (cssW - cols * cellW) * 0.5 + cellW * 0.5;
+    const offY = (cssH - rows * cellH) * 0.5 + cellH * 0.55;
+
+    const centers = BLOBS.map((b) => ({
+      x: b.bx + Math.sin(t * b.sx + b.ph) * b.ax,
+      y: b.by + Math.cos(t * b.sy + b.ph * 0.7) * b.ay,
+      r2: b.r * b.r,
+    }));
+
+    ctx.font = '500 10px ui-monospace, "Cascadia Mono", Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = fg;
+
+    for (let r = 0; r < rows; r++) {
+      const ny = (r + 0.5) / rows;
+      for (let c = 0; c < cols; c++) {
+        const nx = (c + 0.5) / cols;
+        let energy = 0;
+        for (let i = 0; i < centers.length; i++) {
+          const dx = (nx - centers[i].x) * 1.15;
+          const dy = ny - centers[i].y;
+          energy += centers[i].r2 / (dx * dx + dy * dy + 0.0085);
+        }
+        if (energy < 0.78) continue;
+        const idx = Math.min(CHARS.length - 1, Math.max(1, Math.floor((energy - 0.78) * 3.1)));
+        const ch = CHARS[idx];
+        if (!ch || ch === ' ') continue;
+        ctx.globalAlpha = idx >= 7 ? 0.96 : idx >= 5 ? 0.76 : 0.48;
+        ctx.fillText(ch, offX + c * cellW, offY + r * cellH);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function tick(now) {
+    rafId = 0;
+    if (!active || reducedMotion || document.visibilityState === 'hidden') return;
+    if (now - lastDraw >= 55) {
+      lastDraw = now;
+      phase += 0.045;
+      drawFrame(phase);
+    }
+    rafId = window.requestAnimationFrame(tick);
+  }
+
+  function startLoop() {
+    if (!active || reducedMotion || document.visibilityState === 'hidden' || rafId) return;
+    if (typeof window?.requestAnimationFrame !== 'function') return;
+    rafId = window.requestAnimationFrame(tick);
+  }
+
+  function stopLoop() {
+    if (rafId && typeof window?.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(rafId);
+    }
+    rafId = 0;
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') stopLoop();
+    else { drawFrame(phase); startLoop(); }
+  });
+  window.addEventListener('resize', () => drawFrame(phase), { passive: true });
+  drawFrame(phase);
+
+  return {
+    setActive(nextActive) {
+      const next = !!nextActive;
+      if (active === next) return;
+      active = next;
+      if (active) startLoop();
+      else { stopLoop(); drawFrame(phase); }
+    },
+    renderNow() {
+      drawFrame(phase);
+    },
+  };
+}
+
+function applyAccent(accent) {
+  const next = normalizeAccent(accent);
+  document.body.dataset.accent = next;
+  document.documentElement.dataset.accent = next;
+  for (const btn of document.querySelectorAll('[data-accent-pick]')) {
+    const isCurrent = btn.dataset.accentPick === next;
+    btn.classList.toggle('active', isCurrent);
+    btn.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
+  }
+  heroArt?.renderNow?.();
+}
+
 function applyTheme(theme) {
   if (theme === 'light' || theme === 'dark') {
     document.body.dataset.theme = theme;
@@ -1011,6 +1160,7 @@ function applyTheme(theme) {
     delete document.documentElement.dataset.theme;
     document.documentElement.style.colorScheme = 'light dark';
   }
+  heroArt?.renderNow?.();
 }
 function downloadJson(filename, value) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
@@ -1226,6 +1376,17 @@ $('keepAwake').addEventListener('change', async () => {
   onConfigurationInput();
 });
 $('theme').addEventListener('change', () => { const theme = $('theme').value; applyTheme(theme); chrome.storage.local.set({ uiTheme: theme }).catch(() => tell(t('主题保存失败。'), true)); });
+for (const btn of document.querySelectorAll('[data-accent-pick]')) {
+  btn.addEventListener('click', () => {
+    const next = normalizeAccent(btn.dataset.accentPick);
+    applyAccent(next);
+    chrome.storage.local.set({ uiAccent: next }).catch(() => tell(t('主题保存失败。'), true));
+  });
+}
+heroArt = mountHeroArt();
+if (typeof window?.matchMedia === 'function') {
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => heroArt?.renderNow?.());
+}
 // Embedded browsers may drop an extension tab request without throwing.
 async function openExtensionPage(url) {
   try { if (Number.isInteger((await chrome.tabs.create({ url }))?.id)) return; }
@@ -1381,7 +1542,7 @@ $('exportBridgeDiagBtn')?.addEventListener('click', () => {
     format: 'agent-continue-bridge-diagnostics',
     exportedAt: new Date().toISOString(),
     online: true,
-    version: d.version || '5.2.0',
+    version: d.version || '5.3.0',
     generatedAt: d.generatedAt || new Date().toISOString(),
     tunnelMode: d.tunnelMode || null,
     tunnelDetail: d.tunnelDetail || null,
@@ -1495,6 +1656,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if ($('theme')) $('theme').value = nextTheme;
     applyTheme(nextTheme);
   }
+  if (area === 'local' && Object.hasOwn(changes, 'uiAccent')) {
+    applyAccent(changes.uiAccent.newValue);
+  }
   if (area === 'local' && changes.deliveryDiagnostics) {
     diagnosticListRevision++;
     deliveryDiagnostics = Array.isArray(changes.deliveryDiagnostics.newValue) ? changes.deliveryDiagnostics.newValue : [];
@@ -1561,11 +1725,11 @@ void refreshBridgeSummaryAndLogs();
 (async () => {
   const currentTemplateRevision = templateRevision;
   try {
-    const local = await chrome.storage.local.get(['templates', 'uiTheme', 'draftClearPending']);
+    const local = await chrome.storage.local.get(['templates', 'uiTheme', 'uiAccent', 'draftClearPending']);
     if (currentTemplateRevision === templateRevision && local.draftClearPending !== true) {
       templates = Array.isArray(local.templates) ? local.templates.filter(item => typeof item?.id === 'string' && typeof item.name === 'string' && typeof item.prompt === 'string' && Array.isArray(item.queue)).slice(0, 30) : [];
     }
     const theme = ['system', 'light', 'dark'].includes(local.uiTheme) ? local.uiTheme : 'system';
-    $('theme').value = theme; applyTheme(theme); renderTemplates();
+    $('theme').value = theme; applyTheme(theme); applyAccent(local.uiAccent); renderTemplates();
   } catch { tell(t('部分本机偏好未能载入。'), true); }
 })();

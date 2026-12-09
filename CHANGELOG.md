@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.3.0] - 2026-12-09
+
+### Changed & Polished
+- **Swiss Studio Craft Overhaul (`op7418/dsh-guizang-design`) across all 5 surfaces + SVGs (`connect.html`, `popup.html`, `support.html`, `bridge/streamable-http-server.mjs`, `bridge/oauth-server.mjs`, `docs/assets/hero-light.svg`, `docs/assets/hero-dark.svg`)**:
+  - Replaced monochrome fatigue with calibrated **4-accent Swiss color blocks** (`ikb` `#002FA7`, `safety-orange` `#FF6B35`, `lemon-green` `#C5E803`, `lemon` `#FFD500`), a **4-quadrant Bauhaus brand mark**, **8×8px semantic squares**, and **1.5px geometric SVG icons** on top of quiet Light/Dark gallery neutrals (`#fafaf8` / `#1b1b1a`).
+  - Added interactive **4-accent swatches (`uiAccent`)** in Popup Full Settings, `connect.html`, and Bridge `/ui` (`localStorage.acBridgeAccent`), read-only `uiTheme`/`uiAccent` syncing in `support.js`, and Safety Orange kill-switch/privacy emphasis.
+  - Added pure off-network **5-blob ASCII metaball `<canvas>`** artwork (`' .·:-=+*#'`) to `connect.html`'s 2×2 platform banners (`ChatGPT / Dot`, `Gemini`, `Claude`, `DeepSeek · Kimi · GLM · MiniMax`), Popup's `.hero-art` status stage (`idle`, `running`, `attention`, `paused`), and `/ui`'s 2×2 capability banners.
+  - Upgraded Bridge `/ui` (`BRIDGE_VERSION = '5.3.0'`) to a sticky **216px Studio rail + stage layout**, fixed initial English SSR labels (`#statusPillText`, `#publicTitleHeading`), redesigned `hero-light.svg`/`hero-dark.svg`, and added `Content-Security-Policy` + `X-Frame-Options: DENY` + `X-Content-Type-Options: nosniff` headers on `/oauth/authorize`.
+
 ## [5.2.0] - 2026-12-09
 
 ### Added & Improved

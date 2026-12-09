@@ -131,8 +131,30 @@ async function clearDeveloperLogs() {
 $('log-filter').addEventListener('input', renderDeveloperLogs);
 $('refresh-logs').addEventListener('click', () => refreshDeveloperLogs());
 $('clear-logs').addEventListener('click', () => clearDeveloperLogs());
-chrome.storage.onChanged?.addListener((changes, area) => {
-  if (area === 'local' && ['logs', 'deliveryDiagnostics', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']
+function applySupportAppearance(theme, accent) {
+  const root = document.documentElement;
+  if (root?.dataset) {
+    if (theme === 'light' || theme === 'dark') {
+      root.dataset.theme = theme;
+      if (root.style) root.style.colorScheme = theme;
+    } else {
+      delete root.dataset.theme;
+      if (root.style) root.style.colorScheme = 'light dark';
+    }
+    const validAccents = ['ikb', 'safety-orange', 'lemon-green', 'lemon'];
+    root.dataset.accent = validAccents.includes(accent) ? accent : 'ikb';
+  }
+}
+
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (Object.hasOwn(changes, 'uiTheme') || Object.hasOwn(changes, 'uiAccent')) {
+    const root = document.documentElement;
+    const curTheme = Object.hasOwn(changes, 'uiTheme') ? changes.uiTheme.newValue : root?.dataset?.theme;
+    const curAccent = Object.hasOwn(changes, 'uiAccent') ? changes.uiAccent.newValue : root?.dataset?.accent;
+    applySupportAppearance(curTheme, curAccent);
+  }
+  if (['logs', 'deliveryDiagnostics', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']
     .some(key => Object.hasOwn(changes, key))) void refreshDeveloperLogs();
 });
 $('language').addEventListener('change', async event => {
@@ -167,6 +189,10 @@ $('export-diagnostics').addEventListener('click', async () => {
   finally { exporting = false; $('export-diagnostics').disabled = false; render(); }
 });
 subscribeLanguage(render);
+try {
+  const prefs = await chrome.storage?.local?.get?.(['uiTheme', 'uiAccent']);
+  applySupportAppearance(prefs?.uiTheme, prefs?.uiAccent);
+} catch { /* read-only theme sync is optional */ }
 await initializeLanguage();
 render();
 await refreshDeveloperLogs();
