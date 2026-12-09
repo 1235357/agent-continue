@@ -111,8 +111,8 @@ class ReleaseInstallerPinTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ac-release-default-") as folder:
             script = Path(folder) / "install.ps1"
             for version, override, expected in (
-                ("2.2.1", "", "https://github.com/1235357/agent-continue/releases/download/v2.2.1"),
-                (None, "", "https://github.com/1235357/agent-continue/releases/latest/download"),
+                ("2.2.1", "", "https://github.com/Spartina-Technology/agent-continue/releases/download/v2.2.1"),
+                (None, "", "https://github.com/Spartina-Technology/agent-continue/releases/latest/download"),
                 ("2.2.1", "https://fixture.invalid/local", "https://fixture.invalid/local"),
             ):
                 with self.subTest(version=version, override=override):

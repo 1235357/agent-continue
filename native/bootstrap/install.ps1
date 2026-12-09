@@ -163,9 +163,9 @@ function Publish-CurrentAccountBrowserSetup([string]$Output) {
 function Get-DefaultPayloadBase {
     if ($env:AGENT_CONTINUE_PAYLOAD_BASE) { return $env:AGENT_CONTINUE_PAYLOAD_BASE }
     if ($script:acReleaseTag) {
-        return ('https://github.com/1235357/agent-continue/releases/download/' + $script:acReleaseTag)
+        return ('https://github.com/Spartina-Technology/agent-continue/releases/download/' + $script:acReleaseTag)
     }
-    return 'https://github.com/1235357/agent-continue/releases/latest/download'
+    return 'https://github.com/Spartina-Technology/agent-continue/releases/latest/download'
 }
 
 function Assert-SetupChecksumList([string]$File) {

@@ -4,7 +4,7 @@
 
 **Email: [zhentongye2028@u.northwestern.edu](mailto:zhentongye2028@u.northwestern.edu)**
 
-[Project repository](https://github.com/1235357/agent-continue) | [Report a bug](https://github.com/1235357/agent-continue/issues/new/choose) | [Author's LinkedIn](https://www.linkedin.com/in/tony-zhentong-ye/)
+[Project repository](https://github.com/Spartina-Technology/agent-continue) | [Report a bug](https://github.com/Spartina-Technology/agent-continue/issues/new/choose) | [Author's LinkedIn](https://www.linkedin.com/in/tony-zhentong-ye/)
 
 Agent Continue is a free, MIT-licensed personal project. The university email address does not imply university endorsement or technical support.
 
@@ -12,7 +12,7 @@ This guide covers v2.2.0 developer support and schema 3 diagnostics. GitHub rele
 
 ## Report a Problem
 
-Check [existing issues](https://github.com/1235357/agent-continue/issues) first. For a new report, include:
+Check [existing issues](https://github.com/Spartina-Technology/agent-continue/issues) first. For a new report, include:
 
 1. The installed extension version, browser version, and operating system.
 2. Whether the target is ordinary ChatGPT, Your dot, or not applicable (for interface, settings, or import problems).
@@ -27,8 +27,8 @@ Open **Developer & support** through the support link in Settings or Activity to
 
 The Activity export and the support page share schema 3. Reports include `extensionVersion`, allowlisted event/diagnostic categories, and bounded diagnostic durations, with at most 200 entries. Stored free-text messages and unknown fields are omitted. Logs remain timestamped locally, but exports default to relative milliseconds without exact timestamps or the export time. Only the support page offers **Include exact timestamps**, off by default; selecting it includes absolute Unix-millisecond event timestamps and the export time. The popup and full-console Activity export have no exact-timestamp option.
 
-Exporting diagnostics does not upload a file, create an issue, or contact the developer. Use the controls available in your installed version and review the complete JSON file before sharing it. See the [privacy policy](https://github.com/1235357/agent-continue/blob/main/PRIVACY.md#diagnostic-log-export) for export fields and privacy limits.
+Exporting diagnostics does not upload a file, create an issue, or contact the developer. Use the controls available in your installed version and review the complete JSON file before sharing it. See the [privacy policy](https://github.com/Spartina-Technology/agent-continue/blob/main/PRIVACY.md#diagnostic-log-export) for export fields and privacy limits.
 
 ## Suggestions
 
-For general suggestions, select **Suggestion** on the [new issue page](https://github.com/1235357/agent-continue/issues/new/choose), or use the developer email. The suggestion form does not require a conversation target or logs. Contacting support does not grant access to your browser, accounts, conversations, or computer.
+For general suggestions, select **Suggestion** on the [new issue page](https://github.com/Spartina-Technology/agent-continue/issues/new/choose), or use the developer email. The suggestion form does not require a conversation target or logs. Contacting support does not grant access to your browser, accounts, conversations, or computer.

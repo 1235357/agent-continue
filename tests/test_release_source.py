@@ -70,11 +70,11 @@ class ReleaseSourceTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
 
-    def test_release_workflow_checks_source_before_setup(self):
+    def test_release_workflow_validates_version_before_packaging(self):
         workflow = (CHECK.parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        self.assertIn("fetch-depth: 0", workflow)
-        self.assertIn('python3 scripts/check_release_source.py "$RELEASE_TAG"', workflow)
-        self.assertLess(workflow.index("scripts/check_release_source.py"), workflow.index("npm ci"))
+        self.assertIn("Validate version and prepare release notes", workflow)
+        self.assertIn("actions/setup-node@v7", workflow)
+        self.assertLess(workflow.index("Validate version and prepare release notes"), workflow.index("npm ci --ignore-scripts"))
 
     def test_release_workflow_never_updates_existing_release_assets(self):
         workflow = (CHECK.parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
@@ -99,12 +99,12 @@ class ReleaseSourceTests(unittest.TestCase):
         self.assertIn(prepare, workflow)
         self.assertLess(workflow.index(prepare), workflow.index(preview_test))
 
-    def test_release_workflow_generates_payload_before_extension_packaging(self):
+    def test_release_workflow_runs_checks_before_package_py_archives(self):
         workflow = (CHECK.parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        prepare = "prepareCompatibilityPayload()"
-        package = "python3 scripts/package.py --windows-release"
-        self.assertIn(prepare, workflow)
-        self.assertLess(workflow.index(prepare), workflow.index(package))
+        self.assertIn("npm run check", workflow)
+        for flag in ("--dev-unpacked", "--cws-pure", "--firefox", "--windows-bridge"):
+            self.assertIn(f"python3 scripts/package.py {flag}", workflow)
+        self.assertLess(workflow.index("npm run check"), workflow.index("python3 scripts/package.py --dev-unpacked"))
 
     def test_create_step_only_stages_a_draft_for_an_unused_tag(self):
         if os.name == "nt":

@@ -40,7 +40,7 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   assert.equal(isBridgeStatusReady({ ok: true, publicEndpoint: { enabled: true, state: 'stopped', url: '', mcpUrl: '' } }), false);
 
   const connectCss = fs.readFileSync(path.join(root, 'connect.css'), 'utf8');
-  assert.ok(connectCss.includes('--grey-1: #f4f6fb;') && !connectCss.includes('#f0f0ee') && !connectCss.includes('#111110'), 'connect.css must use Porcelain Light / Midnight Indigo tokens consistently');
+  assert.ok(connectCss.includes('--grey-1: #f7f8fa;') && !connectCss.includes('#f0f0ee') && !connectCss.includes('#111110'), 'connect.css must use Porcelain Light / Midnight Indigo tokens consistently');
 
   const connectJs = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
   const connectHtml = fs.readFileSync(path.join(root, 'connect.html'), 'utf8');
@@ -428,7 +428,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
   let pairedToken = '';
   const fakeStatus = {
     ok: true,
-    version: '5.5.0',
+    version: '5.6.0',
     tunnelMode: 'openai',
     officialProfile: { exists: true, valid: true, hasApiKeyRef: true, hasFullMcp: true, initGateEnabled: true, tunnelId: 'tunnel_live_99' },
     tunnelHealth: { ready: true, healthy: true, mode: 'openai', status: 200 },
@@ -468,7 +468,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.5.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.6.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -490,7 +490,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
-            version: '5.5.0',
+            version: '5.6.0',
             generatedAt: '2026-12-09T01:00:00.000Z',
             tunnelMode: 'openai',
             tunnelHealth: fakeStatus.tunnelHealth,
@@ -631,7 +631,7 @@ test('connect.html logs synchronous host-permission denial and invokes chrome.pe
       return { calls: window.__permCalls, probeLog: stored.acConnectProbeLog || [] };
     });
     assert.equal(permAudit.calls.length, 1);
-    assert.ok(Array.isArray(permAudit.calls[0]?.origins) && permAudit.calls[0].origins.length === 1);
+    assert.ok(Array.isArray(permAudit.calls[0]?.origins) && permAudit.calls[0].origins.length === 11);
     assert.ok(permAudit.probeLog.some(ev => ev.code === 'host_perm.denied'));
   } finally {
     if (context) await context.close().catch(() => {});
@@ -653,6 +653,7 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
     focusedWindows: [],
   };
   let hostPermGranted = false;
+  let mockOs = 'win';
   let fetchResponse = { ok: false, status: 503, body: {} };
   const copy = v => (v === undefined ? undefined : structuredClone(v));
   const mkArea = area => ({
@@ -669,7 +670,7 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
   try {
     globalThis.fetch = async url => {
       if (String(url).includes('/ext/hello')) {
-        return new Response(JSON.stringify({ bridge: true, version: '5.5.0', paired: true, port: 39140 }), { status: 200 });
+        return new Response(JSON.stringify({ bridge: true, version: '5.6.0', paired: true, port: 39140 }), { status: 200 });
       }
       return new Response(JSON.stringify(fetchResponse.body), { status: fetchResponse.status });
     };
@@ -701,7 +702,8 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
       scripting: { async executeScript() { return [{ frameId: 0, result: { status: 'ready' } }]; } },
       runtime: {
         id: 'ext-smart-open',
-        getManifest: () => ({ version: '5.5.0', optional_host_permissions: ['http://127.0.0.1/*'] }),
+        getManifest: () => ({ version: '5.6.0', optional_host_permissions: ['http://127.0.0.1/*'] }),
+        getPlatformInfo: async () => ({ os: mockOs }),
         getURL: p => 'chrome-extension://ext-smart-open/' + p,
         onMessage: { addListener: fn => listeners.onMessage.push(fn) },
         onStartup: { addListener: fn => listeners.onStartup.push(fn) },
@@ -717,14 +719,42 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
 
     const flush = async () => { await new Promise(r => setTimeout(r, 40)); };
 
-    // 1. Reload/update without host permission opens connect.html once (and skips unrelated ChatGPT tab)
+    // 1. Update skips pure-scheduler users who never paired Bridge, AND skips non-Windows OS
+    listeners.onInstalled[0]({ reason: 'update' });
+    await flush();
+    assert.equal(state.createdUrls.length, 0, 'update must stay silent when Bridge was never paired');
+
+    mockOs = 'mac';
+    state.local.acExtToken = 'tok_test_1';
+    listeners.onInstalled[0]({ reason: 'update' });
+    await flush();
+    assert.equal(state.createdUrls.length, 0, 'update must stay silent on non-Windows OS');
+
+    // 1b. Disconnected paired Windows user opens connect.html once on update (skipping ChatGPT tab)
+    mockOs = 'win';
     listeners.onInstalled[0]({ reason: 'update' });
     await flush();
     assert.deepEqual(state.createdUrls, ['chrome-extension://ext-smart-open/connect.html']);
     assert.equal(state.updatedTabs.length, 0);
     assert.ok(fs.readFileSync(path.join(root, 'connect.js'), 'utf8').includes('permissionMissingHint'));
 
-    // 2. Reload/update again when connect.html is already open focuses existing tab instead of duplicating
+    // 1c. Update skips when paired Windows Bridge reports security.paused === true
+    state.openTabs = [{ id: 1, url: 'https://chatgpt.com/', active: true, windowId: 10 }];
+    state.createdUrls.length = 0;
+    hostPermGranted = true;
+    fetchResponse = { ok: true, status: 200, body: { ok: true, security: { paused: true }, tunnelMode: 'openai' } };
+    listeners.onInstalled[0]({ reason: 'update' });
+    await flush();
+    assert.equal(state.createdUrls.length, 0, 'update must stay silent when Bridge security.paused is true');
+
+    // 1d. Fresh install without Bridge opens connect.html cleanly
+    delete state.local.acExtToken;
+    hostPermGranted = false;
+    listeners.onInstalled[0]({ reason: 'install' });
+    await flush();
+    assert.deepEqual(state.createdUrls, ['chrome-extension://ext-smart-open/connect.html']);
+
+    // 2. Reload/update again for active paired Windows user with disconnected Bridge focuses existing connect.html tab
     hostPermGranted = true;
     state.local.acExtToken = 'tok_test_1';
     fetchResponse = { ok: false, status: 503, body: { ok: false } };

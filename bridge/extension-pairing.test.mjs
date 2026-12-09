@@ -102,7 +102,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '5.5.0',
+      version: '5.6.0',
       paired: false,
       pairingOpen: false,
       port,
@@ -416,6 +416,7 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
     assert.equal(adminRes.tunnelId, 'tunnel_auto_987654');
     assert.equal(adminRes.steps.find(s => s.id === 'tunnel')?.status, 'fixed');
     assert.ok(!JSON.stringify(adminRes).includes('sk-admin-fake-secret'));
+    assert.equal(fs.existsSync(path.join(dataDir, 'secrets', 'openai-admin-key.txt')), false, 'Plaintext openai-admin-key.txt must not persist after tunnel creation');
 
     // 3. Profile tunnel returning 404 is treated as missing (re-triggers auto/input)
     const gone = await ensureTunnelForKey({
@@ -719,7 +720,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
     })).json();
     assert.equal(extLogs.ok, true);
-    assert.equal(extLogs.version, '5.5.0');
+    assert.equal(extLogs.version, '5.6.0');
     assert.equal(extLogs.tunnelHealth.ready, true);
     assert.equal(extLogs.fleet.totalProfiles, 2);
     assert.ok(Array.isArray(extLogs.events) && extLogs.events.length <= 10);
@@ -737,7 +738,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
     })).json();
     assert.equal(apiLogs.ok, true);
-    assert.equal(apiLogs.version, '5.5.0');
+    assert.equal(apiLogs.version, '5.6.0');
     assert.ok(Array.isArray(apiLogs.daemonLog) && apiLogs.daemonLog.length >= 1);
 
     // 6. Pause triggers onPauseChanged(true) & Kill Switch enforces HTTP 423 on one-click, repair, and public-endpoint
@@ -879,7 +880,7 @@ test('v5.4.0 bridge falls back past occupied port, discovers live port via bridg
     const helloA = await fetch(`${fallbackBase}/ext/hello`, { headers: { Origin: unpackedA } });
     assert.equal(helloA.status, 200);
     const helloBody = await helloA.json();
-    assert.equal(helloBody.version, '5.5.0');
+    assert.equal(helloBody.version, '5.6.0');
     assert.equal(helloBody.port, started.port);
 
     const { pairCode } = await (await fetch(`${fallbackBase}/api/open-pairing`, {
@@ -900,9 +901,16 @@ test('v5.4.0 bridge falls back past occupied port, discovers live port via bridg
       headers: { Origin: unpackedB, 'X-Agent-Continue-Ext-Token': pairA.token },
     })).status, 403, 'origin-bound unpacked token must not work from a different unpacked extension origin');
 
-    // 2. bridge-origin.mjs respects pinned vs portless manifests and discovers 39141 over non-bridge 39140
+    // 2. bridge-origin.mjs respects pinned, enumerated 39140..39150 (CWS Pure), and portless manifests, discovering 39141 over non-bridge 39140
+    const { getDeclaredBridgeHostPatterns } = await import('../bridge-origin.mjs');
     assert.equal(getDeclaredBridgeHostPattern({ optional_host_permissions: ['http://127.0.0.1:39140/*'] }), 'http://127.0.0.1:39140/*');
     assert.deepEqual(getSupportedBridgePorts({ optional_host_permissions: ['http://127.0.0.1:39140/*'] }), [39140]);
+    const cwsPureRangeManifest = {
+      optional_host_permissions: Array.from({ length: 11 }, (_, idx) => `http://127.0.0.1:${39140 + idx}/*`),
+    };
+    assert.equal(getDeclaredBridgeHostPatterns(cwsPureRangeManifest).length, 11);
+    assert.equal(getSupportedBridgePorts(cwsPureRangeManifest).length, 11);
+    assert.equal(getSupportedBridgePorts(cwsPureRangeManifest).includes(39150), true);
     const portlessManifest = { optional_host_permissions: [['http:', '', '127.0.0.1', '*'].join('/')] };
     assert.equal(getSupportedBridgePorts(portlessManifest).length, 11);
 

@@ -131,6 +131,9 @@ export function createPublicEndpointManager(options = {}) {
   const maxBackoffMs = options.maxBackoffMs ?? 30000;
   const quickTunnelTimeoutMs = options.quickTunnelTimeoutMs ?? 30000;
   const namedStandDownMs = options.namedStandDownMs ?? 5000;
+  const failoverStandDownDelayMs = Number.isFinite(Number(options.failoverStandDownDelayMs))
+    ? Math.max(0, Number(options.failoverStandDownDelayMs))
+    : 120000;
   const onUpdate = typeof options.onUpdate === 'function' ? options.onUpdate : () => {};
 
   const tokenFile = path.join(dataDir, CLOUDFLARE_TOKEN_FILE);
@@ -155,6 +158,7 @@ export function createPublicEndpointManager(options = {}) {
   let restartTimer = null;
   let backupRestartTimer = null;
   let namedStandDownTimer = null;
+  let failoverCooldownTimer = null;
   let runGeneration = 0;
   let backupGeneration = 0;
   let pendingWorkerSeq = 0;
@@ -209,6 +213,10 @@ export function createPublicEndpointManager(options = {}) {
       clearTimeout(namedStandDownTimer);
       namedStandDownTimer = null;
     }
+    if (failoverCooldownTimer) {
+      clearTimeout(failoverCooldownTimer);
+      failoverCooldownTimer = null;
+    }
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;
@@ -226,6 +234,10 @@ export function createPublicEndpointManager(options = {}) {
   }
 
   function clearBackupRuntimeTimersAndChild() {
+    if (failoverCooldownTimer) {
+      clearTimeout(failoverCooldownTimer);
+      failoverCooldownTimer = null;
+    }
     if (backupRestartTimer) {
       clearTimeout(backupRestartTimer);
       backupRestartTimer = null;
@@ -464,13 +476,21 @@ export function createPublicEndpointManager(options = {}) {
   }
 
   function triggerAutoFailoverIfReady() {
+    if (failoverCooldownTimer) {
+      clearTimeout(failoverCooldownTimer);
+      failoverCooldownTimer = null;
+    }
     if (!backupState.enabled || backupState.mode !== 'auto-failover') return;
     if (backupState.state === 'starting' || backupState.state === 'running') return;
     if (!backupCloudflaredExe) return;
     void spawnBackupQuickTunnel(backupCloudflaredExe, backupGeneration, initialBackoffMs);
   }
 
-  function standDownAutoFailoverIfActive() {
+  function performStandDownAutoFailover() {
+    if (failoverCooldownTimer) {
+      clearTimeout(failoverCooldownTimer);
+      failoverCooldownTimer = null;
+    }
     if (!backupState.enabled || backupState.mode !== 'auto-failover') return;
     if (backupState.state === 'standby' && !backupChild && !backupRestartTimer) return;
     backupGeneration += 1;
@@ -483,6 +503,26 @@ export function createPublicEndpointManager(options = {}) {
       error: '',
       detail: 'Primary recovered; failover Quick Tunnel returned to standby.',
     });
+  }
+
+  function standDownAutoFailoverIfActive() {
+    if (!backupState.enabled || backupState.mode !== 'auto-failover') return;
+    if (backupState.state === 'standby' && !backupChild && !backupRestartTimer) return;
+    if (failoverStandDownDelayMs <= 0) {
+      performStandDownAutoFailover();
+      return;
+    }
+    if (failoverCooldownTimer) return;
+    const bGen = backupGeneration;
+    emitBackup({
+      detail: `Primary recovered; keeping failover Quick Tunnel warm for ${Math.round(failoverStandDownDelayMs / 1000)}s cooldown before returning to standby.`,
+    });
+    failoverCooldownTimer = setTimeout(() => {
+      failoverCooldownTimer = null;
+      if (bGen !== backupGeneration) return;
+      performStandDownAutoFailover();
+    }, failoverStandDownDelayMs);
+    failoverCooldownTimer.unref?.();
   }
 
   function spawnNamedTunnel(exePath, cleanHost, token, gen, backoffMs, crashCount = 0) {

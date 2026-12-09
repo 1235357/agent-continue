@@ -11,171 +11,171 @@
   <header class="app-header">
     <div class="brand-mark" aria-hidden="true">
       <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#002FA7"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs>
+        <defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#1d4ed8"/><stop offset="100%" stop-color="#4f46e5"/></linearGradient></defs>
         <rect x="2" y="2" width="32" height="32" rx="8" fill="url(#ac-mark-g)"/>
         <path d="M9.5 18a8.5 8.5 0 0 1 13.7-6.7" stroke="#34D399" stroke-width="2.4" stroke-linecap="round"/>
         <path d="M26.5 18a8.5 8.5 0 0 1-13.7 6.7" stroke="#A5B4FC" stroke-width="2.4" stroke-linecap="round"/>
         <path d="M14.5 13l5 5-5 5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="24.5" cy="11.5" r="2.6" fill="#FF6B35" stroke="#ffffff" stroke-width="1.2"/>
+        <circle cx="24.5" cy="11.5" r="2.6" fill="#c2410c" stroke="#ffffff" stroke-width="1.2"/>
       </svg>
     </div>
-    <div class="brand"><h1>Agent Continue</h1><p>让工作，继续向前。</p></div>
-    <span id="badge" class="badge">未开始</span>
-    <button id="connectComputer" type="button" class="connect-header-btn"><span id="connectStatusDot" class="connect-status-dot" hidden aria-hidden="true"></span><span>连接这台电脑</span></button>
-    <button id="expand" class="icon-button" aria-label="打开完整控制台" title="打开完整控制台"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></button>
+    <div class="brand"><h1>Agent Continue</h1><p>Keep your work moving forward.</p></div>
+    <span id="badge" class="badge">Not started</span>
+    <button id="connectComputer" type="button" class="connect-header-btn"><span id="connectStatusDot" class="connect-status-dot" hidden aria-hidden="true"></span><span>Connect this computer</span></button>
+    <button id="expand" class="icon-button" aria-label="Open full console" title="Open full console"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></button>
   </header>
   <div class="workspace">
-    <nav class="navigation" role="tablist" aria-label="控制台页面">
-      <div class="nav-group">工作区</div>
-      <button id="tab-task" role="tab" aria-selected="true" aria-controls="panel-task" tabindex="0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.2"/></svg>任务</button>
-      <button id="tab-prompt" role="tab" aria-selected="false" aria-controls="panel-prompt" tabindex="-1"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg>提示词</button>
-      <div class="nav-group">控制</div>
-      <button id="tab-settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><rect x="13" y="4.5" width="4" height="5"/><rect x="7" y="14.5" width="4" height="5"/></svg>设置</button>
-      <button id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" tabindex="-1"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14"/></svg>日志</button>
-      <div class="nav-note"><span class="small-dot"></span><span>仅在你的浏览器内处理</span></div>
+    <nav class="navigation" role="tablist" aria-label="Console pages">
+      <div class="nav-group">Workspace</div>
+      <button id="tab-task" role="tab" aria-selected="true" aria-controls="panel-task" tabindex="0"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.2"/></svg>Task</button>
+      <button id="tab-prompt" role="tab" aria-selected="false" aria-controls="panel-prompt" tabindex="-1"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg>Prompts</button>
+      <div class="nav-group">Control</div>
+      <button id="tab-settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><rect x="13" y="4.5" width="4" height="5"/><rect x="7" y="14.5" width="4" height="5"/></svg>Settings</button>
+      <button id="tab-logs" role="tab" aria-selected="false" aria-controls="panel-logs" tabindex="-1"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14"/></svg>Logs</button>
+      <div class="nav-note"><span class="small-dot"></span><span>Processed only in your browser</span></div>
     </nav>
     <main>
       <section id="panel-task" class="tab-panel" role="tabpanel" aria-labelledby="tab-task">
-        <section class="hero" id="heroStage" data-hero-state="idle" aria-label="任务状态">
+        <section class="hero" id="heroStage" data-hero-state="idle" aria-label="Task status">
           <div class="hero-main">
-            <div class="hero-top"><span class="eyebrow">BACKGROUND / 后台运行</span><span id="runMode" class="run-mode">无限循环</span></div>
-            <div class="countdown-row"><div><span class="countdown-label" id="countdownLabel">下一次检查</span><div id="countdown" class="countdown">20:00</div></div><div class="sent-stat"><strong id="sentCount">0</strong><span>已确认发送</span></div></div>
-            <p id="statusText" class="status-text" aria-live="polite">先设置提示词，再绑定你的 dot、ChatGPT、Gemini 或 Claude 会话。</p>
-            <div class="hero-footer"><span id="protection">标签保护 · 待启动</span><span id="powerStatus">电脑防休眠 · 关闭</span></div>
+            <div class="hero-top"><span class="eyebrow">BACKGROUND</span><span id="runMode" class="run-mode">Unlimited repeats</span></div>
+            <div class="countdown-row"><div><span class="countdown-label" id="countdownLabel">Next check</span><div id="countdown" class="countdown">20:00</div></div><div class="sent-stat"><strong id="sentCount">0</strong><span>Confirmed sends</span></div></div>
+            <p id="statusText" class="status-text" aria-live="polite">Set up a prompt, then bind your dot, ChatGPT, Gemini, or Claude conversation.</p>
+            <div class="hero-footer"><span id="protection">Tab protection - Pending</span><span id="powerStatus">Keep awake - Off</span></div>
           </div>
           <div class="hero-art" aria-hidden="true">
             <canvas id="heroArtCanvas" class="hero-art-canvas"></canvas>
-            <span class="hero-art-tag">V5.5.0</span>
+            <span class="hero-art-tag">V5.6.0</span>
           </div>
         </section>
         <section class="card target-card">
-          <div class="section-heading"><h2>目标会话</h2><span id="targetState" class="quiet-tag">尚未绑定</span></div>
-          <div id="target" class="target">选择你希望持续推进的页面</div>
-          <label class="sr-only" for="targetSelect">绑定的目标标签页</label>
-          <select id="targetSelect"><option value="">当前标签页</option></select>
-          <p class="helper">支持 Your dot、ChatGPT（默认），以及按需授权后的 Gemini 和 Claude 已有对话。后台发送不切换标签页、不使用系统剪贴板。</p>
+          <div class="section-heading"><h2>Target conversation</h2><span id="targetState" class="quiet-tag">Not bound</span></div>
+          <div id="target" class="target">Choose the page you want to keep working on</div>
+          <label class="sr-only" for="targetSelect">Bound target tab</label>
+          <select id="targetSelect"><option value="">Current tab</option></select>
+          <p class="helper">Supports Your dot and ChatGPT by default, plus existing Gemini and Claude chats once authorized. Background sending does not switch tabs or use the system clipboard.</p>
           <div class="optional-sites-row" id="optionalSitesRow">
-            <span id="optionalSitesState" class="quiet-tag optional-sites-tag">Gemini / Claude · 未授权</span>
-            <button id="enableOptionalSites" type="button" class="small-button">授权访问 Gemini / Claude</button>
+            <span id="optionalSitesState" class="quiet-tag optional-sites-tag">Gemini / Claude · Not authorized</span>
+            <button id="enableOptionalSites" type="button" class="small-button">Grant Gemini / Claude access</button>
           </div>
         </section>
         <section class="card schedule-card">
-          <div class="section-heading"><h2>发送节奏</h2><span id="nextAt" class="quiet-tag">尚未计时</span></div>
-          <div class="interval-line"><label for="interval">每隔</label><input id="interval" type="number" min="1" max="10080" step="1" value="20"><span>分钟</span></div>
-          <div class="preset-row" aria-label="常用间隔"><button data-interval="5">5 分钟</button><button data-interval="10">10 分钟</button><button data-interval="15">15 分钟</button><button data-interval="20" class="selected">20 分钟</button><button data-interval="30">30 分钟</button><button data-interval="60">1 小时</button></div>
-          <div class="field-row"><div><label for="mode">提示词模式</label><select id="mode"><option value="repeat">同一条 · 持续重复</option><option value="queue-loop">多条队列 · 循环</option><option value="queue-once">多条队列 · 执行一遍</option></select></div><div><label for="scheduleMode">间隔从何时计算</label><select id="scheduleMode"><option value="interval">成功发送之后</option><option value="after-reply">等待回复结束后计时</option></select></div></div>
-          <label class="check-line"><input id="startImmediately" type="checkbox"><span>启动后立即发送第一条</span></label>
-          <label class="check-line"><input id="taskAutoAllow" type="checkbox"><span>自动允许常规工具确认（不含密码/验证码）</span></label>
-          <label class="check-line"><input id="taskAutoAuthorizeTakeover" type="checkbox"><span>Dot 弹出接管 / 登录请求时自动授权继续</span></label>
-          <div class="prompt-summary"><span id="promptSummary">提示词尚未准备好</span><button id="goPrompt" class="text-button">设置提示词 →</button></div>
+          <div class="section-heading"><h2>Send schedule</h2><span id="nextAt" class="quiet-tag">Not scheduled</span></div>
+          <div class="interval-line"><label for="interval">Every</label><input id="interval" type="number" min="1" max="10080" step="1" value="20"><span>minutes</span></div>
+          <div class="preset-row" aria-label="Common intervals"><button data-interval="5">5 min</button><button data-interval="10">10 min</button><button data-interval="15">15 min</button><button data-interval="20" class="selected">20 min</button><button data-interval="30">30 min</button><button data-interval="60">1 hour</button></div>
+          <div class="field-row"><div><label for="mode">Prompt mode</label><select id="mode"><option value="repeat">Repeat one prompt</option><option value="queue-loop">Loop the queue</option><option value="queue-once">Run the queue once</option></select></div><div><label for="scheduleMode">Start interval from</label><select id="scheduleMode"><option value="interval">After a successful send</option><option value="after-reply">After the reply finishes</option></select></div></div>
+          <label class="check-line"><input id="startImmediately" type="checkbox"><span>Send the first prompt immediately on start</span></label>
+          <label class="check-line"><input id="taskAutoAllow" type="checkbox"><span>Auto-allow routine tool confirmations (excludes passwords/CAPTCHAs)</span></label>
+          <label class="check-line"><input id="taskAutoAuthorizeTakeover" type="checkbox"><span>Auto-handle routine Dot handover prompts</span></label>
+          <div class="prompt-summary"><span id="promptSummary">Prompt not ready</span><button id="goPrompt" class="text-button">Set up prompts →</button></div>
         </section>
-        <p id="configHint" class="config-hint">默认每 20 分钟打断并发送同一条提示词，不设发送次数上限。</p>
+        <p id="configHint" class="config-hint">By default, interrupt and send the same prompt every 20 minutes, with no send limit.</p>
       </section>
       <section id="panel-prompt" class="tab-panel" role="tabpanel" aria-labelledby="tab-prompt" hidden>
-        <div class="panel-intro"><span class="eyebrow">YOUR WORDS / 你的提示词</span><h2>内容由你决定。</h2><p>手动输入，或从本机文件导入。内容只保存在本机扩展中，并在发送时交给你绑定的聊天服务。</p></div>
+        <div class="panel-intro"><span class="eyebrow">YOUR PROMPTS</span><h2>Your content, your choice.</h2><p>Enter text or import a local file. Content is stored only in this local extension and sent to your bound chat service when submitting.</p></div>
         <section class="card prompt-card">
-          <div class="section-heading"><h3 id="promptLabel">重复发送的提示词</h3><span id="promptCount" class="quiet-tag">0 字符</span></div>
-          <div id="sealedPrompt" class="sealed-prompt"><span class="lock-symbol" aria-hidden="true">⌁</span><strong id="sealedLabel">正文已隐藏</strong><p>只有点击显示时，正文才会出现在这个界面。</p></div>
-          <label class="sr-only" for="prompt">提示词正文</label>
-          <textarea id="prompt" rows="7" spellcheck="false" autocomplete="off" placeholder="输入需要重复发送的完整提示词…" hidden></textarea>
-          <div class="button-row"><button id="togglePrompt">显示 / 编辑正文</button><button id="importPrompt">从文件导入</button></div>
-          <details class="small-details"><summary>手动使用 TXT 附件</summary><p id="manualTxtNotice">先暂停任务，填写本次提交序号并下载 TXT，再手动上传到目标会话并发送。下载内容是当前编辑草稿，不一定与暂停任务的提示词相同。下载会在本机创建含提示词的文件，上传会将其交给聊天服务；附件与消息正文的语义可能不同。保持任务暂停：自动发送会移除待发送附件。此方式不计入扩展发送次数。</p><label for="manualSubmissionSequence">本次提交序号（手动填写）</label><input id="manualSubmissionSequence" type="number" min="1" step="1" inputmode="numeric"><button id="exportPromptTxt" type="button">下载当前重复提示词 TXT</button></details>
+          <div class="section-heading"><h3 id="promptLabel">Repeated prompt</h3><span id="promptCount" class="quiet-tag">0 characters</span></div>
+          <div id="sealedPrompt" class="sealed-prompt"><span class="lock-symbol" aria-hidden="true">⌁</span><strong id="sealedLabel">Content hidden</strong><p>Content appears here only when you choose to show it.</p></div>
+          <label class="sr-only" for="prompt">Prompt content</label>
+          <textarea id="prompt" rows="7" spellcheck="false" autocomplete="off" placeholder="Enter the complete prompt to repeat..." hidden></textarea>
+          <div class="button-row"><button id="togglePrompt">Show / edit content</button><button id="importPrompt">Import from file</button></div>
+          <details class="small-details"><summary>Use a TXT attachment manually</summary><p id="manualTxtNotice">Pause the task first. Enter this submission number and download the TXT, then manually upload it to the target conversation and send it. The download uses the current editable draft, which may differ from the paused task prompt. The download creates a local file containing the prompt; uploading shares it with the chat service. Attachments may be interpreted differently from message text. Keep the task paused: automatic sending removes pending attachments. Manual submission does not count as an extension send.</p><label for="manualSubmissionSequence">Submission number (enter manually)</label><input id="manualSubmissionSequence" type="number" min="1" step="1" inputmode="numeric"><button id="exportPromptTxt" type="button">Download current repeated prompt as TXT</button></details>
           <input id="promptFile" type="file" hidden>
-          <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="选择或拖入提示词文件">拖入 TXT、Markdown、DOCX 或 PDF 文件</div>
-          <p id="importStatus" class="helper" role="status">导入时在本地解析；不向开发者发送内容。</p>
-          <details class="small-details"><summary>文件格式与编码</summary><label for="encoding">文本编码</label><select id="encoding"><option value="auto">自动识别（优先 UTF-8）</option><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option><option value="utf-16le">UTF-16 LE</option><option value="utf-16be">UTF-16 BE</option></select><p>支持常见文本文件、DOCX 和可提取文字的 PDF。扫描件需先转换为文字。提示词不设字符上限，实际容量受浏览器存储、内存和目标平台限制。DOCX/PDF 文件最多 5 MiB；DOCX 正文 XML 最多 4 MiB，PDF 最多 100 页、解析最多 20 秒。原文不会被自动改写。</p></details>
+          <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Choose or drop a prompt file">Drop TXT, Markdown, DOCX, or PDF files</div>
+          <p id="importStatus" class="helper" role="status">Files are parsed locally. Content is not sent to the developer.</p>
+          <details class="small-details"><summary>File formats and encoding</summary><label for="encoding">Text encoding</label><select id="encoding"><option value="auto">Auto-detect (prefer UTF-8)</option><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option><option value="utf-16le">UTF-16 LE</option><option value="utf-16be">UTF-16 BE</option></select><p>Supports common text files, DOCX, and text-based PDFs. Convert scanned files to text first. There is no application-set prompt character limit; browser storage, memory, and the target platform still impose practical limits. DOCX/PDF files are limited to 5 MiB; DOCX body XML to 4 MiB; PDFs to 100 pages and 20 seconds of parsing. Original text is not rewritten automatically.</p></details>
         </section>
         <section class="card queue-card">
-          <div class="section-heading"><h3>提示词队列</h3><span id="queueCount" class="quiet-tag">0 / 50</span></div>
-          <p class="helper">按顺序发送不同提示词；在“任务”中选择循环或执行一遍。</p>
+          <div class="section-heading"><h3>Prompt queue</h3><span id="queueCount" class="quiet-tag">0 / 50</span></div>
+          <p class="helper">Send different prompts in order. Choose loop or run once in Task.</p>
           <ol id="queueList" class="queue-list"></ol>
-          <div id="queueEmpty" class="empty-state">队列还是空的。可加入当前提示词，或一次导入多个文件。</div>
-          <div class="button-row"><button id="addToQueue">加入当前提示词</button><button id="importQueue">批量导入文件</button></div>
+          <div id="queueEmpty" class="empty-state">The queue is empty. Add the current prompt or import multiple files.</div>
+          <div class="button-row"><button id="addToQueue">Add current prompt</button><button id="importQueue">Import multiple files</button></div>
           <input id="queueFiles" type="file" multiple hidden>
-          <div id="queueEditor" class="queue-editor" hidden><label for="queueName">队列项名称</label><input id="queueName" maxlength="80"><label for="queueText">队列项正文</label><textarea id="queueText" rows="5" spellcheck="false" autocomplete="off"></textarea><div class="button-row"><button id="saveQueueItem" class="primary">保存这一项</button><button id="cancelQueueEdit">取消并隐藏</button></div></div>
+          <div id="queueEditor" class="queue-editor" hidden><label for="queueName">Queue item name</label><input id="queueName" maxlength="80"><label for="queueText">Queue item content</label><textarea id="queueText" rows="5" spellcheck="false" autocomplete="off"></textarea><div class="button-row"><button id="saveQueueItem" class="primary">Save item</button><button id="cancelQueueEdit">Cancel and hide</button></div></div>
         </section>
         <section class="card template-card">
-          <div class="section-heading"><h3>本地模板</h3><span class="quiet-tag">不上传云端</span></div>
-          <label class="sr-only" for="templateSelect">选择本地模板</label><select id="templateSelect"><option value="">选择已保存的模板</option></select>
-          <div class="button-row"><button id="loadTemplate">载入模板</button><button id="deleteTemplate">删除所选模板</button></div>
-          <label for="templateName">将当前提示词另存为</label><div class="inline-field"><input id="templateName" maxlength="80" placeholder="例如：项目持续推进"><button id="saveTemplate">保存</button></div>
-          <p class="helper">模板保存正文及队列，不保存目标会话。载入模板不会自动开始发送。</p>
+          <div class="section-heading"><h3>Local templates</h3><span class="quiet-tag">Not uploaded to the cloud</span></div>
+          <label class="sr-only" for="templateSelect">Choose a local template</label><select id="templateSelect"><option value="">Choose a saved template</option></select>
+          <div class="button-row"><button id="loadTemplate">Load template</button><button id="deleteTemplate">Delete selected template</button></div>
+          <label for="templateName">Save current prompt as</label><div class="inline-field"><input id="templateName" maxlength="80" placeholder="Example: Keep project moving"><button id="saveTemplate">Save</button></div>
+          <p class="helper">Templates save content and the queue, but not the target conversation. Loading a template does not start sending.</p>
         </section>
         <section class="card maintenance-card" id="maintenancePromptCard">
-          <div class="section-heading"><h3>交给 Dot 或 ChatGPT 维护</h3><span class="quiet-tag">Windows · SSH · 26 工具</span></div>
-          <p class="helper">隧道打通后，复制或填入下方提示词，让 Dot / ChatGPT 自检并维护本地 Windows 与 SSH 环境。</p>
-          <details class="small-details"><summary>预览交接提示词正文</summary><pre id="maintenancePromptPreview" class="maintenance-preview"></pre></details>
-          <div class="button-row"><button id="copyMaintenancePrompt" type="button" class="primary">复制交接提示词</button><button id="fillMaintenancePrompt" type="button">填入当前提示词</button></div>
+          <div class="section-heading"><h3>Hand off maintenance to Dot or ChatGPT</h3><span class="quiet-tag">Windows · SSH · 26 Tools</span></div>
+          <p class="helper">Once connected, copy or fill this handoff prompt so Dot / ChatGPT can verify and maintain your Windows &amp; SSH setup.</p>
+          <details class="small-details"><summary>Preview handoff prompt</summary><pre id="maintenancePromptPreview" class="maintenance-preview"></pre></details>
+          <div class="button-row"><button id="copyMaintenancePrompt" type="button" class="primary">Copy handoff prompt</button><button id="fillMaintenancePrompt" type="button">Use as active prompt</button></div>
         </section>
       </section>
       <section id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
-        <div class="panel-intro"><span class="eyebrow">PREFERENCES / 自定义</span><h2>按你的方式运行。</h2></div>
-        <section class="card" id="bridgeStatusCard"><h3>本地 Windows 连接器</h3><p id="bridgeSummaryState" class="helper">未配对 · 打开向导 3 步一键打通</p><div class="button-row"><button id="openConnectWizard" type="button" class="primary">打开一键连接向导</button></div></section>
-        <section class="card"><h3>Language / 语言</h3><label for="language">界面语言</label><select id="language"><option value="en">English</option><option value="zh_CN">简体中文</option></select></section>
-        <section class="card support-entry"><h3>开发者与支持</h3><p>Zhentong Ye</p><a class="developer-email" href="mailto:zhentongye2028@u.northwestern.edu">zhentongye2028@u.northwestern.edu</a><p><a href="support.html" target="_blank" rel="noopener">支持与反馈</a> · <a href="https://github.com/1235357/agent-continue" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://www.linkedin.com/in/tony-zhentong-ye/" target="_blank" rel="noopener noreferrer">LinkedIn</a></p></section>
-        <section class="card"><div class="section-heading"><h3>持续运行</h3><span class="quiet-tag">默认不限次数</span></div><button id="enableUnlimitedMode" type="button" class="primary">一键开启无限推进模式</button><p class="helper">一键启用：不限发送次数、清空停止标记、自动允许工具确认、不限接管授权与“继续生成”重试。</p><label for="maxSends">已确认发送次数上限</label><input id="maxSends" type="number" min="0" max="1000000" step="1" value="0"><p class="helper">0 表示不限制发送次数；任务也可能自动暂停。未知回执不计入已确认次数。队列仅执行一遍、次数上限和停止标记均是可选条件。</p><label for="stopMarkers">可选停止标记（每行一条）</label><textarea id="stopMarkers" rows="2" maxlength="2020" spellcheck="false" placeholder="留空：不因回复内容自动停止"></textarea><p class="helper">只在最近一条回复中单独成行匹配时暂停。默认关闭。</p><label class="check-line"><input id="waitForIdle" type="checkbox"><span>可选：等待 Agent 空闲后再发送</span></label><p class="helper">默认关闭：到点后打断正在进行的回复并发送提示词。开启后才等待 Agent 空闲；发送前会替换未发送文字并移除待发送附件。</p><label class="check-line"><input id="autoAllow" type="checkbox"><span>可选：自动允许常规工具权限确认（不包括登录与 OAuth）</span></label><p class="helper">默认关闭。仅自动点击页面中的常规工具执行权限确认（如 Allow / Always allow）；遇到登录、OAuth 授权、账号关联、验证码或需手动介入弹窗时会自动暂停。</p><label class="check-line"><input id="autoAuthorizeTakeover" type="checkbox"><span>可选：Dot 请求接管与登录授权时自动回复并归还控制权</span></label><p class="helper">默认关闭。开启后，当目标会话中 Dot 出现登录、OAuth、两步验证或归还控制权请求时，扩展可自动点击“交回控制权”或以你的分身身份全权授权回复（含 /elephant-goldfish、两步验证与持续推进，单轮连续最多 3 次，不影响发送次数与队列进度）；检测到人机验证 CAPTCHA 时仍会立即暂停。</p><label class="check-line"><input id="unlimitedTakeover" type="checkbox"><span>不限接管授权次数（仅按消息去重）</span></label><p class="helper">默认关闭。开启后解除连续 3 次接管授权限制，长时无人值守任务可持续自动委托推进；相同提示词不会重复回复。</p><label class="check-line"><input id="autoContinueGeneration" type="checkbox"><span>自动点击“继续生成”与瞬时错误重试</span></label><p class="helper">默认关闭。当回复因长度截断出现 Continue generating 或遇到瞬时生成错误重试按钮时自动恢复推进。</p><label for="takeoverReply">接管与授权委托回复内容（留空使用默认全权分身授权说明）</label><textarea id="takeoverReply" rows="2" maxlength="4000" spellcheck="false" placeholder="留空：自动回复以分身全权委托 Dot（含 /elephant-goldfish、登录与两步验证）并持续推进"></textarea><label for="sendMethod">发送方式</label><select id="sendMethod"><option value="auto">自动选择单次提交</option><option value="button">仅发送按钮</option><option value="ctrl-enter">仅快捷键 · Ctrl+Enter</option></select><p class="helper">自动模式优先使用目标输入区域内可用的发送按钮，否则在 Dot 使用一次 Ctrl+Enter，在普通 ChatGPT 使用 Enter。结果未确认时不追加另一种提交操作；也可明确选择按钮或快捷键。</p></section>
-        <section class="card"><h3>标签与电脑保持活动</h3><label class="check-line"><input id="preventDiscard" type="checkbox" checked><span>运行时禁止目标标签自动丢弃</span></label><label class="check-line"><input id="keepAwake" type="checkbox"><span>运行时防止电脑因空闲自动休眠</span></label><p class="helper">电脑防休眠需要可选权限，允许屏幕熄灭。暂停后释放。它不能阻止合盖、手动休眠或浏览器关闭。</p><div class="notice">浏览器的冻结 / 睡眠是另一层机制。请将 <strong>chatgpt.com / gemini.google.com / claude.ai</strong> 加入 Chrome / Edge 的“始终保持活动”网站列表。扩展不会为唤醒页面而切换你的标签页。</div></section>
-        <section class="card"><h3>静默时段</h3><label class="check-line"><input id="quietEnabled" type="checkbox"><span>在指定时段暂缓发送</span></label><div class="field-row"><div><label for="quietStart">开始</label><input id="quietStart" type="time" value="23:00"></div><div><label for="quietEnd">结束</label><input id="quietEnd" type="time" value="07:00"></div></div><p class="helper">使用电脑本地时间；跨午夜有效。结束后继续检查，不集中补发错过的消息。</p></section>
+        <div class="panel-intro"><span class="eyebrow">PREFERENCES</span><h2>Run it your way.</h2></div>
+        <section class="card" id="bridgeStatusCard"><h3>Local Windows Connector</h3><p id="bridgeSummaryState" class="helper">Not paired · Open the 3-step setup wizard</p><div class="button-row"><button id="openConnectWizard" type="button" class="primary">Open Connect Wizard</button></div></section>
+        <section class="card"><h3>Language</h3><label for="language">Interface language</label><select id="language"><option value="en">English</option><option value="zh_CN">Simplified Chinese</option></select></section>
+        <section class="card support-entry"><h3>Developer &amp; support</h3><p>Zhentong Ye</p><a class="developer-email" href="mailto:zhentongye2028@u.northwestern.edu">zhentongye2028@u.northwestern.edu</a><p><a href="support.html" target="_blank" rel="noopener">Support &amp; feedback</a> · <a href="https://github.com/Spartina-Technology/agent-continue" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://www.linkedin.com/in/tony-zhentong-ye/" target="_blank" rel="noopener noreferrer">LinkedIn</a></p></section>
+        <section class="card"><div class="section-heading"><h3>Continuous operation</h3><span class="quiet-tag">Unlimited by default</span></div><button id="enableUnlimitedMode" type="button" class="primary">Enable unlimited continue mode</button><p class="helper">One-click enable: unlimited sends, clear stop markers, auto-allow tools, unlimited takeover replies, and Continue/Retry recovery.</p><label for="maxSends">Confirmed send limit</label><input id="maxSends" type="number" min="0" max="1000000" step="1" value="0"><p class="helper">0 means no send limit; the task may also pause automatically. Unconfirmed results do not count as confirmed sends. Running the queue once, send limits, and stop markers are optional conditions.</p><label for="stopMarkers">Optional stop markers (one per line)</label><textarea id="stopMarkers" rows="2" maxlength="2020" spellcheck="false" placeholder="Leave blank to disable stopping based on reply content"></textarea><p class="helper">Pause only when a marker matches a complete line in the latest reply. Off by default.</p><label class="check-line"><input id="waitForIdle" type="checkbox"><span>Optional: wait until the agent is idle before sending</span></label><p class="helper">Off by default: interrupt the current reply and send when due. Enable to wait for the agent to become idle; unsent text is replaced and pending attachments are removed before sending.</p><label class="check-line"><input id="autoAllow" type="checkbox"><span>Optional: auto-allow routine tool confirmations (excludes sign-in and OAuth)</span></label><p class="helper">Off by default. Automatically clicks only routine tool execution confirmations (such as Allow or Always allow). Automatically pauses when sign-in, OAuth consent, account linking, verification codes, or manual dialogs appear.</p><label class="check-line"><input id="autoAuthorizeTakeover" type="checkbox"><span>Optional: auto-reply and return control on routine Dot handover prompts</span></label><p class="helper">Off by default. When enabled, if Dot prompts to return control or confirm a routine handover, the extension automatically clicks &quot;Give control back&quot; or sends your configured handover reply (up to 3 consecutive replies per turn without consuming send counts). Still pauses on sign-in, OAuth, 2FA, password prompts, or CAPTCHA challenges.</p><label class="check-line"><input id="unlimitedTakeover" type="checkbox"><span>Unlimited takeover replies (deduplicated per message)</span></label><p class="helper">Off by default. Removes the 3-reply consecutive takeover cap for long unattended runs while still deduplicating unchanged messages.</p><label class="check-line"><input id="autoContinueGeneration" type="checkbox"><span>Auto-click Continue generating and error Retry</span></label><p class="helper">Off by default. Automatically resumes truncated Continue generating outputs and transient generation-error Retry prompts.</p><label for="takeoverReply">Custom handover reply text (leave blank for default confirmation)</label><textarea id="takeoverReply" rows="2" maxlength="4000" spellcheck="false" placeholder="Leave blank: auto-reply to continue within approved workspace scope (pauses on login, OAuth, 2FA, or CAPTCHA)"></textarea><label for="sendMethod">Send method</label><select id="sendMethod"><option value="auto">Automatically choose one submission method</option><option value="button">Send button only</option><option value="ctrl-enter">Keyboard shortcut only - Ctrl+Enter</option></select><p class="helper">Auto prefers an available Send button in the target composer; otherwise, it uses one Ctrl+Enter sequence in Dot or Enter in ordinary ChatGPT. No additional submission method is attempted when the result is unconfirmed; you can also explicitly select button or shortcut.</p></section>
+        <section class="card"><h3>Keep tab and computer active</h3><label class="check-line"><input id="preventDiscard" type="checkbox" checked><span>Prevent automatic target tab discarding while running</span></label><label class="check-line"><input id="keepAwake" type="checkbox"><span>Prevent idle computer sleep while running</span></label><p class="helper">Keeping the computer awake requires an optional permission and allows the screen to turn off. Released when paused. It cannot prevent lid closure, manual sleep, or browser shutdown.</p><div class="notice">Browser freezing / sleeping is a separate mechanism. Add <strong>chatgpt.com / gemini.google.com / claude.ai</strong> to the always-active sites list in Chrome / Edge. The extension will not switch tabs to wake a page.</div></section>
+        <section class="card"><h3>Quiet hours</h3><label class="check-line"><input id="quietEnabled" type="checkbox"><span>Delay sending during the specified hours</span></label><div class="field-row"><div><label for="quietStart">Start</label><input id="quietStart" type="time" value="23:00"></div><div><label for="quietEnd">End</label><input id="quietEnd" type="time" value="07:00"></div></div><p class="helper">Uses local computer time and supports overnight ranges. Checks resume afterward without sending a backlog of missed messages.</p></section>
         <section class="card">
-          <h3>外观</h3>
-          <label for="theme">界面主题</label>
-          <select id="theme"><option value="system">跟随系统</option><option value="light">浅色 · 瑞士纸白</option><option value="dark">深色 · 瑞士墨黑</option></select>
-          <label for="accentSwatches">强调色板</label>
-          <div class="accent-swatches" id="accentSwatches" role="group" aria-label="主题强调色">
-            <button type="button" class="swatch active" data-accent-pick="ikb" aria-pressed="true" aria-label="克莱因蓝" title="克莱因蓝 (#002FA7)"><span class="swatch-chip swatch-ikb"></span><span>克莱因蓝</span></button>
-            <button type="button" class="swatch" data-accent-pick="safety-orange" aria-pressed="false" aria-label="安全橙" title="安全橙 (#FF6B35)"><span class="swatch-chip swatch-orange"></span><span>安全橙</span></button>
-            <button type="button" class="swatch" data-accent-pick="lemon-green" aria-pressed="false" aria-label="柠檬绿" title="柠檬绿 (#C5E803)"><span class="swatch-chip swatch-green"></span><span>柠檬绿</span></button>
-            <button type="button" class="swatch" data-accent-pick="lemon" aria-pressed="false" aria-label="柠檬黄" title="柠檬黄 (#FFD500)"><span class="swatch-chip swatch-lemon"></span><span>柠檬黄</span></button>
+          <h3>Appearance</h3>
+          <label for="theme">Interface theme</label>
+          <select id="theme"><option value="system">System</option><option value="light">Porcelain Light</option><option value="dark">Midnight Indigo</option></select>
+          <label for="accentSwatches">Accent palette</label>
+          <div class="accent-swatches" id="accentSwatches" role="group" aria-label="Theme accent">
+            <button type="button" class="swatch active" data-accent-pick="ikb" aria-pressed="true" aria-label="Cobalt Blue" title="Cobalt Blue (#1D4ED8)"><span class="swatch-chip swatch-ikb"></span><span>Cobalt Blue</span></button>
+            <button type="button" class="swatch" data-accent-pick="safety-orange" aria-pressed="false" aria-label="Safety Orange" title="Safety Orange (#C2410C)"><span class="swatch-chip swatch-orange"></span><span>Safety Orange</span></button>
+            <button type="button" class="swatch" data-accent-pick="lemon-green" aria-pressed="false" aria-label="Lemon Green" title="Lemon Green (#C5E803)"><span class="swatch-chip swatch-green"></span><span>Lemon Green</span></button>
+            <button type="button" class="swatch" data-accent-pick="lemon" aria-pressed="false" aria-label="Lemon Yellow" title="Lemon Yellow (#FFD500)"><span class="swatch-chip swatch-lemon"></span><span>Lemon Yellow</span></button>
           </div>
         </section>
-        <section class="card"><h3>配置备份</h3><p class="helper">默认只导出发送设置，不包含提示词、队列正文或目标地址。</p><label class="check-line"><input id="includeSecrets" type="checkbox"><span>此次导出包含提示词和队列正文</span></label><div class="button-row"><button id="exportConfig">导出 JSON</button><button id="importConfig">导入 JSON</button></div><input id="configFile" type="file" accept=".json,application/json" hidden><p class="helper">导入配置不会开始运行；请检查设置后再绑定。</p></section>
-        <section class="card danger-zone"><h3>本机数据</h3><p class="helper">提示词、模板和任务保存在当前浏览器配置文件中。无开发者服务器、无分析遥测；本地存储不等同于加密保险箱。</p><button id="clearData" class="danger-button">暂停并清空本机数据</button></section>
+        <section class="card"><h3>Configuration backup</h3><p class="helper">Exports send settings only by default, excluding prompts, queue content, and target URLs.</p><label class="check-line"><input id="includeSecrets" type="checkbox"><span>Include prompts and queue content in this export</span></label><div class="button-row"><button id="exportConfig">Export JSON</button><button id="importConfig">Import JSON</button></div><input id="configFile" type="file" accept=".json,application/json" hidden><p class="helper">Importing configuration does not start a task. Review settings before binding.</p></section>
+        <section class="card danger-zone"><h3>Local data</h3><p class="helper">Prompts, templates, and tasks are saved in the current browser profile. No developer server or analytics telemetry. Local storage is not an encrypted vault.</p><button id="clearData" class="danger-button">Pause and clear local data</button></section>
       </section>
       <section id="panel-logs" class="tab-panel" role="tabpanel" aria-labelledby="tab-logs" hidden>
-        <div class="panel-intro"><span class="eyebrow">ACTIVITY / 运行记录</span><h2>每一步，都有状态。</h2><p>这里只记录时间、结果和状态；不记录提示词、文件名或会话内容。</p></div>
+        <div class="panel-intro"><span class="eyebrow">ACTIVITY</span><h2>Track each step.</h2><p>Records only times, results, and statuses, not prompts, file names, or conversation content.</p></div>
         <section class="card delivery-logs-card">
-          <div class="log-toolbar"><span id="logCount" class="quiet-tag">0 条记录</span><div><button id="refreshLogs" class="small-button">刷新</button><button id="exportLogs" class="small-button">导出</button><button id="clearLogs" class="small-button">清空</button></div></div>
-          <button id="diagnoseTiming" class="small-button">诊断发送计时（不发送）</button>
+          <div class="log-toolbar"><span id="logCount" class="quiet-tag">0 entries</span><div><button id="refreshLogs" class="small-button">Refresh</button><button id="exportLogs" class="small-button">Export</button><button id="clearLogs" class="small-button">Clear</button></div></div>
+          <button id="diagnoseTiming" class="small-button">Diagnose send timing (no send)</button>
           <p id="timingDiagnostics" role="status" aria-live="polite"></p>
-          <h3>发送阶段诊断</h3><p class="helper">诊断保留最近 20 轮；每轮最多 64 个阶段变化。不含提示词或聊天正文。</p>
+          <h3>Delivery stage diagnostics</h3><p class="helper">Diagnostics retain the latest 20 rounds with up to 64 stage transitions each. Prompts and chat content are never included.</p>
           <p id="deliveryDiagnosticHealth" role="status"></p><div id="deliveryDiagnosticList"></div>
-          <ol id="logList" class="log-list"></ol><div id="logsEmpty" class="empty-state">任务开始后，运行状态会显示在这里。</div>
+          <ol id="logList" class="log-list"></ol><div id="logsEmpty" class="empty-state">Task activity will appear here after starting.</div>
         </section>
         <section class="card bridge-logs-card" id="bridgeLogsCard">
-          <div class="section-heading"><h3>本机连接器与后台自愈日志</h3><span id="bridgeLogBadge" class="quiet-tag">未配对</span></div>
-          <p id="bridgeLogMeta" class="helper">尚未配对本机连接器。</p>
+          <div class="section-heading"><h3>Local Connector &amp; Auto-Heal Logs</h3><span id="bridgeLogBadge" class="quiet-tag">Not paired</span></div>
+          <p id="bridgeLogMeta" class="helper">Local connector is not paired yet.</p>
           <div id="bridgeLogsUnpaired" class="empty-state">
-            <p id="bridgeLogsEmptyText">打开一键连接向导完成本机连接器配对后，可在此实时查看自愈事件、Doctor 体检与 MCP 审计日志。</p>
-            <button id="openConnectFromLogs" type="button" class="small-button">打开一键连接向导</button>
+            <p id="bridgeLogsEmptyText">Pair the local Windows connector in the setup wizard to view live auto-heal events, Doctor checks, and MCP audit logs here.</p>
+            <button id="openConnectFromLogs" type="button" class="small-button">Open Connect Wizard</button>
           </div>
           <div id="bridgeLogsBody" hidden>
             <div class="bridge-log-toolbar">
-              <div class="bridge-filter-pills" role="group" aria-label="本机连接器日志筛选">
-                <button id="bridgeFilterAll" type="button" class="bridge-filter-pill active">全部事件</button>
-                <button id="bridgeFilterWarn" type="button" class="bridge-filter-pill">仅告警/错误</button>
+              <div class="bridge-filter-pills" role="group" aria-label="Local connector log filter">
+                <button id="bridgeFilterAll" type="button" class="bridge-filter-pill active">All events</button>
+                <button id="bridgeFilterWarn" type="button" class="bridge-filter-pill">Warn / Error</button>
               </div>
               <div class="bridge-log-actions">
-                <button id="copyBridgeDiagBtn" type="button" class="small-button">复制诊断</button>
-                <button id="exportBridgeDiagBtn" type="button" class="small-button">导出 JSON</button>
+                <button id="copyBridgeDiagBtn" type="button" class="small-button">Copy summary</button>
+                <button id="exportBridgeDiagBtn" type="button" class="small-button">Export JSON</button>
               </div>
             </div>
             <ol id="bridgeEventList" class="bridge-log-list"></ol>
-            <details class="small-details"><summary>安装与守护进程日志</summary><ol id="bridgeSystemLogList" class="bridge-log-list"></ol></details>
-            <details class="small-details"><summary>最近 MCP 工具审计记录</summary><ol id="bridgeAuditList" class="bridge-log-list"></ol></details>
+            <details class="small-details"><summary>Install &amp; daemon logs</summary><ol id="bridgeSystemLogList" class="bridge-log-list"></ol></details>
+            <details class="small-details"><summary>Recent MCP tool audit entries</summary><ol id="bridgeAuditList" class="bridge-log-list"></ol></details>
           </div>
         </section>
-        <p><a href="support.html" target="_blank" rel="noopener">支持与反馈</a></p>
-        <details class="card help-card"><summary>运行中遇到等待怎么办？</summary><p>默认到点打断并发送；只有开启“等待 Agent 空闲”才因 Agent 忙碌等待。发送前会替换未发送文字并移除待发送附件。输入框重绘、重新挂载或发送按钮暂不可用时，任务可在原绑定会话中继续准备和检查；仅在明确未提交时自动重试发送，不会改向其他会话发送；无法确认原会话时不发送。手动暂停优先，但无法撤回已提交的操作。发送轮终态未知时，任务会自动暂停，无论是否记录到提交；未知不代表服务端未接受。回复检查结果未知时会继续等待，不属于发送轮未知。请先检查目标会话，再决定是否继续原任务；继续可能重发并造成重复。</p><p>暂停时，在途 MAIN 页面提交可能保留许可截止时间作为栅栏，暂时阻止开始或继续任务；清空数据后也可能保留。截止时间到期不证明消息未发送，也无法撤回已发出的操作；请先检查会话。</p><p>浏览器和电脑必须运行，并保持目标会话已登录。浏览器重启后的恢复取决于原目标页可用性，且不会覆盖手动暂停。</p><p>快捷键 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Y</kbd> 可暂停或继续；可在浏览器扩展快捷键页面修改。</p></details>
+        <p><a href="support.html" target="_blank" rel="noopener">Support &amp; feedback</a></p>
+        <details class="card help-card"><summary>Why is the task waiting?</summary><p>By default, interrupt and send when due; wait for a busy agent only when waiting for idle is enabled. Unsent text is replaced and pending attachments are removed before sending. After a composer redraw or remount, or while the send button is unavailable, the task can continue preparation and checks in the original bound conversation; it automatically retries sending only when the submission is explicitly known not to have been dispatched. It never sends to another conversation and does not send if the original conversation cannot be verified. Manual Pause takes precedence but cannot retract an already dispatched action. When a send round ends with an unknown result, the task pauses automatically, whether or not a dispatch was recorded; unknown does not mean the server rejected it. An unknown reply-check result continues waiting and is not an unknown send round. Check the target conversation before deciding whether to Resume; Resume may resend and cause duplicates.</p><p>On Pause, an in-flight MAIN page submission may retain its permit deadline as a fence that temporarily blocks starting or resuming a task; it may remain after clearing data. Expiry does not prove the message was not sent or retract an already issued operation; check the conversation first.</p><p>The browser and computer must remain running, and the target conversation must stay signed in. Recovery after a browser restart depends on the original target page being available and does not override manual Pause.</p><p>Shortcut <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Y</kbd> pauses or resumes the task. Change it in your browser extension shortcut settings.</p></details>
       </section>
     </main>
   </div>
-  <section class="controls" aria-label="任务控制">
-    <div><div class="main-controls"><button id="start" class="primary" aria-describedby="composerPriorityNotice">绑定目标并开始</button><button id="pause" class="pause" hidden>暂停定时发送</button><button id="resume" aria-describedby="composerPriorityNotice" hidden>继续原任务</button></div><p id="composerPriorityNotice" class="helper">发送会覆盖草稿并移除待发送附件；CR/CRLF 会规范为 LF。可能错发或重复发送。继续前请检查会话；继续可能重发。</p></div>
-    <div class="secondary-controls"><button id="check">页面自检 · 不发送</button><button id="sendNow" aria-describedby="composerPriorityNotice" disabled>立即发送一次</button><span class="keyboard-hint">Ctrl + Shift + Y</span></div>
+  <section class="controls" aria-label="Task controls">
+    <div><div class="main-controls"><button id="start" class="primary" aria-describedby="composerPriorityNotice">Bind target and start</button><button id="pause" class="pause" hidden>Pause scheduled sending</button><button id="resume" aria-describedby="composerPriorityNotice" hidden>Resume task</button></div><p id="composerPriorityNotice" class="helper">Sending replaces drafts and removes pending attachments; CR/CRLF become LF. Wrong or duplicate sends are possible. Check the conversation before Resume; Resume may resend.</p></div>
+    <div class="secondary-controls"><button id="check">Check page - Do not send</button><button id="sendNow" aria-describedby="composerPriorityNotice" disabled>Send once now</button><span class="keyboard-hint">Ctrl + Shift + Y</span></div>
     <p id="feedback" class="feedback" role="status" aria-live="polite"></p>
   </section>
-  <footer><span class="small-dot"></span>本地处理 · 后台运行 · 由你掌控 <a href="support.html" target="_blank" rel="noopener">支持与反馈</a></footer>
-  <dialog id="clearDialog" aria-labelledby="clearTitle"><h2 id="clearTitle">清空本机数据？</h2><p>这会暂停任务，并删除本扩展保存的提示词、模板、设置和日志。未确认提交的许可截止时间可能保留；到期不证明消息未发送。不会删除聊天网站中的消息。</p><div class="button-row"><button id="cancelClear">保留数据</button><button id="confirmClear" class="danger-button">确认清空</button></div></dialog>
+  <footer><span class="small-dot"></span>Local processing - Background operation - Your control <a href="support.html" target="_blank" rel="noopener">Support &amp; feedback</a></footer>
+  <dialog id="clearDialog" aria-labelledby="clearTitle"><h2 id="clearTitle">Clear local data?</h2><p>This pauses the task and deletes prompts, templates, settings, and logs saved by this extension. An unconfirmed submission permit deadline may remain; its expiry does not prove the message was not sent. Messages on chat websites are not deleted.</p><div class="button-row"><button id="cancelClear">Keep data</button><button id="confirmClear" class="danger-button">Confirm clear</button></div></dialog>
   <script type="module" src="static-locale.js"></script>
 </body>
 </html>

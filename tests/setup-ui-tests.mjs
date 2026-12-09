@@ -12,11 +12,11 @@ const otherExtensionId = 'ponmlkjihgfedcbaponmlkjihgfedcba';
 const storeId = 'jpioilmpbolfokedaefmbfbjeaahfdkl';
 const guidedCommand = id => String.raw`.\install.ps1 -InstallLocal -Consent accept-install -PromptForConnection -ExtensionId '${id}'`;
 const entryMetadata = { format: 'agent-continue-windows-setup-entry', version: 1, releaseTag: 'v3.0.0',
-  entryUrl: 'https://github.com/1235357/agent-continue/releases/download/v3.0.0/install.ps1',
+  entryUrl: 'https://github.com/Spartina-Technology/agent-continue/releases/download/v3.0.0/install.ps1',
   entrySha256: 'a'.repeat(64), sumsSha256: 'b'.repeat(64) };
 const installerBytes = Uint8Array.of(49, 50, 51, 52);
 const installerFile = 'agent-continue-windows-x64-setup.exe';
-const installerURL = `https://github.com/1235357/agent-continue/releases/download/v3.0.0/${installerFile}`;
+const installerURL = `https://github.com/Spartina-Technology/agent-continue/releases/download/v3.0.0/${installerFile}`;
 const installerPermissions = Object.freeze({ origins: Object.freeze([
   'https://github.com/*',
   'https://release-assets.githubusercontent.com/*',
@@ -37,7 +37,7 @@ const resources = new Set(['setup.html', 'setup.js', 'setup-client.js', 'setup-h
   'i18n.js', 'device-control.js', 'native-bridge-diagnostics.js', 'browser-wake.js', 'icons/icon-32.png', 'native/bootstrap/registration-status-view.mjs',
   'native/bootstrap/install-plan.mjs']);
 const officialLinks = new Set([
-  'https://github.com/1235357/agent-continue/releases',
+  'https://github.com/Spartina-Technology/agent-continue/releases',
   'https://chatgpt.com/plugins',
   'https://developers.openai.com/api/docs/guides/secure-mcp-tunnels',
   'https://github.com/openai/tunnel-client',
@@ -1851,7 +1851,7 @@ try {
     assert.match(await page.locator('#windowsStandaloneInstall').innerText(), /Run the fallback commands below from the verified, extracted setup bundle/);
     assert.match(await page.locator('#windowsBrowserRecovery').innerText(), /verified, extracted setup bundle for the original version/);
     assert.match(await page.locator('#windowsBrowserRecovery').innerText(), /published SHA-256 before extracting/);
-    assert.equal(await page.locator('#windowsBrowserRecovery a').getAttribute('href'), 'https://github.com/1235357/agent-continue/releases');
+    assert.equal(await page.locator('#windowsBrowserRecovery a').getAttribute('href'), 'https://github.com/Spartina-Technology/agent-continue/releases');
     assert.match(await page.locator('#windowsReleaseCheck').innerText(), /Before extracting, compare the ZIP hash with the checksum for that exact release/);
     await page.locator('#language').selectOption('zh_CN');
     assert.equal(await copy.innerText(), '复制 PowerShell 命令');

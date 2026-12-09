@@ -113,7 +113,7 @@ Windows step19 failed after step18 passed; a fresh cloud run is still required.
 Fresh candidate administrator, combined setup and extension package bytes have
 been assembled and checked locally without installing or activating them. Final
 setup-linked packaged-browser checks are tracked separately in the
-[Runtime Acceptance record](https://github.com/1235357/agent-continue/blob/main/docs/RUNTIME-ACCEPTANCE.md).
+[Runtime Acceptance record](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/RUNTIME-ACCEPTANCE.md).
 Current-candidate signed-in sending, administrator file/shell/process tools,
 Pause/Revoke, full browser-reopen recovery, GitHub publication and Chrome Web
 Store submission all still require their own actual receipts. Historical r11 or

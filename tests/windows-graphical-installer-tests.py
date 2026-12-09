@@ -54,7 +54,7 @@ class WindowsGraphicalInstallerTests(unittest.TestCase):
                        "SHA256SUMS.txt": digest(self.sums)}}), encoding="utf-8")
         self.output = self.root / "agent-continue-windows-x64-setup.exe"
         self.entry = {"format": "agent-continue-windows-setup-entry", "version": 1,
-            "releaseTag": "v3.0.0", "entryUrl": "https://github.com/1235357/agent-continue/releases/download/v3.0.0/install.ps1",
+            "releaseTag": "v3.0.0", "entryUrl": "https://github.com/Spartina-Technology/agent-continue/releases/download/v3.0.0/install.ps1",
             "entrySha256": digest(self.installer), "sumsSha256": digest(self.sums)}
 
     def run_build(self, *, machine=0x8664, node_result=None, csc_result=None, receipt_output=None):

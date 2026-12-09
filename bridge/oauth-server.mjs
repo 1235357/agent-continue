@@ -275,7 +275,7 @@ export function createOAuth21Server(options = {}) {
       code_challenge_methods_supported: ['S256'],
       scopes_supported: ['mcp:tools'],
       authorization_response_iss_parameter_supported: true,
-      service_documentation: 'https://github.com/1235357/agent-continue',
+      service_documentation: 'https://github.com/Spartina-Technology/agent-continue',
     };
   }
 

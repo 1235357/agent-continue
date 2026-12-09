@@ -26,8 +26,9 @@ REVIEWED_PDF_FILE_COUNT = 188
 WINDOWS_PREVIEW_PRIVACY = "docs/WINDOWS-PREVIEW-PRIVACY.md"
 WINDOWS_SETUP_ARCHIVE = "agent-continue-setup.zip"
 WINDOWS_BRIDGE_LOOPBACK_ORIGIN = "http://127.0.0.1:39140"
+WINDOWS_BRIDGE_LOOPBACK_ORIGINS = tuple(f"http://127.0.0.1:{port}" for port in range(39140, 39151))
 PORTLESS_LOOPBACK_ORIGIN_PATTERN = "http://127.0.0.1/*"
-DEV_UNPACKED_LOOPBACK_ORIGINS = " ".join(f"http://127.0.0.1:{port}" for port in range(39140, 39151))
+DEV_UNPACKED_LOOPBACK_ORIGINS = " ".join(WINDOWS_BRIDGE_LOOPBACK_ORIGINS)
 DEV_UNPACKED_CSP = f"script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' {DEV_UNPACKED_LOOPBACK_ORIGINS}; frame-src 'self'"
 DEV_UNPACKED_EXTRA_FILES = ("manifest.chromium.json", "manifest.firefox.json", "scripts/switch-manifest.mjs", "LOAD-UNPACKED.md")
 OPTIONAL_ASSISTANT_ORIGINS = (
@@ -42,10 +43,10 @@ WINDOWS_INSTALLER_DOWNLOAD_ORIGINS = (
 WINDOWS_RELEASE_CSP = {
     "script-src": ["'self'"], "object-src": ["'self'"],
     "worker-src": ["'self'"],
-    "connect-src": ["'self'", WINDOWS_BRIDGE_LOOPBACK_ORIGIN, *WINDOWS_INSTALLER_DOWNLOAD_ORIGINS],
+    "connect-src": ["'self'", *WINDOWS_BRIDGE_LOOPBACK_ORIGINS, *WINDOWS_INSTALLER_DOWNLOAD_ORIGINS],
     "frame-src": ["'self'", "http://127.0.0.1:*"],
 }
-CWS_PURE_CSP = f"script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' {WINDOWS_BRIDGE_LOOPBACK_ORIGIN}; frame-src 'self'"
+CWS_PURE_CSP = f"script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' {DEV_UNPACKED_LOOPBACK_ORIGINS}; frame-src 'self'"
 CWS_PURE_RUNTIME_FILES = (
     "manifest.json", "background.js", "bridge-origin.mjs", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js",
     "config.js", "preset.js", "file-import.js", "popup.html", "popup.css", "popup.js",
@@ -68,11 +69,11 @@ CWS_PURE_BANNED_CODE_TOKENS = (
     b"setup.html",
 )
 CWS_PURE_FORBIDDEN_LOOPBACK_RE = re.compile(
-    rb"https?://(?:127(?:\.\d{1,3}){3}(?!:39140(?:[^\d]|$))|localhost|\[::1\])",
+    rb"https?://(?:127(?:\.\d{1,3}){3}(?!:391(?:4\d|50)(?:[^\d]|$))|localhost|\[::1\])",
     re.IGNORECASE,
 )
 SOURCE_SCOPE = "SOURCE-SCOPE.md"
-SOURCE_REPOSITORY = "https://github.com/1235357/agent-continue"
+SOURCE_REPOSITORY = "https://github.com/Spartina-Technology/agent-continue"
 FIREFOX_GECKO_ID = "agent-continue@zhentongye.dev"
 BRIDGE_PACKAGE_ENTRIES = (
     ("bridge/Install-AgentContinue-Bridge.cmd", "Install-AgentContinue-Bridge.cmd"),
@@ -115,9 +116,6 @@ PUBLIC_DOCS = (
     "docs/FILE_FORMATS.md",
     "docs/ROADMAP.md",
     "docs/STORE-LISTING.en.md",
-    "docs/releases/2.2.1.md",
-    "docs/store-2.1.0-en-console.png",
-    "docs/store-2.1.0-en-popup.png",
 )
 SOURCE_FILES = (
     "package.json", "package-lock.json", ".gitignore", "native/bootstrap/browser-control.mjs",
@@ -349,7 +347,7 @@ def validate_windows_release(manifest, version):
     if (manifest.get("host_permissions", []) != ["https://chatgpt.com/*"]
             or manifest.get("optional_host_permissions", []) != [
                 *(origin + "/*" for origin in WINDOWS_INSTALLER_DOWNLOAD_ORIGINS),
-                WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*",
+                *(origin + "/*" for origin in WINDOWS_BRIDGE_LOOPBACK_ORIGINS),
                 *(origin + "/*" for origin in OPTIONAL_ASSISTANT_ORIGINS),
             ]):
         raise PackageError("Public Windows host scope permits only the reviewed optional installer and local connector origins.")
@@ -510,7 +508,7 @@ def validate_cws_pure_archive(archive_path, version):
         if "key" in manifest:
             raise PackageError("CWS Pure manifest must not contain key.")
         expected_cws_pure_optional = [
-            WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*",
+            *(origin + "/*" for origin in WINDOWS_BRIDGE_LOOPBACK_ORIGINS),
             *(origin + "/*" for origin in OPTIONAL_ASSISTANT_ORIGINS),
         ]
         if manifest.get("optional_host_permissions", []) != expected_cws_pure_optional:
@@ -605,10 +603,17 @@ def package_release(root, include_source=False, store=False, output_directory=No
                 permission for permission in manifest["optional_permissions"] if permission != "power"
             ]
         if "optional_host_permissions" in manifest:
-            manifest["optional_host_permissions"] = [
-                PORTLESS_LOOPBACK_ORIGIN_PATTERN if item == WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*" else item
-                for item in manifest["optional_host_permissions"]
-            ]
+            loopback_patterns = {origin + "/*" for origin in WINDOWS_BRIDGE_LOOPBACK_ORIGINS}
+            seen_loopback = False
+            ff_optional_hosts = []
+            for item in manifest["optional_host_permissions"]:
+                if item in loopback_patterns or item == PORTLESS_LOOPBACK_ORIGIN_PATTERN:
+                    if not seen_loopback:
+                        ff_optional_hosts.append(PORTLESS_LOOPBACK_ORIGIN_PATTERN)
+                        seen_loopback = True
+                else:
+                    ff_optional_hosts.append(item)
+            manifest["optional_host_permissions"] = ff_optional_hosts
         manifest["content_security_policy"] = {"extension_pages": DEV_UNPACKED_CSP}
         manifest["browser_specific_settings"] = {
             "gecko": {
@@ -623,7 +628,7 @@ def package_release(root, include_source=False, store=False, output_directory=No
         manifest.pop("browser_specific_settings", None)
         manifest["background"] = {"service_worker": service_worker, "type": "module"}
         manifest["optional_host_permissions"] = [
-            WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*",
+            *(origin + "/*" for origin in WINDOWS_BRIDGE_LOOPBACK_ORIGINS),
             *(origin + "/*" for origin in OPTIONAL_ASSISTANT_ORIGINS),
         ]
         manifest["optional_permissions"] = ["power"]
@@ -707,6 +712,20 @@ def package_release(root, include_source=False, store=False, output_directory=No
     if dev_unpacked:
         validate_manifest_files(read_json(root, "manifest.firefox.json", cache), files)
 
+    dev_firefox_cache = None
+    dev_firefox_files = None
+    if dev_unpacked:
+        dev_firefox_cache = dict(cache)
+        dev_firefox_cache["manifest.json"] = dev_firefox_cache["manifest.firefox.json"]
+        dev_firefox_files = set(CWS_PURE_RUNTIME_FILES) | verified_vendor_files(root, dev_firefox_cache)
+        if windows_preview:
+            dev_firefox_files.add("docs/FILE_FORMATS.md")
+        else:
+            dev_firefox_files.update(PUBLIC_DOCS)
+        for filename in sorted(dev_firefox_files):
+            read_public(root, filename, dev_firefox_cache)
+        validate_manifest_files(read_json(root, "manifest.json", dev_firefox_cache), dev_firefox_files)
+
     output_directory = root / "dist" if output_directory is None else Path(output_directory)
     if output_directory.is_symlink():
         raise PackageError("The release output directory must not be a symlink.")
@@ -715,21 +734,24 @@ def package_release(root, include_source=False, store=False, output_directory=No
         raise PackageError("The release output path must be a directory.")
     suffix = "-cws-store" if cws_pure else "-firefox" if firefox else "-windows-device-preview" if windows_preview else "" if dev_unpacked else ("-store" if store else "") + ("-source" if include_source else "")
     output = output_directory / f"agent-continue-{version}{suffix}.zip"
-    builds = [(output, files, store or firefox or cws_pure or dev_unpacked)]
+    builds = [(output, files, store or firefox or cws_pure or dev_unpacked, cache)]
+    if dev_unpacked:
+        firefox_output = output_directory / f"agent-continue-{version}-firefox.zip"
+        builds.append((firefox_output, dev_firefox_files, True, dev_firefox_cache))
     if windows_release:
         github = output_directory / f"agent-continue-{version}.zip"
         store_output = output_directory / f"agent-continue-{version}-store.zip"
-        builds = [(github, runtime_files, False), (store_output, runtime_files, True)]
+        builds = [(github, runtime_files, False, cache), (store_output, runtime_files, True, cache)]
         if include_source:
-            builds.append((output, files, False))
-    for destination, _, _ in builds:
+            builds.append((output, files, False, cache))
+    for destination, _, _, _ in builds:
         if destination.is_symlink() or (destination.exists() and not destination.is_file()):
             raise PackageError("Refusing to overwrite a non-file release output.")
 
     staged = {}
     try:
-        for destination, members, flat in builds:
-            staged[destination] = stage_archive(destination, members, cache, store=flat)
+        for destination, members, flat, member_cache in builds:
+            staged[destination] = stage_archive(destination, members, member_cache, store=flat)
         if windows_release:
             verify_distribution_pair(staged[github], staged[store_output], version)
         if cws_pure:
@@ -909,6 +931,9 @@ def main():
         print(output.with_name(stem + "-store.zip"))
         if args.source:
             print(output)
+    elif args.dev_unpacked:
+        print(output)
+        print(output.with_name(f"{output.stem}-firefox.zip"))
     else:
         print(output)
 

@@ -271,6 +271,7 @@ export async function startTunnelSupervisor(options = {}) {
     const platform = options.platform ?? process.platform;
     const profileDir = options.profileDir || resolveProfileDir(env, platform);
     const policyFilePath = options.policyFilePath || (dataDir ? path.join(dataDir, 'bridge-policy.json') : null);
+    const auditLogPath = options.auditLogPath || (dataDir ? path.join(dataDir, 'audit.jsonl') : null);
     let activeExe = options.tunnelClientPath || detected.openai?.path || null;
 
     const slots = new Map();
@@ -381,7 +382,11 @@ export async function startTunnelSupervisor(options = {}) {
         slot.managed = false;
         return;
       }
-      const spawnEnv = policyFilePath ? { ...env, AC_BRIDGE_POLICY_FILE: policyFilePath } : env;
+      const spawnEnv = {
+        ...env,
+        ...(policyFilePath ? { AC_BRIDGE_POLICY_FILE: policyFilePath } : {}),
+        ...(auditLogPath ? { AC_BRIDGE_AUDIT_LOG: auditLogPath } : {}),
+      };
       const proc = runSpawn(activeExe, ['run', '--profile-dir', profileDir, '--profile', slot.alias, '--log.file', ''], {
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,

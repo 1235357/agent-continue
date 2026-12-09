@@ -434,6 +434,7 @@ test('createPublicEndpointManager supports auto-failover standby, dual-active ze
     maxBackoffMs: 40,
     quickTunnelTimeoutMs: 60,
     namedStandDownMs: 40,
+    failoverStandDownDelayMs: 0,
     createWorkerRelayClient: opts => {
       workerClient = {
         opts,
@@ -577,6 +578,59 @@ test('createPublicEndpointManager supports auto-failover standby, dual-active ze
     await new Promise(r => setTimeout(r, 120));
     assert.equal(quickOverNamed.killed, true);
     assert.equal(mgr.getState().backup.state, 'standby');
+
+    // 7. Failover grace cooldown keeps active backup Quick Tunnel alive across primary recovery window
+    let cooldownWorker = null;
+    const cooldownMgr = createPublicEndpointManager({
+      dataDir,
+      port: 39140,
+      platform: 'win32',
+      cloudflaredPath: fakeCloudflared,
+      spawn,
+      initialBackoffMs: 15,
+      maxBackoffMs: 40,
+      quickTunnelTimeoutMs: 60,
+      failoverStandDownDelayMs: 120,
+      createWorkerRelayClient: opts => {
+        cooldownWorker = {
+          opts,
+          async start() {
+            opts.onState?.({ state: 'running', error: '', consecutiveFailures: 0, lastHttpStatus: null, detail: 'Online' });
+            return { url: opts.relayUrl, mcpUrl: `${opts.relayUrl}/mcp` };
+          },
+          stop() {},
+        };
+        return cooldownWorker;
+      },
+    });
+    try {
+      await cooldownMgr.enable({
+        provider: 'cloudflare-worker',
+        relayUrl: 'https://cooldown.example.workers.dev',
+        relaySecret: 'failover_cooldown_worker_secret_32_chars',
+        backupProvider: 'cloudflare-quick',
+        failoverThreshold: 2,
+      });
+      cooldownWorker.opts.onState({ state: 'starting', error: '429', consecutiveFailures: 1, lastHttpStatus: 429 });
+      await new Promise(r => setTimeout(r, 15));
+      const warmBackupProc = children.at(-1);
+      warmBackupProc.stderr.emit('data', Buffer.from('https://warm-grace.trycloudflare.com\n'));
+      await new Promise(r => setTimeout(r, 15));
+      assert.equal(cooldownMgr.getState().backup.state, 'running');
+
+      // Primary recovers: backup must stay alive during the 120ms cooldown window
+      cooldownWorker.opts.onState({ state: 'running', error: '', consecutiveFailures: 0, lastHttpStatus: null });
+      await new Promise(r => setTimeout(r, 40));
+      assert.equal(warmBackupProc.killed, false, 'Active backup must stay warm during grace cooldown');
+      assert.equal(cooldownMgr.getState().backup.state, 'running');
+
+      // After cooldown expires with healthy primary, backup stands down cleanly
+      await new Promise(r => setTimeout(r, 140));
+      assert.equal(warmBackupProc.killed, true);
+      assert.equal(cooldownMgr.getState().backup.state, 'standby');
+    } finally {
+      await cooldownMgr.stop({ clearSecrets: true });
+    }
   } finally {
     await mgr.stop({ clearSecrets: true });
     fs.rmSync(dataDir, { recursive: true, force: true });

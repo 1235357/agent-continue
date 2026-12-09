@@ -16,7 +16,7 @@ export function validSetupEntryMetadata(value, version) {
     value.format === 'agent-continue-windows-setup-entry' && value.version === 1 &&
     typeof version === 'string' && /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(version) &&
     value.releaseTag === `v${version}` &&
-    value.entryUrl === `https://github.com/1235357/agent-continue/releases/download/v${version}/install.ps1` &&
+    value.entryUrl === `https://github.com/Spartina-Technology/agent-continue/releases/download/v${version}/install.ps1` &&
     pin(value.entrySha256) && pin(value.sumsSha256);
 }
 
@@ -25,7 +25,12 @@ const installerByteLimit = 32 * 1024 * 1024;
 const installerCDNs = new Set(['https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com']);
 const installerOrigins = ['https://github.com', ...installerCDNs];
 const localBridgeOrigin = 'http://127.0.0.1:39140';
-const reviewedOptionalSitePermissions = [`${localBridgeOrigin}/*`, 'https://gemini.google.com/*', 'https://claude.ai/*'];
+const localBridgeOrigins = Array.from({ length: 11 }, (_, idx) => `http://127.0.0.1:${39140 + idx}`);
+const reviewedOptionalSitePermissions = [
+  ...localBridgeOrigins.map(origin => `${origin}/*`),
+  'https://gemini.google.com/*',
+  'https://claude.ai/*',
+];
 export const WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS = Object.freeze(installerOrigins.map(origin => `${origin}/*`));
 
 function exactSources(values, expected) {
@@ -49,7 +54,8 @@ export function hasWindowsInstallerDownloadPolicy(manifest) {
   if (connect.length !== 1) return false;
   const sources = connect[0].slice(1);
   return exactSources(sources, ["'self'", ...installerOrigins])
-    || exactSources(sources, ["'self'", localBridgeOrigin, ...installerOrigins]);
+    || exactSources(sources, ["'self'", localBridgeOrigin, ...installerOrigins])
+    || exactSources(sources, ["'self'", ...localBridgeOrigins, ...installerOrigins]);
 }
 
 export function resolveWindowsGraphicalInstaller(metadata, version, platform) {
@@ -67,7 +73,7 @@ export function resolveWindowsGraphicalInstaller(metadata, version, platform) {
       metadata.publisherThumbprint.length !== 40 || !/^[0-9a-f]{40}$/.test(metadata.publisherThumbprint)) return null;
   const fileName = `agent-continue-windows-${arch}-setup.exe`;
   return Object.freeze({ ...metadata, fileName,
-    url: `https://github.com/1235357/agent-continue/releases/download/v${version}/${fileName}` });
+    url: `https://github.com/Spartina-Technology/agent-continue/releases/download/v${version}/${fileName}` });
 }
 
 function validInstallerResponseURL(url, expected) {

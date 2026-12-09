@@ -9,7 +9,7 @@ Agent Continue 的项目代码采用 MIT 许可证。离线 PDF.js、字体和 C
 需要 **Node.js 22.13.0+、npm、Python 3**。推荐使用仓库自带的一键开发环境初始化脚本与 VS Code 任务（完整开发指南与交接文档见 GitHub 仓库 `docs/DEVELOPMENT-SETUP.md`、`docs/handoffs/COLLEAGUE-PROMPT.zh-CN.md`、`docs/prompts/FULL-DELEGATION-DOT-PROMPT.md`，PowerShell 可执行 `scripts/bootstrap-dev.ps1`，macOS/Linux 可执行 `scripts/bootstrap-dev.sh`）。
 
 ```bash
-git clone https://github.com/1235357/agent-continue.git
+git clone https://github.com/Spartina-Technology/agent-continue.git
 cd agent-continue
 npm ci --ignore-scripts
 npm run vendor
@@ -81,7 +81,7 @@ PDF.js 升级不能只修改 `package.json`：需一起审查主模块和 Worker
 - 执行语法检查与全部测试，随后生成安装 ZIP 并上传 CI artifact。
 - 只对合成页面测试，不登录真实 ChatGPT，也不向用户会话定时发送。
 
-远程成功状态以 [Actions 记录](https://github.com/1235357/agent-continue/actions) 为准。定时 CI 能发现已覆盖的逻辑 / 资源回归，不能独立发现所有线上网页改版。
+远程成功状态以 [Actions 记录](https://github.com/Spartina-Technology/agent-continue/actions) 为准。定时 CI 能发现已覆盖的逻辑 / 资源回归，不能独立发现所有线上网页改版。
 
 ## 发布版本
 

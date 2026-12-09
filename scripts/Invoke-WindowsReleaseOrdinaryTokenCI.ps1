@@ -42,8 +42,8 @@ function Test-CiWorkflowRoute([hashtable]$Context) {
         $Context['ref'] -cmatch '\Arefs/tags/v[0-9]+\.[0-9]+\.[0-9]+\z'
     $verification = $Context['event'] -ceq 'workflow_dispatch' -and
         $Context['ref'] -ceq 'refs/heads/main' -and
-        $Context['repository'] -ceq '1235357/agent-continue' -and
-        $Context['workflowRef'] -ceq '1235357/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main'
+        $Context['repository'] -ceq 'Spartina-Technology/agent-continue' -and
+        $Context['workflowRef'] -ceq 'Spartina-Technology/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main'
     return ($release -or $verification)
 }
 

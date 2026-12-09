@@ -358,9 +358,9 @@ and its diagnostic state; do not force deletion or reinstall over it.
 [installer](install.ps1), [bin](bin.mjs), [uninstall planner](install-plan.mjs),
 [registration status](registration-status.mjs),
 [registration writer](registration-writer.mjs) and [registry adapter](registry-win.mjs),
-plus the repository's [device owner](https://github.com/1235357/agent-continue/blob/main/native/desktop-commander/device-owner.mjs),
-[operation receipts](https://github.com/1235357/agent-continue/blob/main/native/desktop-commander/device-operations.mjs) and
-[lifecycle controller](https://github.com/1235357/agent-continue/blob/main/native/desktop-commander/lifecycle.mjs). No project scripts,
+plus the repository's [device owner](https://github.com/Spartina-Technology/agent-continue/blob/main/native/desktop-commander/device-owner.mjs),
+[operation receipts](https://github.com/Spartina-Technology/agent-continue/blob/main/native/desktop-commander/device-operations.mjs) and
+[lifecycle controller](https://github.com/Spartina-Technology/agent-continue/blob/main/native/desktop-commander/lifecycle.mjs). No project scripts,
 builds, runtime tests, network requests, live registration queries, installed
 Windows teardown, registry/task deletion, process termination or post-removal
 browser check were performed for this documentation change. It does not establish a
@@ -818,7 +818,7 @@ Without those options the corresponding real acceptance is skipped.
 Tests do not imply privileged installation or a connected device.
 
 Developer: [zhentongye2028@u.northwestern.edu](mailto:zhentongye2028@u.northwestern.edu).
-Source: [GitHub](https://github.com/1235357/agent-continue).
-Report bugs or suggest improvements: [GitHub Issues](https://github.com/1235357/agent-continue/issues/new/choose).
+Source: [GitHub](https://github.com/Spartina-Technology/agent-continue).
+Report bugs or suggest improvements: [GitHub Issues](https://github.com/Spartina-Technology/agent-continue/issues/new/choose).
 Attach only diagnostics you have reviewed; never attach keys, native state or raw tool transcripts.
 Author: [LinkedIn](https://www.linkedin.com/in/tony-zhentong-ye/).

@@ -1,5 +1,15 @@
 # Changelog
 
+## [5.6.0] - 2026-12-09
+
+### Security, Packaging & Stability
+- **OpenAI Tunnel Stdio Security Parity (`native/desktop-commander/windows-full-mcp.mjs`, `bridge/mcp-security.mjs`, `bridge/one-click-engine.mjs`, `bridge/tunnel-supervisor.mjs`, `scripts/package.py`)**:
+  - Enabled `enforceSecurity` by default in `startStdioServer()` (while leaving `enforceSecurity: false` for Streamable HTTP to avoid double-auditing), wiring `AC_BRIDGE_POLICY_FILE` and `AC_BRIDGE_AUDIT_LOG` via `<dataDir>/mcp-stdio.env` (`--env-file`) and process environment, filtering `COMPUTER_USE_TOOLS` live via `bridge-policy.json`, logging allowed and blocked tool calls (`openai-tunnel-stdio:openai-official-tunnel`) to `audit.jsonl`, fixing `mtimeMs`/`size` same-length disk cache staleness in `syncPolicyFromDisk()`, and bundling `bridge/mcp-security.mjs` in `agent-continue-windows-bridge.zip`.
+- **`--cws-pure` Port Fallback & Packaging Overhaul (`manifest.json`, `bridge-origin.mjs`, `scripts/package.py`, `bridge/Install-AgentContinue-Bridge.cmd`, `.github/workflows/release.yml`, `Spartina-Technology/agent-continue`)**:
+  - Declared `http://127.0.0.1:39140/*`..`39150/*` in `optional_host_permissions` and CSP `connect-src` across both Chromium/Firefox and `--cws-pure` builds, updated `bridge/Install-AgentContinue-Bridge.cmd` to read the live port from `bridge-port.json`, excluded stale v2.1.0/v2.2.1 bloat from `--dev-unpacked` and emitted pre-built `agent-continue-5.6.0-firefox.zip`, migrated active repository metadata/URLs to `Spartina-Technology/agent-continue`, and streamlined `.github/workflows/release.yml` to build all 4 packages + `SHA256SUMS` cleanly via `scripts/package.py`.
+- **Safer Defaults, DPAPI Persistence, Failover Cooldown & Smart `onInstalled` (`config.js`, `adapter.js`, `background.js`, `bridge/Install-WindowsBridge.ps1`, `bridge/one-click-engine.mjs`, `bridge/public-endpoint.mjs`)**:
+  - Sanitized `DEFAULT_TAKEOVER_REPLY_ZH/EN`, blocked high-risk confirmation auto-clicks (`merge/deploy/push/publish/delete` phrases and unsafe live deployment choices), made `onInstalled(update)` skip non-Windows hosts / unconfigured scheduler users / paused bridges, switched non-admin Task Scheduler registration to interactive user-scoped `AtLogOn` without `.vbs` wrappers (with silent Startup `.lnk` fallback), added Windows DPAPI `CurrentUser` encryption/cleanup for supplied OpenAI Admin Keys during setup, added a 120s grace cooldown before standing down recovered backup Quick Tunnels, and aligned extension/bridge/package/docs versions to `5.6.0`.
+
 ## [5.5.0] - 2026-12-09
 
 ### Added & Improved

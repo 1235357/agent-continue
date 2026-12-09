@@ -4,12 +4,12 @@
       <circle cx="2" cy="2" r="1" fill="#e2e8f0" opacity="0.09"/>
     </pattern>
     <linearGradient id="ac-top-bar-d" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#3B82F6"/>
-      <stop offset="55%" stop-color="#34D399"/>
-      <stop offset="100%" stop-color="#FF6B35"/>
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="55%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#047857"/>
     </linearGradient>
     <linearGradient id="ac-emblem-gd" x1="0" y1="0" x2="84" y2="84" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="0%" stop-color="#1d4ed8"/>
       <stop offset="100%" stop-color="#4F46E5"/>
     </linearGradient>
   </defs>
@@ -25,13 +25,13 @@
     <path d="M22 42a20 20 0 0 1 32-16" fill="none" stroke="#34D399" stroke-width="5.5" stroke-linecap="round"/>
     <path d="M62 42a20 20 0 0 1-32 16" fill="none" stroke="#A5B4FC" stroke-width="5.5" stroke-linecap="round"/>
     <path d="M33 30l13 12-13 12" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="57" cy="27" r="6" fill="#FF6B35" stroke="#ffffff" stroke-width="2.5"/>
+    <circle cx="57" cy="27" r="6" fill="#c2410c" stroke="#ffffff" stroke-width="2.5"/>
   </g>
 
   <!-- Title & Monospace Tag -->
-  <text x="184" y="112" fill="#f1f5f9" font-family="Inter, 'Helvetica Neue', Arial, system-ui, sans-serif" font-size="52" font-weight="600" letter-spacing="-1.4">Agent Continue</text>
-  <rect x="576" y="76" width="92" height="30" rx="6" fill="#2563EB" stroke="#60A5FA" stroke-width="1"/>
-  <text x="622" y="96" text-anchor="middle" fill="#ffffff" font-family="'JetBrains Mono', Consolas, ui-monospace, monospace" font-size="13" font-weight="600" letter-spacing="0.8">V5.5.0</text>
+  <text x="184" y="112" fill="#f8fafc" font-family="Inter, 'Helvetica Neue', Arial, system-ui, sans-serif" font-size="52" font-weight="600" letter-spacing="-1.4">Agent Continue</text>
+  <rect x="576" y="76" width="92" height="30" rx="6" fill="#4f46e5" stroke="#818cf8" stroke-width="1"/>
+  <text x="622" y="96" text-anchor="middle" fill="#ffffff" font-family="'JetBrains Mono', Consolas, ui-monospace, monospace" font-size="13" font-weight="600" letter-spacing="0.8">V5.6.0</text>
 
   <text x="186" y="150" fill="#94a3b8" font-family="Inter, 'Helvetica Neue', Arial, system-ui, sans-serif" font-size="17" font-weight="400">
     Background Prompt Scheduler for ChatGPT / Gemini / Claude  ·  Windows + SSH MCP Bridge
@@ -39,9 +39,9 @@
 
   <!-- Right 26% Colorful Studio Signal & Halftone Composition -->
   <g transform="translate(918, 46)">
-    <rect x="0" y="0" width="210" height="136" rx="8" fill="#12192e" stroke="#33446e" stroke-width="1"/>
-    <rect x="12" y="12" width="42" height="112" rx="6" fill="#2563EB"/>
-    <rect x="60" y="12" width="42" height="112" rx="6" fill="#FF6B35"/>
+    <rect x="0" y="0" width="210" height="136" rx="8" fill="#131a2e" stroke="#2d3c63" stroke-width="1"/>
+    <rect x="12" y="12" width="42" height="112" rx="6" fill="#4f46e5"/>
+    <rect x="60" y="12" width="42" height="112" rx="6" fill="#c2410c"/>
     <rect x="108" y="12" width="42" height="112" rx="6" fill="#10B981"/>
     <rect x="156" y="12" width="42" height="112" rx="6" fill="#F59E0B"/>
     <g fill="#f1f5f9">
@@ -56,16 +56,16 @@
 
   <!-- Shared-Hairline 4-Cell Grid -->
   <g transform="translate(72, 212)" font-family="'JetBrains Mono', Consolas, ui-monospace, monospace">
-    <rect x="0" y="0" width="1056" height="62" rx="8" fill="#12192e" stroke="#33446e" stroke-width="1"/>
-    <line x1="264" y1="0" x2="264" y2="62" stroke="#233052" stroke-width="1"/>
-    <line x1="528" y1="0" x2="528" y2="62" stroke="#233052" stroke-width="1"/>
-    <line x1="792" y1="0" x2="792" y2="62" stroke="#233052" stroke-width="1"/>
+    <rect x="0" y="0" width="1056" height="62" rx="8" fill="#131a2e" stroke="#2d3c63" stroke-width="1"/>
+    <line x1="264" y1="0" x2="264" y2="62" stroke="#1f2b49" stroke-width="1"/>
+    <line x1="528" y1="0" x2="528" y2="62" stroke="#1f2b49" stroke-width="1"/>
+    <line x1="792" y1="0" x2="792" y2="62" stroke="#1f2b49" stroke-width="1"/>
 
     <rect x="16" y="17" width="8" height="8" rx="2" fill="#60A5FA"/>
     <text x="32" y="25" fill="#94a3b8" font-size="10.5" letter-spacing="1.2">EXTENSION</text>
     <text x="16" y="47" fill="#f1f5f9" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600">Chrome / Edge / Firefox MV3</text>
 
-    <rect x="280" y="17" width="8" height="8" rx="2" fill="#FF6B35"/>
+    <rect x="280" y="17" width="8" height="8" rx="2" fill="#fb923c"/>
     <text x="296" y="25" fill="#94a3b8" font-size="10.5" letter-spacing="1.2">TUNNEL RUNTIME</text>
     <text x="280" y="47" fill="#f1f5f9" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600">OpenAI Official + OAuth 2.1</text>
 

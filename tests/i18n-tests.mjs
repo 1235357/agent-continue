@@ -55,8 +55,8 @@ for(const [label, chinese, english] of [
 ]) {
   test(`scheduled-send ${label} renders English without Chinese fallback and preserves Chinese`, async()=>{
     const source=fs.readFileSync(new URL('../popup.html',import.meta.url),'utf8');
-    assert.ok(source.includes('>'+chinese+'<'),`Exact popup copy missing: ${label}`);
-    const node={textContent:chinese,isConnected:true,parentElement:{closest:()=>null}};
+    assert.ok(source.includes('>'+english+'<'),`Exact popup copy missing: ${label}`);
+    const node={textContent:english,isConnected:true,parentElement:{closest:()=>null}};
     const nodes=[node].values();
     const root={
       ownerDocument:{createTreeWalker:()=>({nextNode:()=>nodes.next().value??null})},

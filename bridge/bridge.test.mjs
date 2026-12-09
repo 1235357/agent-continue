@@ -22,10 +22,12 @@ import {
   inspectRunningTunnelProcesses,
   parseOfficialProfileText,
   parseSha256Sums,
+  protectAdminKeyAtRest,
   readBridgePausedFailClosed,
   resolveHealthUrlCandidates,
   runOneClickSetupAndHeal,
   syncNativeProfileShaIfUnpaused,
+  unprotectAdminKeyAtRest,
 } from './one-click-engine.mjs';
 
 function makeTempDir(prefix = 'ac-bridge-test-') {
@@ -512,10 +514,14 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
     assert.equal(full.doctor.failed, 0);
     const savedProfile = JSON.parse(fs.readFileSync(path.join(profileDir, 'demo-workstation.yaml'), 'utf8'));
     assert.equal(savedProfile.mcp.stdio_send_initialized_notification, true);
+    assert.ok(savedProfile.mcp.commands[0].command.includes('--env-file='), 'Generated stdio profile must inject mcp-stdio.env');
+    const savedEnvBody = fs.readFileSync(path.join(dataDir, 'mcp-stdio.env'), 'utf8');
+    assert.ok(savedEnvBody.includes('AC_BRIDGE_POLICY_FILE='));
+    assert.ok(savedEnvBody.includes('AC_BRIDGE_AUDIT_LOG='));
     assert.ok(savedProfile.control_plane.api_key.startsWith('file:'));
     assert.ok(!JSON.stringify(full).includes('sk-synthetic-demo-key-value'));
 
-    // 3. OpenAI watchdog automatically respawns tunnel-client on unexpected crash exit and passes AC_BRIDGE_POLICY_FILE
+    // 3. OpenAI watchdog automatically respawns tunnel-client on unexpected crash exit and passes AC_BRIDGE_POLICY_FILE & AC_BRIDGE_AUDIT_LOG
     let spawns = 0;
     const spawned = [];
     const spawnEnvs = [];
@@ -541,6 +547,21 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
     });
     assert.equal(spawns, 1);
     assert.equal(spawnEnvs[0].AC_BRIDGE_POLICY_FILE, path.join(dataDir, 'bridge-policy.json'));
+    assert.equal(spawnEnvs[0].AC_BRIDGE_AUDIT_LOG, path.join(dataDir, 'audit.jsonl'));
+
+    // DPAPI Admin Key encryption at rest (real Windows DPAPI roundtrip + non-Windows zero-plaintext fallback)
+    const nonWinDpapi = protectAdminKeyAtRest({ key: 'sk-admin-dpapi-mock', dataDir, platform: 'linux' });
+    assert.equal(nonWinDpapi.ok, false);
+    assert.equal(fs.existsSync(path.join(dataDir, 'secrets', 'openai-admin-key.txt')), false);
+    if (process.platform === 'win32') {
+      const dpapiRes = protectAdminKeyAtRest({ key: 'sk-admin-dpapi-roundtrip-test', dataDir });
+      assert.equal(dpapiRes.ok, true);
+      assert.equal(dpapiRes.mechanism, 'win32-dpapi-currentuser');
+      assert.equal(fs.existsSync(path.join(dataDir, 'secrets', 'openai-admin-key.txt')), false);
+      const rawDpapi = fs.readFileSync(dpapiRes.encryptedPath, 'utf8');
+      assert.equal(rawDpapi.includes('sk-admin-dpapi-roundtrip-test'), false);
+      assert.equal(unprotectAdminKeyAtRest({ dataDir }), 'sk-admin-dpapi-roundtrip-test');
+    }
     spawned[0].emit('exit', 1);
     await new Promise(r => setTimeout(r, 80));
     assert.equal(spawns, 2, 'Watchdog must automatically respawn OpenAI tunnel-client after crash');
@@ -1129,7 +1150,7 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
 
   let server = null;
   try {
-    execFileSync('python', [path.join(repoRoot, 'scripts/package.py'), '--windows-bridge', '--output-dir', serveDir], { cwd: repoRoot });
+    execFileSync('python', [path.join(repoRoot, 'scripts/package.py'), '--windows-bridge', '--output-dir', serveDir], { cwd: repoRoot, windowsHide: true });
     const bridgeZipPath = path.join(serveDir, 'agent-continue-windows-bridge.zip');
     const installPs1Path = path.join(serveDir, 'install-bridge.ps1');
     const rawPs1 = fs.readFileSync(path.join(repoRoot, 'bridge/install-bridge.ps1'));
@@ -1156,16 +1177,18 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
     const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const pairSecret = 'TestPairSecret_AbCdEfGh0123456789';
     const psCmd = `try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairSecret}';$env:AC_TEST_BASE_URL='http://127.0.0.1:${port}';$env:AC_INSTALL_NO_START='1';$env:AC_INSTALL_NO_PERSIST='1';$env:AC_NONINTERACTIVE='1';irm http://127.0.0.1:${port}/install-bridge.ps1|iex}catch{$_;exit 1}`;
-    await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-c', psCmd], {
+    await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-EncodedCommand', Buffer.from(psCmd, 'utf16le').toString('base64')], {
       env: { ...process.env, LOCALAPPDATA: localAppData, TEMP: tmpEnvDir, TMP: tmpEnvDir },
       encoding: 'utf8',
       timeout: 30_000,
+      windowsHide: true,
     });
 
     const installedRoot = path.join(localAppData, 'AgentContinueBridge');
     for (const rel of [
       'app/bridge/windows-bridge-cli.mjs',
       'app/bridge/bridge-events.mjs',
+      'app/bridge/mcp-security.mjs',
       'app/bridge/AgentContinueBridgeTray.ps1',
       'app/bridge/Run-HiddenBridge.vbs',
       'app/native/desktop-commander/windows-full-mcp.mjs',
@@ -1186,10 +1209,11 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
       const failCmd = `try{$env:AC_PAIR='${pairSecret}';irm ${deadUrl}|iex}catch{''+$_|tee ~\\ac.log;exit 1}`;
       let failedExit = false;
       try {
-        await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-c', failCmd], {
+        await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-EncodedCommand', Buffer.from(failCmd, 'utf16le').toString('base64')], {
           env: { ...process.env, USERPROFILE: fakeHome, HOME: fakeHome },
           encoding: 'utf8',
           timeout: 15_000,
+          windowsHide: true,
         });
       } catch {
         failedExit = true;

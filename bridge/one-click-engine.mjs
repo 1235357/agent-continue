@@ -551,9 +551,15 @@ export async function ensureTunnelForKey(options = {}) {
   if (!dataDir) throw new Error('dataDir_required_for_admin_key_file');
   const secretsDir = path.join(dataDir, 'secrets');
   fs.mkdirSync(secretsDir, { recursive: true });
-  const adminKeyFile = path.join(secretsDir, 'openai-admin-key.txt');
-  fs.writeFileSync(adminKeyFile, literalKey + '\n', { encoding: 'utf8', mode: 0o600 });
-  protectSecretFileWindows(adminKeyFile, runSpawnSync);
+  const legacyAdminKeyFile = path.join(secretsDir, 'openai-admin-key.txt');
+  const adminKeyFile = path.join(secretsDir, `.openai-admin-key.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+  protectAdminKeyAtRest({
+    key: literalKey,
+    dataDir,
+    platform: options.platform ?? process.platform,
+    env,
+    spawnSync: runSpawnSync,
+  });
 
   const hostLabel = String(env.COMPUTERNAME || os.hostname() || 'Windows')
     .replace(/[^a-zA-Z0-9._-]/g, '-')
@@ -567,11 +573,28 @@ export async function ensureTunnelForKey(options = {}) {
     '--json',
     '--admin-key', `file:${adminKeyFile}`,
   ];
-  const createRes = runSpawnSync(tunnelClientPath, createArgs, {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 25000,
-  });
+  let createRes;
+  try {
+    fs.writeFileSync(adminKeyFile, literalKey + '\n', { encoding: 'utf8', mode: 0o600 });
+    protectSecretFileWindows(adminKeyFile, runSpawnSync);
+    createRes = runSpawnSync(tunnelClientPath, createArgs, {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 25000,
+    });
+  } finally {
+    for (const wipeTarget of [adminKeyFile, legacyAdminKeyFile]) {
+      try {
+        if (fs.existsSync(wipeTarget)) {
+          const st = fs.statSync(wipeTarget);
+          if (st.isFile() && st.size > 0) {
+            fs.writeFileSync(wipeTarget, '\0'.repeat(Math.min(4096, st.size)), { encoding: 'utf8', mode: 0o600 });
+          }
+          fs.rmSync(wipeTarget, { force: true });
+        }
+      } catch { /* best-effort wipe */ }
+    }
+  }
   const createOut = `${createRes?.stdout || ''}\n${createRes?.stderr || ''}`;
   const createdJson = parseJsonFromMixedOutput(createRes?.stdout) || parseJsonFromMixedOutput(createOut);
   const newTunnelId = createdJson?.id
@@ -986,13 +1009,108 @@ export function protectSecretFileWindows(filePath, runSpawnSync = spawnSync) {
   } catch { /* best-effort ACL tightening */ }
 }
 
+export function protectAdminKeyAtRest({
+  key,
+  dataDir,
+  platform = process.platform,
+  env = process.env,
+  spawnSync: runSpawnSync = spawnSync,
+} = {}) {
+  const literal = String(key || '').trim();
+  if (!literal || !dataDir) return { ok: false, mechanism: 'none', encryptedPath: null };
+  const secretsDir = path.join(dataDir, 'secrets');
+  const dpapiFile = path.join(secretsDir, 'openai-admin-key.dpapi');
+  const legacyPlainFile = path.join(secretsDir, 'openai-admin-key.txt');
+  try { fs.rmSync(legacyPlainFile, { force: true }); } catch { /* ignore */ }
+  if (platform !== 'win32') {
+    return { ok: false, mechanism: 'none', encryptedPath: null };
+  }
+  const systemRoot = env?.SystemRoot || 'C:\\Windows';
+  const ps = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = [
+    "$ErrorActionPreference = 'Stop';",
+    'Add-Type -AssemblyName System.Security;',
+    '$raw = [Console]::In.ReadToEnd();',
+    'if (-not $raw -or -not $raw.Trim()) { exit 2 }',
+    '$bytes = [Text.Encoding]::UTF8.GetBytes($raw.Trim());',
+    '$enc = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser);',
+    '[Convert]::ToBase64String($enc)',
+  ].join(' ');
+  let res;
+  try {
+    res = runSpawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+      input: literal,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 8000,
+    });
+  } catch {
+    return { ok: false, mechanism: 'none', encryptedPath: null };
+  }
+  const b64 = String(res?.stdout || '').trim();
+  if (res?.status !== 0 || !b64 || !/^[A-Za-z0-9+/=]+$/.test(b64)) {
+    return { ok: false, mechanism: 'none', encryptedPath: null };
+  }
+  fs.mkdirSync(secretsDir, { recursive: true });
+  const tmpFile = `${dpapiFile}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmpFile, b64 + '\n', { encoding: 'utf8', mode: 0o600 });
+    protectSecretFileWindows(tmpFile, runSpawnSync);
+    fs.renameSync(tmpFile, dpapiFile);
+    protectSecretFileWindows(dpapiFile, runSpawnSync);
+    return { ok: true, mechanism: 'win32-dpapi-currentuser', encryptedPath: dpapiFile };
+  } catch {
+    try { fs.rmSync(tmpFile, { force: true }); } catch { /* ignore */ }
+    return { ok: false, mechanism: 'none', encryptedPath: null };
+  }
+}
+
+export function unprotectAdminKeyAtRest({
+  dataDir,
+  platform = process.platform,
+  env = process.env,
+  spawnSync: runSpawnSync = spawnSync,
+} = {}) {
+  if (!dataDir || platform !== 'win32') return '';
+  const dpapiFile = path.join(dataDir, 'secrets', 'openai-admin-key.dpapi');
+  if (!fs.existsSync(dpapiFile)) return '';
+  let b64 = '';
+  try {
+    b64 = fs.readFileSync(dpapiFile, 'utf8').trim();
+  } catch {
+    return '';
+  }
+  if (!b64 || !/^[A-Za-z0-9+/=]+$/.test(b64)) return '';
+  const systemRoot = env?.SystemRoot || 'C:\\Windows';
+  const ps = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = [
+    "$ErrorActionPreference = 'Stop';",
+    'Add-Type -AssemblyName System.Security;',
+    '$b64 = ([Console]::In.ReadToEnd()).Trim();',
+    '$enc = [Convert]::FromBase64String($b64);',
+    '$dec = [Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser);',
+    '[Text.Encoding]::UTF8.GetString($dec)',
+  ].join(' ');
+  try {
+    const res = runSpawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+      input: b64,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 8000,
+    });
+    return res?.status === 0 ? String(res.stdout || '').trim() : '';
+  } catch {
+    return '';
+  }
+}
+
 function normalizeComparePath(p, platform = process.platform) {
   if (typeof p !== 'string' || !p) return '';
   const slash = p.replace(/\\/g, '/').replace(/\/+$/, '');
   return platform === 'win32' ? slash.toLowerCase() : slash;
 }
 
-function parseExactMcpCommandPair(cmd) {
+function parseExactMcpCommandParts(cmd) {
   if (typeof cmd !== 'string') return null;
   const trimmed = cmd.trim();
   if (!trimmed || /[&|;<>\r\n`$']/.test(trimmed)) return null;
@@ -1014,12 +1132,14 @@ function parseExactMcpCommandPair(cmd) {
       tokens.push(trimmed.slice(i, end));
       i = end;
     }
-    if (tokens.length > 2) return null;
+    if (tokens.length > 3) return null;
   }
-  return tokens.length === 2 && tokens[0] && tokens[1] ? tokens : null;
+  if (tokens.length === 2 && tokens[0] && tokens[1]) return tokens;
+  if (tokens.length === 3 && tokens[0] && tokens[1].startsWith('--env-file=') && tokens[2]) return tokens;
+  return null;
 }
 
-function isStrictBridgeManagedProfile(inspected, mcpScript, platform = process.platform, runSpawnSync = spawnSync) {
+function isStrictBridgeManagedProfile(inspected, mcpScript, platform = process.platform, runSpawnSync = spawnSync, dataDir = null) {
   if (!inspected?.exists || !inspected.valid || !inspected.hasFullMcp || !inspected.initGateEnabled) {
     return false;
   }
@@ -1027,9 +1147,22 @@ function isStrictBridgeManagedProfile(inspected, mcpScript, platform = process.p
   if (baseUrl !== 'https://api.openai.com') return false;
   const cmds = inspected.parsed?.mcp?.commands;
   if (!Array.isArray(cmds) || cmds.length !== 1) return false;
-  const pair = parseExactMcpCommandPair(cmds[0]?.command);
-  if (!pair) return false;
-  const [exeTok, scriptTok] = pair;
+  const parts = parseExactMcpCommandParts(cmds[0]?.command);
+  if (!parts) return false;
+  const exeTok = parts[0];
+  const scriptTok = parts.length === 3 ? parts[2] : parts[1];
+  if (parts.length === 3) {
+    const envPath = parts[1].slice('--env-file='.length);
+    if (!envPath) return false;
+    const expectedEnvCandidates = new Set();
+    const inferredRoot = path.resolve(mcpScript, '..', '..', '..');
+    for (const rootDir of [dataDir, inferredRoot].filter(Boolean)) {
+      const candidate = path.join(rootDir, 'mcp-stdio.env');
+      expectedEnvCandidates.add(normalizeComparePath(candidate, platform));
+      expectedEnvCandidates.add(normalizeComparePath(resolveShortPathIfSpaced(candidate, platform, runSpawnSync), platform));
+    }
+    if (!expectedEnvCandidates.has(normalizeComparePath(envPath, platform))) return false;
+  }
   const exeNorm = normalizeComparePath(exeTok, platform);
   const scriptNorm = normalizeComparePath(scriptTok, platform);
   const allowedExes = new Set([
@@ -1056,6 +1189,7 @@ export function syncNativeProfileShaIfUnpaused({
   alias,
   profilePath,
   mcpScript,
+  dataDir = null,
   env = process.env,
   platform = process.platform,
   runSpawnSync = spawnSync,
@@ -1069,7 +1203,7 @@ export function syncNativeProfileShaIfUnpaused({
       env,
       platform,
     });
-    if (!isStrictBridgeManagedProfile(inspected, mcpScript, platform, runSpawnSync)) {
+    if (!isStrictBridgeManagedProfile(inspected, mcpScript, platform, runSpawnSync, dataDir)) {
       return false;
     }
     const newSha = crypto.createHash('sha256').update(fs.readFileSync(profilePath)).digest('hex').toLowerCase();
@@ -1192,19 +1326,41 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
   const mcpScript = options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir);
   const nodeCmd = formatMcpArgPath(process.execPath, platform, runSpawnSync);
   const scriptCmd = formatMcpArgPath(mcpScript, platform, runSpawnSync);
-  const desiredCommand = `${nodeCmd} ${scriptCmd}`;
+  let envFlagCmd = '';
+  if (dataDir) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const mcpEnvPath = path.join(dataDir, 'mcp-stdio.env');
+    const policyFilePosix = toPosixCmdPath(path.join(dataDir, 'bridge-policy.json'));
+    const auditLogPosix = toPosixCmdPath(path.join(dataDir, 'audit.jsonl'));
+    const desiredEnvBody = `AC_BRIDGE_POLICY_FILE=${policyFilePosix}\nAC_BRIDGE_AUDIT_LOG=${auditLogPosix}\n`;
+    const curEnvBody = (() => {
+      try { return fs.readFileSync(mcpEnvPath, 'utf8'); } catch { return ''; }
+    })();
+    if (curEnvBody !== desiredEnvBody) {
+      const tmpEnvPath = `${mcpEnvPath}.tmp.${process.pid}`;
+      fs.writeFileSync(tmpEnvPath, desiredEnvBody, { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmpEnvPath, mcpEnvPath);
+      protectSecretFileWindows(mcpEnvPath, runSpawnSync);
+    }
+    const resolvedEnvPath = resolveShortPathIfSpaced(mcpEnvPath, platform, runSpawnSync);
+    envFlagCmd = /\s/.test(resolvedEnvPath) ? `"--env-file=${resolvedEnvPath}"` : `--env-file=${resolvedEnvPath}`;
+  }
+  const desiredCommand = envFlagCmd ? `${nodeCmd} ${envFlagCmd} ${scriptCmd}` : `${nodeCmd} ${scriptCmd}`;
+  const currentCommand = String(existing.parsed?.mcp?.commands?.[0]?.command || '').trim();
 
   const needsWrite = !existing.exists
     || Boolean(inputTunnelId)
     || Boolean(inputApiKey)
     || !existing.hasFullMcp
-    || !existing.initGateEnabled;
+    || !existing.initGateEnabled
+    || currentCommand !== desiredCommand;
 
   if (!needsWrite) {
     syncNativeProfileShaIfUnpaused({
       alias,
       profilePath: existing.profilePath,
       mcpScript,
+      dataDir,
       env,
       platform,
       runSpawnSync,
@@ -1273,6 +1429,7 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
     alias,
     profilePath: existing.profilePath,
     mcpScript,
+    dataDir,
     env,
     platform,
     runSpawnSync,
@@ -1433,7 +1590,10 @@ export function verifyMcp18ToolsHandshake(options = {}) {
     timeout: 12000,
     env: {
       ...process.env,
-      ...(dataDir ? { AC_BRIDGE_POLICY_FILE: path.join(dataDir, 'bridge-policy.json') } : {}),
+      ...(dataDir ? {
+        AC_BRIDGE_POLICY_FILE: path.join(dataDir, 'bridge-policy.json'),
+        AC_BRIDGE_AUDIT_LOG: path.join(dataDir, 'audit.jsonl'),
+      } : {}),
     },
   });
   const lines = String(r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);

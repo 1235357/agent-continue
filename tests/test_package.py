@@ -22,9 +22,6 @@ PUBLIC_DOCS = (
     "docs/FILE_FORMATS.md",
     "docs/ROADMAP.md",
     "docs/STORE-LISTING.en.md",
-    "docs/releases/2.2.1.md",
-    "docs/store-2.1.0-en-console.png",
-    "docs/store-2.1.0-en-popup.png",
 )
 
 
@@ -103,15 +100,15 @@ class PackageTests(unittest.TestCase):
         self.device_manifest = json.loads(self.manifest_path.read_bytes())
         stable = json.loads(self.manifest_path.read_bytes())
         stable["optional_permissions"].remove("nativeMessaging")
+        loopback_set = {origin + "/*" for origin in package.WINDOWS_BRIDGE_LOOPBACK_ORIGINS}
         stable["optional_host_permissions"] = [
             item for item in stable.get("optional_host_permissions", [])
-            if item != package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"
+            if item not in loopback_set
         ]
-        stable["content_security_policy"]["extension_pages"] = (
-            stable["content_security_policy"]["extension_pages"]
-            .replace(" " + package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN, "")
-            .split("; frame-src")[0]
-        )
+        csp_ext = stable["content_security_policy"]["extension_pages"]
+        for origin in package.WINDOWS_BRIDGE_LOOPBACK_ORIGINS:
+            csp_ext = csp_ext.replace(" " + origin, "")
+        stable["content_security_policy"]["extension_pages"] = csp_ext.split("; frame-src")[0]
         stable.pop("key", None)
         self.manifest_path.write_text(json.dumps(stable), encoding="utf-8")
         verifier_root = patch.object(package, "ROOT", self.root)
@@ -750,7 +747,7 @@ class PackageTests(unittest.TestCase):
         mutations.append(extra_optional)
         for before, after in (("127.0.0.1", "localhost"),
                               ("http://127.0.0.1:*", "http://*:*"),
-                              ("connect-src 'self' http://127.0.0.1:39140", "connect-src 'self' http://127.0.0.1:*"),
+                              (f"connect-src 'self' {package.DEV_UNPACKED_LOOPBACK_ORIGINS}", "connect-src 'self' http://127.0.0.1:*"),
                               ("frame-src 'self' http://127.0.0.1:*", "frame-src 'self'")):
             changed = json.loads(json.dumps(manifest))
             changed["content_security_policy"]["extension_pages"] = (
@@ -813,7 +810,7 @@ class PackageTests(unittest.TestCase):
             scope = archive.read("AgentContinue/SOURCE-SCOPE.md").decode()
             self.assertIn("extension-scoped", scope)
             self.assertIn("not a complete Windows", scope)
-            self.assertIn(f"https://github.com/1235357/agent-continue/tree/{revision}", scope)
+            self.assertIn(f"https://github.com/Spartina-Technology/agent-continue/tree/{revision}", scope)
             self.assertIn("publication", scope)
             self.assertFalse(any(name.endswith(("secret.mjs", "unreviewed.mjs")) for name in archive.namelist()))
         github = output.with_name("agent-continue-3.0.0.zip")
@@ -864,13 +861,13 @@ class PackageTests(unittest.TestCase):
         desired = dict(manifest)
         desired["optional_host_permissions"] = [
             *(origin + "/*" for origin in origins),
-            package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*",
+            *(origin + "/*" for origin in package.WINDOWS_BRIDGE_LOOPBACK_ORIGINS),
             *(origin + "/*" for origin in package.OPTIONAL_ASSISTANT_ORIGINS),
         ]
         desired["content_security_policy"] = dict(manifest["content_security_policy"])
         desired["content_security_policy"]["extension_pages"] = (
             "script-src 'self'; object-src 'self'; worker-src 'self'; "
-            f"connect-src 'self' {package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN} {' '.join(origins)}; frame-src 'self' http://127.0.0.1:*"
+            f"connect-src 'self' {package.DEV_UNPACKED_LOOPBACK_ORIGINS} {' '.join(origins)}; frame-src 'self' http://127.0.0.1:*"
         )
         package.validate_windows_release(desired, "3.0.0")
         invalid = (
@@ -1018,10 +1015,24 @@ class PackageTests(unittest.TestCase):
         output = package.package_release(self.root, dev_unpacked=True)
         version = self.device_manifest["version"]
         self.assertEqual(output.name, f"agent-continue-{version}.zip")
+        prebuilt_firefox = output.with_name(f"agent-continue-{version}-firefox.zip")
+        self.assertTrue(prebuilt_firefox.is_file(), "dev_unpacked must also emit pre-built Firefox MV3 zip")
+        with zipfile.ZipFile(prebuilt_firefox) as ff_archive:
+            ff_names = set(ff_archive.namelist())
+            self.assertIn("manifest.json", ff_names)
+            self.assertNotIn("docs/releases/2.2.1.md", ff_names)
+            self.assertNotIn("docs/store-2.1.0-en-console.png", ff_names)
+            ff_shipped = json.loads(ff_archive.read("manifest.json"))
+            self.assertEqual(ff_shipped["background"], {"scripts": ["background.js"], "type": "module"})
+            self.assertIn("gecko", ff_shipped.get("browser_specific_settings", {}))
+            package.validate_manifest_files(ff_shipped, ff_names)
         extract_dir = self.root / "unpacked-dev"
         extract_dir.mkdir()
         with zipfile.ZipFile(output) as archive:
             names = set(archive.namelist())
+            self.assertNotIn("docs/releases/2.2.1.md", names)
+            self.assertNotIn("docs/store-2.1.0-en-console.png", names)
+            self.assertNotIn("docs/store-2.1.0-en-popup.png", names)
             for required in ("manifest.json", "manifest.chromium.json", "manifest.firefox.json",
                              "scripts/switch-manifest.mjs", "LOAD-UNPACKED.md", "bridge-origin.mjs"):
                 self.assertIn(required, names)
@@ -1043,6 +1054,14 @@ class PackageTests(unittest.TestCase):
         subprocess.run(["node", "scripts/switch-manifest.mjs", "chromium"], cwd=extract_dir, check=True, capture_output=True)
         swapped_cr = json.loads((extract_dir / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(swapped_cr["background"], {"service_worker": "background.js", "type": "module"})
+
+        cws_output = package.package_release(self.root, cws_pure=True)
+        with zipfile.ZipFile(cws_output) as cws_arch:
+            cws_mf = json.loads(cws_arch.read("manifest.json"))
+            self.assertIn("http://127.0.0.1:39150/*", cws_mf["optional_host_permissions"])
+            self.assertIn("http://127.0.0.1:39150", cws_mf["content_security_policy"]["extension_pages"])
+        self.assertIsNone(package.CWS_PURE_FORBIDDEN_LOOPBACK_RE.search(b"http://127.0.0.1:39150"))
+        self.assertIsNotNone(package.CWS_PURE_FORBIDDEN_LOOPBACK_RE.search(b"http://127.0.0.1:39151"))
 
 
 if __name__ == "__main__":

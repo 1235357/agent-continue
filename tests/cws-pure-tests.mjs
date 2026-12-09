@@ -30,13 +30,14 @@ test('Chrome Web Store Pure build (--cws-pure) passes compliance invariants and 
     const manifest = JSON.parse(fs.readFileSync(path.join(unpacked, 'manifest.json'), 'utf8'));
     assert.equal(manifest.key, undefined);
     assert.deepEqual(manifest.optional_host_permissions, [
-      'http://127.0.0.1:39140/*',
+      ...Array.from({ length: 11 }, (_, idx) => `http://127.0.0.1:${39140 + idx}/*`),
       'https://gemini.google.com/*',
       'https://claude.ai/*',
     ]);
     assert.deepEqual(manifest.optional_permissions, ['power']);
     assert.deepEqual(manifest.host_permissions, ['https://chatgpt.com/*']);
-    assert.equal(manifest.content_security_policy.extension_pages, "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:39140; frame-src 'self'");
+    const expectedLoopbackCsp = Array.from({ length: 11 }, (_, idx) => `http://127.0.0.1:${39140 + idx}`).join(' ');
+    assert.equal(manifest.content_security_policy.extension_pages, `script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' ${expectedLoopbackCsp}; frame-src 'self'`);
     assert.equal(fs.existsSync(path.join(unpacked, 'connect.html')), true);
     assert.equal(fs.existsSync(path.join(unpacked, 'devices.html')), false);
     assert.equal(fs.existsSync(path.join(unpacked, 'setup.html')), false);

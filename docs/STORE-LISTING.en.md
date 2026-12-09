@@ -1,6 +1,6 @@
 # Chrome Web Store Listing - English
 
-English listing source for Agent Continue (candidate **5.5.0** — Chrome Web Store item `jgjoeiidbnpmgbbhhmphicehbcdgbhga` remains submitted as `4.3.0` Pending review; source `5.5.0` adds `onInstalled` (`install` & `update`) smart bridge/tunnel readiness auto-open with `permissionMissing` UI guidance, bespoke Orbital-Bridge SVG emblem and colorful Porcelain Light / Midnight Indigo Dark UI across all surfaces, and fixed public Pages dark-mode cascade + portfolio links on top of `5.4.0` resilient loopback port fallback `127.0.0.1:39140..39150` via `bridge-port.json` and `bridge-origin.mjs`, silent non-admin Startup persistence, keyless origin-bound unpacked Chromium pairing, and the unified Chrome/Edge/Firefox Load-Unpacked manifest switcher on top of `5.3.0` Swiss Studio Craft multi-accent UI, offline ASCII metaball canvas banners/hero, and `/ui` 216px Studio rail + OAuth header hardening, `5.2.0` end-to-end sanitized diagnostic logging across `ac.log`, `install.log`, `daemon.log`, `tray.log`, offline `connect.html` probes, and Popup filter/export controls, plus the `5.1.0` Swiss International paper/graphite design system, unified 3-step `connect.html` setup, silent Bridge auto-heal, fail-closed native profile SHA sync on unpaused Bridge upgrades, maintenance handoff prompt card in Popup, sanitized background/bridge logs, `--cws-pure` zero `nativeMessaging`, zero GitHub host permissions, install-time `host_permissions` strictly `https://chatgpt.com/*`, `'self'` + optional `http://127.0.0.1:39140` local connector scope, and opt-in runtime `optional_host_permissions` adapters for Google Gemini `https://gemini.google.com/*` and Anthropic Claude `https://claude.ai/*`). Item `jgjoeiidbnpmgbbhhmphicehbcdgbhga` was previously submitted on 2026-12-07 (America/Chicago) with automatic publication after review selected (previously observed publicly listing 3.0.22 on 2026-11-20). Neither observation establishes publication of 4.3.0, 4.4.0, 4.5.0, 4.6.0, 4.7.0, 4.8.0, 5.0.0, 5.0.1, 5.0.2, 5.1.0, 5.2.0, 5.3.0, 5.4.0, or 5.5.0. The original item `jpioilmpbolfokedaefmbfbjeaahfdkl` was not modified by that submission; a new item is not an update for its existing users.
+English listing source for Agent Continue (**5.6.0** — Chrome Web Store item `jgjoeiidbnpmgbbhhmphicehbcdgbhga`; source `5.6.0` adds OpenAI Official Tunnel stdio security parity via `bridge/mcp-security.mjs` + `audit.jsonl`, `--cws-pure` loopback fallback `127.0.0.1:39140..39150`, DPAPI at-rest protection for setup Admin Keys, non-admin Task Scheduler persistence without `.vbs` wrappers, 120s failover standdown grace cooldown, sanitized continuation defaults & high-risk option guards, and smart `onInstalled` (`update`) Bridge readiness checks on top of `5.5.0` smart auto-open, bespoke Orbital-Bridge UI, and `5.4.0` loopback port fallback + unified Chrome/Edge/Firefox packaging, `5.1.0` Swiss design refactor, `5.0.2` 3-step `connect.html`, and `--cws-pure` zero `nativeMessaging`, zero GitHub host permissions, install-time `host_permissions` strictly `https://chatgpt.com/*`, `'self'` + optional `http://127.0.0.1:39140/*`..`39150/*` local connector scope, and opt-in runtime `optional_host_permissions` adapters for Google Gemini `https://gemini.google.com/*` and Anthropic Claude `https://claude.ai/*`). Item `jgjoeiidbnpmgbbhhmphicehbcdgbhga` was previously observed publicly listing `3.0.22` on 2026-11-20. Neither observation establishes publication of newer versions or `5.6.0`. The original item `jpioilmpbolfokedaefmbfbjeaahfdkl` was not modified by that submission; a new item is not an update for its existing users.
 
 The copy uses plain-text URLs rather than relying on Markdown rendering. Do not withdraw an existing review merely to apply source copy. Detailed technical notes below are not consumer-facing Store description text and do not certify the current artifact.
 
@@ -29,16 +29,16 @@ A separate local runtime must be installed before an authorized conversation can
 Submitted prompts and authorized Windows tool arguments and results travel to OpenAI and may contain sensitive content. There is no developer-operated data collection backend. Local settings and diagnostic records remain on your device, but local storage is not encrypted. Review exported logs before sharing.
 
 Scheduler Pause and Windows connection Pause are separate controls. Pause or Revoke cannot undo earlier actions and may not stop detached programs. Revoke OpenAI conversation access and runtime keys separately. Removing the extension does not remove a separately installed runtime, its credentials or history. Read the setup and privacy information before enabling Windows control:
-https://github.com/1235357/agent-continue
-https://github.com/1235357/agent-continue/blob/main/PRIVACY.md
+https://github.com/Spartina-Technology/agent-continue
+https://github.com/Spartina-Technology/agent-continue/blob/main/PRIVACY.md
 
 Free and open source under the MIT license.
 
 Developer: Zhentong Ye
 Email: zhentongye2028@u.northwestern.edu
-GitHub profile: https://github.com/1235357
-Open-source project: https://github.com/1235357/agent-continue
-Bug reports and suggestions: https://github.com/1235357/agent-continue/issues/new/choose
+GitHub profile: https://github.com/Spartina-Technology
+Open-source project: https://github.com/Spartina-Technology/agent-continue
+Bug reports and suggestions: https://github.com/Spartina-Technology/agent-continue/issues/new/choose
 Author's LinkedIn: https://www.linkedin.com/in/tony-zhentong-ye/
 
 Please include your extension version, reproduction steps, and expected versus actual behavior when reporting a bug. Sanitized diagnostic logs are optional. GitHub issues are public: never attach keys, private conversations or raw tool history. Support links do not upload data automatically.
@@ -81,7 +81,7 @@ Windows tool history is separate from the extension's activity log and can retai
 
 Use Pause for the relevant device connection; scheduler Pause and ordinary Disconnect and pause do not stop the separate administrator runtime. Administrator Pause requests a stop: verify its exact receipt and observed outcome. Revoke denies future starts for that installation; a marker alone is not proof every process stopped. Administrator browser-reopen restoration is off unless explicitly enabled, restores only still-authorized saved-running intent, and must not override manual Pause/Revoke. Revoke OpenAI conversation access or runtime keys separately. Pause/Revoke cannot undo earlier file changes, retract transmitted results or necessarily stop deliberately detached programs.
 
-Clearing extension data or uninstalling the extension does not remove the Windows runtime, task/host registrations, protected credentials, original key, local runtime history or data already sent to OpenAI. The setup uninstall option currently produces a plan, not completed removal. Review and verify removal separately. Full privacy policy: https://github.com/1235357/agent-continue/blob/main/PRIVACY.md
+Clearing extension data or uninstalling the extension does not remove the Windows runtime, task/host registrations, protected credentials, original key, local runtime history or data already sent to OpenAI. The setup uninstall option currently produces a plan, not completed removal. Review and verify removal separately. Full privacy policy: https://github.com/Spartina-Technology/agent-continue/blob/main/PRIVACY.md
 
 Free and open source under the MIT license.
 
@@ -89,8 +89,8 @@ Developer and support
 
 Developer: Zhentong Ye
 Email: zhentongye2028@u.northwestern.edu
-Open-source project: https://github.com/1235357/agent-continue
-Bug reports and suggestions: https://github.com/1235357/agent-continue/issues/new/choose
+Open-source project: https://github.com/Spartina-Technology/agent-continue
+Bug reports and suggestions: https://github.com/Spartina-Technology/agent-continue/issues/new/choose
 Author's LinkedIn: https://www.linkedin.com/in/tony-zhentong-ye/
 
 For a bug report, manually provide your extension version, browser version, operating system, steps to reproduce with synthetic prompts, and expected and actual behavior. Select ordinary ChatGPT, Your dot, or Not applicable / extension interface for an interface, settings, or import problem. Browser and OS details are not auto-detected or collected through fingerprinting. The separate Suggestion form does not require a conversation target or logs.
@@ -122,7 +122,7 @@ This is an independent personal project, not an official OpenAI product. A unive
 | `alarms` | Wake the service worker for scheduled due checks and task timing. |
 | Optional `power` | Prevent system idle sleep only when the user explicitly enables that setting; ordinary use does not require it. |
 | Optional `nativeMessaging` | Reach the separately installed, extension-bound Windows bridge for bounded status, connection, Pause, Revoke, recovery and prepared-process reference checks. It does not install/elevate software or grant chat access. Hosted file/shell/process requests use the official tunnel, not arbitrary commands in Native Messaging. |
-| Optional host permission: `http://127.0.0.1:39140/*` | Optional access to `http://127.0.0.1:39140`, requested only after an explicit click in **Connect this computer** (`connect.html`), solely to pair with and talk to the user's own local Windows Bridge connector and run periodic background health checks. |
+| Optional host permissions: `http://127.0.0.1:39140/*` .. `39150/*` | Optional access to local ports `127.0.0.1:39140..39150`, requested only after an explicit click in **Connect this computer** (`connect.html`), solely to pair with and talk to the user's own local Windows Bridge connector and run periodic background health checks. |
 | Optional host permissions: `https://gemini.google.com/*`, `https://claude.ai/*` | Optional runtime access requested only on explicit user click in the Popup or Connect Hub to bind, check readiness, schedule user-authored prompts, or run opt-in routine tool confirmations inside existing Google Gemini or Anthropic Claude conversations. Install-time host access remains strictly `https://chatgpt.com/*`. |
 | Optional host permissions: `https://github.com/*`, `https://release-assets.githubusercontent.com/*`, `https://objects.githubusercontent.com/*` | Request the three reviewed release-download origins only after an explicit trusted click on **Download and verify installer**. The extension checks a fixed-version, architecture-matched installer's declared length and SHA-256. It does not run the installer, request elevation, or complete Windows confirmation or ChatGPT / Dot authorization. |
 
@@ -143,9 +143,9 @@ Before submission, reconcile actual privacy-form categories with the finalized p
 ## Links
 
 - Store (current listing): https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga
-- Source and support: https://github.com/1235357/agent-continue
-- Release downloads: https://github.com/1235357/agent-continue/releases
-- Privacy policy source: https://github.com/1235357/agent-continue/blob/main/PRIVACY.md
+- Source and support: https://github.com/Spartina-Technology/agent-continue
+- Release downloads: https://github.com/Spartina-Technology/agent-continue/releases
+- Privacy policy source: https://github.com/Spartina-Technology/agent-continue/blob/main/PRIVACY.md
 
 Use the current listing for release verification. Users who installed the
 original item have a separate extension ID and do not receive updates from
@@ -154,12 +154,12 @@ publication or installation.
 
 ## Reviewer Test Instructions (500-Character Form)
 
-Use your own ChatGPT test account; no developer credentials. Select a test chat, set a harmless prompt, Send once now; verify one matching message and Pause. Switch EN/ZH; prompt text stays unchanged. Optional Windows tools: follow Settings > Setup and https://github.com/1235357/agent-continue . Consent to current-account or administrator setup with your own tunnel/key, then authorize a test chat. Use only temporary files/owned processes; test Pause and Revoke in Devices. No keys supplied here.
+Use your own ChatGPT test account; no developer credentials. Open a test chat, enter a benign prompt, click Send once now, verify one matching message, and click Pause. Switch EN/ZH; prompt text remains unchanged. For `--cws-pure` local Bridge pairing (optional, Windows 10/11 + Node.js >= 22), open Connect this computer (`connect.html`) and pair via https://github.com/Spartina-Technology/agent-continue . No credentials supplied here.
 
 ## Release Scope and Remaining Gates (Not Store Copy)
 
-The 3.3.2 candidate combines the scheduler, opt-in routine approval / takeover delegation controls, Windows SSH preflight diagnostics, and optional Windows device control. Historical v2.2.0 support/schema 3 changes and v2.2.1 scheduler fixes remain scheduler-only; they did not request nativeMessaging. The permission table above describes the 3.3.2 candidate, not those older releases.
+The 5.6.0 release provides the background scheduler, local TXT/Markdown/HTML/DOCX/PDF import, opt-in routine approval / takeover delegation controls (with strict high-risk action safeguards), and optional local Windows Bridge integration via `connect.html` (`127.0.0.1:39140..39150`, `--cws-pure` excludes privileged host messaging and GitHub origins). Historical v2.2.0 support/schema 3 changes and v2.2.1 scheduler fixes remain scheduler-only historical releases.
 
-Checkpoint97 records actual r11 full-app saved-running recovery, ordinary ChatGPT and Dot administrator command/file/owned-process results, and matching Pause/Revoke stopped receipts with independent host readback. The test runtime is revoked and not running. These bounded observations do not establish current-account hosted operation, automatic adoption of an existing installation or indefinite recovery reliability. Complete matching extension/setup/npm artifact verification, actual public downloads and the real new Store submission receipt separately. See the repository's [Runtime Acceptance](https://github.com/1235357/agent-continue/blob/main/docs/RUNTIME-ACCEPTANCE.md); do not replay settled operations or turn historical Ready into a current state.
+Local Playwright, Chromium MV3, Windows Bridge, and Python packaging test suites verify the local 5.6.0 build; actual Chrome Web Store submission receipts and live public installations require separate platform confirmation. See the repository's [Runtime Acceptance](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/RUNTIME-ACCEPTANCE.md).
 
 GitHub release availability is independent of Chrome Web Store review. Publishing a GitHub release does not establish store approval, a saved store-listing update, or the version installed in a user's browser. Existing single-submit behavior and scheduling limits remain in effect; this documentation makes no defect-free or live-site compatibility guarantee.

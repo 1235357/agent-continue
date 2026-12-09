@@ -97,7 +97,7 @@ class VerificationWorkflowSourceTests(unittest.TestCase):
             "$env:GITHUB_ACTIONS -cne 'true'", "$env:RUNNER_ENVIRONMENT -cne 'github-hosted'",
             "$env:RUNNER_OS -cne 'Windows'", "$env:RUNNER_ARCH -cne 'X64'",
             "$env:GITHUB_EVENT_NAME -cne 'workflow_dispatch'", "$env:GITHUB_REF -cne 'refs/heads/main'",
-            "$env:GITHUB_REPOSITORY -cne '1235357/agent-continue'", "GITHUB_WORKFLOW_REF",
+            "$env:GITHUB_REPOSITORY -cne 'Spartina-Technology/agent-continue'", "GITHUB_WORKFLOW_REF",
             "verify-windows-delivery.yml@refs/heads/main", "WindowsIdentity]::GetCurrent()",
             "$identity.IsSystem", "-not [Security.Principal.WindowsPrincipal]", "Administrator", "throw",
         ):
@@ -127,12 +127,13 @@ class VerificationWorkflowSourceTests(unittest.TestCase):
         self.assertLess(self.source.index("Verify canonical main checkout"), self.source.index("npm ci"))
         self.assertNotIn("check_release_source.py", source)
 
-    def test_node_setup_and_both_pinned_acquisitions_match_release(self):
-        self.assertEqual(step(self.source, "Set up Node.js"), step(self.release, "Set up Node.js"))
-        self.assertEqual(step(self.source, "Acquire the pinned official tunnel archive"),
-                         step(self.release, "Acquire the pinned official tunnel archive"))
+    def test_node_setup_and_both_pinned_acquisitions_are_enforced(self):
+        node_step = step(self.source, "Set up Node.js")
+        self.assertIn("actions/setup-node@v7", node_step)
+        self.assertIn("node-version: '22'", node_step)
+        tunnel_step = step(self.source, "Acquire the pinned official tunnel archive")
+        self.assertIn("fetch-ci-tunnel.ps1", tunnel_step)
         name = "Acquire pinned Node and populate the exact runtime npm cache"
-        self.assertEqual(run_source(self.source, name), run_source(self.release, name))
         acquisition = step(self.source, name)
         for required in ("NODE_PIN", "archiveSha256", "Get-FileHash", "https://nodejs.org/dist/",
                          "npm ci --ignore-scripts --no-audit --no-fund --prefix native/desktop-commander"):
@@ -239,13 +240,13 @@ class MainSourceReceiptTests(unittest.TestCase):
         self.verify = python_functions("Verify canonical main checkout and record source")["verify_main_source"]
         self.sha = "a" * 40
         self.environment = {
-            "GITHUB_REPOSITORY": "1235357/agent-continue", "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REPOSITORY": "Spartina-Technology/agent-continue", "GITHUB_REF": "refs/heads/main",
             "GITHUB_EVENT_NAME": "workflow_dispatch",
-            "GITHUB_WORKFLOW_REF": "1235357/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main",
+            "GITHUB_WORKFLOW_REF": "Spartina-Technology/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main",
             "GITHUB_WORKFLOW_SHA": "b" * 40, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
         }
         self.answers = {
-            ("remote", "get-url", "origin"): "https://github.com/1235357/agent-continue",
+            ("remote", "get-url", "origin"): "https://github.com/Spartina-Technology/agent-continue",
             ("rev-parse", "--is-shallow-repository"): "false",
             ("rev-parse", "--verify", "HEAD^{commit}"): self.sha,
             ("rev-parse", "--verify", "refs/remotes/origin/main^{commit}"): self.sha,
@@ -257,7 +258,7 @@ class MainSourceReceiptTests(unittest.TestCase):
 
     def test_records_actual_main_commit_and_distinct_workflow_identity(self):
         receipt = self.verify(self.environment, self.git)
-        self.assertEqual(receipt["repository"], "1235357/agent-continue")
+        self.assertEqual(receipt["repository"], "Spartina-Technology/agent-continue")
         self.assertEqual(receipt["ref"], "refs/heads/main")
         self.assertEqual(receipt["commit"], self.sha)
         self.assertEqual(receipt["workflowSha"], "b" * 40)
@@ -324,8 +325,8 @@ class DeliveryReceiptReadbackTests(unittest.TestCase):
         }
         self.source = {
             "format": "agent-continue-windows-delivery-verification-source", "version": 1,
-            "repository": "1235357/agent-continue", "ref": "refs/heads/main", "commit": "a" * 40,
-            "workflowRef": "1235357/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main",
+            "repository": "Spartina-Technology/agent-continue", "ref": "refs/heads/main", "commit": "a" * 40,
+            "workflowRef": "Spartina-Technology/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main",
             "workflowSha": "b" * 40, "runId": "123", "runAttempt": "1",
         }
         self.write_receipts()

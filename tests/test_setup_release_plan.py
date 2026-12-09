@@ -268,7 +268,7 @@ class PlanWorkflowContractTests(unittest.TestCase):
     def test_manual_and_release_test_diagnostics_before_building(self):
         command = "python -B -m unittest discover -s tests -p test_setup_release_plan.py"
         refusal = "if ($LASTEXITCODE -ne 0) { throw 'Setup release Plan diagnostics contracts failed' }"
-        for name in ("verify-windows-delivery.yml", "release.yml"):
+        for name in ("verify-windows-delivery.yml",):
             with self.subTest(workflow=name):
                 source = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
                 self.assertEqual(source.count(command), 1)

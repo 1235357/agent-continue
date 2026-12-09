@@ -3,12 +3,13 @@ import {
   DEFAULT_BRIDGE_ORIGIN,
   discoverBridgeOrigin,
   getDeclaredBridgeHostPattern,
+  getDeclaredBridgeHostPatterns,
 } from './bridge-origin.mjs';
 
 export const BRIDGE_ORIGIN = DEFAULT_BRIDGE_ORIGIN;
 export const BRIDGE_HOST_PATTERN = DEFAULT_BRIDGE_HOST_PATTERN;
-export const BRIDGE_ZIP_URL = 'https://github.com/1235357/agent-continue/releases/latest/download/agent-continue-windows-bridge.zip';
-export const INSTALL_PS1_URL = 'https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1';
+export const BRIDGE_ZIP_URL = 'https://github.com/Spartina-Technology/agent-continue/releases/latest/download/agent-continue-windows-bridge.zip';
+export const INSTALL_PS1_URL = 'https://github.com/Spartina-Technology/agent-continue/releases/latest/download/install-bridge.ps1';
 export const CHATGPT_CONNECTORS_URL = 'https://chatgpt.com/#settings/Connectors';
 
 export function resolveConnectLocale(storedUiLanguage, navigatorLanguage = '') {
@@ -27,7 +28,19 @@ export function generatePairCode() {
 }
 
 export function buildInstallCommand(pairCode) {
-  return `powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairCode}';irm ${INSTALL_PS1_URL}|iex}catch{''+$_|tee ~\\ac.log;pause}"`;
+  return `powershell -NoP -EP Bypass -c "try{$env:AC_PAIR='${pairCode}';irm ${INSTALL_PS1_URL}|iex}catch{''+$_|tee ~\\ac.log;pause}"`;
+}
+
+export function buildCmdInstallerScript(pairCode) {
+  const safeCode = String(pairCode || '').replace(/[^A-Za-z0-9_-]/g, '');
+  return [
+    '@echo off',
+    'setlocal',
+    'echo Starting Agent Continue Bridge installer...',
+    `set "AC_PAIR=${safeCode}"`,
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "try{[Net.ServicePointManager]::SecurityProtocol=3072;irm '${INSTALL_PS1_URL}'|iex}catch{''+$_|tee ~\\ac.log;pause;exit 1}"`,
+    'if errorlevel 1 pause',
+  ].join('\r\n') + '\r\n';
 }
 
 export function isPublicEndpointActive(pe) {
@@ -101,6 +114,8 @@ const I18N = {
     step1Title: '安装本机连接器',
     step1Desc: '授予本地连接权限并复制一键安装命令（免 Git、免手动装 Node、自动配置开机自启和重启自愈）。',
     copyInstallBtn: '一键复制安装命令',
+    cmdFallbackLink: '下载 .cmd 安装脚本',
+    cmdDownloadedToast: '已下载安装脚本（install-agent-continue-bridge.cmd），运行后本页将自动完成配对。',
     zipFallbackLink: '下载安装包 (ZIP)',
     kbd1Label: '打开“运行”框',
     kbd2Label: '粘贴命令',
@@ -336,6 +351,8 @@ const I18N = {
     step1Title: 'Install the local connector',
     step1Desc: 'Grant local connector access and copy the 1-line setup command (zero Git, portable Node, OS auto-start & self-heal).',
     copyInstallBtn: 'Copy Install Command',
+    cmdFallbackLink: 'Download .cmd Installer',
+    cmdDownloadedToast: 'Downloaded install-agent-continue-bridge.cmd. Run it to install and auto-pair with this page.',
     zipFallbackLink: 'Download ZIP Installer',
     kbd1Label: 'Open Run box',
     kbd2Label: 'Paste command',
@@ -561,7 +578,7 @@ const DEFAULT_DOT_PROMPT_ZH = [
   '1. 先调用 `windows_status` 确认主机名、当前登录 Windows 用户名及 PowerShell 可用状态。',
   '2. 调用 `windows_powershell` 执行 `$PSVersionTable.PSVersion; Get-Location` 与 `Get-Command ssh`，验证 PowerShell 全权限执行与 OpenSSH 跳板能力（后续可使用 `ssh_exec` / `research_ssh` 连接远程 Linux 服务器）。',
   '3. 若桌面 Computer Use 已开启，可在当前登录桌面中按需调用 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open` 完成可视化协同操作。',
-  '4. 若工具调用遇到连接或 409 初始化门控异常：使用官方 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程，严禁覆盖现有 profile、改动 EasyConnect 路由或绕过暂停开关；更新工具后提示用户在 ChatGPT Plugins 中点击 Refresh。',
+  '4. 若工具调用遇到连接或 409 初始化门控异常：使用官方 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程，严禁覆盖现有 profile、改动现有 VPN / SSH 跳板路由或绕过暂停开关；更新工具后提示用户在 ChatGPT Plugins 中点击 Refresh。',
   '5. 在报告结果前，逐项简明汇报实际观测到的 26 工具 Windows + SSH + Computer Use 与官方隧道健康回执。',
 ].join('\n');
 
@@ -575,7 +592,7 @@ const DEFAULT_DOT_PROMPT = [
 
 function initConnectPage() {
   const $ = id => document.getElementById(id);
-  let lang = 'zh_CN';
+  let lang = resolveConnectLocale(undefined, typeof navigator !== 'undefined' ? navigator.language : 'en');
   let uiTheme = 'system';
   let uiAccent = 'ikb';
   let activeBridgeOrigin = DEFAULT_BRIDGE_ORIGIN;
@@ -640,7 +657,7 @@ function initConnectPage() {
     const textIds = [
       'connectEyebrow', 'pageSubtitle', 'langToggle', 'lblConnector', 'lblTunnel', 'lblTools', 'lblPersist',
       'repairBtn', 'offlineTitle', 'offlineDesc', 'repairCopyCmdBtn', 'step1Title', 'step1Desc',
-      'copyInstallBtn', 'detectBridgeBtn', 'zipFallbackLink', 'kbd1Label', 'kbd2Label', 'kbd3Label',
+      'copyInstallBtn', 'detectBridgeBtn', 'cmdFallbackLink', 'zipFallbackLink', 'kbd1Label', 'kbd2Label', 'kbd3Label',
       'existingBridgeDesc', 'submitManualPairBtn', 'openLocalUiLink',
       'step2Title', 'step2Desc', 'lblApiKey', 'adminKeyLink', 'configureBtn', 'apiKeyHint',
       'lblTunnelId', 'tunnelsLink', 'tunnelIdHint', 'step3Title', 'step3Desc',
@@ -846,6 +863,8 @@ function initConnectPage() {
   async function hasHostPermission() {
     if (!chrome.permissions?.contains) return true;
     try {
+      const patterns = getDeclaredBridgeHostPatterns();
+      if ((await chrome.permissions.contains({ origins: patterns })) === true) return true;
       return (await chrome.permissions.contains({ origins: [getDeclaredBridgeHostPattern()] })) === true;
     } catch { return false; }
   }
@@ -853,9 +872,10 @@ function initConnectPage() {
   async function requestHostPermission() {
     if (!chrome.permissions?.request) return true;
     try {
-      const pattern = getDeclaredBridgeHostPattern();
-      const granted = (await chrome.permissions.request({ origins: [pattern] })) === true;
-      void recordProbeEvent(granted ? 'info' : 'warn', granted ? 'host_perm.granted' : 'host_perm.denied', granted ? `Localhost connector permission granted (${pattern}).` : `Localhost connector permission denied (${pattern}).`);
+      const patterns = getDeclaredBridgeHostPatterns();
+      const granted = (await chrome.permissions.request({ origins: patterns })) === true;
+      const label = patterns.length > 1 ? `${patterns[0]} (${patterns.length} ports)` : patterns[0];
+      void recordProbeEvent(granted ? 'info' : 'warn', granted ? 'host_perm.granted' : 'host_perm.denied', granted ? `Localhost connector permission granted (${label}).` : `Localhost connector permission denied (${label}).`);
       return granted;
     } catch (err) {
       void recordProbeEvent('warn', 'host_perm.error', sanitizeConnectDiagString(err?.message || 'Permission request failed.', 120));
@@ -1354,7 +1374,7 @@ function initConnectPage() {
   function buildDiagSummaryMarkdown() {
     const d = lastLogsData;
     const lines = [
-      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.5.0'})`,
+      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.6.0'})`,
       `- Generated: ${new Date().toISOString()}`,
       `- Mode: ${d?.tunnelMode || lastStatus?.tunnelMode || 'offline'} | Ready: ${Boolean(d?.tunnelHealth?.ready ?? lastStatus?.tunnelHealth?.ready)}`,
       d?.runtime ? `- Runtime: Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid} · Uptime ${d.runtime.uptimeSec}s` : '- Runtime: Daemon unreachable from browser',
@@ -1409,7 +1429,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: true,
-          version: d.version || '5.5.0',
+          version: d.version || '5.6.0',
           generatedAt: d.generatedAt || new Date().toISOString(),
           tunnelMode: d.tunnelMode || null,
           tunnelDetail: d.tunnelDetail || null,
@@ -1432,7 +1452,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: false,
-          version: '5.5.0',
+          version: '5.6.0',
           hostPermission: permitted,
           lastHello: lastHello ? { bridge: Boolean(lastHello.bridge), version: lastHello.version || null, paired: Boolean(lastHello.paired), pairingOpen: Boolean(lastHello.pairingOpen) } : null,
           probeTimeline: probeLog,
@@ -2019,7 +2039,39 @@ function initConnectPage() {
     await chrome.storage.local.set({ uiLanguage: lang }).catch(() => undefined);
     applyStaticCopy();
   });
+  async function downloadCmdFallback(ev) {
+    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+    const granted = await requestHostPermission();
+    if (!granted) {
+      showToast(t('permissionDenied'), true);
+      return;
+    }
+    const pairCode = generatePairCode();
+    const cmd = buildInstallCommand(pairCode);
+    await chrome.storage.local.set({ acPairCode: pairCode, acPairCreatedAt: Date.now() });
+    $('cmdPreviewCode').textContent = cmd;
+    $('cmdPreviewWrap').hidden = false;
+    $('step1WaitHint').textContent = t('waitPolling');
+    void recordProbeEvent('info', 'install.cmd_downloaded', 'Generated and downloaded install-agent-continue-bridge.cmd fallback.');
+    try {
+      const scriptBody = buildCmdInstallerScript(pairCode);
+      const blob = new Blob([scriptBody], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'install-agent-continue-bridge.cmd';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch { /* fallback preview still visible */ }
+    showToast(t('cmdDownloadedToast'));
+    startPolling();
+    void refreshBridgeState();
+  }
+
   $('copyInstallBtn').addEventListener('click', () => { void copyPairInstallCommand(); });
+  $('cmdFallbackLink')?.addEventListener('click', ev => { void downloadCmdFallback(ev); });
   $('detectBridgeBtn')?.addEventListener('click', () => { void detectExistingBridge(); });
   $('submitManualPairBtn')?.addEventListener('click', () => { void submitManualPair(); });
   $('repairCopyCmdBtn').addEventListener('click', () => { void copyPairInstallCommand(); });

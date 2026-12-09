@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Agent Continue — 连接这台电脑 / Connect This Computer</title>
+  <title>Agent Continue — Connect This Computer</title>
   <link rel="stylesheet" href="connect.css">
 </head>
 <body>
@@ -12,66 +12,66 @@
     <div class="brand-wrap">
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
-          <defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#002FA7"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs>
+          <defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#1d4ed8"/><stop offset="100%" stop-color="#4f46e5"/></linearGradient></defs>
           <rect x="2" y="2" width="32" height="32" rx="8" fill="url(#ac-mark-g)"/>
           <path d="M9.5 18a8.5 8.5 0 0 1 13.7-6.7" stroke="#34D399" stroke-width="2.4" stroke-linecap="round"/>
           <path d="M26.5 18a8.5 8.5 0 0 1-13.7 6.7" stroke="#A5B4FC" stroke-width="2.4" stroke-linecap="round"/>
           <path d="M14.5 13l5 5-5 5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="24.5" cy="11.5" r="2.6" fill="#FF6B35" stroke="#ffffff" stroke-width="1.2"/>
+          <circle cx="24.5" cy="11.5" r="2.6" fill="#c2410c" stroke="#ffffff" stroke-width="1.2"/>
         </svg>
       </div>
       <div>
-        <span id="connectEyebrow" class="eyebrow">本地接入 · 03 步</span>
+        <span id="connectEyebrow" class="eyebrow">CONNECT · 03 STEPS</span>
         <h1>Agent Continue</h1>
-        <p id="pageSubtitle">3 步从浏览器连接本地 Windows · 支持 ChatGPT、Gemini、Claude 与 CLI / Agent</p>
+        <p id="pageSubtitle">3-step browser-guided Windows setup — ChatGPT, Gemini, Claude &amp; MCP clients</p>
       </div>
     </div>
     <div class="top-actions">
-      <div class="accent-swatches" id="accentSwatches" role="group" aria-label="Accent color">
-        <button type="button" class="swatch active" data-accent-pick="ikb" aria-pressed="true" aria-label="Klein Blue" title="Klein Blue (#002FA7)"><span class="swatch-chip swatch-ikb"></span></button>
-        <button type="button" class="swatch" data-accent-pick="safety-orange" aria-pressed="false" aria-label="Safety Orange" title="Safety Orange (#FF6B35)"><span class="swatch-chip swatch-orange"></span></button>
+      <div class="accent-swatches" id="accentSwatches" role="group" aria-label="Color accent">
+        <button type="button" class="swatch active" data-accent-pick="ikb" aria-pressed="true" aria-label="Cobalt Blue" title="Cobalt Blue (#1D4ED8)"><span class="swatch-chip swatch-ikb"></span></button>
+        <button type="button" class="swatch" data-accent-pick="safety-orange" aria-pressed="false" aria-label="Safety Orange" title="Safety Orange (#C2410C)"><span class="swatch-chip swatch-orange"></span></button>
         <button type="button" class="swatch" data-accent-pick="lemon-green" aria-pressed="false" aria-label="Lemon Green" title="Lemon Green (#C5E803)"><span class="swatch-chip swatch-green"></span></button>
         <button type="button" class="swatch" data-accent-pick="lemon" aria-pressed="false" aria-label="Lemon Yellow" title="Lemon Yellow (#FFD500)"><span class="swatch-chip swatch-lemon"></span></button>
       </div>
-      <button id="themeToggle" type="button" class="ghost-btn" aria-pressed="false">深色</button>
-      <button id="langToggle" type="button" class="ghost-btn">English</button>
+      <button id="themeToggle" type="button" class="ghost-btn" aria-pressed="false">Dark</button>
+      <button id="langToggle" type="button" class="ghost-btn">简体中文</button>
     </div>
   </header>
 
-  <section id="statusBarSection" class="status-bar" aria-label="实时状态栏">
+  <section id="statusBarSection" class="status-bar" aria-label="Live status bar">
     <div class="status-chips">
       <div class="chip">
         <span class="dot dot-muted" id="dotConnector"></span>
-        <span class="chip-label" id="lblConnector">连接器</span>
-        <strong id="valConnector">检测中</strong>
+        <span class="chip-label" id="lblConnector">Connector</span>
+        <strong id="valConnector">Checking</strong>
       </div>
       <div class="chip">
         <span class="dot dot-muted" id="dotTunnel"></span>
-        <span class="chip-label" id="lblTunnel">隧道 / 通道</span>
-        <strong id="valTunnel">待配置</strong>
+        <span class="chip-label" id="lblTunnel">Tunnel / Channel</span>
+        <strong id="valTunnel">Pending</strong>
       </div>
       <div class="chip">
         <span class="dot dot-muted" id="dotTools"></span>
-        <span class="chip-label" id="lblTools">MCP 工具</span>
+        <span class="chip-label" id="lblTools">MCP Tools</span>
         <strong id="valTools">--</strong>
       </div>
       <div class="chip">
         <span class="dot dot-muted" id="dotPersist"></span>
-        <span class="chip-label" id="lblPersist">开机常驻</span>
+        <span class="chip-label" id="lblPersist">Reboot Service</span>
         <strong id="valPersist">--</strong>
       </div>
     </div>
     <div class="status-actions">
-      <button id="repairBtn" type="button" class="secondary-btn">一键修复</button>
+      <button id="repairBtn" type="button" class="secondary-btn">One-Click Repair</button>
     </div>
   </section>
 
   <div id="offlineNotice" class="offline-banner" hidden>
     <div class="offline-text">
-      <strong id="offlineTitle">电脑上的连接器没有运行</strong>
-      <p id="offlineDesc">如果电脑刚更新或未启动后台任务，请复制修复命令并按 Win + R → Ctrl + V → Enter 重新唤醒连接器。</p>
+      <strong id="offlineTitle">Local connector is not running</strong>
+      <p id="offlineDesc">If your PC is restarting or the background connector stopped, copy the repair command and press Win + R → Ctrl + V → Enter.</p>
     </div>
-    <button id="repairCopyCmdBtn" type="button" class="primary-btn">复制修复命令</button>
+    <button id="repairCopyCmdBtn" type="button" class="primary-btn">Copy Repair Command</button>
   </div>
 
   <p id="toast" class="toast" role="status" aria-live="polite" hidden></p>
@@ -82,33 +82,34 @@
       <div class="step-head">
         <span class="step-num">01</span>
         <div class="step-title-group">
-          <h2 id="step1Title">安装本机连接器</h2>
-          <p id="step1Desc">授予本地连接权限并复制一键安装命令（免 Git、免手动装 Node、自动配置开机自启和重启自愈）。</p>
+          <h2 id="step1Title">Install the local connector</h2>
+          <p id="step1Desc">Grant local connector access and copy the 1-line setup command (zero Git, portable Node, OS auto-start &amp; self-heal).</p>
         </div>
-        <span class="step-badge pending" id="badgeStep1">待安装</span>
+        <span class="step-badge pending" id="badgeStep1">Pending</span>
       </div>
 
       <div class="step-body">
         <div class="cta-row">
-          <button id="copyInstallBtn" type="button" class="primary-btn">一键复制安装命令</button>
-          <button id="detectBridgeBtn" type="button" class="secondary-btn">检测 / 连接已安装的连接器</button>
-          <a id="zipFallbackLink" class="subtle-link" href="https://github.com/1235357/agent-continue/releases/latest/download/agent-continue-windows-bridge.zip" target="_blank" rel="noopener noreferrer">下载安装包 (ZIP)</a>
+          <button id="copyInstallBtn" type="button" class="primary-btn">Copy Install Command</button>
+          <button id="detectBridgeBtn" type="button" class="secondary-btn">Detect / Connect Existing Connector</button>
+          <a id="cmdFallbackLink" class="subtle-link" href="#cmd-installer" download="install-agent-continue-bridge.cmd">Download .cmd Installer</a>
+          <a id="zipFallbackLink" class="subtle-link" href="https://github.com/Spartina-Technology/agent-continue/releases/latest/download/agent-continue-windows-bridge.zip" target="_blank" rel="noopener noreferrer">Download ZIP Installer</a>
         </div>
 
-        <div class="kbd-guide" aria-label="键盘操作指引">
+        <div class="kbd-guide" aria-label="Keyboard setup steps">
           <div class="kbd-step">
             <div class="kbd-combo"><kbd>Win</kbd><span>+</span><kbd>R</kbd></div>
-            <span class="kbd-caption" id="kbd1Label">打开“运行”框</span>
+            <span class="kbd-caption" id="kbd1Label">Open Run box</span>
           </div>
           <span class="kbd-arrow" aria-hidden="true">→</span>
           <div class="kbd-step">
             <div class="kbd-combo"><kbd>Ctrl</kbd><span>+</span><kbd>V</kbd></div>
-            <span class="kbd-caption" id="kbd2Label">粘贴命令</span>
+            <span class="kbd-caption" id="kbd2Label">Paste command</span>
           </div>
           <span class="kbd-arrow" aria-hidden="true">→</span>
           <div class="kbd-step">
             <div class="kbd-combo"><kbd>Enter</kbd></div>
-            <span class="kbd-caption" id="kbd3Label">回车自动装好并回连本页</span>
+            <span class="kbd-caption" id="kbd3Label">Auto-install &amp; pair</span>
           </div>
         </div>
 
@@ -117,13 +118,13 @@
         </div>
         <p id="step1WaitHint" class="muted-hint"></p>
         <div id="existingBridgeRepairBox" class="repair-box" hidden>
-          <p id="existingBridgeDesc" class="muted-hint">检测到本机连接器已在后台运行，但当前浏览器配置文件尚未配对。点击下方“打开本机控制台获取配对码”，在本地控制台生成 3 分钟一次性配对码后粘贴到此处即可直接接通：</p>
+          <p id="existingBridgeDesc" class="muted-hint">The local connector daemon is already running on this PC, but this browser profile is not paired yet. Open the local console to generate a 3-minute one-time pair code and paste it below:</p>
           <div class="input-action-row">
-            <input id="manualPairCodeInput" type="text" placeholder="粘贴本机控制台生成的配对码..." autocomplete="off" spellcheck="false">
-            <button id="submitManualPairBtn" type="button" class="primary-btn">验证并配对</button>
+            <input id="manualPairCodeInput" type="text" placeholder="Paste one-time pair code from local console..." autocomplete="off" spellcheck="false">
+            <button id="submitManualPairBtn" type="button" class="primary-btn">Verify &amp; Pair</button>
           </div>
           <div class="cta-row">
-            <a id="openLocalUiLink" class="secondary-btn small link-btn" href="http://127.0.0.1:39140/ui" target="_blank" rel="noopener noreferrer">打开本机控制台获取配对码 ↗</a>
+            <a id="openLocalUiLink" class="secondary-btn small link-btn" href="http://127.0.0.1:39140/ui" target="_blank" rel="noopener noreferrer">Open Local Console for Pair Code →</a>
           </div>
           <p id="manualPairFeedback" class="muted-hint" hidden></p>
         </div>
@@ -135,30 +136,30 @@
       <div class="step-head">
         <span class="step-num">02</span>
         <div class="step-title-group">
-          <h2 id="step2Title">填入你的 OpenAI API Key</h2>
-          <p id="step2Desc">连接器配对完成后，只需填入你自己的 API Key，即可全自动完成客户端安装、隧道创建、26 工具 MCP 校验与官方 Doctor 体检。</p>
+          <h2 id="step2Title">Enter your OpenAI API key</h2>
+          <p id="step2Desc">Once paired, enter your own OpenAI API key to install tunnel-client, auto-create/verify the tunnel, configure 26-tool MCP (Shell + SSH + Computer Use), and run official Doctor.</p>
         </div>
-        <span class="step-badge pending" id="badgeStep2">待配置</span>
+        <span class="step-badge pending" id="badgeStep2">Pending</span>
       </div>
 
       <div class="step-body">
         <div class="field-head">
           <label for="apiKeyInput" id="lblApiKey">OpenAI API Key</label>
-          <a id="adminKeyLink" class="inline-link" href="https://platform.openai.com/settings/organization/admin-keys" target="_blank" rel="noopener noreferrer">获取 Admin Key ↗</a>
+          <a id="adminKeyLink" class="inline-link" href="https://platform.openai.com/settings/organization/admin-keys" target="_blank" rel="noopener noreferrer">Get Admin Key →</a>
         </div>
         <div class="input-action-row">
-          <input id="apiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-admin-... 或 sk-proj-...">
-          <button id="configureBtn" type="button" class="primary-btn">一键配置并接通</button>
+          <input id="apiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-admin-... or sk-proj-...">
+          <button id="configureBtn" type="button" class="primary-btn">One-Click Setup &amp; Connect</button>
         </div>
-        <p class="muted-hint" id="apiKeyHint">Admin Key 可全自动创建隧道；普通 Key 需再填一次 Tunnel ID（密钥仅通过本地安全文件传给你的隧道进程，扩展不持久化保存）。</p>
+        <p class="muted-hint" id="apiKeyHint">An Admin Key (sk-admin-...) auto-creates your tunnel; a regular Project Key also needs an existing Tunnel ID. Your key is never saved in extension storage.</p>
 
         <div id="tunnelIdRow" class="sub-field" hidden>
           <div class="field-head">
             <label for="tunnelIdInput" id="lblTunnelId">OpenAI Tunnel ID</label>
-            <a id="tunnelsLink" class="inline-link" href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer">打开 OpenAI Tunnels ↗</a>
+            <a id="tunnelsLink" class="inline-link" href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer">Open OpenAI Tunnels →</a>
           </div>
           <input id="tunnelIdInput" type="text" autocomplete="off" spellcheck="false" placeholder="tunnel_...">
-          <p class="muted-hint" id="tunnelIdHint">填入已有 Tunnel ID 后再次点击“一键配置并接通”。</p>
+          <p class="muted-hint" id="tunnelIdHint">Enter an existing Tunnel ID, then click &quot;One-Click Setup &amp; Connect&quot; again.</p>
         </div>
 
         <div id="pipelineWrap" class="pipeline-wrap" hidden>
@@ -173,10 +174,10 @@
       <div class="step-head">
         <span class="step-num">03</span>
         <div class="step-title-group">
-          <h2 id="step3Title">在 AI 助手完成连接与授权</h2>
-          <p id="step3Desc">支持 ChatGPT / Dot（OpenAI 官方托管隧道）、Google Gemini、Anthropic Claude，以及 DeepSeek / Kimi / GLM / MiniMax CLI 与 Agent 客户端。</p>
+          <h2 id="step3Title">Connect AI assistants &amp; authorize</h2>
+          <p id="step3Desc">Attach ChatGPT / Dot (OpenAI Managed Tunnel), Google Gemini, Anthropic Claude, or DeepSeek / Kimi / GLM / MiniMax CLI &amp; MCP hosts.</p>
         </div>
-        <span class="step-badge pending" id="badgeStep3">待完成</span>
+        <span class="step-badge pending" id="badgeStep3">Pending</span>
       </div>
 
       <div class="step-body">
@@ -184,7 +185,7 @@
           <button id="tabChatgpt" type="button" role="tab" class="tab-btn banner active" data-assistant="chatgpt" data-banner-theme="ikb" aria-selected="true">
             <span class="b-text">
               <span class="b-title" id="tabChatgptTitle">ChatGPT / Dot</span>
-              <span class="b-desc" id="tabChatgptDesc">OpenAI 官方托管隧道 · 26 工具直连 Windows</span>
+              <span class="b-desc" id="tabChatgptDesc">OpenAI Managed Tunnel · 26 Windows &amp; SSH tools</span>
               <span class="b-cmd" id="tabChatgptCmd">OPENAI TUNNEL</span>
             </span>
             <span class="b-art">
@@ -195,7 +196,7 @@
           <button id="tabGemini" type="button" role="tab" class="tab-btn banner" data-assistant="gemini" data-banner-theme="safety-orange" aria-selected="false">
             <span class="b-text">
               <span class="b-title" id="tabGeminiTitle">Google Gemini</span>
-              <span class="b-desc" id="tabGeminiDesc">OAuth 2.1 自动接入 · Custom Connectors</span>
+              <span class="b-desc" id="tabGeminiDesc">OAuth 2.1 DCR · Custom Connectors setup</span>
               <span class="b-cmd" id="tabGeminiCmd">HTTPS MCP · PKCE</span>
             </span>
             <span class="b-art">
@@ -206,7 +207,7 @@
           <button id="tabClaude" type="button" role="tab" class="tab-btn banner" data-assistant="claude" data-banner-theme="lemon-green" aria-selected="false">
             <span class="b-text">
               <span class="b-title" id="tabClaudeTitle">Anthropic Claude</span>
-              <span class="b-desc" id="tabClaudeDesc">远程自定义连接器 · 自动 PKCE 授权回调</span>
+              <span class="b-desc" id="tabClaudeDesc">Remote custom connector · PKCE auth callback</span>
               <span class="b-cmd" id="tabClaudeCmd">CLAUDE CONNECTOR</span>
             </span>
             <span class="b-art">
@@ -217,7 +218,7 @@
           <button id="tabCustomMcp" type="button" role="tab" class="tab-btn banner" data-assistant="custom-mcp" data-banner-theme="lemon" aria-selected="false">
             <span class="b-text">
               <span class="b-title" id="tabCustomMcpTitle">DeepSeek · Kimi · GLM · MiniMax</span>
-              <span class="b-desc" id="tabCustomMcpDesc">本机回环直连与标准 Bearer JSON 片段</span>
+              <span class="b-desc" id="tabCustomMcpDesc">Local loopback MCP &amp; Bearer JSON snippet</span>
               <span class="b-cmd" id="tabCustomMcpCmd">LOCAL HTTP MCP</span>
             </span>
             <span class="b-art">
@@ -229,21 +230,21 @@
 
         <div id="panelChatgpt" class="assistant-panel">
           <div class="tunnel-display">
-            <span class="tunnel-label" id="lblCurrentTunnel">当前 Tunnel ID：</span>
+            <span class="tunnel-label" id="lblCurrentTunnel">Tunnel ID:</span>
             <code id="step3TunnelId" class="tunnel-code">--</code>
-            <button id="copyTunnelIdBtn" type="button" class="secondary-btn small" disabled>复制</button>
+            <button id="copyTunnelIdBtn" type="button" class="secondary-btn small" disabled>Copy</button>
           </div>
 
           <ol class="checklist" id="chatgptChecklist">
-            <li id="chk1">打开 ChatGPT 设置 → <strong>Connectors（连接器）</strong> → 开启 <strong>Developer mode（开发者模式）</strong></li>
-            <li id="chk2">点击 <strong>Create（创建）</strong> → 类型选择 <strong>Tunnel（隧道）</strong></li>
-            <li id="chk3">选中上方显示的 <strong>Tunnel ID</strong></li>
-            <li id="chk4">点击 <strong>Save（保存）</strong> 完成授权</li>
+            <li id="chk1">Open ChatGPT Settings → <strong>Connectors</strong> → enable <strong>Developer mode</strong></li>
+            <li id="chk2">Click <strong>Create</strong> → choose type <strong>Tunnel</strong></li>
+            <li id="chk3">Select the <strong>Tunnel ID</strong> shown above</li>
+            <li id="chk4">Click <strong>Save</strong> to finish authorization</li>
           </ol>
 
           <div class="cta-row">
-            <button id="openChatGptBtn" type="button" class="primary-btn">打开 ChatGPT 连接器设置</button>
-            <button id="copyDotPromptBtn" type="button" class="secondary-btn">复制交接提示词给 Dot/ChatGPT</button>
+            <button id="openChatGptBtn" type="button" class="primary-btn">Open ChatGPT Connector Settings</button>
+            <button id="copyDotPromptBtn" type="button" class="secondary-btn">Copy Handoff Prompt for Dot / ChatGPT</button>
           </div>
         </div>
 
@@ -252,152 +253,152 @@
             <div class="public-status-row">
               <div class="chip">
                 <span class="dot dot-muted" id="dotPublicEndpoint"></span>
-                <span class="chip-label" id="lblPublicStatus">公网 HTTPS MCP 状态</span>
-                <strong id="valPublicEndpoint">已停止</strong>
+                <span class="chip-label" id="lblPublicStatus">Public HTTPS MCP Status</span>
+                <strong id="valPublicEndpoint">Stopped</strong>
               </div>
-              <span class="scope-pill off" id="publicStablePill">临时链接（重启会变化）</span>
+              <span class="scope-pill off" id="publicStablePill">Ephemeral URL (changes on reboot)</span>
             </div>
 
             <div class="tunnel-display" id="publicUrlRow">
-              <span class="tunnel-label" id="lblPublicMcpUrl">公网 MCP 地址：</span>
+              <span class="tunnel-label" id="lblPublicMcpUrl">Public MCP URL:</span>
               <code id="publicMcpUrlCode" class="tunnel-code">--</code>
-              <button id="copyPublicMcpUrlBtn" type="button" class="secondary-btn small" disabled>复制 URL</button>
+              <button id="copyPublicMcpUrlBtn" type="button" class="secondary-btn small" disabled>Copy URL</button>
             </div>
 
             <div class="public-controls">
               <div class="field-head">
-                <label for="publicProviderSelect" id="publicProviderLabel">公网穿透方式（不开启则默认仅本机回环 + OpenAI 官方隧道）</label>
+                <label for="publicProviderSelect" id="publicProviderLabel">Public HTTPS provider (off by default; loopback + OpenAI tunnel only)</label>
               </div>
               <select id="publicProviderSelect" class="select-input">
-                <option id="optCloudflareQuick" value="cloudflare-quick">Cloudflare Quick Tunnel（零配置 · trycloudflare.com 临时地址）</option>
-                <option id="optCloudflareWorker" value="cloudflare-worker">Cloudflare Workers 自建中转（推荐 · 永久固定 HTTPS 网址）</option>
-                <option id="optCloudflareNamed" value="cloudflare-named">Cloudflare Named Tunnel（固定域名 · 填入 Token 与域名）</option>
-                <option id="optTailscaleFunnel" value="tailscale-funnel">Tailscale Funnel（固定 *.ts.net · 需已登录 Tailscale）</option>
+                <option id="optCloudflareQuick" value="cloudflare-quick">Cloudflare Quick Tunnel (Zero-config · Ephemeral trycloudflare.com URL)</option>
+                <option id="optCloudflareWorker" value="cloudflare-worker">Cloudflare Workers Relay (Recommended · Permanent HTTPS URL)</option>
+                <option id="optCloudflareNamed" value="cloudflare-named">Cloudflare Named Tunnel (Fixed hostname + Tunnel token)</option>
+                <option id="optTailscaleFunnel" value="tailscale-funnel">Tailscale Funnel (Fixed *.ts.net · Requires Tailscale login)</option>
               </select>
 
-              <p id="publicEphemeralWarn" class="warn-note">提示：Quick Tunnel 在每次重启后会生成新域名，需在 Gemini / Claude 重新添加连接器；如需固定地址请选用 Cloudflare Workers 自建中转、Cloudflare Named Tunnel 或 Tailscale Funnel。</p>
+              <p id="publicEphemeralWarn" class="warn-note">Heads up: Quick Tunnel URLs change on every restart, so you must re-add the connector in Gemini/Claude after a reboot. Choose Cloudflare Workers Relay, Cloudflare Named Tunnel, or Tailscale Funnel for a permanent URL.</p>
 
               <div id="publicWorkerFields" class="named-grid" hidden>
                 <div>
-                  <label for="publicWorkerUrlInput" id="lblPublicWorkerUrl">Cloudflare Worker 固定地址 (URL)</label>
+                  <label for="publicWorkerUrlInput" id="lblPublicWorkerUrl">Cloudflare Worker Permanent URL</label>
                   <input id="publicWorkerUrlInput" type="text" autocomplete="off" spellcheck="false" placeholder="https://agent-continue-relay.subdomain.workers.dev">
                 </div>
                 <div>
-                  <label for="publicWorkerSecretInput" id="lblPublicWorkerSecret">Worker RELAY_SECRET（仅本机 ACL 保存，不存入扩展）</label>
-                  <input id="publicWorkerSecretInput" type="password" autocomplete="off" spellcheck="false" placeholder="32+ 位 RELAY_SECRET（已保存可留空）">
+                  <label for="publicWorkerSecretInput" id="lblPublicWorkerSecret">Worker RELAY_SECRET (saved locally with ACL, never saved in extension)</label>
+                  <input id="publicWorkerSecretInput" type="password" autocomplete="off" spellcheck="false" placeholder="32+ char RELAY_SECRET (blank to keep saved)">
                 </div>
               </div>
 
               <div id="publicNamedFields" class="named-grid" hidden>
                 <div>
-                  <label for="publicHostnameInput" id="lblPublicHostname">固定域名 (Hostname)</label>
+                  <label for="publicHostnameInput" id="lblPublicHostname">Fixed Hostname</label>
                   <input id="publicHostnameInput" type="text" autocomplete="off" spellcheck="false" placeholder="mcp.yourdomain.com">
                 </div>
                 <div>
-                  <label for="publicTokenInput" id="lblPublicToken">Cloudflare Tunnel Token（仅传给本机桥接器，不存入扩展）</label>
+                  <label for="publicTokenInput" id="lblPublicToken">Cloudflare Tunnel Token (forwarded to local bridge only, never saved in extension)</label>
                   <input id="publicTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="eyJhIjoi...">
                 </div>
               </div>
 
               <div class="field-head">
-                <label for="backupProviderSelect" id="backupProviderLabel">备用 / 自动容灾通道（零配额防断线）</label>
+                <label for="backupProviderSelect" id="backupProviderLabel">Standby / Auto-Failover Backup Tunnel (zero-quota resilience)</label>
               </div>
               <select id="backupProviderSelect" class="select-input">
-                <option id="optBackupNone" value="">不启用备线（仅主通道）</option>
-                <option id="optBackupQuick" value="cloudflare-quick">自动容灾：Cloudflare Quick Tunnel（主线 429 / 断连自动顶上，恢复自动收起）</option>
-                <option id="optBackupTailscale" value="tailscale-funnel">双活永久备线：Tailscale Funnel（零 Cloudflare 配额）</option>
-                <option id="optBackupNamed" value="cloudflare-named">双活永久备线：Cloudflare Named Tunnel（零 Workers 配额）</option>
+                <option id="optBackupNone" value="">None (Primary only)</option>
+                <option id="optBackupQuick" value="cloudflare-quick">Auto-Failover: Cloudflare Quick Tunnel (engages on HTTP 429 / drops)</option>
+                <option id="optBackupTailscale" value="tailscale-funnel">Dual-Active Permanent: Tailscale Funnel (zero Cloudflare quota)</option>
+                <option id="optBackupNamed" value="cloudflare-named">Dual-Active Permanent: Cloudflare Named Tunnel (zero Workers quota)</option>
               </select>
 
               <div id="backupNamedFields" class="named-grid" hidden>
                 <div>
-                  <label for="backupHostnameInput" id="lblBackupHostname">备线固定域名 (Hostname)</label>
+                  <label for="backupHostnameInput" id="lblBackupHostname">Backup Hostname</label>
                   <input id="backupHostnameInput" type="text" autocomplete="off" spellcheck="false" placeholder="backup-mcp.yourdomain.com">
                 </div>
                 <div>
-                  <label for="backupTokenInput" id="lblBackupToken">备线 Cloudflare Tunnel Token（仅传给本机桥接器，不存入扩展）</label>
+                  <label for="backupTokenInput" id="lblBackupToken">Backup Tunnel Token (forwarded locally only, never saved in extension)</label>
                   <input id="backupTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="eyJhIjoi...">
                 </div>
               </div>
 
               <div class="tunnel-display" id="backupStatusRow" hidden>
-                <span class="tunnel-label" id="lblBackupStatus">备线状态：</span>
-                <span class="scope-pill off" id="backupStatePill">待命</span>
+                <span class="tunnel-label" id="lblBackupStatus">Backup Status:</span>
+                <span class="scope-pill off" id="backupStatePill">Standby</span>
                 <code id="backupMcpUrlCode" class="tunnel-code">--</code>
-                <button id="copyBackupMcpUrlBtn" type="button" class="secondary-btn small" disabled>复制备线 URL</button>
+                <button id="copyBackupMcpUrlBtn" type="button" class="secondary-btn small" disabled>Copy Backup URL</button>
               </div>
 
               <div class="cta-row">
-                <button id="enablePublicEndpointBtn" type="button" class="primary-btn">开启公网 HTTPS MCP</button>
-                <button id="disablePublicEndpointBtn" type="button" class="secondary-btn" disabled>关闭公网端口</button>
+                <button id="enablePublicEndpointBtn" type="button" class="primary-btn">Enable Public HTTPS MCP</button>
+                <button id="disablePublicEndpointBtn" type="button" class="secondary-btn" disabled>Disable Public Endpoint</button>
               </div>
               <p id="publicEndpointError" class="error-note" hidden></p>
             </div>
           </div>
 
           <div id="guideGemini" class="guide-box" hidden>
-            <h3 id="geminiChecklistTitle">Google Gemini 连接步骤（Connectors → + Custom → Connect to an MCP server）</h3>
+            <h3 id="geminiChecklistTitle">Google Gemini Setup (Connectors → + Custom → Connect to an MCP server)</h3>
             <ol class="checklist">
-              <li id="gemChk1">上方开启公网 HTTPS MCP，等待出现 <code>https://.../mcp</code> 并点击 <strong>复制 URL</strong>。</li>
-              <li id="gemChk2">打开 Gemini → <strong>Connectors → + Custom → Connect to an MCP server</strong>，粘贴到 <strong>MCP Server URL</strong>。</li>
-              <li id="gemChk3"><strong>Additional settings</strong>（Client ID / Secret）留空即可，直接点击 <strong>Next</strong>（自动使用 OAuth 2.1 DCR + PKCE）。</li>
-              <li id="gemChk4">在弹出的本机授权页中输入下方显示的 <strong>Operator PIN</strong> 完成授权。</li>
+              <li id="gemChk1">Enable Public HTTPS MCP above, wait for <code>https://.../mcp</code>, and click <strong>Copy URL</strong>.</li>
+              <li id="gemChk2">Open Gemini → <strong>Connectors → + Custom → Connect to an MCP server</strong>, and paste into <strong>MCP Server URL</strong>.</li>
+              <li id="gemChk3">Leave <strong>Additional settings</strong> (Client ID / Secret) blank and click <strong>Next</strong> (OAuth 2.1 DCR + PKCE is automatic).</li>
+              <li id="gemChk4">Enter the <strong>Operator PIN</strong> shown below on the local authorization prompt.</li>
             </ol>
             <div class="cta-row">
-              <a id="openGeminiBtn" class="primary-btn link-btn" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">打开 Google Gemini ↗</a>
+              <a id="openGeminiBtn" class="primary-btn link-btn" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">Open Google Gemini →</a>
             </div>
           </div>
 
           <div id="guideClaude" class="guide-box" hidden>
-            <h3 id="claudeChecklistTitle">Anthropic Claude 连接步骤（Settings → Connectors → Add custom connector）</h3>
+            <h3 id="claudeChecklistTitle">Anthropic Claude Setup (Settings → Connectors → Add custom connector)</h3>
             <ol class="checklist">
-              <li id="cldChk1">上方开启公网 HTTPS MCP，复制生成的 <code>https://.../mcp</code> 地址。</li>
-              <li id="cldChk2">打开 Claude → <strong>Settings → Connectors → Add custom connector</strong>，粘贴 <strong>MCP Server URL</strong>（已内置允许回调 <code>https://claude.ai/api/mcp/auth_callback</code>）。</li>
-              <li id="cldChk3">点击连接并完成 OAuth 2.1 DCR（无需手动填写 Client Secret）。</li>
-              <li id="cldChk4">在弹出的授权页输入下方 <strong>Operator PIN</strong> 允许 Claude 访问你的 Windows 工具。</li>
+              <li id="cldChk1">Enable Public HTTPS MCP above and copy the generated <code>https://.../mcp</code> endpoint URL.</li>
+              <li id="cldChk2">Open Claude → <strong>Settings → Connectors → Add custom connector</strong>, paste <strong>MCP Server URL</strong> (<code>https://claude.ai/api/mcp/auth_callback</code> is allowlisted).</li>
+              <li id="cldChk3">Click Connect to complete OAuth 2.1 DCR automatically (no manual Client Secret needed).</li>
+              <li id="cldChk4">Enter the <strong>Operator PIN</strong> below on the consent prompt to grant Windows tool access.</li>
             </ol>
             <div class="cta-row">
-              <a id="openClaudeBtn" class="primary-btn link-btn" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener noreferrer">打开 Claude 连接器设置 ↗</a>
+              <a id="openClaudeBtn" class="primary-btn link-btn" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener noreferrer">Open Claude Connector Settings →</a>
             </div>
           </div>
 
           <div id="guideCustomMcp" class="guide-box" hidden>
-            <h3 id="customMcpHonestTitle">DeepSeek · Kimi · GLM (Z.ai) · MiniMax（CLI / API / Agent 客户端接入）</h3>
-            <p id="customMcpHonestDesc" class="muted-hint">说明：DeepSeek / Kimi / GLM / MiniMax 的大众网页聊天框目前并不统一提供自定义远程 MCP 弹窗。请通过其官方 CLI、API、Agent 宿主或兼容 MCP 客户端（Claude Code / OpenCode / Cursor / Cherry Studio 等）接入下方 Streamable HTTP 地址。</p>
+            <h3 id="customMcpHonestTitle">DeepSeek · Kimi · GLM (Z.ai) · MiniMax (CLI / API / Agent Hosts)</h3>
+            <p id="customMcpHonestDesc" class="muted-hint">Note: Consumer web chats for DeepSeek / Kimi / GLM / MiniMax do not universally provide custom remote MCP connector dialogs. Connect their official CLI, API, or MCP hosts (Claude Code / OpenCode / Cursor / Cherry Studio) using the Streamable HTTP endpoint below.</p>
             <div class="tunnel-display">
-              <span class="tunnel-label" id="lblLocalMcpUrl">本机回环地址（同一台电脑 CLI/Agent 直连，无需开公网）：</span>
+              <span class="tunnel-label" id="lblLocalMcpUrl">Local loopback endpoint (same-PC CLI/Agent access, no public tunnel needed):</span>
               <code id="localMcpUrlCode" class="tunnel-code">http://127.0.0.1:39140/mcp</code>
-              <button id="copyLocalMcpUrlBtn" type="button" class="secondary-btn small">复制</button>
+              <button id="copyLocalMcpUrlBtn" type="button" class="secondary-btn small">Copy</button>
             </div>
           </div>
 
           <div id="optionalSitesBar" class="optional-sites-bar" hidden>
-            <span class="tunnel-label" id="lblOptionalSitePerm">扩展自动发送权限：</span>
-            <span class="scope-pill off" id="optionalSiteStatusPill">未授权</span>
-            <button id="enableOptionalSitesConnect" type="button" class="secondary-btn small">授权扩展访问 Gemini</button>
+            <span class="tunnel-label" id="lblOptionalSitePerm">Extension auto-send permission:</span>
+            <span class="scope-pill off" id="optionalSiteStatusPill">Not granted</span>
+            <button id="enableOptionalSitesConnect" type="button" class="secondary-btn small">Enable extension access for Gemini</button>
           </div>
 
           <div id="secretsCard" class="secrets-card">
             <div class="secrets-head">
               <div>
-                <h3 id="secretsTitle">授权凭据（仅内存临时显示，不写入扩展存储）</h3>
-                <p id="secretsHint" class="muted-hint">连接 Gemini / Claude 弹窗需要输入 Operator PIN；CLI / Agent 客户端则可使用 Bearer Token JSON 配置。</p>
+                <h3 id="secretsTitle">Authorization Credentials (memory-only view, never stored in extension)</h3>
+                <p id="secretsHint" class="muted-hint">Use Operator PIN when authorizing Gemini/Claude connectors, or copy the Bearer JSON config for CLI/Agent MCP hosts.</p>
               </div>
               <div class="cta-row">
-                <button id="revealSecretsBtn" type="button" class="secondary-btn small">显示 PIN / Bearer 配置</button>
-                <button id="hideSecretsBtn" type="button" class="ghost-btn small" hidden>隐藏并清除</button>
+                <button id="revealSecretsBtn" type="button" class="secondary-btn small">Reveal PIN / Bearer Config</button>
+                <button id="hideSecretsBtn" type="button" class="ghost-btn small" hidden>Hide &amp; Clear</button>
               </div>
             </div>
             <div id="secretsBody" class="secrets-body" hidden>
               <div class="tunnel-display">
-                <span class="tunnel-label" id="lblOperatorPin">Operator PIN：</span>
+                <span class="tunnel-label" id="lblOperatorPin">Operator PIN:</span>
                 <code id="revealedPinCode" class="tunnel-code">••••</code>
-                <button id="copyOperatorPinBtn" type="button" class="secondary-btn small">复制 PIN</button>
+                <button id="copyOperatorPinBtn" type="button" class="secondary-btn small">Copy PIN</button>
               </div>
               <div class="snippet-wrap">
                 <div class="field-head">
-                  <span class="tunnel-label" id="lblBearerSnippet">标准 mcpServers JSON 片段（Bearer 认证）：</span>
-                  <button id="copyBearerSnippetBtn" type="button" class="secondary-btn small">复制 JSON</button>
+                  <span class="tunnel-label" id="lblBearerSnippet">Standard mcpServers JSON snippet (Bearer auth):</span>
+                  <button id="copyBearerSnippetBtn" type="button" class="secondary-btn small">Copy JSON</button>
                 </div>
                 <pre id="bearerConfigSnippet" class="snippet-code"></pre>
               </div>
@@ -411,70 +412,70 @@
     <section class="scope-card" id="scopePanel" aria-labelledby="scopeTitle" hidden>
       <div class="step-head">
         <div class="step-title-group">
-          <h2 id="scopeTitle">授权范围与本机安全控制</h2>
-          <p id="scopeDesc">严格以当前登录的 Windows 用户身份运行（无静默提权），可随时按类别关闭 Computer Use、急停暂停或立即撤销全部授权。</p>
+          <h2 id="scopeTitle">Authorized Scope &amp; Local Safety Controls</h2>
+          <p id="scopeDesc">Runs strictly as the current logged-in Windows user (zero silent privilege elevation). Toggle Computer Use, engage Kill Switch pause, or revoke all access anytime.</p>
         </div>
-        <span class="step-badge done" id="badgeScopeStatus">已授权</span>
+        <span class="step-badge done" id="badgeScopeStatus">Authorized</span>
       </div>
 
       <div class="scope-badges" id="scopeBadges">
-        <span class="scope-pill active" id="badgeScopeShell">PowerShell &amp; 文件</span>
-        <span class="scope-pill active" id="badgeScopeSsh">SSH 跳板</span>
-        <span class="scope-pill active" id="badgeScopeCu">桌面 Computer Use (8 工具)</span>
-        <span class="scope-pill active" id="badgeScopeHeal">开机常驻自愈</span>
-        <span class="scope-pill off" id="badgeScopePublic">公网 HTTPS 未开启</span>
+        <span class="scope-pill active" id="badgeScopeShell">PowerShell &amp; Files</span>
+        <span class="scope-pill active" id="badgeScopeSsh">SSH Jump Host</span>
+        <span class="scope-pill active" id="badgeScopeCu">Desktop Computer Use (8 tools)</span>
+        <span class="scope-pill active" id="badgeScopeHeal">Reboot Self-Heal</span>
+        <span class="scope-pill off" id="badgeScopePublic">Public HTTPS off</span>
       </div>
 
       <div class="cta-row">
-        <button id="toggleComputerUseBtn" type="button" class="secondary-btn">关闭 Computer Use</button>
-        <button id="togglePauseBtn" type="button" class="secondary-btn">急停暂停</button>
-        <button id="revokeBtn" type="button" class="danger-btn">撤销全部授权</button>
+        <button id="toggleComputerUseBtn" type="button" class="secondary-btn">Disable Computer Use</button>
+        <button id="togglePauseBtn" type="button" class="secondary-btn">Pause (Kill Switch)</button>
+        <button id="revokeBtn" type="button" class="danger-btn">Revoke All Access</button>
       </div>
     </section>
 
     <details class="diag-drawer" id="diagDrawer">
       <summary class="diag-summary">
-        <span id="diagTitle">后台运行日志与诊断（Doctor · 多账号队列 · 审计）</span>
-        <span id="diagBadge" class="quiet-tag">未配对</span>
+        <span id="diagTitle">Background Logs &amp; Diagnostics (Doctor · Multi-Profile Fleet · Audit)</span>
+        <span id="diagBadge" class="quiet-tag">Offline / Unpaired</span>
       </summary>
       <div class="diag-body">
         <div class="diag-toolbar">
-          <span id="diagSummaryLine" class="muted-hint">展开后加载最新后台日志（离线状态仍可查看本页探针并导出诊断）；导出文件仅保留非敏感状态。</span>
+          <span id="diagSummaryLine" class="muted-hint">Loads live daemon telemetry on open (browser probe timeline &amp; JSON export also work offline); sanitized with zero secrets.</span>
           <div class="cta-row">
-            <button id="copyDiagSummaryBtn" type="button" class="secondary-btn small">复制诊断摘要 (MD)</button>
-            <button id="refreshDiagLogsBtn" type="button" class="secondary-btn small">刷新日志</button>
-            <button id="exportDiagLogsBtn" type="button" class="secondary-btn small">导出非敏感诊断 JSON</button>
+            <button id="copyDiagSummaryBtn" type="button" class="secondary-btn small">Copy Diagnostics (MD)</button>
+            <button id="refreshDiagLogsBtn" type="button" class="secondary-btn small">Refresh Logs</button>
+            <button id="exportDiagLogsBtn" type="button" class="secondary-btn small">Export Sanitized JSON</button>
           </div>
         </div>
         <div class="diag-filter-row">
-          <div id="diagFilterGroup" class="filter-pills" role="group" aria-label="日志筛选">
-            <button id="diagFilterAll" type="button" class="filter-pill active">全部日志</button>
-            <button id="diagFilterWarn" type="button" class="filter-pill">仅告警与错误</button>
-            <button id="diagFilterSystem" type="button" class="filter-pill">安装与守护进程</button>
+          <div id="diagFilterGroup" class="filter-pills" role="group" aria-label="Log filter">
+            <button id="diagFilterAll" type="button" class="filter-pill active">All Logs</button>
+            <button id="diagFilterWarn" type="button" class="filter-pill">Warn &amp; Error</button>
+            <button id="diagFilterSystem" type="button" class="filter-pill">Install &amp; Daemon</button>
           </div>
-          <input id="diagSearchInput" class="diag-search" type="search" placeholder="筛选事件代码或关键词..." autocomplete="off" spellcheck="false">
+          <input id="diagSearchInput" class="diag-search" type="search" placeholder="Filter event code or keyword..." autocomplete="off" spellcheck="false">
         </div>
         <div class="diag-grid">
           <div class="diag-panel">
-            <h3 id="diagDoctorTitle">官方 CLI 体检（tunnel-client doctor --json）</h3>
+            <h3 id="diagDoctorTitle">Official CLI Check (tunnel-client doctor --json)</h3>
             <ul id="diagDoctorList" class="diag-list"></ul>
           </div>
           <div class="diag-panel">
-            <h3 id="diagFleetTitle">多 Profile 平行守护状态</h3>
+            <h3 id="diagFleetTitle">Multi-Profile Parallel Fleet Status</h3>
             <ul id="diagFleetList" class="diag-list"></ul>
             <p id="diagRelaySummary" class="muted-hint"></p>
           </div>
         </div>
         <div class="diag-panel" id="diagSystemPanel">
-          <h3 id="diagSystemTitle">安装、Win+R 与守护进程日志（ac.log · install.log · daemon.log · 浏览器探针）</h3>
+          <h3 id="diagSystemTitle">Install, Win+R &amp; Daemon Logs (ac.log · install.log · daemon.log · Browser Probes)</h3>
           <ol id="diagSystemLogList" class="diag-list"></ol>
         </div>
         <div class="diag-panel" id="diagEventsPanel">
-          <h3 id="diagEventsTitle">后台自愈与桥接事件（最近 150 条）</h3>
+          <h3 id="diagEventsTitle">Background Auto-Heal &amp; Bridge Events (latest 150)</h3>
           <ol id="diagEventList" class="diag-list"></ol>
         </div>
         <div class="diag-panel" id="diagAuditPanel">
-          <h3 id="diagAuditTitle">MCP 工具调用审计</h3>
+          <h3 id="diagAuditTitle">MCP Tool Call Audit</h3>
           <ol id="diagAuditList" class="diag-list"></ol>
         </div>
       </div>

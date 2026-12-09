@@ -512,7 +512,7 @@ async function setupPage(options = {}) {
     validSetupEntryMetadata, resolveWindowsGraphicalInstaller, acquireWindowsGraphicalInstaller,
     WINDOWS_GRAPHICAL_DOWNLOAD_PERMISSIONS, WINDOWS_GRAPHICAL_INSTALLER_RELEASE: null, SETUP_CONNECT_BLOCKER,
     SETUP_ENTRY_RELEASE: {format:'agent-continue-windows-setup-entry',version:1,releaseTag:'v2.3.4',
-      entryUrl:'https://github.com/1235357/agent-continue/releases/download/v2.3.4/install.ps1',
+      entryUrl:'https://github.com/Spartina-Technology/agent-continue/releases/download/v2.3.4/install.ps1',
       entrySha256:'a'.repeat(64),sumsSha256:'b'.repeat(64)},
     buildSetupRequest, serializeSetupRequest, describeTarget, resolveStatusView, buildInstallPlan,
     parsePayloadAuditResult, renderPayloadAuditResult,

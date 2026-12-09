@@ -114,8 +114,8 @@ Free and open source under the MIT license.
 
 Developer: Zhentong Ye
 Email: zhentongye2028@u.northwestern.edu
-Open-source project: https://github.com/1235357/agent-continue
-Issues and suggestions: https://github.com/1235357/agent-continue/issues/new/choose
+Open-source project: https://github.com/Spartina-Technology/agent-continue
+Issues and suggestions: https://github.com/Spartina-Technology/agent-continue/issues/new/choose
 Author's LinkedIn: https://www.linkedin.com/in/tony-zhentong-ye/
 
 Export diagnostics locally and review them before voluntarily attaching a

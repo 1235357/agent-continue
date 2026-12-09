@@ -49,7 +49,7 @@ Revoke the chat's tool access or runtime key separately through OpenAI. Pausing 
 ## Developer and Support
 
 Developer: Zhentong Ye. Contact: [zhentongye2028@u.northwestern.edu](mailto:zhentongye2028@u.northwestern.edu).
-Source and issues: [1235357/agent-continue](https://github.com/1235357/agent-continue).
+Source and issues: [Spartina-Technology/agent-continue](https://github.com/Spartina-Technology/agent-continue).
 Author: [LinkedIn](https://www.linkedin.com/in/tony-zhentong-ye/).
 
 No diagnostics are uploaded automatically. Review any log before voluntarily sharing it. GitHub issues and attachments are public: do not include runtime keys, account cookies, configuration backups, private documents, conversation text or raw tool history. This notice is a source-candidate disclosure, not a security certification, publication receipt or Chrome Web Store approval.
