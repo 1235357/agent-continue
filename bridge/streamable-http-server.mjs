@@ -9,7 +9,7 @@ import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing, writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, discoverOfficialProfiles, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '5.0.0';
+const BRIDGE_VERSION = '5.0.1';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
@@ -1584,7 +1584,11 @@ export function createStreamableHttpBridge(options = {}) {
           return sendJson(res, 403, { ok: false, error: 'local_operator_only' });
         }
         const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
-        if (!extPairing.isAllowedOrigin(reqOrigin)) {
+        const isPairingBootstrap = pathname === '/ext/hello' || pathname === '/ext/pair';
+        const originAllowed = isPairingBootstrap
+          ? extPairing.isAllowedPairingOrigin(reqOrigin)
+          : extPairing.isAllowedOrigin(reqOrigin);
+        if (!originAllowed) {
           return sendJson(res, 403, { ok: false, error: 'extension_origin_not_allowed' });
         }
         const extCors = buildExtCorsHeaders(reqOrigin);

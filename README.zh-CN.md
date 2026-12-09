@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.0.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.0.1)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -34,7 +34,7 @@
 ---
 
 > [!TIP]
-> **v5.0.0 — 单一极简 3 步连接向导 + 后台静默自愈与多账号守护 + 一等公民实时日志（彻底收纳旧版“设备”面板）：**
+> **v5.0.1 — 单一极简 3 步连接向导 + 后台静默自愈与多账号守护 + 一等公民实时日志（彻底收纳旧版“设备”面板）：**
 > 1. **Product A · Chrome 扩展（含商店纯净版）**：彻底移除顶部「设备」及设置页「Windows 设备」等旧入口，将所有 Windows 连接、多助手接入与后台诊断收纳进唯一的 [`connect.html`](connect.html) 3 步向导（支持**检测/连接已运行的连接器** + 本机 `/ui` 3 分钟配对码直连、顶部状态圆点、底部折叠诊断抽屉）；将 **「交给 Dot 或 ChatGPT 维护」** 整合至「提示词」页签最底部，在「日志」页签新增后台自愈与 MCP 审计面板；安装期权限仍严格限于 `https://chatgpt.com/*` 与零 `nativeMessaging`（Gemini / Claude 仍为按需点击授权）。
 > 2. **Product B · 独立 Windows 守护服务（`bridge/`）**：严格以当前登录 Windows 用户身份运行（绝不静默提权），支持标准缩进 YAML 1.2 配置与双路径健康探测、严格进程围栏（自动识别已有管理员/旧隧道进程绝不重复拉起）、已校验多账号 `fleet` 并行守护、开机 3 秒非阻塞自检与 15 分钟后台自愈看门狗（全链路严格服从 Kill Switch 急停与 `HTTP 423`）、脱敏 `bridge-events.jsonl` 与 `/ext/logs`・`/api/logs`，以及强制同源 + 随机 Nonce CSP 的本机 `/ui` 控制台。
 
@@ -90,7 +90,7 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-5.0.0-cws-store.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.0.0.zip` |
+| **交付产物** | `agent-continue-5.0.1.zip`（Chrome / Edge / Firefox 三端统一解压安装） | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.0.1.zip` |
 | **ChatGPT / Your Dot / 按需 Gemini & Claude 定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |
@@ -113,7 +113,7 @@ flowchart LR
 3. **在 AI 助手完成连接** — 默认保留在 **ChatGPT / Dot**（开发者模式 → Create → Tunnel 保存即可），也可切换到 **Google Gemini**（Connectors → + Custom → Connect to an MCP server，Additional settings 留空直接 Next 并输入 Operator PIN）、**Anthropic Claude** 或 **DeepSeek · Kimi · GLM · MiniMax**（CLI/API/Agent 客户端 `mcpServers` Bearer JSON 配置；其网页版聊天框通常不提供自定义远程 MCP 弹窗）。详见 [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md)。
 
 ### 1. 安装定时续发扩展（Chrome / Edge）
-- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载 `agent-continue-5.0.0-cws-store.zip` / `agent-continue-5.0.0.zip` 解压加载。
+- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载唯一统一的开发者解压安装包 `agent-continue-5.0.1.zip`（同时兼容 Chrome、Edge 与 Firefox），搭配其余 3 个守护桥引导文件（`agent-continue-windows-bridge.zip`、`install-bridge.ps1`、`SHA256SUMS`）即可开箱即用。
 - 打开任意 `chatgpt.com` 对话或 Your Dot 标签页（或点击控制台 / `connect.html` 授权访问 Google Gemini 与 Claude 后绑定已有 `/app/<id>` 或 `/chat/<id>` 会话），输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
 
 ### 2. 全新 Windows 电脑免 Git 一行直装（默认 OpenAI 官方托管）

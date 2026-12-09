@@ -4,7 +4,7 @@
   "default_locale": "en",
   "author": "Zhentong Ye",
   "homepage_url": "https://github.com/1235357/agent-continue",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -27,6 +27,9 @@
   ],
   "background": {
     "service_worker": "background.js",
+    "scripts": [
+      "background.js"
+    ],
     "type": "module"
   },
   "action": {
@@ -66,6 +69,17 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:39140 https://github.com https://release-assets.githubusercontent.com https://objects.githubusercontent.com; frame-src 'self' http://127.0.0.1:*"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "agent-continue@zhentongye.dev",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
   },
   "icons": {
     "16": "icons/icon-16.png",

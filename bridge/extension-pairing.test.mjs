@@ -101,7 +101,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '5.0.0',
+      version: '5.0.1',
       paired: false,
       pairingOpen: false,
       port,
@@ -703,7 +703,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
     })).json();
     assert.equal(extLogs.ok, true);
-    assert.equal(extLogs.version, '5.0.0');
+    assert.equal(extLogs.version, '5.0.1');
     assert.equal(extLogs.tunnelHealth.ready, true);
     assert.equal(extLogs.fleet.totalProfiles, 2);
     assert.ok(Array.isArray(extLogs.events) && extLogs.events.length <= 5);
@@ -712,7 +712,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
     })).json();
     assert.equal(apiLogs.ok, true);
-    assert.equal(apiLogs.version, '5.0.0');
+    assert.equal(apiLogs.version, '5.0.1');
 
     // 6. Pause triggers onPauseChanged(true) & Kill Switch enforces HTTP 423 on one-click, repair, and public-endpoint
     const pauseRes = await fetch(`${base}/ext/pause`, {
@@ -757,6 +757,58 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
     });
     assert.equal(revokeAllRes.status, 200);
     assert.deepEqual(pauseTransitions, [true, false, true]);
+
+    // 8. Firefox moz-extension://<uuid> pairing lifecycle (fail-closed when unpaired -> pair -> authenticated -> revoked)
+    const mozOrigin = 'moz-extension://12345678-1234-4234-8234-1234567890ab';
+    const mozStatusBefore = await fetch(`${base}/ext/status`, { headers: { Origin: mozOrigin } });
+    assert.equal(mozStatusBefore.status, 403, 'unpaired moz-extension must be rejected from /ext/status');
+
+    const mozHello = await fetch(`${base}/ext/hello`, { headers: { Origin: mozOrigin } });
+    assert.equal(mozHello.status, 200);
+    assert.equal(mozHello.headers.get('access-control-allow-origin'), mozOrigin);
+
+    const mozOpenPairRes = await fetch(`${base}/api/open-pairing`, {
+      method: 'POST',
+      headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
+    });
+    const { pairCode: mozCode } = await mozOpenPairRes.json();
+
+    const mozWrongPair = await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: mozOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode: 'wrong-code-value-0000' }),
+    });
+    assert.equal(mozWrongPair.status, 403);
+
+    const mozPairOk = await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: mozOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode: mozCode }),
+    });
+    assert.equal(mozPairOk.status, 200);
+    const { token: mozToken } = await mozPairOk.json();
+    assert.ok(mozToken);
+
+    const mozStatusAfter = await fetch(`${base}/ext/status`, {
+      headers: { Origin: mozOrigin, 'X-Agent-Continue-Ext-Token': mozToken },
+    });
+    assert.equal(mozStatusAfter.status, 200);
+
+    const mozLogsAfter = await fetch(`${base}/ext/logs?limit=5`, {
+      headers: { Origin: mozOrigin, 'X-Agent-Continue-Ext-Token': mozToken },
+    });
+    assert.equal(mozLogsAfter.status, 200);
+
+    const mozRevoke = await fetch(`${base}/ext/revoke`, {
+      method: 'POST',
+      headers: { Origin: mozOrigin, 'X-Agent-Continue-Ext-Token': mozToken },
+    });
+    assert.equal(mozRevoke.status, 200);
+
+    const mozAfterRevoke = await fetch(`${base}/ext/status`, {
+      headers: { Origin: mozOrigin, 'X-Agent-Continue-Ext-Token': mozToken },
+    });
+    assert.equal(mozAfterRevoke.status, 403, 'revoked moz-extension origin & token must be rejected immediately');
   } finally {
     await bridge.stop();
     fs.rmSync(dataDir, { recursive: true, force: true });
