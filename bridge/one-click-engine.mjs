@@ -651,10 +651,15 @@ export function detectEnvironment(options = {}) {
   let taskState = 'unavailable';
   if (platform === 'win32') {
     try {
-      const r = runSpawnSync('powershell.exe', [
-        '-NoProfile', '-Command',
-        "$t = Get-ScheduledTask -TaskName 'AgentContinue Bridge Daemon' -ErrorAction SilentlyContinue; if ($t) { $t.State.ToString() } else { 'NotInstalled' }",
-      ], { encoding: 'utf8', windowsHide: true, timeout: 6000 });
+      const detectCmd = [
+        "$t = Get-ScheduledTask -TaskName 'AgentContinue Bridge Daemon' -ErrorAction SilentlyContinue;",
+        "if ($t) { $t.State.ToString() }",
+        "else {",
+        "  $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'AgentContinue Bridge Daemon.lnk';",
+        "  if (Test-Path -LiteralPath $lnk) { 'StartupShortcut' } else { 'NotInstalled' }",
+        "}",
+      ].join(' ');
+      const r = runSpawnSync('powershell.exe', ['-NoProfile', '-Command', detectCmd], { encoding: 'utf8', windowsHide: true, timeout: 6000 });
       if (r.status === 0) taskState = (r.stdout || '').trim() || 'Unknown';
     } catch { taskState = 'Unknown'; }
   }
@@ -1468,20 +1473,42 @@ export function ensureWindowsPersistenceTask(options = {}) {
   const repoInstaller = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'Install-WindowsBridge.ps1');
   const scriptToUse = fs.existsSync(repoInstaller) ? repoInstaller : installerScript;
 
-  const checkCmd = "$t = Get-ScheduledTask -TaskName 'AgentContinue Bridge Daemon' -ErrorAction SilentlyContinue; if ($t) { $a = ($t.Actions | ForEach-Object { $_.Arguments }) -join ' '; Write-Output ($t.State.ToString() + '|' + $a) } else { Write-Output 'Missing|' }";
+  const checkCmd = [
+    "$t = Get-ScheduledTask -TaskName 'AgentContinue Bridge Daemon' -ErrorAction SilentlyContinue;",
+    "if ($t) {",
+    "  $a = ($t.Actions | ForEach-Object { $_.Arguments }) -join ' ';",
+    "  Write-Output ('TASK|' + $t.State.ToString() + '|' + $a)",
+    "} else {",
+    "  $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'AgentContinue Bridge Daemon.lnk';",
+    "  if (Test-Path -LiteralPath $lnk) {",
+    "    $wsh = New-Object -ComObject WScript.Shell;",
+    "    $sc = $wsh.CreateShortcut($lnk);",
+    "    Write-Output ('SHORTCUT|StartupShortcut|' + [string]$sc.Arguments)",
+    "  } else { Write-Output 'NONE|Missing|' }",
+    "}",
+  ].join(' ');
   const cur = runSpawnSync('powershell.exe', ['-NoProfile', '-Command', checkCmd], {
     encoding: 'utf8', windowsHide: true, timeout: 8000,
   });
-  const [curState = 'Unknown', curArgs = ''] = (cur.stdout || '').trim().split('|');
+  const [curKind = 'NONE', curState = 'Unknown', curArgs = ''] = (cur.stdout || '').trim().split('|');
   const hasExpectedMode = curArgs.includes(`--mode ${mode}`) && curArgs.includes(`--port ${port}`);
 
-  if ((curState === 'Running' || curState === 'Ready') && hasExpectedMode && !options.forceReinstallPersistence) {
+  if (curKind === 'TASK' && (curState === 'Running' || curState === 'Ready') && hasExpectedMode && !options.forceReinstallPersistence) {
     return {
       ok: true,
       action: 'verified',
       mechanism: 'windows-task-scheduler',
       state: curState,
       detail: `Windows Scheduled Task 'AgentContinue Bridge Daemon' active (${curState}, mode: ${mode}).`,
+    };
+  }
+  if (curKind === 'SHORTCUT' && hasExpectedMode && !options.forceReinstallPersistence) {
+    return {
+      ok: true,
+      action: 'verified',
+      mechanism: 'startup-shortcut',
+      state: curState,
+      detail: `Current-User Startup Shortcut active (${curState}, mode: ${mode}).`,
     };
   }
 
@@ -1491,7 +1518,7 @@ export function ensureWindowsPersistenceTask(options = {}) {
       action: 'missing-installer',
       mechanism: 'none',
       state: curState,
-      detail: 'Install-WindowsBridge.ps1 not found to register Windows Scheduled Task.',
+      detail: 'Install-WindowsBridge.ps1 not found to register startup persistence.',
     };
   }
 
@@ -1511,7 +1538,21 @@ export function ensureWindowsPersistenceTask(options = {}) {
       action: 'failed',
       mechanism: 'none',
       state: curState,
-      detail: `Scheduled Task update failed: ${(reg.stderr || reg.stdout || '').trim().slice(0, 180)}`,
+      detail: `Startup persistence update failed: ${(reg.stderr || reg.stdout || '').trim().slice(0, 180)}`,
+    };
+  }
+
+  const after = runSpawnSync('powershell.exe', ['-NoProfile', '-Command', checkCmd], {
+    encoding: 'utf8', windowsHide: true, timeout: 8000,
+  });
+  const [afterKind = 'TASK', afterState = 'Registered'] = (after.stdout || '').trim().split('|');
+  if (afterKind === 'SHORTCUT') {
+    return {
+      ok: true,
+      action: 'registered',
+      mechanism: 'startup-shortcut',
+      state: afterState,
+      detail: `Registered Current-User Startup Shortcut persistence (mode: ${mode}).`,
     };
   }
 
@@ -1519,7 +1560,7 @@ export function ensureWindowsPersistenceTask(options = {}) {
     ok: true,
     action: 'registered',
     mechanism: 'windows-task-scheduler',
-    state: 'Registered',
+    state: afterState === 'Missing' ? 'Registered' : afterState,
     detail: `Registered OS-level persistent Scheduled Task (AtLogon + RestartOnFailure, mode: ${mode}).`,
   };
 }

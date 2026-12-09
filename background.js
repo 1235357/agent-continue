@@ -1,10 +1,10 @@
 import { createTranslator, initializeLanguage, getLanguage } from './i18n.js';
 import runtimeCatalog from './i18n-runtime.js';
-import { discoverBridgeOrigin, originForPort, hostPatternForPort, BRIDGE_HOST_PATTERN_WILDCARD, BRIDGE_PORT_MIN, BRIDGE_PORT_MAX, DEFAULT_BRIDGE_PORT, CACHED_BRIDGE_PORT_KEY } from './bridge-origin.mjs';
 
 const t = createTranslator(runtimeCatalog);
 
 import { DEFAULT_CONFIG, DELIVERY_BEHAVIOR_VERSION, OPTIONAL_SITE_ORIGIN_MAP, normalizeUrl, validateTarget, siteKindFromUrl, isSupportedSiteOrigin, readConfig, inferPromptLanguage, resolvedTakeoverPrompt, currentPrompt, inQuietHours } from './config.js';
+import { DEFAULT_BRIDGE_ORIGIN, discoverBridgeOrigin, getDeclaredBridgeHostPattern, getSupportedBridgePorts } from './bridge-origin.mjs';
 import { pageAction, pageInvocationState, translatePageResult } from './adapter.js';
 import { editorCommit } from './editor-commit.js';
 import { createDeliveryTrace, updateDeliveryTrace, sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
@@ -53,23 +53,8 @@ setupInstallation = bindSetupInstallation(chrome, {
 
 const ALARM_NAME = 'agent-continue-heartbeat';
 const BRIDGE_HEAL_ALARM = 'ac-bridge-heal';
-// Runtime bridge endpoint: the daemon negotiates a fallback loopback port when
-// 39140 is occupied, so self-heal must discover the live port rather than assume it.
-let runtimeBridgeOrigin = 'http://127.0.0.1:39140';
-let runtimeBridgeHostPattern = 'http://127.0.0.1:39140/*';
-const BRIDGE_ORIGIN = runtimeBridgeOrigin;
-const BRIDGE_HOST_PATTERN = runtimeBridgeHostPattern;
-
-async function refreshBridgeEndpoint() {
-  const discovered = await discoverBridgeOrigin({
-    fetchImpl: fetch,
-    storage: chrome.storage?.local,
-    setStorage: obj => chrome.storage?.local?.set?.(obj)?.catch?.(() => undefined),
-  });
-  runtimeBridgeOrigin = discovered.origin;
-  runtimeBridgeHostPattern = discovered.hostPattern;
-  return discovered;
-}
+const BRIDGE_ORIGIN = DEFAULT_BRIDGE_ORIGIN;
+const BRIDGE_HOST_PATTERN = getDeclaredBridgeHostPattern();
 const BRIDGE_HEAL_INTERVAL_MIN = 5;
 const BRIDGE_REPAIR_COOLDOWN_MS = 15 * 60 * 1000;
 let bridgeHealInFlight = false;
@@ -932,18 +917,19 @@ async function runBridgeSelfHealCheck() {
     if (epoch !== bridgeClearEpoch) return;
     const token = typeof stored?.acExtToken === 'string' ? stored.acExtToken.trim() : '';
     if (!token) return;
-    // Re-discover the live port on each health pass (cheap: cached port first).
-    await refreshBridgeEndpoint();
-    if (epoch !== bridgeClearEpoch) return;
     let granted = false;
-    try {
-      const origins = [runtimeBridgeHostPattern, BRIDGE_HOST_PATTERN];
-      granted = (await chrome.permissions?.contains?.({ origins })) === true;
-    } catch { granted = false; }
+    try { granted = (await chrome.permissions?.contains?.({ origins: [getDeclaredBridgeHostPattern()] })) === true; } catch { granted = false; }
     if (epoch !== bridgeClearEpoch || !granted) return;
 
+    let activeBridgeOrigin = BRIDGE_ORIGIN;
+    if (getSupportedBridgePorts().length > 1) {
+      const discovery = await discoverBridgeOrigin();
+      if (epoch !== bridgeClearEpoch) return;
+      activeBridgeOrigin = discovery.origin || BRIDGE_ORIGIN;
+    }
+
     const prevState = stored?.acBridgeHealth?.state || '';
-    const statusRes = await fetch(`${runtimeBridgeOrigin}/ext/status`, {
+    const statusRes = await fetch(`${activeBridgeOrigin}/ext/status`, {
       method: 'GET',
       headers: { 'X-Agent-Continue-Ext-Token': token },
       signal: AbortSignal.timeout(5000),
@@ -1008,7 +994,7 @@ async function runBridgeSelfHealCheck() {
     const lastHealAt = Number(stored?.acBridgeLastHealAt || 0);
     if (Date.now() - lastHealAt >= BRIDGE_REPAIR_COOLDOWN_MS) {
       await chrome.storage?.local?.set?.({ acBridgeLastHealAt: Date.now() }).catch(() => undefined);
-      const repairRes = await fetch(`${runtimeBridgeOrigin}/ext/repair`, {
+      const repairRes = await fetch(`${activeBridgeOrigin}/ext/repair`, {
         method: 'POST',
         headers: { 'X-Agent-Continue-Ext-Token': token },
         signal: AbortSignal.timeout(60000),
@@ -3342,13 +3328,6 @@ async function dispatch(message, sender, version) {
   }
   if (!message || typeof message.type !== 'string') throw fail(t('无效请求。'));
   const ownExtensionPage = chrome.runtime.id && sender.id === chrome.runtime.id && typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
-  // Single-page, fully automatic local connection. No wizard/device page is
-  // ever opened; the popup asks for the one required user gesture and the
-  // background orchestrator handles discovery, pairing, heal and recovery.
-  if (message.type === 'AC_AUTO_CONNECT') {
-    if (!ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
-    return autoConnectOrchestrator({ reason: 'user' });
-  }
   if (['PREPARE_START', 'CANCEL_START', 'START', 'PAUSE', 'RESUME', 'CLEAR_DATA', 'SAVE_DRAFT', 'SAVE_TEMPLATES', 'SYNC_OPTIONAL_SITE_SCRIPTS'].includes(message.type) && !ownExtensionPage) throw fail(t('此操作只能从扩展控制面板发起。'));
   /* @cws-device-start */
   if (message.type === 'ACTIVITY_DIAGNOSTIC') {
@@ -3741,83 +3720,13 @@ chrome.commands.onCommand.addListener(command => {
   });
 });
 
-// One page only. Authorization, diagnostics, CLI/doctor checks, tunnelling,
-// login recovery, runtime repair, multi-account state and advanced settings are
-// all activated in the background. The user never sees a separate device or
-// connect page; the full trail is visible only in the Logs tab.
-const AUTO_INSTALL_PS1_URL = 'https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1';
-
-function generateAutoPairCode() {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function buildAutoInstallCommand(pairCode, baseUrl = '') {
-  const url = (typeof baseUrl === 'string' && /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(baseUrl))
-    ? `${baseUrl}/install-bridge.ps1` : AUTO_INSTALL_PS1_URL;
-  return `powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairCode}';irm ${url}|iex}catch{''+$_|tee ~\\ac.log;pause}"`;
-}
-
-async function autoConnectOrchestrator({ reason = 'user' } = {}) {
-  const trail = [];
-  const mark = async (message, code) => {
-    trail.push({ at: Date.now(), message });
-    try { await logEvent('bridge-auto', message, code ? { code, trigger: reason } : null); } catch { /* logs are best effort */ }
-  };
-  try {
-    let permitted = false;
-    try { permitted = (await chrome.permissions.contains({ origins: [BRIDGE_HOST_PATTERN_WILDCARD] })) === true; } catch { /* ignore */ }
-    await mark(permitted ? t('本机连接权限已就绪，后台自动接管。') : t('本机连接权限尚未授予，请在唯一页面点一次「一键打通」。'),
-      permitted ? 'bridge-healthy' : 'bridge-degraded');
-
-    const discovered = await refreshBridgeEndpoint();
-    await mark(t(`本机连接器端口已自动发现：${discovered.port}（回退端口自动协商）。`), 'bridge-healthy');
-
-    let ready = false;
-    try {
-      const res = await fetch(`${runtimeBridgeOrigin}/readyz`, { signal: AbortSignal.timeout(1500) });
-      ready = res.ok;
-    } catch { /* not installed yet */ }
-    await mark(ready ? t('本机连接器已就绪。') : t('本机连接器尚未安装或未响应。'),
-      ready ? 'bridge-healthy' : 'bridge-unreachable');
-
-    const stored = await chrome.storage.local.get(['acExtToken', 'acPairCode', 'acPairCreatedAt', 'acInstallBaseUrl']).catch(() => ({}));
-    let paired = typeof stored?.acExtToken === 'string' && stored.acExtToken.trim().length > 0;
-    let pairCode = null;
-    let installCommand = null;
-    if (paired) {
-      await mark(t('已自动恢复既有配对凭据。'), 'bridge-healthy');
-    } else {
-      const fresh = typeof stored?.acPairCode === 'string' && stored.acPairCode
-        && Number.isFinite(Number(stored.acPairCreatedAt))
-        && Date.now() - Number(stored.acPairCreatedAt) < 30 * 60 * 1000 ? stored.acPairCode : null;
-      pairCode = fresh || generateAutoPairCode();
-      if (!fresh) await chrome.storage.local.set({ acPairCode: pairCode, acPairCreatedAt: Date.now() }).catch(() => undefined);
-      installCommand = buildAutoInstallCommand(pairCode, stored?.acInstallBaseUrl);
-      await mark(t('已自动生成配对码与一键安装命令（后台自动配对）。'), 'bridge-degraded');
-    }
-
-    void scheduleAndRunBridgeHealIfPaired();
-    await mark(t('后台自愈 / Doctor 体检 / 隧道 / 登录后恢复 / 运行时修复已自动激活。'), 'bridge-repaired');
-    return {
-      ok: true, permitted, paired, ready,
-      origin: runtimeBridgeOrigin, port: discovered.port,
-      pairCode, installCommand, trail,
-    };
-  } catch (error) {
-    await mark(t('后台自动编排遇到错误，详情已写入日志。'), 'bridge-repair-failed');
-    return { ok: false, error: String(error?.message || error || 'unknown'), trail };
-  }
-}
-
 chrome.runtime.onInstalled?.addListener?.(details => {
   ensureInitialized().then(async () => {
+    if (details?.reason === 'install') {
+      chrome.tabs?.create?.({ url: chrome.runtime.getURL('connect.html') })?.catch?.(() => undefined);
+    }
     void scheduleAndRunBridgeHealIfPaired();
     await syncOptionalSiteContentScripts({ injectAllGrantedTabs: true });
-    void autoConnectOrchestrator({ reason: 'startup' });
   }).catch(() => undefined);
 });
 chrome.permissions?.onAdded?.addListener?.(() => {

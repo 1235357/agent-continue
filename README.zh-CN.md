@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.3.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.4.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -34,9 +34,10 @@
 ---
 
 > [!TIP]
-> **v5.3.0 — `op7418/dsh-guizang-design` 瑞士工作室设计语言精修版（多强调色板 + 动态 ASCII Metaball 画布 + 216px 控制台）：**
-> 1. **告别单调、让瑞士色彩精准落在每一处细节**：延续画廊级纸白/石墨浅深双色底板，接入可交互的 **4 套瑞士高对比强调色板**（克莱因蓝 `#002FA7` · 安全橙 `#FF6B35` · 柠檬绿 `#C5E803` · 柠檬黄 `#FFD500`）、**四象限包豪斯品牌徽标**、**8×8px 语义色块**、**1.5px 几何图标**与全离线 **5 球 ASCII Metaball 字符画布**（`connect.html` 四平台横幅、弹窗运行态主视觉与本机控制台 2×2 能力横幅）。
-> 2. **工作台结构与安全护栏同步升级**：本地 Windows 控制台 `/ui` 升级为 **216px 固定左栏 + 内容主区**、修复英文首屏与急停安全橙标识、为 `/oauth/authorize` 补充 CSP / `X-Frame-Options: DENY` / `nosniff` 响应头，同时完整保留 **v5.2.0** 的全链路脱敏诊断日志闭环、`Win+R` 失败留痕与 `--cws-pure` 合规边界。
+> **v5.4.0 — 全新电脑端口自动避让 (`39140..39150`) + 非管理员静默开机常驻 + 三端统一纯洁解压包：**
+> 在 **v5.3.0** 瑞士工作室设计语言与 **v5.2.0** 全链路脱敏日志闭环基础上，**v5.4.0** 彻底解决新机 `Win+R` 实装常见障碍：
+> 1. **端口占满自动顺延 & 连接器身份校验**：若默认 `39140` 已被本机其他软件占用，守护桥自动顺延绑定 `39140..39150` 空闲端口并写入 `bridge-port.json`；扩展通过 [`bridge-origin.mjs`](https://github.com/1235357/agent-continue/blob/main/bridge-origin.mjs) 校验 `/ext/hello` 响应体，不会被无关软件误判或卡死。
+> 2. **非管理员静默开机自启 + 无密钥解压配对 + 三端零报错加载**：普通 Windows 用户安装不再触发红色 `Register-ScheduledTask Access is denied` 报错（安静采用 Current-User Startup 快捷方式常驻）；同时允许解压版 Chromium (`chrome-extension://[a-p]{32}`) 与 Firefox (`moz-extension://`) 独立按源绑定配对，并在 [`agent-continue-5.4.0.zip`](https://github.com/1235357/agent-continue/blob/main/LOAD-UNPACKED.md) 中默认提供纯 Chromium `manifest.json`、附带 [`scripts/switch-manifest.mjs`](https://github.com/1235357/agent-continue/blob/main/scripts/switch-manifest.mjs) 一键切换 Firefox 临时扩展模式。
 
 ---
 
@@ -90,7 +91,7 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-5.3.0.zip`（Chrome / Edge / Firefox 三端统一解压安装） | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.3.0.zip` |
+| **交付产物** | `agent-continue-5.4.0.zip`（Chrome / Edge / Firefox 三端统一解压安装） | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.4.0.zip` |
 | **ChatGPT / Your Dot / 按需 Gemini & Claude 定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |
@@ -113,7 +114,7 @@ flowchart LR
 3. **在 AI 助手完成连接** — 默认保留在 **ChatGPT / Dot**（开发者模式 → Create → Tunnel 保存即可），也可切换到 **Google Gemini**（Connectors → + Custom → Connect to an MCP server，Additional settings 留空直接 Next 并输入 Operator PIN）、**Anthropic Claude** 或 **DeepSeek · Kimi · GLM · MiniMax**（CLI/API/Agent 客户端 `mcpServers` Bearer JSON 配置；其网页版聊天框通常不提供自定义远程 MCP 弹窗）。详见 [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md)。
 
 ### 1. 安装定时续发扩展（Chrome / Edge）
-- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载唯一统一的开发者解压安装包 `agent-continue-5.3.0.zip`（同时兼容 Chrome、Edge 与 Firefox），搭配其余 3 个守护桥引导文件（`agent-continue-windows-bridge.zip`、`install-bridge.ps1`、`SHA256SUMS`）即可开箱即用。
+- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载唯一统一的开发者解压安装包 `agent-continue-5.4.0.zip`（同时兼容 Chrome、Edge 与 Firefox，见 [`LOAD-UNPACKED.md`](https://github.com/1235357/agent-continue/blob/main/LOAD-UNPACKED.md) 与 `node scripts/switch-manifest.mjs firefox`），搭配其余 3 个守护桥引导文件（`agent-continue-windows-bridge.zip`、`install-bridge.ps1`、`SHA256SUMS`）即可开箱即用。
 - 打开任意 `chatgpt.com` 对话或 Your Dot 标签页（或点击控制台 / `connect.html` 授权访问 Google Gemini 与 Claude 后绑定已有 `/app/<id>` 或 `/chat/<id>` 会话），输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
 
 ### 2. 全新 Windows 电脑免 Git 一行直装（默认 OpenAI 官方托管）

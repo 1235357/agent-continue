@@ -5,13 +5,6 @@ import path from 'node:path';
 export const CWS_EXTENSION_ID = 'jgjoeiidbnpmgbbhhmphicehbcdgbhga';
 export const DEV_EXTENSION_ID = 'kpjgmkakklpdhjmbfahlkffgkcphebkc';
 export const MOZ_EXTENSION_ORIGIN_RE = /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// A "Load unpacked" Chromium extension without a manifest "key" gets an id
-// derived from its absolute directory path: 32 chars in the a..p alphabet.
-// That id is different on every machine and folder, so the published CWS/DEV
-// ids below cannot cover it. Treat any well-formed unpacked id as a *pairing
-// candidate* only: /ext/hello discloses no secret and /ext/pair still requires
-// the single-use 256-bit pair code that the user copied from the extension.
-// Every other /ext/* endpoint requires a token bound to that exact origin.
 export const UNPACKED_EXTENSION_ORIGIN_RE = /^chrome-extension:\/\/[a-p]{32}$/;
 export const ALLOWED_EXTENSION_ORIGINS = Object.freeze([
   `chrome-extension://${CWS_EXTENSION_ID}`,
@@ -117,16 +110,13 @@ export function createExtensionPairing(options = {}) {
     : ALLOWED_EXTENSION_ORIGINS;
   const pairingPath = path.join(dataDir, PAIRING_FILENAME);
   const tokensPath = path.join(dataDir, TOKENS_FILENAME);
+  const MAX_PAIR_ATTEMPTS = 10;
+  const pairFailureCounts = new Map();
 
   function isAllowedOrigin(origin) {
     if (typeof origin !== 'string' || !origin.trim()) return false;
     const clean = origin.trim();
     if (loadAllowedExtensionOrigins(dataDir, baseOrigins).has(clean)) return true;
-    // Firefox (random moz-extension:// UUID) and keyless "Load unpacked"
-    // Chromium builds (path-derived [a-p]{32} id) are trusted only after a
-    // successful pair-code exchange has bound a token to that exact origin.
-    // This mirrors the pre-existing Firefox rule, so the token endpoints stay
-    // just as strict as before.
     return (MOZ_EXTENSION_ORIGIN_RE.test(clean) || UNPACKED_EXTENSION_ORIGIN_RE.test(clean))
       && readTokenRecords().some(item => item.origin === clean);
   }
@@ -134,12 +124,7 @@ export function createExtensionPairing(options = {}) {
   function isAllowedPairingOrigin(origin) {
     if (typeof origin !== 'string' || !origin.trim()) return false;
     const clean = origin.trim();
-    // Pairing bootstrap is safe to expose to any well-formed unpacked origin:
-    // /ext/hello leaks no secret, and /ext/pair still requires the single-use
-    // pair code that only the user's own extension displayed and copied.
-    return isAllowedOrigin(clean)
-      || MOZ_EXTENSION_ORIGIN_RE.test(clean)
-      || UNPACKED_EXTENSION_ORIGIN_RE.test(clean);
+    return isAllowedOrigin(clean) || MOZ_EXTENSION_ORIGIN_RE.test(clean) || UNPACKED_EXTENSION_ORIGIN_RE.test(clean);
   }
 
   function readActivePairing() {
@@ -192,10 +177,23 @@ export function createExtensionPairing(options = {}) {
     }
     const candidateHash = hashSecretSha256(cleanCode);
     if (!timingSafeEqualHex(candidateHash, active.codeSha256)) {
+      const fails = (pairFailureCounts.get(active.codeSha256) || 0) + 1;
+      pairFailureCounts.set(active.codeSha256, fails);
+      if (fails >= MAX_PAIR_ATTEMPTS) {
+        pairFailureCounts.delete(active.codeSha256);
+        try { fs.unlinkSync(pairingPath); } catch { /* ignore */ }
+      }
       return { ok: false, error: 'invalid_or_expired_pair_code' };
     }
-    // Single-use: consume pairing file synchronously before issuing token
-    try { fs.unlinkSync(pairingPath); } catch { /* ignore if racing */ }
+    pairFailureCounts.delete(active.codeSha256);
+    // Single-use: consume pairing file synchronously before issuing token (fail closed if locked/unremovable)
+    try {
+      fs.unlinkSync(pairingPath);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        return { ok: false, error: 'pairing_consume_failed' };
+      }
+    }
 
     const token = crypto.randomBytes(32).toString('hex');
     const tokenSha256 = hashSecretSha256(token);

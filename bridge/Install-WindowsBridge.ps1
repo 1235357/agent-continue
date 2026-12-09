@@ -46,8 +46,19 @@ if ($Uninstall) {
   Write-Host 'Uninstalling Agent Continue Windows Bridge persistence...'
   Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+  try {
+    $escapedDir = [Regex]::Escape($InstallDir)
+    Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='powershell.exe' OR Name='wscript.exe'" -ErrorAction SilentlyContinue |
+      Where-Object {
+        ($_.CommandLine -match 'windows-bridge-cli\.mjs' -or $_.CommandLine -match 'AgentContinueBridgeTray\.ps1') -and
+        ($_.CommandLine -match ($escapedDir + '(?=\\|"|\s|$)'))
+      } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  } catch { }
   Remove-Item -LiteralPath $trayShortcut -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $daemonShortcut -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $legacyOfficialShortcut -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $InstallDir 'bridge-port.json') -Force -ErrorAction SilentlyContinue
   Write-Host "Removed startup persistence. User data in $InstallDir was preserved."
   exit 0
 }
@@ -179,7 +190,10 @@ foreach ($file in $bridgeFiles) {
   if (-not (Test-Path -LiteralPath $srcPath)) {
     throw "Required Windows Bridge runtime file missing from bundle: $srcPath"
   }
-  Copy-Item -LiteralPath $srcPath -Destination (Join-Path $bridgeDst $file) -Force
+  $dstPath = Join-Path $bridgeDst $file
+  if (-not [IO.Path]::GetFullPath($srcPath).Equals([IO.Path]::GetFullPath($dstPath), [StringComparison]::OrdinalIgnoreCase)) {
+    Copy-Item -LiteralPath $srcPath -Destination $dstPath -Force
+  }
 }
 $mcpSrc = Join-Path $repoRoot 'native\desktop-commander\windows-full-mcp.mjs'
 if (-not (Test-Path -LiteralPath $mcpSrc)) {
@@ -188,7 +202,10 @@ if (-not (Test-Path -LiteralPath $mcpSrc)) {
 if (-not (Test-Path -LiteralPath $mcpSrc)) {
   throw "Required Windows MCP runtime missing: $mcpSrc"
 }
-Copy-Item -LiteralPath $mcpSrc -Destination (Join-Path $mcpDst 'windows-full-mcp.mjs') -Force
+$mcpDstPath = Join-Path $mcpDst 'windows-full-mcp.mjs'
+if (-not [IO.Path]::GetFullPath($mcpSrc).Equals([IO.Path]::GetFullPath($mcpDstPath), [StringComparison]::OrdinalIgnoreCase)) {
+  Copy-Item -LiteralPath $mcpSrc -Destination $mcpDstPath -Force
+}
 Write-BridgeInstallLog "Synced $($bridgeFiles.Count) bridge files and windows-full-mcp.mjs into $appDir"
 
 $effectiveMode = if ($Mode -eq 'auto') { 'openai' } else { $Mode }
@@ -221,13 +238,12 @@ if ($effectivePair.Length -ge 16) {
   } | ConvertTo-Json -Compress) + "`n"
   $pairingPath = Join-Path $InstallDir 'extension-pairing.json'
   [System.IO.File]::WriteAllText($pairingPath, $pairingJson, [System.Text.UTF8Encoding]::new($false))
+  $env:AC_PAIR = $null
   Write-Host 'Wrote one-time browser extension pairing challenge (SHA-256 hash only).'
   Write-BridgeInstallLog 'Wrote extension-pairing.json pairing challenge.'
 }
+$env:AC_PAIR = $null
 
-# 2. Register OS-level persistent Windows Scheduled Task (AtLogOn + optional AtStartup when elevated + infinite RestartOnFailure)
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-$taskRegistered = $false
 function New-BridgeStartupShortcut {
   $wsh = New-Object -ComObject WScript.Shell
   $sc = $wsh.CreateShortcut($daemonShortcut)
@@ -238,20 +254,74 @@ function New-BridgeStartupShortcut {
   $sc.Save()
   Write-Host "Registered Startup Folder persistence: $daemonShortcut"
 }
+
+function Register-BridgeTrayShortcut {
+  param([int]$LivePort)
+  if ($NoTray) { return $null }
+  $trayScript = Join-Path $bridgeDst 'AgentContinueBridgeTray.ps1'
+  $trayEngine = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $trayArgs = '//B //NoLogo "{0}" "{1}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{2}" -Port {3} -DataDir "{4}"' -f $hiddenLauncher,$trayEngine,$trayScript,$LivePort,$InstallDir
+  if (-not $NoPersist) {
+    $wsh = New-Object -ComObject WScript.Shell
+    $sc = $wsh.CreateShortcut($trayShortcut)
+    $sc.TargetPath = $wscriptExe
+    $sc.Arguments = $trayArgs
+    $sc.WorkingDirectory = $InstallDir
+    $sc.WindowStyle = 7
+    $sc.Save()
+    Write-Host "Registered System Tray auto-start: $trayShortcut"
+  }
+  return $trayArgs
+}
+
+function Get-BridgeReadyOnRange {
+  param([string]$DataDir, [int]$From, [int]$To, [int]$Rounds)
+  $portFile = Join-Path $DataDir 'bridge-port.json'
+  $tokFile = Join-Path $DataDir 'local-control-token.txt'
+  for ($r = 0; $r -lt $Rounds; $r++) {
+    $candidates = @($From..$To)
+    if (Test-Path -LiteralPath $portFile) {
+      try {
+        $pf = Get-Content -LiteralPath $portFile -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+        if ($pf -and $pf.port -ge $From -and $pf.port -le $To) {
+          $candidates = @([int]$pf.port) + @($candidates | Where-Object { $_ -ne [int]$pf.port })
+        }
+      } catch { }
+    }
+    $localToken = ''
+    if (Test-Path -LiteralPath $tokFile) {
+      try { $localToken = (Get-Content -LiteralPath $tokFile -Raw -ErrorAction SilentlyContinue).Trim() } catch { $localToken = '' }
+    }
+    foreach ($p in $candidates) {
+      try {
+        $probe = Invoke-RestMethod -Uri "http://127.0.0.1:$p/readyz" -TimeoutSec 2
+        if ($probe -and $probe.ok -and $probe.bridge -eq $true -and [int]$probe.port -eq $p) {
+          if ($localToken) {
+            $authProbe = Invoke-RestMethod -Uri "http://127.0.0.1:$p/api/status" -Headers @{ 'X-Bridge-Local-Token' = $localToken } -TimeoutSec 2
+            if ($authProbe -and $authProbe.ok) { return @{ port = $p; data = $probe } }
+          } else {
+            return @{ port = $p; data = $probe }
+          }
+        }
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 400
+  }
+  return $null
+}
+
+# 2. Register OS-level persistent Windows Scheduled Task (or silent HKCU Startup shortcut when non-admin)
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$taskRegistered = $false
 if (-not $NoPersist) {
   if (-not $isAdmin) {
-    # Non-elevated sessions cannot register some scheduled-task scopes. Skip the
-    # call entirely so the user never sees a scary red "Access is denied" stack;
-    # the Startup-folder shortcut gives equivalent AtLogOn persistence with no UAC.
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
     New-BridgeStartupShortcut
-    Write-BridgeInstallLog "Non-elevated session; using Startup shortcut persistence (no Scheduled Task attempt, no UAC prompt)."
+    Write-BridgeInstallLog 'Non-elevated session; registered HKCU Startup shortcut silently without UAC or ScheduledTask errors.'
   } else {
     try {
       $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $daemonArgs -WorkingDirectory $InstallDir
-      $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
-      if ($isAdmin) {
-        $triggers += (New-ScheduledTaskTrigger -AtStartup)
-      }
+      $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), (New-ScheduledTaskTrigger -AtStartup))
       $settings = New-ScheduledTaskSettingsSet `
         -AllowStartIfOnBatteries `
         -DontStopIfGoingOnBatteries `
@@ -262,6 +332,7 @@ if (-not $NoPersist) {
         -MultipleInstances IgnoreNew
       Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings -Force -ErrorAction Stop | Out-Null
       $taskRegistered = $true
+      Remove-Item -LiteralPath $daemonShortcut -Force -ErrorAction SilentlyContinue
       $scopeLabel = 'AtStartup + AtLogOn + RestartOnFailure'
       Write-Host "Registered OS-level Windows Scheduled Task '$taskName' ($scopeLabel, mode: $effectiveMode)."
       Write-BridgeInstallLog "Registered Scheduled Task '$taskName' ($scopeLabel, mode=$effectiveMode)"
@@ -272,56 +343,42 @@ if (-not $NoPersist) {
   }
 
   # Avoid split-brain duplicate tunnel-client launches on reboot when Bridge Daemon supervises OpenAI Official Tunnel
-  if ($taskRegistered -and $effectiveMode -eq 'openai' -and (Test-Path -LiteralPath $legacyOfficialShortcut)) {
+  if ($effectiveMode -eq 'openai' -and (Test-Path -LiteralPath $legacyOfficialShortcut)) {
     Remove-Item -LiteralPath $legacyOfficialShortcut -Force -ErrorAction SilentlyContinue
-    Write-Host 'Consolidated legacy one-shot Startup shortcut into unified OS-level Bridge Watchdog.'
+    Write-Host 'Consolidated legacy one-shot Startup shortcut into unified Bridge Watchdog.'
   }
 
-  if (-not $NoTray) {
-    $trayScript = Join-Path $bridgeDst 'AgentContinueBridgeTray.ps1'
-    $trayEngine = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $trayArgs = '//B //NoLogo "{0}" "{1}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{2}" -Port {3} -DataDir "{4}"' -f $hiddenLauncher,$trayEngine,$trayScript,$Port,$InstallDir
-    $wsh = New-Object -ComObject WScript.Shell
-    $sc = $wsh.CreateShortcut($trayShortcut)
-    $sc.TargetPath = $wscriptExe
-    $sc.Arguments = $trayArgs
-    $sc.WorkingDirectory = $InstallDir
-    $sc.WindowStyle = 7
-    $sc.Save()
-    Write-Host "Registered System Tray auto-start: $trayShortcut"
-  }
+  [void](Register-BridgeTrayShortcut -LivePort $Port)
 } else {
   Write-BridgeInstallLog 'Skipped OS persistence registration (-NoPersist).'
 }
 
-function Get-BridgeReadyOnRange {
-  param([int]$From, [int]$To, [int]$Rounds)
-  for ($r = 0; $r -lt $Rounds; $r++) {
-    foreach ($p in $From..$To) {
+if (-not $NoStart) {
+  # Restart cleanly if an older daemon instance for this dataDir is currently running
+  try {
+    $priorLivePort = $Port
+    $portJsonPath = Join-Path $InstallDir 'bridge-port.json'
+    if (Test-Path -LiteralPath $portJsonPath) {
       try {
-        $probe = Invoke-RestMethod -Uri "http://127.0.0.1:$p/readyz" -TimeoutSec 2
-        if ($probe.ok) { return @{ port = $p; data = $probe } }
+        $pfOld = Get-Content -LiteralPath $portJsonPath -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+        if ($pfOld -and $pfOld.port -ge 1024 -and $pfOld.port -le 65535) { $priorLivePort = [int]$pfOld.port }
       } catch { }
     }
-    Start-Sleep -Milliseconds 400
-  }
-  return $null
-}
-
-if (-not $NoStart) {
-  # Restart cleanly if an older daemon instance is currently bound to a port in
-  # our negotiation window (handles VBS-quoted args!). We scan the whole window
-  # because a previous run may have fallen back off the preferred port.
-  try {
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    $escapedDir = [Regex]::Escape($InstallDir)
+    $defaultInstallDir = Join-Path $env:LOCALAPPDATA 'AgentContinueBridge'
+    $isDefaultInstall = [IO.Path]::GetFullPath($InstallDir).Equals([IO.Path]::GetFullPath($defaultInstallDir), [StringComparison]::OrdinalIgnoreCase)
     Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='wscript.exe'" -ErrorAction SilentlyContinue |
       Where-Object {
-        $_.CommandLine -match 'windows-bridge-cli\.mjs' -and
-        $_.CommandLine -match '(?i)--port\s+3914\d'
+        $_.CommandLine -match 'windows-bridge-cli\.mjs' -and (
+          ($_.CommandLine -match ($escapedDir + '(?=\\|"|\s|$)')) -or
+          ($isDefaultInstall -and -not ($_.CommandLine -match '--data-dir'))
+        )
       } |
       ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    for ($w = 0; $w -lt 10; $w++) {
-      $busy = 39140..39150 | Where-Object { Get-NetTCPConnection -LocalPort $_ -State Listen -ErrorAction SilentlyContinue }
+    $waitPorts = @($Port, $priorLivePort) | Select-Object -Unique
+    for ($w = 0; $w -lt 12; $w++) {
+      $busy = Get-NetTCPConnection -LocalPort $waitPorts -State Listen -ErrorAction SilentlyContinue
       if (-not $busy) { break }
       Start-Sleep -Milliseconds 300
     }
@@ -335,31 +392,24 @@ if (-not $NoStart) {
     Write-BridgeInstallLog 'Started Bridge daemon directly via wscript.exe'
   }
 
-  # The daemon negotiates its own port (39140..39150) if the preferred one is held
-  # by another local process. Discover whichever port actually came up.
-  $found = Get-BridgeReadyOnRange -From 39140 -To 39150 -Rounds 6
-  if ($found) { $Port = $found.port; $ready = $found.data } else { $ready = $null }
+  $maxRangeEnd = $Port + 10
+  $readyInfo = Get-BridgeReadyOnRange -DataDir $InstallDir -From $Port -To $maxRangeEnd -Rounds 14
 
-  if (-not ($ready -and $ready.ok) -and $taskRegistered) {
-    Write-BridgeInstallLog 'Scheduled Task did not respond on /readyz within 5s; falling back to direct wscript.exe launch.' 'WARN'
+  if (-not $readyInfo -and $taskRegistered) {
+    Write-BridgeInstallLog 'Scheduled Task did not respond on /readyz within 6s; stopping task and falling back to direct wscript.exe launch.' 'WARN'
+    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
     Start-Process -FilePath $wscriptExe -ArgumentList $daemonArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
-    $found = Get-BridgeReadyOnRange -From 39140 -To 39150 -Rounds 8
-    if ($found) { $Port = $found.port; $ready = $found.data }
+    $readyInfo = Get-BridgeReadyOnRange -DataDir $InstallDir -From $Port -To $maxRangeEnd -Rounds 16
   }
 
-  if ($ready -and $ready.ok) {
-    # Persist the negotiated port so the browser extension can discover it without
-    # guessing. This file is non-secret; only the loopback port number is stored.
-    try {
-      $portFile = Join-Path $InstallDir 'bridge-port.json'
-      [System.IO.File]::WriteAllText($portFile, ((@{ port = $Port; updatedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress) + "`n"), [System.Text.UTF8Encoding]::new($false))
-    } catch { }
-  }
+  $actualPort = if ($readyInfo) { [int]$readyInfo.port } else { $Port }
+  $ready = if ($readyInfo) { $readyInfo.data } else { $null }
 
   if (-not ($ready -and $ready.ok)) {
     $syntaxOut = ''
     try { $syntaxOut = (& $nodeExe --check $cliEntry 2>&1 | Out-String).Trim() } catch { $syntaxOut = $_.Exception.Message }
-    Write-BridgeInstallLog "Daemon failed to respond on /readyz within 12s. node --check output: $syntaxOut" 'ERROR'
+    Write-BridgeInstallLog "Daemon failed to respond on 127.0.0.1:${Port}..${maxRangeEnd}/readyz within timeout. node --check output: $syntaxOut" 'ERROR'
     $daemonLogPath = Join-Path $InstallDir 'daemon.log'
     $lastDaemonLine = ''
     if (Test-Path -LiteralPath $daemonLogPath) {
@@ -375,14 +425,15 @@ if (-not $NoStart) {
       } catch { }
     }
     $extraDetail = if ($lastDaemonLine) { " Last daemon log: $lastDaemonLine" } elseif ($syntaxOut) { " Check output: $syntaxOut" } else { '' }
-    throw "Windows Bridge daemon failed to listen on http://127.0.0.1:$Port/readyz within 12s.$extraDetail Check $installLogPath"
+    throw "Windows Bridge daemon failed to listen on http://127.0.0.1:${Port}..${maxRangeEnd}/readyz.$extraDetail Check $installLogPath"
   }
-  Write-BridgeInstallLog "Bridge /readyz healthy on port $Port (mode=$($ready.tunnelMode))"
+  Write-BridgeInstallLog "Bridge /readyz healthy on port $actualPort (mode=$($ready.tunnelMode))"
+  $trayArgs = Register-BridgeTrayShortcut -LivePort $actualPort
 
   # 3. Auto-run unified One-Click Setup when not browser Step 1
   if (-not $SkipOneClick) {
     try {
-      $ocArgs = @($cliEntry, 'one-click', '--port', "$Port", '--data-dir', $InstallDir, '--profile', $OpenAIProfile, '--skip-persistence')
+      $ocArgs = @($cliEntry, 'one-click', '--port', "$actualPort", '--data-dir', $InstallDir, '--profile', $OpenAIProfile, '--skip-persistence')
       if ($TunnelId) { $ocArgs += @('--tunnel-id', $TunnelId) }
       if ($ApiKey) { $ocArgs += @('--api-key', $ApiKey) }
       Write-Host 'Running integrated One-Click Setup, Official tunnel-client check, 26-tool MCP & Doctor...'
@@ -396,13 +447,13 @@ if (-not $NoStart) {
 
   Write-Host ''
   Write-Host '=== Agent Continue Windows Bridge Installed & Running ==='
-  Write-Host "Local Control Panel: http://127.0.0.1:$Port/ui"
+  Write-Host "Local Control Panel: http://127.0.0.1:$actualPort/ui"
   if ($ready) {
     Write-Host "Tunnel Mode:         $($ready.tunnelMode)"
     Write-Host "MCP Endpoint URL:    $($ready.mcpUrl)"
   }
   Write-Host "Operator PIN file:   $(Join-Path $InstallDir 'operator-pin.txt')"
-  if (-not $NoTray) {
+  if (-not $NoTray -and $trayArgs) {
     $existingTray = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
       Where-Object { $_.CommandLine -match 'AgentContinueBridgeTray\.ps1' }
     if (-not $existingTray) {
@@ -410,6 +461,6 @@ if (-not $NoStart) {
     }
   }
   if (-not $NoOpenBrowser -and [Environment]::UserInteractive -and $ready) {
-    try { Start-Process "http://127.0.0.1:$Port/ui" } catch { }
+    try { Start-Process "http://127.0.0.1:$actualPort/ui" } catch { }
   }
 }

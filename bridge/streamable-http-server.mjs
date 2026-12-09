@@ -18,7 +18,7 @@ import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing, writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, discoverOfficialProfiles, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '5.3.0';
+const BRIDGE_VERSION = '5.4.0';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
@@ -1634,6 +1634,10 @@ export function createStreamableHttpBridge(options = {}) {
       .rail-nav-list { grid-template-columns: 1fr; }
       .cap-canvas { flex-basis: 72px; width: 72px; }
     }
+    @media (prefers-reduced-motion: reduce) {
+      .cap-banner, button { transition: none !important; }
+      .cap-banner:hover:not(:disabled) { transform: none; }
+    }
   </style>
 </head>
 <body>
@@ -1643,7 +1647,7 @@ export function createStreamableHttpBridge(options = {}) {
         <div class="brand">
           <div class="brand-mark" aria-hidden="true"><span class="bm-q bm-1"></span><span class="bm-q bm-2"></span><span class="bm-q bm-3"></span><span class="bm-q bm-4"></span></div>
           <div>
-            <span class="eyebrow" data-i18n="eyebrow">BRIDGE · V5.3.0</span>
+            <span class="eyebrow" data-i18n="eyebrow">BRIDGE · V5.4.0</span>
             <h1 data-i18n="title">Agent Continue</h1>
           </div>
         </div>
@@ -1680,7 +1684,7 @@ export function createStreamableHttpBridge(options = {}) {
             <h2 data-i18n="heroTitle">One-Click Setup, Doctor &amp; Auto-Heal</h2>
             <p class="hero-desc" data-i18n="heroDesc">Verifies the environment, installs or updates tunnel-client, configures the 26-tool MCP and startup task, and runs official doctor checks.</p>
           </div>
-          <span class="hero-tag">WINDOWS · V5.3.0</span>
+          <span class="hero-tag">WINDOWS · V5.4.0</span>
         </div>
 
         <div class="meta-strip">
@@ -1897,7 +1901,7 @@ export function createStreamableHttpBridge(options = {}) {
 
     const I18N = {
       zh: {
-        eyebrow: '控制桥 · V5.3.0',
+        eyebrow: '控制桥 · V5.4.0',
         title: 'Agent Continue',
         subtitle: 'OpenAI 官方托管隧道 · 26 工具 Windows / SSH / Computer Use MCP · 开机常驻自愈',
         navOverview: '概览与自愈',
@@ -1964,7 +1968,7 @@ export function createStreamableHttpBridge(options = {}) {
         themeToLight: '浅色',
       },
       en: {
-        eyebrow: 'BRIDGE · V5.3.0',
+        eyebrow: 'BRIDGE · V5.4.0',
         title: 'Agent Continue',
         subtitle: 'OpenAI Official Tunnel · 26-Tool Windows / SSH / Computer Use MCP · Reboot Watchdog',
         navOverview: 'Overview & Auto-Heal',
@@ -2328,7 +2332,7 @@ export function createStreamableHttpBridge(options = {}) {
       const d = logsData || currentLogs || {};
       const s = currentStatus || {};
       const lines = [
-        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.3.0'),
+        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.4.0'),
         'Generated: ' + String(d.generatedAt || new Date().toISOString()),
         'Mode: ' + String(d.tunnelMode || s.tunnelMode || '--') + ' | Ready: ' + String(Boolean(d.tunnelHealth?.ready ?? s.tunnelHealth?.ready)),
         'Runtime: Node ' + String(d.runtime?.nodeVersion || '--') + ' · PID ' + String(d.runtime?.pid || '--') + ' · Uptime ' + String(d.runtime?.uptimeSec ?? '--') + 's',
@@ -2579,7 +2583,8 @@ export function createStreamableHttpBridge(options = {}) {
       }
       const target = document.getElementById(targetId);
       if (target && typeof target.scrollIntoView === 'function') {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
       }
     }
 
@@ -2915,7 +2920,10 @@ export function createStreamableHttpBridge(options = {}) {
       if (pathname === '/readyz') {
         return sendJson(res, 200, {
           ok: true,
+          bridge: true,
+          version: options.version ?? BRIDGE_VERSION,
           ready: true,
+          port: boundPort,
           paused: security.isPaused(),
           tools: security.isPaused() ? 0 : (security.getState().computerUseEnabled ? 26 : 18),
           tunnelMode,
@@ -3072,19 +3080,15 @@ export function createStreamableHttpBridge(options = {}) {
       applyPublicEndpointState(nextState);
     },
     async start() {
-      // Port negotiation: if the preferred loopback port is already held by another
-      // local process (e.g. another agent host on the same machine), walk a small
-      // candidate window instead of aborting the whole install with EADDRINUSE.
-      // The actual bound port is published via getPort()/start() result and persisted
-      // by the CLI into bridge-config.json, which the installer and extension read.
-      const maxAttempts = 11; // 39140 .. 39150
+      const requestedPort = Number(port);
+      const maxAttempts = Number.isInteger(requestedPort) && requestedPort > 0 ? 11 : 1;
       let attempt = 0;
-      while (true) {
-        const candidatePort = Number(port) + attempt;
+      while (attempt < maxAttempts) {
+        const candidatePort = Number.isInteger(requestedPort) && requestedPort > 0 ? requestedPort + attempt : port;
         const bound = await new Promise((resolve, reject) => {
           const onError = (err) => {
             server.off('listening', onListening);
-            if (err && err.code === 'EADDRINUSE' && attempt < maxAttempts - 1) {
+            if (err && (err.code === 'EADDRINUSE' || err.code === 'EACCES') && attempt < maxAttempts - 1) {
               resolve(false);
             } else {
               reject(err);
@@ -3092,26 +3096,20 @@ export function createStreamableHttpBridge(options = {}) {
           };
           const onListening = () => {
             server.off('error', onError);
+            const addr = server.address();
+            if (addr && typeof addr === 'object') boundPort = addr.port;
             resolve(true);
           };
           server.once('error', onError);
           server.once('listening', onListening);
-          try {
-            server.listen(candidatePort, host);
-          } catch (err) {
-            server.off('listening', onListening);
-            server.off('error', onError);
-            reject(err);
-          }
+          server.listen(candidatePort, host);
         });
         if (bound) {
-          const addr = server.address();
-          if (addr && typeof addr === 'object') boundPort = addr.port;
-          break;
+          return { host, port: boundPort, localControlToken };
         }
         attempt += 1;
       }
-      return { host, port: boundPort, localControlToken };
+      throw new Error('bridge_port_exhausted');
     },
     async stop() {
       mcpRuntime.cleanupAllChildren();

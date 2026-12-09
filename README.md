@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.3.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.4.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">Assistants Guide</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
@@ -34,8 +34,8 @@
 ---
 
 > [!TIP]
-> **v5.3.0 — Swiss Studio Craft UI (`op7418/dsh-guizang-design`) + Multi-Accent Studio Console:**
-> Built on `v5.2.0`'s end-to-end sanitized diagnostic logging (`ac.log`, `install.log`, `daemon.log`, `tray.log`, `/ext/logs`, `/api/logs`), **v5.3.0** applies `op7418/dsh-guizang-design`'s full Swiss Studio Craft across Popup, `connect.html`, `support.html`, Bridge `/ui` (`216px` sticky Studio rail + stage), OAuth 2.1 consent, and SVG heroes: calibrated **4-accent palettes** (`IKB` `#002FA7`, `Safety Orange` `#FF6B35`, `Lemon Green` `#C5E803`, `Lemon` `#FFD500`), **4-quadrant Bauhaus mark**, **5-blob ASCII metaball `<canvas>`** banners/hero art, and OAuth security response headers.
+> **v5.4.0 — Fresh-PC Loopback Port Fallback (`39140..39150`), Silent Non-Admin Startup, Keyless Unpacked Pairing & Unified 3-Browser Load-Unpacked:**
+> Built on `v5.3.0`'s Swiss Studio Craft (`op7418/dsh-guizang-design`) multi-accent UI and `v5.2.0`'s sanitized diagnostic logging (`ac.log`, `install.log`, `daemon.log`, `tray.log`, `/ext/logs`, `/api/logs`), **v5.4.0** eliminates fresh-Windows friction: automatic `39140..39150` port fallback persisted via `bridge-port.json` and discovered via [`bridge-origin.mjs`](https://github.com/1235357/agent-continue/blob/main/bridge-origin.mjs) (never fooled by unrelated apps occupying `39140`), quiet Current-User Startup persistence when non-admin (no noisy red `Access is denied` errors), origin-bound pairing for unpacked Chromium IDs (`chrome-extension://[a-p]{32}`), synchronous click-gesture permission requests, and a clean single developer ZIP (`agent-continue-5.4.0.zip`) with [`scripts/switch-manifest.mjs`](https://github.com/1235357/agent-continue/blob/main/scripts/switch-manifest.mjs) + [`LOAD-UNPACKED.md`](https://github.com/1235357/agent-continue/blob/main/LOAD-UNPACKED.md) for Chrome, Edge, and Firefox.
 
 ---
 
@@ -89,7 +89,7 @@ flowchart LR
 
 | Capability | Product A · Chrome Web Store Pure | Product B · Standalone Windows Bridge | GitHub Full Edition |
 | --- | :---: | :---: | :---: |
-| **Target Package** | `agent-continue-5.3.0.zip` (Unified Chrome / Edge / Firefox Load Unpacked) | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.3.0.zip` |
+| **Target Package** | `agent-continue-5.4.0.zip` (Unified Chrome / Edge / Firefox Load Unpacked) | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.4.0.zip` |
 | **ChatGPT, Your Dot & Optional Gemini/Claude Scheduler** | ✅ | — *(OS Daemon)* | ✅ |
 | **Local PDF / DOCX / Markdown / HTML Import** | ✅ | — | ✅ |
 | **`nativeMessaging` Permission** | ❌ Zero *(CWS Pure)* | ❌ Zero *(No Browser Needed)* | Optional |
@@ -112,7 +112,7 @@ Open **Agent Continue** in Chrome or Edge (fresh installs open [`connect.html`](
 3. **Connect Your AI Assistant** — stay on **ChatGPT / Dot** (`Open ChatGPT Connector Settings` → `Developer mode` → `Create` → `Tunnel`), or switch to **Google Gemini** (`Connectors` → `+ Custom` → `Connect to an MCP server`, leave Additional settings empty, enter Operator PIN), **Anthropic Claude**, or **DeepSeek · Kimi · GLM · MiniMax** (CLI/API/agent `mcpServers` Bearer config; consumer web chats do not universally expose custom remote MCP dialogs). See [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md).
 
 ### 1. Install the Scheduler Extension (Chrome / Edge)
-- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download the unified developer Load Unpacked package `agent-continue-5.3.0.zip` (Chrome, Edge, and Firefox) from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** — GitHub Releases ships only this unified extension archive plus the 3 Windows Bridge bootstrap assets (`agent-continue-windows-bridge.zip`, `install-bridge.ps1`, `SHA256SUMS`).
+- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download the unified developer Load Unpacked package `agent-continue-5.4.0.zip` (Chrome, Edge, and Firefox) from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** — GitHub Releases ships only this unified extension archive plus the 3 Windows Bridge bootstrap assets (`agent-continue-windows-bridge.zip`, `install-bridge.ps1`, `SHA256SUMS`). Follow [`LOAD-UNPACKED.md`](https://github.com/1235357/agent-continue/blob/main/LOAD-UNPACKED.md) (`node scripts/switch-manifest.mjs firefox` for Firefox Temporary Add-ons).
 - Open any ChatGPT or Your Dot tab on `chatgpt.com` (or click **Grant Gemini / Claude access** in the extension to bind existing `/app/<id>` or `/chat/<id>` conversations), enter a prompt (or import local PDF/DOCX/MD), bind the target, and start. Pause anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd>.
 
 ### 2. Zero-Git One-Command Windows + OpenSSH MCP Bridge (OpenAI Official Default)

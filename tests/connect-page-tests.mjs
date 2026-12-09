@@ -422,7 +422,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
   let pairedToken = '';
   const fakeStatus = {
     ok: true,
-    version: '5.3.0',
+    version: '5.4.0',
     tunnelMode: 'openai',
     officialProfile: { exists: true, valid: true, hasApiKeyRef: true, hasFullMcp: true, initGateEnabled: true, tunnelId: 'tunnel_live_99' },
     tunnelHealth: { ready: true, healthy: true, mode: 'openai', status: 200 },
@@ -462,7 +462,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.3.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.4.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -484,7 +484,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
-            version: '5.3.0',
+            version: '5.4.0',
             generatedAt: '2026-12-09T01:00:00.000Z',
             tunnelMode: 'openai',
             tunnelHealth: fakeStatus.tunnelHealth,
@@ -588,6 +588,45 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
     assert.equal(savedAccent.uiAccent, 'safety-orange');
     await page.click('[data-accent-pick="ikb"]');
     assert.deepEqual(errors, []);
+  } finally {
+    if (context) await context.close().catch(() => {});
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('connect.html logs synchronous host-permission denial and invokes chrome.permissions.request with declared origin', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-connect-perm-'));
+  let context = null;
+  try {
+    context = await chromium.launchPersistentContext(userDataDir, {
+      headless: false,
+      args: [
+        `--disable-extensions-except=${root}`,
+        `--load-extension=${root}`,
+        '--no-sandbox',
+      ],
+    });
+    let sw = context.serviceWorkers()[0];
+    if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const extId = new URL(sw.url()).host;
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${extId}/connect.html`, { waitUntil: 'networkidle' });
+    await page.evaluate(() => {
+      window.__permCalls = [];
+      chrome.permissions.request = async req => {
+        window.__permCalls.push(req);
+        return false;
+      };
+    });
+    await page.click('#copyInstallBtn');
+    await page.waitForTimeout(150);
+    const permAudit = await page.evaluate(async () => {
+      const stored = await chrome.storage.local.get(['acConnectProbeLog']);
+      return { calls: window.__permCalls, probeLog: stored.acConnectProbeLog || [] };
+    });
+    assert.equal(permAudit.calls.length, 1);
+    assert.ok(Array.isArray(permAudit.calls[0]?.origins) && permAudit.calls[0].origins.length === 1);
+    assert.ok(permAudit.probeLog.some(ev => ev.code === 'host_perm.denied'));
   } finally {
     if (context) await context.close().catch(() => {});
     fs.rmSync(userDataDir, { recursive: true, force: true });

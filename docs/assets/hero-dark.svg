@@ -22,7 +22,7 @@
   <!-- Title & Monospace Tag -->
   <text x="184" y="112" fill="#f2f2f0" font-family="Inter, 'Helvetica Neue', Arial, system-ui, sans-serif" font-size="52" font-weight="300" letter-spacing="-1.6">Agent Continue</text>
   <rect x="562" y="76" width="88" height="30" fill="#002FA7" stroke="#5B7BFF" stroke-width="1"/>
-  <text x="606" y="96" text-anchor="middle" fill="#ffffff" font-family="'JetBrains Mono', Consolas, ui-monospace, monospace" font-size="13" font-weight="600" letter-spacing="0.8">V5.3.0</text>
+  <text x="606" y="96" text-anchor="middle" fill="#ffffff" font-family="'JetBrains Mono', Consolas, ui-monospace, monospace" font-size="13" font-weight="600" letter-spacing="0.8">V5.4.0</text>
 
   <text x="186" y="150" fill="#c2c2bf" font-family="Inter, 'Helvetica Neue', Arial, system-ui, sans-serif" font-size="17" font-weight="400">
     Background Prompt Scheduler for ChatGPT / Gemini / Claude  ·  Windows + SSH MCP Bridge

@@ -36,7 +36,7 @@ const priorityNotices = {
 };
 const original = { ...structuredClone(DEFAULT_CONFIG), prompt: 'SYNTHETIC-PRIVATE-PROMPT\n  Preserve these spaces.\n', intervalMinutes: 20,
   queue: [{ name: '合成队列 A', text: 'SYNTHETIC-QUEUE-A' }, { name: '合成队列 B', text: 'SYNTHETIC-QUEUE-B' }] };
-const resources = new Set(['popup.html', 'popup.css', 'popup.js', 'config.js', 'file-import.js',
+const resources = new Set(['popup.html', 'popup.css', 'popup.js', 'config.js', 'file-import.js', 'bridge-origin.mjs',
   'static-locale.js', 'i18n.js', 'i18n-html.js', 'i18n-popup.js', 'i18n-runtime.js', 'activity-export.js', 'delivery-diagnostics.js', 'native-bridge-diagnostics.js',
   'popup-device-status.js', 'connect.html', 'connect.js', 'connect.css']);
 
@@ -1881,7 +1881,7 @@ try {
         contentType: 'application/json',
         body: JSON.stringify({
           ok: true,
-          version: '5.3.0',
+          version: '5.4.0',
           tunnelHealth: { ready: true, healthy: true },
           doctor: { ok: true, passed: 3, failed: 0 },
           fleet: { totalProfiles: 1, healthyProfiles: 1 },
@@ -1932,9 +1932,9 @@ try {
       for (const vp of [{ width: 380, height: 700 }, { width: 650, height: 585 }, { width: 1280, height: 820 }]) {
         await page.setViewportSize(vp);
         const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
-        assert.equal(overflow, 0, `Horizontal overflow on full console v5.3.0 cards at ${vp.width}x${vp.height}: ${overflow}px`);
+        assert.equal(overflow, 0, `Horizontal overflow on full console v5.4.0 cards at ${vp.width}x${vp.height}: ${overflow}px`);
       }
-      pass('Full console v5.3.0 paired Bridge Logs, system tail, filters, 4-accent uiAccent sync & hero canvas render cleanly with 0px overflow at 380x700, 650x585, and 1280x820.');
+      pass('Full console v5.4.0 paired Bridge Logs, system tail, filters, 4-accent uiAccent sync & hero canvas render cleanly with 0px overflow at 380x700, 650x585, and 1280x820.');
     } finally { await pairedFull.context.close(); }
   }
   {

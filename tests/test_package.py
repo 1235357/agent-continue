@@ -86,7 +86,7 @@ class PackageTests(unittest.TestCase):
         cache = {}
         names = set(package.RUNTIME_FILES) | set(package.SOURCE_FILES) | set(PUBLIC_DOCS)
         names.update({"scripts/prepare-npm-payload.mjs", "native/bootstrap/build-package.mjs",
-                      "native/bootstrap/windows-release.mjs"})
+                      "native/bootstrap/windows-release.mjs", "scripts/switch-manifest.mjs", "LOAD-UNPACKED.md"})
         names |= package.verified_vendor_files(ROOT, cache)
         for name in names:
             destination = self.root / name
@@ -100,28 +100,9 @@ class PackageTests(unittest.TestCase):
         for folder in ("tests", "scripts", ".github"):
             (self.root / folder).mkdir(exist_ok=True)
         self.manifest_path = self.root / "manifest.json"
-        canonical = json.loads(self.manifest_path.read_bytes())
-        # The repository manifest is the single load-unpacked build. Its loopback
-        # declarations use a wildcard port because the bridge daemon negotiates a
-        # fallback port (39141..39150) when 39140 is occupied. Normalize that
-        # wildcard back to the reviewed single-origin baseline so the legacy
-        # Windows/CWS release checks keep exercising their original contracts.
-        canonical["optional_host_permissions"] = [
-            package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"
-            if item == "http://127.0.0.1:*/*" else item
-            for item in canonical.get("optional_host_permissions", [])
-        ]
-        # Only connect-src is pinned to the reviewed single origin; frame-src
-        # intentionally keeps the wildcard port (WINDOWS_RELEASE_CSP requires it).
-        canonical["content_security_policy"]["extension_pages"] = (
-            canonical["content_security_policy"]["extension_pages"]
-            .replace("connect-src 'self' http://127.0.0.1:*",
-                     "connect-src 'self' " + package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN)
-        )
-        self.device_manifest = canonical
-        stable = json.loads(json.dumps(canonical))
-        if "nativeMessaging" in stable.get("optional_permissions", []):
-            stable["optional_permissions"].remove("nativeMessaging")
+        self.device_manifest = json.loads(self.manifest_path.read_bytes())
+        stable = json.loads(self.manifest_path.read_bytes())
+        stable["optional_permissions"].remove("nativeMessaging")
         stable["optional_host_permissions"] = [
             item for item in stable.get("optional_host_permissions", [])
             if item != package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"
@@ -1031,6 +1012,37 @@ class PackageTests(unittest.TestCase):
             with self.subTest(bad_flags=bad_flags), patch("sys.argv", ["package.py", *bad_flags]), \
                     patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
                 package.main()
+
+    def test_dev_unpacked_package_splits_chromium_firefox_manifests_and_portless_loopback(self):
+        self.manifest_path.write_text(json.dumps(self.device_manifest), encoding="utf-8")
+        output = package.package_release(self.root, dev_unpacked=True)
+        version = self.device_manifest["version"]
+        self.assertEqual(output.name, f"agent-continue-{version}.zip")
+        extract_dir = self.root / "unpacked-dev"
+        extract_dir.mkdir()
+        with zipfile.ZipFile(output) as archive:
+            names = set(archive.namelist())
+            for required in ("manifest.json", "manifest.chromium.json", "manifest.firefox.json",
+                             "scripts/switch-manifest.mjs", "LOAD-UNPACKED.md", "bridge-origin.mjs"):
+                self.assertIn(required, names)
+            archive.extractall(extract_dir)
+            chromium_mf = json.loads(archive.read("manifest.json"))
+            firefox_mf = json.loads(archive.read("manifest.firefox.json"))
+            self.assertEqual(chromium_mf["background"], {"service_worker": "background.js", "type": "module"})
+            self.assertNotIn("browser_specific_settings", chromium_mf)
+            self.assertIn("http://127.0.0.1/*", chromium_mf.get("optional_host_permissions", []))
+            self.assertIn("http://127.0.0.1:39150", chromium_mf["content_security_policy"]["extension_pages"])
+            self.assertEqual(firefox_mf["background"], {"scripts": ["background.js"], "type": "module"})
+            self.assertNotIn("key", firefox_mf)
+            self.assertIn("gecko", firefox_mf.get("browser_specific_settings", {}))
+            self.assertIn("http://127.0.0.1/*", firefox_mf.get("optional_host_permissions", []))
+
+        subprocess.run(["node", "scripts/switch-manifest.mjs", "firefox"], cwd=extract_dir, check=True, capture_output=True)
+        swapped_ff = json.loads((extract_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(swapped_ff["background"], {"scripts": ["background.js"], "type": "module"})
+        subprocess.run(["node", "scripts/switch-manifest.mjs", "chromium"], cwd=extract_dir, check=True, capture_output=True)
+        swapped_cr = json.loads((extract_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(swapped_cr["background"], {"service_worker": "background.js", "type": "module"})
 
 
 if __name__ == "__main__":
