@@ -1584,7 +1584,11 @@ export function createStreamableHttpBridge(options = {}) {
           return sendJson(res, 403, { ok: false, error: 'local_operator_only' });
         }
         const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
-        if (!extPairing.isAllowedOrigin(reqOrigin)) {
+        const isPairingBootstrap = pathname === '/ext/hello' || pathname === '/ext/pair';
+        const originAllowed = isPairingBootstrap
+          ? extPairing.isAllowedPairingOrigin(reqOrigin)
+          : extPairing.isAllowedOrigin(reqOrigin);
+        if (!originAllowed) {
           return sendJson(res, 403, { ok: false, error: 'extension_origin_not_allowed' });
         }
         const extCors = buildExtCorsHeaders(reqOrigin);

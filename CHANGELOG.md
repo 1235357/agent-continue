@@ -3,6 +3,7 @@
 ## [5.0.1] - 2026-12-09
 
 ### Fixed
+- **Unified Chrome / Edge / Firefox Developer Unpacked Release + Fail-Closed Firefox Pairing (`manifest.json`, `scripts/package.py`, `bridge/extension-pairing.mjs`, `bridge/streamable-http-server.mjs`)**: Added `--dev-unpacked` packaging outputting a single flat-root `agent-continue-5.0.1.zip` (Chromium deterministic `key`, unified `background.service_worker` + `background.scripts`, and `browser_specific_settings.gecko`, zero legacy `devices.html`/`setup.html`), added origin-bound `moz-extension://<uuid>` pairing to `/ext/hello` + `/ext/pair`, and consolidated GitHub Releases to the 4 clean assets (`agent-continue-5.0.1.zip`, `agent-continue-windows-bridge.zip`, `install-bridge.ps1`, `SHA256SUMS`).
 - **Automatic Native Profile SHA Sync on Verified Bridge Upgrades (`bridge/one-click-engine.mjs`)**: Added fail-closed `syncNativeProfileShaIfUnpaused()` to `configureOrUpgradeOfficialProfile()` (on both upgraded and verified exact-command branches) so upgrading an existing Windows `%APPDATA%\tunnel-client\<alias>.yaml` profile to our strict 26-tool `windows-full-mcp.mjs` command updates `profileSha256` in existing unpaused `%LOCALAPPDATA%\AgentContinue\official-runtime.json` and `official-tunnels.json` entries. Prevents false-positive `shaDrift -> paused: true` blocking watchdog and reboot auto-heal, while strictly refusing to clear `paused: true` or sync any tampered/malformed YAML or runtime JSON.
 
 ## [5.0.0] - 2026-12-09

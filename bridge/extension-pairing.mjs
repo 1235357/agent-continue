@@ -4,6 +4,7 @@ import path from 'node:path';
 
 export const CWS_EXTENSION_ID = 'jgjoeiidbnpmgbbhhmphicehbcdgbhga';
 export const DEV_EXTENSION_ID = 'kpjgmkakklpdhjmbfahlkffgkcphebkc';
+export const MOZ_EXTENSION_ORIGIN_RE = /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const ALLOWED_EXTENSION_ORIGINS = Object.freeze([
   `chrome-extension://${CWS_EXTENSION_ID}`,
   `chrome-extension://${DEV_EXTENSION_ID}`,
@@ -67,8 +68,10 @@ export function loadAllowedExtensionOrigins(dataDir, baseOrigins = ALLOWED_EXTEN
   const parsed = safeReadJson(extraPath);
   const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.origins) ? parsed.origins : []);
   for (const item of list) {
-    if (typeof item === 'string' && /^chrome-extension:\/\/[a-p]{32}$/.test(item.trim())) {
-      allowed.add(item.trim());
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (/^chrome-extension:\/\/[a-p]{32}$/.test(clean) || MOZ_EXTENSION_ORIGIN_RE.test(clean)) {
+      allowed.add(clean);
     }
   }
   return allowed;
@@ -109,7 +112,15 @@ export function createExtensionPairing(options = {}) {
 
   function isAllowedOrigin(origin) {
     if (typeof origin !== 'string' || !origin.trim()) return false;
-    return loadAllowedExtensionOrigins(dataDir, baseOrigins).has(origin.trim());
+    const clean = origin.trim();
+    if (loadAllowedExtensionOrigins(dataDir, baseOrigins).has(clean)) return true;
+    return MOZ_EXTENSION_ORIGIN_RE.test(clean) && readTokenRecords().some(item => item.origin === clean);
+  }
+
+  function isAllowedPairingOrigin(origin) {
+    if (typeof origin !== 'string' || !origin.trim()) return false;
+    const clean = origin.trim();
+    return isAllowedOrigin(clean) || MOZ_EXTENSION_ORIGIN_RE.test(clean);
   }
 
   function readActivePairing() {
@@ -149,7 +160,7 @@ export function createExtensionPairing(options = {}) {
 
   function pair(pairCode, origin) {
     const cleanOrigin = typeof origin === 'string' ? origin.trim() : '';
-    if (!isAllowedOrigin(cleanOrigin)) {
+    if (!isAllowedPairingOrigin(cleanOrigin)) {
       return { ok: false, error: 'extension_origin_not_allowed' };
     }
     const cleanCode = typeof pairCode === 'string' ? pairCode.trim() : '';
@@ -208,6 +219,7 @@ export function createExtensionPairing(options = {}) {
 
   return {
     isAllowedOrigin,
+    isAllowedPairingOrigin,
     getHelloState,
     pair,
     verifyToken,
