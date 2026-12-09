@@ -228,36 +228,47 @@ if ($effectivePair.Length -ge 16) {
 # 2. Register OS-level persistent Windows Scheduled Task (AtLogOn + optional AtStartup when elevated + infinite RestartOnFailure)
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $taskRegistered = $false
+function New-BridgeStartupShortcut {
+  $wsh = New-Object -ComObject WScript.Shell
+  $sc = $wsh.CreateShortcut($daemonShortcut)
+  $sc.TargetPath = $wscriptExe
+  $sc.Arguments = $daemonArgs
+  $sc.WorkingDirectory = $InstallDir
+  $sc.WindowStyle = 7
+  $sc.Save()
+  Write-Host "Registered Startup Folder persistence: $daemonShortcut"
+}
 if (-not $NoPersist) {
-  try {
-    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $daemonArgs -WorkingDirectory $InstallDir
-    $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
-    if ($isAdmin) {
-      $triggers += (New-ScheduledTaskTrigger -AtStartup)
+  if (-not $isAdmin) {
+    # Non-elevated sessions cannot register some scheduled-task scopes. Skip the
+    # call entirely so the user never sees a scary red "Access is denied" stack;
+    # the Startup-folder shortcut gives equivalent AtLogOn persistence with no UAC.
+    New-BridgeStartupShortcut
+    Write-BridgeInstallLog "Non-elevated session; using Startup shortcut persistence (no Scheduled Task attempt, no UAC prompt)."
+  } else {
+    try {
+      $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $daemonArgs -WorkingDirectory $InstallDir
+      $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME))
+      if ($isAdmin) {
+        $triggers += (New-ScheduledTaskTrigger -AtStartup)
+      }
+      $settings = New-ScheduledTaskSettingsSet `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries `
+        -StartWhenAvailable `
+        -RestartInterval (New-TimeSpan -Minutes 1) `
+        -RestartCount 999 `
+        -ExecutionTimeLimit ([TimeSpan]::Zero) `
+        -MultipleInstances IgnoreNew
+      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings -Force -ErrorAction Stop | Out-Null
+      $taskRegistered = $true
+      $scopeLabel = 'AtStartup + AtLogOn + RestartOnFailure'
+      Write-Host "Registered OS-level Windows Scheduled Task '$taskName' ($scopeLabel, mode: $effectiveMode)."
+      Write-BridgeInstallLog "Registered Scheduled Task '$taskName' ($scopeLabel, mode=$effectiveMode)"
+    } catch {
+      New-BridgeStartupShortcut
+      Write-BridgeInstallLog "Scheduled Task denied ($($_.Exception.Message)); registered Startup shortcut instead."
     }
-    $settings = New-ScheduledTaskSettingsSet `
-      -AllowStartIfOnBatteries `
-      -DontStopIfGoingOnBatteries `
-      -StartWhenAvailable `
-      -RestartInterval (New-TimeSpan -Minutes 1) `
-      -RestartCount 999 `
-      -ExecutionTimeLimit ([TimeSpan]::Zero) `
-      -MultipleInstances IgnoreNew
-    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings -Force | Out-Null
-    $taskRegistered = $true
-    $scopeLabel = if ($isAdmin) { 'AtStartup + AtLogOn + RestartOnFailure' } else { 'AtLogOn + RestartOnFailure' }
-    Write-Host "Registered OS-level Windows Scheduled Task '$taskName' ($scopeLabel, mode: $effectiveMode)."
-    Write-BridgeInstallLog "Registered Scheduled Task '$taskName' ($scopeLabel, mode=$effectiveMode)"
-  } catch {
-    $wsh = New-Object -ComObject WScript.Shell
-    $sc = $wsh.CreateShortcut($daemonShortcut)
-    $sc.TargetPath = $wscriptExe
-    $sc.Arguments = $daemonArgs
-    $sc.WorkingDirectory = $InstallDir
-    $sc.WindowStyle = 7
-    $sc.Save()
-    Write-Host "Registered Startup Folder persistence: $daemonShortcut"
-    Write-BridgeInstallLog "Scheduled Task denied ($($_.Exception.Message)); registered Startup shortcut instead."
   }
 
   # Avoid split-brain duplicate tunnel-client launches on reboot when Bridge Daemon supervises OpenAI Official Tunnel
@@ -283,15 +294,34 @@ if (-not $NoPersist) {
   Write-BridgeInstallLog 'Skipped OS persistence registration (-NoPersist).'
 }
 
+function Get-BridgeReadyOnRange {
+  param([int]$From, [int]$To, [int]$Rounds)
+  for ($r = 0; $r -lt $Rounds; $r++) {
+    foreach ($p in $From..$To) {
+      try {
+        $probe = Invoke-RestMethod -Uri "http://127.0.0.1:$p/readyz" -TimeoutSec 2
+        if ($probe.ok) { return @{ port = $p; data = $probe } }
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 400
+  }
+  return $null
+}
+
 if (-not $NoStart) {
-  # Restart cleanly if an older daemon instance is currently bound to $Port (handles VBS-quoted args!)
+  # Restart cleanly if an older daemon instance is currently bound to a port in
+  # our negotiation window (handles VBS-quoted args!). We scan the whole window
+  # because a previous run may have fallen back off the preferred port.
   try {
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='wscript.exe'" -ErrorAction SilentlyContinue |
-      Where-Object { $_.CommandLine -match 'windows-bridge-cli\.mjs' -and $_.CommandLine -match "--port""?\s+""?$Port\b" } |
+      Where-Object {
+        $_.CommandLine -match 'windows-bridge-cli\.mjs' -and
+        $_.CommandLine -match '(?i)--port\s+3914\d'
+      } |
       ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     for ($w = 0; $w -lt 10; $w++) {
-      $busy = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+      $busy = 39140..39150 | Where-Object { Get-NetTCPConnection -LocalPort $_ -State Listen -ErrorAction SilentlyContinue }
       if (-not $busy) { break }
       Start-Sleep -Milliseconds 300
     }
@@ -305,25 +335,25 @@ if (-not $NoStart) {
     Write-BridgeInstallLog 'Started Bridge daemon directly via wscript.exe'
   }
 
-  $ready = $null
-  for ($i = 0; $i -lt 10; $i++) {
-    Start-Sleep -Milliseconds 500
-    try {
-      $ready = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/readyz" -TimeoutSec 2
-      if ($ready.ok) { break }
-    } catch { }
-  }
+  # The daemon negotiates its own port (39140..39150) if the preferred one is held
+  # by another local process. Discover whichever port actually came up.
+  $found = Get-BridgeReadyOnRange -From 39140 -To 39150 -Rounds 6
+  if ($found) { $Port = $found.port; $ready = $found.data } else { $ready = $null }
 
   if (-not ($ready -and $ready.ok) -and $taskRegistered) {
     Write-BridgeInstallLog 'Scheduled Task did not respond on /readyz within 5s; falling back to direct wscript.exe launch.' 'WARN'
     Start-Process -FilePath $wscriptExe -ArgumentList $daemonArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
-    for ($i = 0; $i -lt 14; $i++) {
-      Start-Sleep -Milliseconds 500
-      try {
-        $ready = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/readyz" -TimeoutSec 2
-        if ($ready.ok) { break }
-      } catch { }
-    }
+    $found = Get-BridgeReadyOnRange -From 39140 -To 39150 -Rounds 8
+    if ($found) { $Port = $found.port; $ready = $found.data }
+  }
+
+  if ($ready -and $ready.ok) {
+    # Persist the negotiated port so the browser extension can discover it without
+    # guessing. This file is non-secret; only the loopback port number is stored.
+    try {
+      $portFile = Join-Path $InstallDir 'bridge-port.json'
+      [System.IO.File]::WriteAllText($portFile, ((@{ port = $Port; updatedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress) + "`n"), [System.Text.UTF8Encoding]::new($false))
+    } catch { }
   }
 
   if (-not ($ready -and $ready.ok)) {

@@ -1,5 +1,28 @@
+import { discoverBridgeOrigin, originForPort, hostPatternForPort, BRIDGE_HOST_PATTERN_WILDCARD, BRIDGE_PORT_MIN, BRIDGE_PORT_MAX, DEFAULT_BRIDGE_PORT } from './bridge-origin.mjs';
+
 export const BRIDGE_ORIGIN = 'http://127.0.0.1:39140';
 export const BRIDGE_HOST_PATTERN = 'http://127.0.0.1:39140/*';
+
+// Runtime-resolved bridge endpoint. The daemon may negotiate a fallback port
+// when 39140 is held by another local process; these are updated by discovery.
+let runtimeBridgePort = DEFAULT_BRIDGE_PORT;
+let runtimeBridgeOrigin = BRIDGE_ORIGIN;
+let runtimeBridgeHostPattern = BRIDGE_HOST_PATTERN;
+
+// Host permission must cover the whole negotiation window, otherwise a
+// fallback-port bridge would be blocked by the extension's permission model.
+export const BRIDGE_HOST_PATTERNS = Array.from(
+  { length: BRIDGE_PORT_MAX - BRIDGE_PORT_MIN + 1 },
+  (_, i) => hostPatternForPort(BRIDGE_PORT_MIN + i)
+);
+
+export function setDiscoveredBridgePort(port) {
+  if (!Number.isInteger(port) || port < BRIDGE_PORT_MIN || port > BRIDGE_PORT_MAX) return;
+  runtimeBridgePort = port;
+  runtimeBridgeOrigin = originForPort(port);
+  runtimeBridgeHostPattern = hostPatternForPort(port);
+}
+
 export const BRIDGE_ZIP_URL = 'https://github.com/1235357/agent-continue/releases/latest/download/agent-continue-windows-bridge.zip';
 export const INSTALL_PS1_URL = 'https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1';
 export const CHATGPT_CONNECTORS_URL = 'https://chatgpt.com/#settings/Connectors';
@@ -40,7 +63,7 @@ export function buildBearerMcpSnippet(mcpUrl, bearerToken = '') {
     mcpServers: {
       'windows-bridge': {
         type: 'http',
-        url: mcpUrl || `${BRIDGE_ORIGIN}/mcp`,
+        url: mcpUrl || `${runtimeBridgeOrigin}/mcp`,
         headers: {
           Authorization: `Bearer ${bearerToken || '<TOKEN>'}`,
         },
@@ -230,7 +253,8 @@ const I18N = {
     persistUnknown: '未确认',
     toolsUnit: '{0} 个工具',
     waitPolling: '命令已复制到剪贴板！请按 Win+R → Ctrl+V → Enter，安装完成后这里会自动变成“已完成”。',
-    permissionDenied: '需要先允许访问本机连接器地址（http://127.0.0.1:39140），请点击重试并选择“允许”。',
+    permissionDenied: '请先点击「① 允许本机连接」并在弹窗中选择“允许”，再继续安装。',
+    grantLocalOk: '本机连接权限已授予，请继续安装。',
     enterKeyPrompt: '请先输入你的 OpenAI API Key（sk-admin-... 或 sk-proj-...）。',
     pairingSuccess: '本机连接器已自动配对！现在填入 API Key 并点击“一键配置并接通”即可。',
     repairing: '正在执行一键自检与修复…',
@@ -463,7 +487,8 @@ const I18N = {
     persistUnknown: 'Not verified',
     toolsUnit: '{0} tools',
     waitPolling: 'Command copied! Press Win+R → Ctrl+V → Enter. This step will complete automatically.',
-    permissionDenied: 'Permission to access http://127.0.0.1:39140 is required. Click the button again and allow access.',
+    permissionDenied: 'Click "① Allow local connection" above and choose "Allow" in the dialog, then continue.',
+    grantLocalOk: 'Local connection permission granted. Continue with the install.',
     enterKeyPrompt: 'Enter your OpenAI API Key first (sk-admin-... or sk-proj-...).',
     pairingSuccess: 'Local connector paired automatically! Enter your API Key and click "One-Click Setup & Connect".',
     repairing: 'Running one-click self-check and repair...',
@@ -822,17 +847,33 @@ function initConnectPage() {
   async function hasHostPermission() {
     if (!chrome.permissions?.contains) return true;
     try {
-      return (await chrome.permissions.contains({ origins: [BRIDGE_HOST_PATTERN] })) === true;
+      // contains() requires ALL listed origins to be granted, so check the
+      // wildcard form and the concrete form independently and accept either.
+      for (const origin of [BRIDGE_HOST_PATTERN_WILDCARD, runtimeBridgeHostPattern, BRIDGE_HOST_PATTERN]) {
+        if ((await chrome.permissions.contains({ origins: [origin] })) === true) return true;
+      }
+      return false;
     } catch { return false; }
   }
 
   async function requestHostPermission() {
     if (!chrome.permissions?.request) return true;
-    try {
-      const granted = (await chrome.permissions.request({ origins: [BRIDGE_HOST_PATTERN] })) === true;
-      void recordProbeEvent(granted ? 'info' : 'warn', granted ? 'host_perm.granted' : 'host_perm.denied', granted ? 'Localhost connector permission granted.' : 'Localhost connector permission denied by operator.');
-      return granted;
-    } catch { return false; }
+    // IMPORTANT: permissions.request silently returns false (NO dialog) if any
+    // requested origin is not declared in optional_host_permissions. Request
+    // only declared origins, one at a time: wildcard first (covers all ports),
+    // then the concrete preferred port for older manifests.
+    const candidates = [BRIDGE_HOST_PATTERN_WILDCARD, BRIDGE_HOST_PATTERN];
+    for (const origin of candidates) {
+      try {
+        const granted = (await chrome.permissions.request({ origins: [origin] })) === true;
+        if (granted) {
+          void recordProbeEvent('info', 'host_perm.granted', 'Localhost connector permission granted.');
+          return true;
+        }
+      } catch { /* try next declared origin */ }
+    }
+    void recordProbeEvent('warn', 'host_perm.denied', 'Localhost connector permission denied by operator.');
+    return false;
   }
 
   async function recordProbeEvent(level, code, message) {
@@ -854,7 +895,7 @@ function initConnectPage() {
     const headers = {};
     if (token) headers['X-Agent-Continue-Ext-Token'] = token;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-      const res = await fetch(`${BRIDGE_ORIGIN}${pathname}`, {
+      const res = await fetch(`${runtimeBridgeOrigin}${pathname}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -1086,7 +1127,7 @@ function initConnectPage() {
     }
     if ($('publicMcpUrlCode')) $('publicMcpUrlCode').textContent = pe.mcpUrl || '--';
     if ($('copyPublicMcpUrlBtn')) $('copyPublicMcpUrlBtn').disabled = !pe.mcpUrl;
-    if ($('localMcpUrlCode')) $('localMcpUrlCode').textContent = lastStatus?.localMcpUrl || `${BRIDGE_ORIGIN}/mcp`;
+    if ($('localMcpUrlCode')) $('localMcpUrlCode').textContent = lastStatus?.localMcpUrl || `${runtimeBridgeOrigin}/mcp`;
     if ($('enablePublicEndpointBtn')) {
       $('enablePublicEndpointBtn').disabled = !connected || busy;
       $('enablePublicEndpointBtn').textContent = pe.enabled ? t('restartPublicEndpointBtn') : t('enablePublicEndpointBtn');
@@ -1118,7 +1159,7 @@ function initConnectPage() {
       if ($('revealedPinCode')) $('revealedPinCode').textContent = hasSecrets ? (revealedSecrets.operatorPin || '••••') : '••••';
       if ($('bearerConfigSnippet')) {
         $('bearerConfigSnippet').textContent = hasSecrets
-          ? buildBearerMcpSnippet(revealedSecrets.mcpUrl || pe.mcpUrl || lastStatus?.localMcpUrl || `${BRIDGE_ORIGIN}/mcp`, revealedSecrets.staticBearerToken)
+          ? buildBearerMcpSnippet(revealedSecrets.mcpUrl || pe.mcpUrl || lastStatus?.localMcpUrl || `${runtimeBridgeOrigin}/mcp`, revealedSecrets.staticBearerToken)
           : '';
       }
     }
@@ -1466,7 +1507,7 @@ function initConnectPage() {
       if (!helloRes.ok || !helloRes.data?.bridge) {
         if (lastReachableState !== false) {
           lastReachableState = false;
-          void recordProbeEvent('warn', 'bridge.unreachable', `Loopback probe failed on ${BRIDGE_ORIGIN}/ext/hello (HTTP ${helloRes.status || 0}).`);
+          void recordProbeEvent('warn', 'bridge.unreachable', `Loopback probe failed on ${runtimeBridgeOrigin}/ext/hello (HTTP ${helloRes.status || 0}).`);
         }
         renderState({ unreachable: true });
         return;
@@ -1973,6 +2014,29 @@ function initConnectPage() {
     await chrome.storage.local.set({ uiLanguage: lang }).catch(() => undefined);
     applyStaticCopy();
   });
+  // Dedicated, explicit permission grant. chrome.permissions.request must be
+  // called directly in the click handler (no preceding await) or the browser
+  // drops the user-gesture context and silently refuses to show the dialog.
+  $('grantLocalBtn')?.addEventListener('click', () => {
+    if (!chrome.permissions?.request) { showToast(t('permissionDenied'), true); return; }
+    const ask = origin => chrome.permissions.request({ origins: [origin] });
+    // Kick off the request synchronously from the gesture; wildcard first.
+    Promise.resolve(ask(BRIDGE_HOST_PATTERN_WILDCARD))
+      .then(granted => granted || ask(BRIDGE_HOST_PATTERN))
+      .then(granted => {
+        if (granted) {
+          void recordProbeEvent('info', 'host_perm.granted', 'Localhost connector permission granted.');
+          showToast(t('grantLocalOk') || '本机连接权限已授予，请继续安装。');
+          $('grantLocalBtn').textContent = '✓ 本机连接已授权';
+          $('grantLocalBtn').disabled = true;
+          void refreshBridgeState();
+        } else {
+          void recordProbeEvent('warn', 'host_perm.denied', 'Localhost connector permission denied.');
+          showToast(t('permissionDenied'), true);
+        }
+      })
+      .catch(() => showToast(t('permissionDenied'), true));
+  });
   $('copyInstallBtn').addEventListener('click', () => { void copyPairInstallCommand(); });
   $('detectBridgeBtn')?.addEventListener('click', () => { void detectExistingBridge(); });
   $('submitManualPairBtn')?.addEventListener('click', () => { void submitManualPair(); });
@@ -2066,7 +2130,23 @@ function initConnectPage() {
     applyStaticCopy();
     mountAssistantBanners();
     renderDiagLogs(null);
+    // Discover the live bridge port before any probe (daemon may have fallen
+    // back off 39140 when another local process held the preferred port).
+    const discovered = await discoverBridgeOrigin({
+      fetchImpl: fetch,
+      storage: chrome.storage?.local,
+      setStorage: obj => chrome.storage?.local?.set?.(obj)?.catch?.(() => undefined),
+    });
+    setDiscoveredBridgePort(discovered.port);
+    if (discovered.live && discovered.port !== DEFAULT_BRIDGE_PORT) {
+      void recordProbeEvent('info', 'bridge.port_negotiated', `Bridge live on fallback port ${discovered.port}; connected.`);
+    }
     await Promise.all([refreshBridgeState(), refreshOptionalSitePermissions()]);
+    // Reflect an already-granted localhost permission on the dedicated button.
+    if ((await hasHostPermission()) && $('grantLocalBtn')) {
+      $('grantLocalBtn').textContent = '✓ 本机连接已授权';
+      $('grantLocalBtn').disabled = true;
+    }
     if (typeof stored?.acPairCode === 'string' && stored.acPairCode && (!extToken || !lastStatus?.ok)) {
       startPolling();
     }

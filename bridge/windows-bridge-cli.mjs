@@ -294,6 +294,13 @@ async function main() {
     try {
       fs.writeFileSync(configFile, JSON.stringify(buildNonSecretConfig(portNum), null, 2) + '\n', 'utf8');
     } catch { /* ignore */ }
+    // Publish the negotiated loopback port for the browser extension. When the
+    // preferred port is held by another local process, the daemon falls back to
+    // 39141..39150; the extension reads this file to connect to the live port.
+    try {
+      const portFile = path.join(opts.dataDir, 'bridge-port.json');
+      fs.writeFileSync(portFile, JSON.stringify({ port: portNum, updatedAt: Date.now() }) + '\n', 'utf8');
+    } catch { /* ignore */ }
   }
 
   function ensurePublicEndpointManager() {

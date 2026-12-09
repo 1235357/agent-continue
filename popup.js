@@ -16,6 +16,7 @@ import { DEFAULT_CONFIG, normalizeUrl, readConfig, validateTarget } from './conf
 import { importPromptFile, SUPPORTED_ACCEPT } from './file-import.js';
 import { buildActivityExport } from './activity-export.js';
 import { sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
+import { discoverBridgeOrigin, originForPort, BRIDGE_HOST_PATTERN_WILDCARD, DEFAULT_BRIDGE_PORT } from './bridge-origin.mjs';
 
 const $ = id => document.getElementById(id);
 const clone = value => structuredClone(value);
@@ -420,8 +421,22 @@ function renderCountdown() {
   $('countdown').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   $('countdownLabel').textContent = latestJob?.phase === 'sending' ? t('正在检查 / 发送') : latestJob?.awaitingReply ? t('等待回复结束') : latestJob?.enabled ? t('下一次检查') : t('设定的发送间隔');
 }
-const BRIDGE_ORIGIN_POPUP = 'http://127.0.0.1:39140';
-const BRIDGE_HOST_PATTERN_POPUP = 'http://127.0.0.1:39140/*';
+// The bridge daemon negotiates a fallback port (39141..39150) when 39140 is
+// held by another local process. Never hardcode a single origin: resolve the
+// live port via the shared discovery module and cache it in storage.
+let bridgeOriginPopup = originForPort(DEFAULT_BRIDGE_PORT);
+const BRIDGE_HOST_PATTERN_POPUP = BRIDGE_HOST_PATTERN_WILDCARD;
+async function resolveBridgeOriginPopup() {
+  try {
+    const found = await discoverBridgeOrigin({
+      fetchImpl: fetch,
+      storage: chrome.storage?.local,
+      setStorage: obj => chrome.storage?.local?.set?.(obj)?.catch?.(() => undefined),
+    });
+    bridgeOriginPopup = found.origin;
+  } catch { /* keep the last known origin */ }
+  return bridgeOriginPopup;
+}
 function currentMaintenancePrompt() {
   if (getLanguage() === 'zh_CN') {
     return [
@@ -493,11 +508,11 @@ function renderBridgeListItems(listEl, items, emptyText, formatItem) {
 }
 function bridgeSummaryTextForState(state, toolsCount = 26) {
   if (state === 'ok') return `${t('已连接 · 26 工具就绪')}${toolsCount && toolsCount !== 26 ? ` (${toolsCount})` : ''}`;
-  if (state === 'paused') return t('已暂停（可在向导中恢复）');
+  if (state === 'paused') return t('已暂停（后台自动恢复中）');
   if (state === 'needs-pair') return t('连接器需要重新配对');
   if (state === 'degraded') return t('隧道降级 · 后台自愈中');
   if (state === 'unreachable') return t('本机连接器暂未启动或未响应');
-  return t('已配对 · 点击连接向导查看详细状态');
+  return t('已配对 · 后台自动接管中');
 }
 function bridgeBadgeTextForState(state) {
   if (state === 'ok') return t('正常');
@@ -605,12 +620,12 @@ async function refreshBridgeSummaryAndLogs() {
       setConnectStatusDot(null);
       if ($('bridgeSummaryState')) {
         $('bridgeSummaryState').textContent = token
-          ? t('未授权本机地址 · 打开向导完成连接')
-          : t('未配对 · 打开向导 3 步一键打通');
+          ? t('未授权本机地址 · 点击一键打通完成连接')
+          : t('未配对 · 点击一键打通本机');
       }
       if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = t('未授权');
-      if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = t('尚未授权访问本机连接器（http://127.0.0.1:39140）。');
-      if ($('bridgeLogsEmptyText')) $('bridgeLogsEmptyText').textContent = t('打开一键连接向导完成本机连接器配对后，可在此实时查看自愈事件、Doctor 体检与 MCP 审计日志。');
+      if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = t('尚未授权访问本机连接器（本地回环地址）。');
+      if ($('bridgeLogsEmptyText')) $('bridgeLogsEmptyText').textContent = t('一键打通本机后，可在此实时查看自愈事件、Doctor 体检与 MCP 审计日志。');
       if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = false;
       if ($('bridgeLogsBody')) $('bridgeLogsBody').hidden = true;
       return;
@@ -622,11 +637,11 @@ async function refreshBridgeSummaryAndLogs() {
       if ($('bridgeSummaryState')) {
         $('bridgeSummaryState').textContent = state === 'needs-pair'
           ? t('连接器需要重新配对')
-          : t('未配对 · 打开向导 3 步一键打通');
+          : t('未配对 · 点击一键打通本机');
       }
       if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = bridgeBadgeTextForState(state);
       if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = t('尚未配对本机连接器。');
-      if ($('bridgeLogsEmptyText')) $('bridgeLogsEmptyText').textContent = t('打开一键连接向导完成本机连接器配对后，可在此实时查看自愈事件、Doctor 体检与 MCP 审计日志。');
+      if ($('bridgeLogsEmptyText')) $('bridgeLogsEmptyText').textContent = t('一键打通本机后，可在此实时查看自愈事件、Doctor 体检与 MCP 审计日志。');
       if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = false;
       if ($('bridgeLogsBody')) $('bridgeLogsBody').hidden = true;
       return;
@@ -640,7 +655,7 @@ async function refreshBridgeSummaryAndLogs() {
 
     let res = null;
     try {
-      res = await fetch(`${BRIDGE_ORIGIN_POPUP}/ext/logs?limit=50`, {
+      res = await fetch(`${await resolveBridgeOriginPopup()}/ext/logs?limit=50`, {
         method: 'GET',
         headers: { 'X-Agent-Continue-Ext-Token': token },
         signal: AbortSignal.timeout(2500),
@@ -1387,21 +1402,50 @@ heroArt = mountHeroArt();
 if (typeof window?.matchMedia === 'function') {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => heroArt?.renderNow?.());
 }
-// Embedded browsers may drop an extension tab request without throwing.
-async function openExtensionPage(url) {
-  try { if (Number.isInteger((await chrome.tabs.create({ url }))?.id)) return; }
-  catch { /* Same-tab navigation is available when a new tab is not. */ }
-  location.assign(url);
-}
-async function openConnectWizardPage() {
+// There is exactly one page. Connection, authorization, diagnostics, tunnel,
+// login recovery, runtime repair and advanced settings are all handled by the
+// background orchestrator; only the trail is surfaced here (and in Logs).
+let oneClickInFlight = false;
+async function runOneClickConnect(trigger) {
+  if (oneClickInFlight) return;
+  oneClickInFlight = true;
+  if (trigger && 'disabled' in trigger) trigger.disabled = true;
+  const restore = () => { oneClickInFlight = false; if (trigger && 'disabled' in trigger) trigger.disabled = false; };
   try {
-    if (loaded) await persistDraftNow().catch(() => undefined);
-    await openExtensionPage(chrome.runtime.getURL('connect.html'));
-  } catch { tell(t('无法打开电脑连接向导。'), true); }
+    // chrome.permissions.request MUST be called synchronously inside the click
+    // handler, before any await, or the user gesture is dropped and Chrome
+    // silently refuses the dialog. Request exactly one declared wildcard origin.
+    let permissionGranted = true;
+    try {
+      permissionGranted = (await chrome.permissions.request({ origins: [BRIDGE_HOST_PATTERN_POPUP] })) === true;
+    } catch { permissionGranted = false; }
+    if (!permissionGranted) {
+      tell(t('本机连接权限未授予，请在扩展详情里允许本机地址后重试。'), true);
+      restore(); return;
+    }
+    const result = await chrome.runtime.sendMessage({ type: 'AC_AUTO_CONNECT' });
+    if (result?.ok && result.installCommand) {
+      try { await navigator.clipboard.writeText(result.installCommand); } catch { /* copy may be blocked */ }
+      tell(t('一键打通已就绪：安装命令已复制，按 Win+R 粘贴回车即可；其余全部后台自动完成。'));
+      if ($('bridgeSummaryState')) {
+        $('bridgeSummaryState').textContent = t('已复制一键安装命令 · 等待本机连接器上线（后台自动接管）');
+      }
+    } else if (result?.ok) {
+      tell(t('本机连接器已就绪 · 后台自动接管授权、诊断、隧道与运行时修复。'));
+      if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = t('已连接 · 后台自动运行中');
+    } else {
+      tell(t('一键打通未完成，详情请查看日志。'), true);
+    }
+    void refreshBridgeSummaryAndLogs();
+  } catch (error) {
+    tell(safeFailure(error, t('一键打通未完成，详情请查看日志。')), true);
+  } finally {
+    restore();
+  }
 }
-$('connectComputer')?.addEventListener('click', openConnectWizardPage);
-$('openConnectWizard')?.addEventListener('click', openConnectWizardPage);
-$('openConnectFromLogs')?.addEventListener('click', openConnectWizardPage);
+$('connectComputer')?.addEventListener('click', e => { void runOneClickConnect(e.currentTarget); });
+$('openConnectWizard')?.addEventListener('click', e => { void runOneClickConnect(e.currentTarget); });
+$('openConnectFromLogs')?.addEventListener('click', e => { void runOneClickConnect(e.currentTarget); });
 $('copyMaintenancePrompt')?.addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(currentMaintenancePrompt());

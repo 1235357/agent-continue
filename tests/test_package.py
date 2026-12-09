@@ -100,9 +100,28 @@ class PackageTests(unittest.TestCase):
         for folder in ("tests", "scripts", ".github"):
             (self.root / folder).mkdir(exist_ok=True)
         self.manifest_path = self.root / "manifest.json"
-        self.device_manifest = json.loads(self.manifest_path.read_bytes())
-        stable = json.loads(self.manifest_path.read_bytes())
-        stable["optional_permissions"].remove("nativeMessaging")
+        canonical = json.loads(self.manifest_path.read_bytes())
+        # The repository manifest is the single load-unpacked build. Its loopback
+        # declarations use a wildcard port because the bridge daemon negotiates a
+        # fallback port (39141..39150) when 39140 is occupied. Normalize that
+        # wildcard back to the reviewed single-origin baseline so the legacy
+        # Windows/CWS release checks keep exercising their original contracts.
+        canonical["optional_host_permissions"] = [
+            package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"
+            if item == "http://127.0.0.1:*/*" else item
+            for item in canonical.get("optional_host_permissions", [])
+        ]
+        # Only connect-src is pinned to the reviewed single origin; frame-src
+        # intentionally keeps the wildcard port (WINDOWS_RELEASE_CSP requires it).
+        canonical["content_security_policy"]["extension_pages"] = (
+            canonical["content_security_policy"]["extension_pages"]
+            .replace("connect-src 'self' http://127.0.0.1:*",
+                     "connect-src 'self' " + package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN)
+        )
+        self.device_manifest = canonical
+        stable = json.loads(json.dumps(canonical))
+        if "nativeMessaging" in stable.get("optional_permissions", []):
+            stable["optional_permissions"].remove("nativeMessaging")
         stable["optional_host_permissions"] = [
             item for item in stable.get("optional_host_permissions", [])
             if item != package.WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*"

@@ -5,6 +5,14 @@ import path from 'node:path';
 export const CWS_EXTENSION_ID = 'jgjoeiidbnpmgbbhhmphicehbcdgbhga';
 export const DEV_EXTENSION_ID = 'kpjgmkakklpdhjmbfahlkffgkcphebkc';
 export const MOZ_EXTENSION_ORIGIN_RE = /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// A "Load unpacked" Chromium extension without a manifest "key" gets an id
+// derived from its absolute directory path: 32 chars in the a..p alphabet.
+// That id is different on every machine and folder, so the published CWS/DEV
+// ids below cannot cover it. Treat any well-formed unpacked id as a *pairing
+// candidate* only: /ext/hello discloses no secret and /ext/pair still requires
+// the single-use 256-bit pair code that the user copied from the extension.
+// Every other /ext/* endpoint requires a token bound to that exact origin.
+export const UNPACKED_EXTENSION_ORIGIN_RE = /^chrome-extension:\/\/[a-p]{32}$/;
 export const ALLOWED_EXTENSION_ORIGINS = Object.freeze([
   `chrome-extension://${CWS_EXTENSION_ID}`,
   `chrome-extension://${DEV_EXTENSION_ID}`,
@@ -70,7 +78,7 @@ export function loadAllowedExtensionOrigins(dataDir, baseOrigins = ALLOWED_EXTEN
   for (const item of list) {
     if (typeof item !== 'string') continue;
     const clean = item.trim();
-    if (/^chrome-extension:\/\/[a-p]{32}$/.test(clean) || MOZ_EXTENSION_ORIGIN_RE.test(clean)) {
+    if (UNPACKED_EXTENSION_ORIGIN_RE.test(clean) || MOZ_EXTENSION_ORIGIN_RE.test(clean)) {
       allowed.add(clean);
     }
   }
@@ -114,13 +122,24 @@ export function createExtensionPairing(options = {}) {
     if (typeof origin !== 'string' || !origin.trim()) return false;
     const clean = origin.trim();
     if (loadAllowedExtensionOrigins(dataDir, baseOrigins).has(clean)) return true;
-    return MOZ_EXTENSION_ORIGIN_RE.test(clean) && readTokenRecords().some(item => item.origin === clean);
+    // Firefox (random moz-extension:// UUID) and keyless "Load unpacked"
+    // Chromium builds (path-derived [a-p]{32} id) are trusted only after a
+    // successful pair-code exchange has bound a token to that exact origin.
+    // This mirrors the pre-existing Firefox rule, so the token endpoints stay
+    // just as strict as before.
+    return (MOZ_EXTENSION_ORIGIN_RE.test(clean) || UNPACKED_EXTENSION_ORIGIN_RE.test(clean))
+      && readTokenRecords().some(item => item.origin === clean);
   }
 
   function isAllowedPairingOrigin(origin) {
     if (typeof origin !== 'string' || !origin.trim()) return false;
     const clean = origin.trim();
-    return isAllowedOrigin(clean) || MOZ_EXTENSION_ORIGIN_RE.test(clean);
+    // Pairing bootstrap is safe to expose to any well-formed unpacked origin:
+    // /ext/hello leaks no secret, and /ext/pair still requires the single-use
+    // pair code that only the user's own extension displayed and copied.
+    return isAllowedOrigin(clean)
+      || MOZ_EXTENSION_ORIGIN_RE.test(clean)
+      || UNPACKED_EXTENSION_ORIGIN_RE.test(clean);
   }
 
   function readActivePairing() {

@@ -3072,15 +3072,45 @@ export function createStreamableHttpBridge(options = {}) {
       applyPublicEndpointState(nextState);
     },
     async start() {
-      await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(port, host, () => {
-          server.off('error', reject);
+      // Port negotiation: if the preferred loopback port is already held by another
+      // local process (e.g. another agent host on the same machine), walk a small
+      // candidate window instead of aborting the whole install with EADDRINUSE.
+      // The actual bound port is published via getPort()/start() result and persisted
+      // by the CLI into bridge-config.json, which the installer and extension read.
+      const maxAttempts = 11; // 39140 .. 39150
+      let attempt = 0;
+      while (true) {
+        const candidatePort = Number(port) + attempt;
+        const bound = await new Promise((resolve, reject) => {
+          const onError = (err) => {
+            server.off('listening', onListening);
+            if (err && err.code === 'EADDRINUSE' && attempt < maxAttempts - 1) {
+              resolve(false);
+            } else {
+              reject(err);
+            }
+          };
+          const onListening = () => {
+            server.off('error', onError);
+            resolve(true);
+          };
+          server.once('error', onError);
+          server.once('listening', onListening);
+          try {
+            server.listen(candidatePort, host);
+          } catch (err) {
+            server.off('listening', onListening);
+            server.off('error', onError);
+            reject(err);
+          }
+        });
+        if (bound) {
           const addr = server.address();
           if (addr && typeof addr === 'object') boundPort = addr.port;
-          resolve();
-        });
-      });
+          break;
+        }
+        attempt += 1;
+      }
       return { host, port: boundPort, localControlToken };
     },
     async stop() {

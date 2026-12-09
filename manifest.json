@@ -27,9 +27,6 @@
   ],
   "background": {
     "service_worker": "background.js",
-    "scripts": [
-      "background.js"
-    ],
     "type": "module"
   },
   "action": {
@@ -55,7 +52,7 @@
     "https://github.com/*",
     "https://release-assets.githubusercontent.com/*",
     "https://objects.githubusercontent.com/*",
-    "http://127.0.0.1:39140/*",
+    "http://127.0.0.1:*/*",
     "https://gemini.google.com/*",
     "https://claude.ai/*"
   ],
@@ -68,7 +65,7 @@
     "open_in_tab": true
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:39140 https://github.com https://release-assets.githubusercontent.com https://objects.githubusercontent.com; frame-src 'self' http://127.0.0.1:*"
+    "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:* https://github.com https://release-assets.githubusercontent.com https://objects.githubusercontent.com; frame-src 'self' http://127.0.0.1:*"
   },
   "browser_specific_settings": {
     "gecko": {
@@ -86,6 +83,5 @@
     "32": "icons/icon-32.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
-  },
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0ExfuJlOBCn2uH2wDkvD8eH/NwDhZD2Zedj+5Ys1XWG79ciYso4ot6G03gDddrkJOQOTDy+ryv293JiUoAxYZrjkAhl6X3YgZuBNCRP2iFHJdg0egVYhisCUhtKNjYkkaM/k8cX9T0jDuOCE+tgNqaU331JyZmspbZD0F9qTFBPy9uhiHw1BLjJOYG+54zmPT/COHFecy9/ZRlcRzjrAelNpRMo3AfkE8Bs8a+PtliILXPk2rFBjb6NoObE+JzzVb2FQ85DOF71zj/Lh3U3ehutsdRhobspi+UV6IB1pM5A70i0ylWXIdF4FChN4w5e7UJC3iYq4sEgbnOdqrx+e/wIDAQAB"
+  }
 }

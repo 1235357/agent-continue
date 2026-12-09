@@ -9,7 +9,7 @@ import {
   ALLOWED_EXTENSION_ORIGINS,
   CWS_EXTENSION_ID,
   DEV_EXTENSION_ID,
-  computeExtensionIdFromManifestKey,
+  UNPACKED_EXTENSION_ORIGIN_RE,
   writePairCodeFile,
 } from './extension-pairing.mjs';
 import { createBridgeEventLog } from './bridge-events.mjs';
@@ -28,12 +28,22 @@ function makeTempDir(prefix = 'ac-ext-pair-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('DEV_EXTENSION_ID matches manifest.json key derivation and CWS ID is allowlisted', () => {
+test('published CWS/DEV ids are allowlisted and the load-unpacked manifest is keyless', () => {
+  // The single unified installer is loaded via "Load unpacked". A pinned
+  // "key" would make Chrome content-verify the unpacked directory (and its id
+  // would no longer follow the folder), so the shipped manifest intentionally
+  // has no key. The daemon therefore accepts path-derived unpacked ids too.
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-  const derived = computeExtensionIdFromManifestKey(manifest.key);
-  assert.equal(derived, DEV_EXTENSION_ID);
+  assert.equal('key' in manifest, false, 'load-unpacked manifest must not pin an extension id');
+  assert.equal(manifest.background?.service_worker, 'background.js');
   assert.ok(ALLOWED_EXTENSION_ORIGINS.includes(`chrome-extension://${CWS_EXTENSION_ID}`));
   assert.ok(ALLOWED_EXTENSION_ORIGINS.includes(`chrome-extension://${DEV_EXTENSION_ID}`));
+  // A keyless "Load unpacked" extension gets a path-derived [a-p]{32} id;
+  // the pairing bootstrap must accept it while still rejecting arbitrary
+  // web origins and requests with no Origin header.
+  const unpacked = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
+  assert.equal(UNPACKED_EXTENSION_ORIGIN_RE.test(unpacked), true);
+  assert.equal(UNPACKED_EXTENSION_ORIGIN_RE.test('https://evil.example'), false);
 });
 
 test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, origin-bound tokens, and secret-free status', async () => {
