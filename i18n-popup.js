@@ -214,5 +214,12 @@ export default {
   "循环发送": "Loop",
   "执行一遍": "Run once",
   "。": ". ",
+  "当前筛选下暂无告警或错误事件。": "No warning or error events match the filter.",
+  "当前暂无安装或守护进程日志。": "No install or daemon log lines recorded yet.",
+  "告警 {0} · 错误 {1}": "Warn {0} · Error {1}",
+  "已复制本机连接器诊断摘要。": "Copied local connector diagnostic summary.",
+  "无法复制诊断摘要，请改用导出 JSON。": "Could not copy summary; use Export JSON instead.",
+  "已导出本机连接器诊断 JSON。": "Exported local connector diagnostics JSON.",
+  "尚无本机连接器日志可导出。": "No local connector logs available to export yet.",
   "语言设置保存失败。": "Language preference could not be saved."
 };

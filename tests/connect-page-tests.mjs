@@ -24,6 +24,7 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
     assert.ok(cmd.length <= 259, `Command too long for Win+R: ${cmd.length}`);
     assert.ok(cmd.startsWith('powershell -NoP -EP Bypass -c "'));
     assert.ok(cmd.includes('install-bridge.ps1|iex'));
+    assert.ok(cmd.includes("''+$_|tee ~\\ac.log;pause"));
   }
 
   assert.equal(resolveConnectLocale(undefined, 'zh-CN'), 'zh_CN');
@@ -421,7 +422,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
   let pairedToken = '';
   const fakeStatus = {
     ok: true,
-    version: '5.0.2',
+    version: '5.2.0',
     tunnelMode: 'openai',
     officialProfile: { exists: true, valid: true, hasApiKeyRef: true, hasFullMcp: true, initGateEnabled: true, tunnelId: 'tunnel_live_99' },
     tunnelHealth: { ready: true, healthy: true, mode: 'openai', status: 200 },
@@ -461,7 +462,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.0.2', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.2.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -483,7 +484,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
-            version: '5.0.2',
+            version: '5.2.0',
             generatedAt: '2026-12-09T01:00:00.000Z',
             tunnelMode: 'openai',
             tunnelHealth: fakeStatus.tunnelHealth,
@@ -493,7 +494,14 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
             publicEndpoint: { enabled: false },
             capabilities: fakeStatus.capabilities,
             security: fakeStatus.security,
-            events: [{ at: '2026-12-09T01:00:00.000Z', level: 'info', category: 'boot', code: 'boot.verified', message: 'Official profile & tunnel verified.' }],
+            runtime: { nodeVersion: 'v22.0.0', pid: 4321, uptimeSec: 99, platform: 'win32', arch: 'x64' },
+            summary: { eventTotal: 2, errorCount: 0, warnCount: 1, auditTotal: 1 },
+            installLog: ['2026-12-09T01:00:00Z [INFO] Bootstrap completed cleanly.'],
+            daemonLog: ['2026-12-09T01:00:02Z [WARN] daemon_warn_sample_xyz'],
+            events: [
+              { at: '2026-12-09T01:00:00.000Z', level: 'info', category: 'boot', code: 'boot.verified', message: 'Official profile & tunnel verified.' },
+              { at: '2026-12-09T01:00:02.000Z', level: 'warn', category: 'heal', code: 'heal.retry_sample', message: 'Synthetic heal warning' },
+            ],
             audit: [{ at: '2026-12-09T01:00:00.000Z', tool: 'windows_status', outcome: 'ok', summary: 'synthetic audit ok', allowed: true }],
             operatorPin: 'SECRET_MUST_NOT_EXPORT',
           }),
@@ -513,8 +521,19 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
       }
     });
 
-    // 1. #diagDrawer starts closed and does NOT fetch /ext/logs on poll/unpaired load
+    // 1. #diagDrawer starts closed and does NOT fetch /ext/logs on poll/unpaired load; offline JSON export still works!
     assert.equal(await page.evaluate(() => document.getElementById('diagDrawer')?.open), false);
+    assert.equal(extLogsHits, 0);
+    await page.click('#diagDrawer > summary');
+    await page.waitForSelector('#diagSystemLogList .diag-item', { timeout: 5000 });
+    const [offlineDl] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('#exportDiagLogsBtn'),
+    ]);
+    const offlineJson = JSON.parse(await fs.promises.readFile(await offlineDl.path(), 'utf8'));
+    assert.equal(offlineJson.online, false);
+    assert.ok(Array.isArray(offlineJson.expectedLogPaths) && offlineJson.expectedLogPaths.length >= 3);
+    await page.click('#diagDrawer > summary');
     assert.equal(extLogsHits, 0);
 
     // 2. Click #detectBridgeBtn -> recognizes running unpaired Bridge & shows #existingBridgeRepairBox
@@ -530,7 +549,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
     const savedHealth = await page.evaluate(() => chrome.storage.local.get(['acBridgeHealth']));
     assert.equal(savedHealth.acBridgeHealth?.state, 'ok');
 
-    // 4. Open #diagDrawer -> fetches /ext/logs on toggle, renders Doctor, Fleet (PID 22740), Events, Audit & exports non-secret JSON
+    // 4. Open #diagDrawer -> fetches /ext/logs on toggle, renders Doctor, Fleet (PID 22740), Install/Daemon Logs, Filters & exports non-secret JSON
     const hitsBeforeToggle = extLogsHits;
     await Promise.all([
       page.waitForResponse(res => res.url().includes('/ext/logs') && res.status() === 200, { timeout: 5000 }),
@@ -539,6 +558,16 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
     await page.waitForSelector('#diagEventList .diag-item', { timeout: 5000 });
     assert.ok(extLogsHits > hitsBeforeToggle, 'opening #diagDrawer must fetch /ext/logs');
     assert.ok((await page.locator('#diagFleetList').textContent()).includes('external PID 22740'));
+    assert.ok((await page.locator('#diagSystemLogList').textContent()).includes('daemon_warn_sample_xyz'));
+
+    // Filter to Warn & Error + Search
+    await page.click('#diagFilterWarn');
+    await page.waitForFunction(() => !(document.getElementById('diagEventList')?.textContent || '').includes('boot.verified'), null, { timeout: 5000 });
+    assert.ok((await page.locator('#diagEventList').textContent()).includes('heal.retry_sample'));
+    await page.fill('#diagSearchInput', 'daemon_warn_sample_xyz');
+    assert.ok((await page.locator('#diagSystemLogList').textContent()).includes('daemon_warn_sample_xyz'));
+    await page.click('#diagFilterAll');
+    await page.fill('#diagSearchInput', '');
 
     const [dl] = await Promise.all([
       page.waitForEvent('download'),
@@ -547,7 +576,9 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
     assert.equal(dl.suggestedFilename(), 'agent-continue-bridge-diagnostics.json');
     const exportedJson = await fs.promises.readFile(await dl.path(), 'utf8');
     assert.equal(exportedJson.includes('SECRET_MUST_NOT_EXPORT'), false);
-    assert.equal(JSON.parse(exportedJson).format, 'agent-continue-bridge-diagnostics');
+    const parsedExport = JSON.parse(exportedJson);
+    assert.equal(parsedExport.format, 'agent-continue-bridge-diagnostics');
+    assert.ok(parsedExport.online === true && Array.isArray(parsedExport.daemonLog) && parsedExport.daemonLog.length >= 1);
     assert.deepEqual(errors, []);
   } finally {
     if (context) await context.close().catch(() => {});

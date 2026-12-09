@@ -21,7 +21,7 @@
   <!-- Title & Monospace Tag -->
   <text x="184" y="114" fill="#f2f2f0" font-family="Inter, 'Helvetica Neue', Arial, system-ui, sans-serif" font-size="54" font-weight="300" letter-spacing="-1.6">Agent Continue</text>
   <rect x="576" y="78" width="86" height="30" fill="#002FA7" stroke="#5B7BFF" stroke-width="1"/>
-  <text x="619" y="98" text-anchor="middle" fill="#ffffff" font-family="'JetBrains Mono', Consolas, ui-monospace, monospace" font-size="13" font-weight="600" letter-spacing="0.8">V5.1.0</text>
+  <text x="619" y="98" text-anchor="middle" fill="#ffffff" font-family="'JetBrains Mono', Consolas, ui-monospace, monospace" font-size="13" font-weight="600" letter-spacing="0.8">V5.2.0</text>
 
   <text x="186" y="152" fill="#c2c2bf" font-family="Inter, 'Helvetica Neue', Arial, system-ui, sans-serif" font-size="19" font-weight="400">
     Background Prompt Scheduler for ChatGPT / Gemini / Claude  ·  OS-Persistent Windows + SSH MCP Bridge

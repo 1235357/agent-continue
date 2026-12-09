@@ -119,7 +119,18 @@
             <button id="openConnectFromLogs" type="button" class="small-button">打开一键连接向导</button>
           </div>
           <div id="bridgeLogsBody" hidden>
+            <div class="bridge-log-toolbar">
+              <div class="bridge-filter-pills" role="group" aria-label="本机连接器日志筛选">
+                <button id="bridgeFilterAll" type="button" class="bridge-filter-pill active">全部事件</button>
+                <button id="bridgeFilterWarn" type="button" class="bridge-filter-pill">仅告警/错误</button>
+              </div>
+              <div class="bridge-log-actions">
+                <button id="copyBridgeDiagBtn" type="button" class="small-button">复制诊断</button>
+                <button id="exportBridgeDiagBtn" type="button" class="small-button">导出 JSON</button>
+              </div>
+            </div>
             <ol id="bridgeEventList" class="bridge-log-list"></ol>
+            <details class="small-details"><summary>安装与守护进程日志</summary><ol id="bridgeSystemLogList" class="bridge-log-list"></ol></details>
             <details class="small-details"><summary>最近 MCP 工具审计记录</summary><ol id="bridgeAuditList" class="bridge-log-list"></ol></details>
           </div>
         </section>

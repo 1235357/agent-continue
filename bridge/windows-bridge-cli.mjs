@@ -15,7 +15,13 @@ import {
   runOneClickSetupAndHeal,
 } from './one-click-engine.mjs';
 import { createPublicEndpointManager } from './public-endpoint.mjs';
-import { createBridgeEventLog } from './bridge-events.mjs';
+import {
+  DAEMON_LOG_FILENAME,
+  INSTALL_LOG_FILENAME,
+  appendSanitizedDaemonLog,
+  createBridgeEventLog,
+  readSanitizedLogTail,
+} from './bridge-events.mjs';
 import { sanitizeAuditString } from './mcp-security.mjs';
 
 function defaultDataDir() {
@@ -46,6 +52,7 @@ export function parseBridgeCliArgs(argv) {
     fullAccess: true,
     protectSensitivePaths: true,
     paused: false,
+    limit: 50,
     json: false,
   };
   for (let i = 0; i < args.length; i++) {
@@ -69,6 +76,7 @@ export function parseBridgeCliArgs(argv) {
     else if (flag === '--full-access') opts.fullAccess = true;
     else if (flag === '--disable-sensitive-guard') opts.protectSensitivePaths = false;
     else if (flag === '--paused') opts.paused = true;
+    else if (flag === '--limit') opts.limit = Math.max(1, Math.min(300, Number(args[++i]) || 50));
     else if (flag === '--json') opts.json = true;
   }
   return opts;
@@ -163,6 +171,27 @@ async function main() {
     return;
   }
 
+  if (opts.command === 'logs') {
+    const limit = Math.max(1, Math.min(300, Number(opts.limit) || 50));
+    try {
+      const data = await localControlRequest(opts.dataDir, opts.port, 'GET', `/api/logs?limit=${limit}`);
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    } catch {
+      const eventLog = createBridgeEventLog({ dataDir: opts.dataDir, maxEntries: 300 });
+      console.log(JSON.stringify({
+        ok: false,
+        offline: true,
+        dataDir: opts.dataDir,
+        events: eventLog.getRecent(limit),
+        daemonLog: readSanitizedLogTail(path.join(opts.dataDir, DAEMON_LOG_FILENAME), { maxLines: limit }),
+        installLog: readSanitizedLogTail(path.join(opts.dataDir, INSTALL_LOG_FILENAME), { maxLines: limit }),
+        hint: `Daemon unreachable on http://127.0.0.1:${opts.port}; showing local sanitized log tails.`,
+      }, null, 2));
+      return;
+    }
+  }
+
   if (opts.command !== 'start') {
     console.error(`Unknown command: ${opts.command}`);
     process.exit(1);
@@ -195,6 +224,25 @@ async function main() {
   }
 
   const eventLog = createBridgeEventLog({ dataDir: opts.dataDir });
+  appendSanitizedDaemonLog(
+    opts.dataDir,
+    'INFO',
+    `Daemon booting pid=${process.pid} node=${process.version} platform=${process.platform}/${process.arch} mode=${effectiveMode} port=${effectivePort} profile=${effectiveProfile}`,
+  );
+  process.on('uncaughtException', err => {
+    const clean = sanitizeAuditString(err?.stack || err?.message || err, 220) || 'uncaughtException';
+    appendSanitizedDaemonLog(opts.dataDir, 'ERROR', `uncaughtException: ${clean}`);
+    try {
+      eventLog.record({ level: 'error', category: 'daemon', code: 'daemon.uncaught_exception', message: clean });
+    } catch { /* ignore */ }
+  });
+  process.on('unhandledRejection', reason => {
+    const clean = sanitizeAuditString(reason?.stack || reason?.message || reason, 220) || 'unhandledRejection';
+    appendSanitizedDaemonLog(opts.dataDir, 'ERROR', `unhandledRejection: ${clean}`);
+    try {
+      eventLog.record({ level: 'error', category: 'daemon', code: 'daemon.unhandled_rejection', message: clean });
+    } catch { /* ignore */ }
+  });
   const initialPaused = Boolean(opts.paused) || readBridgePausedFailClosed(opts.dataDir);
   let supervisor = null;
   let lastOneClick = null;
@@ -438,6 +486,11 @@ async function main() {
     message: `Bridge listening on 127.0.0.1:${started.port} (${effectiveMode})`,
     detail: initialPaused ? 'paused=true' : `profile=${effectiveProfile}`,
   });
+  appendSanitizedDaemonLog(
+    opts.dataDir,
+    'INFO',
+    `Bridge listening on 127.0.0.1:${started.port} mode=${effectiveMode} profile=${effectiveProfile} paused=${initialPaused}`,
+  );
 
   writeNonSecretConfig(started.port);
 
@@ -604,7 +657,11 @@ async function main() {
   };
   console.log(JSON.stringify(readyInfo));
 
-  const shutdown = async () => {
+  const shutdown = async (signalName = 'SIGTERM') => {
+    appendSanitizedDaemonLog(opts.dataDir, 'INFO', `Daemon shutting down (${signalName})`);
+    try {
+      eventLog.record({ level: 'info', category: 'daemon', code: 'daemon.shutdown', message: `Bridge stopping (${signalName})` });
+    } catch { /* ignore */ }
     bootRestoreToken += 1;
     if (bootRetryTimer) {
       clearTimeout(bootRetryTimer);
@@ -623,12 +680,19 @@ async function main() {
     try { await bridge.stop(); } catch { /* ignore */ }
     process.exit(0);
   };
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', () => { void shutdown('SIGINT'); });
+  process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(err => {
+    const opts = parseBridgeCliArgs(process.argv.slice(2));
+    const clean = sanitizeAuditString(err?.stack || err?.message || err, 220) || 'fatal_startup_error';
+    appendSanitizedDaemonLog(opts.dataDir, 'ERROR', `Fatal CLI error: ${clean}`);
+    try {
+      const eventLog = createBridgeEventLog({ dataDir: opts.dataDir });
+      eventLog.record({ level: 'error', category: 'daemon', code: 'daemon.fatal', message: clean });
+    } catch { /* ignore */ }
     console.error(JSON.stringify({ ok: false, error: sanitizeAuditString(err?.message || err, 180) }));
     process.exit(1);
   });

@@ -960,6 +960,54 @@ input:focus {
   gap: 10px;
 }
 
+.diag-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  border: 1px solid var(--line);
+}
+
+.filter-pill {
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 6px 11px;
+  cursor: pointer;
+}
+.filter-pill:last-child { border-right: 0; }
+.filter-pill:hover { background: var(--paper-2); color: var(--ink); }
+.filter-pill.active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.diag-search {
+  flex: 1 1 200px;
+  max-width: 280px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.diag-search:focus { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--ink); }
+
 .diag-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
@@ -1056,4 +1104,6 @@ input:focus {
   .chip:first-child { border-top: 0; }
   .public-endpoint-card, .guide-box, .secrets-card { padding: 12px; }
   .input-action-row input { min-width: 0; }
+  .diag-search { max-width: none; width: 100%; }
+  .filter-pill { padding: 6px 8px; font-size: 10.5px; }
 }
