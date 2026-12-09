@@ -31,12 +31,66 @@ function defaultDataDir() {
   return path.join(os.homedir(), '.agent-continue-bridge');
 }
 
+export const BRIDGE_PORT_FILENAME = 'bridge-port.json';
+
+export function isProcessAlive(pid) {
+  const num = Number(pid);
+  if (!Number.isInteger(num) || num <= 0) return false;
+  try {
+    process.kill(num, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+export function readLiveBridgePort(dataDir, fallbackPort = 39140) {
+  try {
+    const target = path.join(dataDir, BRIDGE_PORT_FILENAME);
+    const st = fs.lstatSync(target);
+    if (!st.isFile() || st.isSymbolicLink()) return fallbackPort;
+    const raw = fs.readFileSync(target, 'utf8');
+    const parsed = JSON.parse(raw);
+    const p = Number(parsed?.port);
+    if (!Number.isInteger(p) || p < 1024 || p > 65535) return fallbackPort;
+    if (!isProcessAlive(parsed?.pid)) return fallbackPort;
+    return p;
+  } catch { /* ignore */ }
+  return fallbackPort;
+}
+
+function writeLiveBridgePort(dataDir, portNum) {
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const target = path.join(dataDir, BRIDGE_PORT_FILENAME);
+    try {
+      if (fs.lstatSync(target).isSymbolicLink()) return;
+    } catch { /* target does not exist yet */ }
+    const tmp = `${target}.tmp.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify({ port: portNum, pid: process.pid, updatedAt: new Date().toISOString() }, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, target);
+  } catch { /* ignore */ }
+}
+
+function clearLiveBridgePortIfOwned(dataDir) {
+  try {
+    const target = path.join(dataDir, BRIDGE_PORT_FILENAME);
+    const st = fs.lstatSync(target);
+    if (!st.isFile() || st.isSymbolicLink()) return;
+    const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
+    if (Number(parsed?.pid) === process.pid) {
+      fs.unlinkSync(target);
+    }
+  } catch { /* ignore */ }
+}
+
 export function parseBridgeCliArgs(argv) {
   const args = [...argv];
   const command = args[0] && !args[0].startsWith('--') ? args.shift() : 'start';
   const opts = {
     command,
     port: 39140,
+    portExplicit: false,
     host: '127.0.0.1',
     mode: 'openai',
     dataDir: defaultDataDir(),
@@ -57,7 +111,7 @@ export function parseBridgeCliArgs(argv) {
   };
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
-    if (flag === '--port') opts.port = Number(args[++i]);
+    if (flag === '--port') { opts.port = Number(args[++i]); opts.portExplicit = true; }
     else if (flag === '--host') opts.host = String(args[++i] || '127.0.0.1');
     else if (flag === '--mode') opts.mode = String(args[++i] || 'openai');
     else if (flag === '--data-dir') opts.dataDir = path.resolve(String(args[++i] || opts.dataDir));
@@ -100,6 +154,7 @@ async function localControlRequest(dataDir, port, method, apiPath, bodyObj = nul
 async function main() {
   const opts = parseBridgeCliArgs(process.argv.slice(2));
   const configFile = path.join(opts.dataDir, 'bridge-config.json');
+  const controlPort = opts.portExplicit ? opts.port : readLiveBridgePort(opts.dataDir, opts.port);
 
   if (opts.command === 'detect-tunnels') {
     const detected = detectAvailableTransports();
@@ -111,7 +166,7 @@ async function main() {
     fs.mkdirSync(opts.dataDir, { recursive: true });
     // If live bridge daemon is running and caller did not ask to bypass it, invoke live /api/one-click so the live supervisor heals immediately.
     try {
-      const liveRes = await localControlRequest(opts.dataDir, opts.port, 'POST', '/api/one-click', {
+      const liveRes = await localControlRequest(opts.dataDir, controlPort, 'POST', '/api/one-click', {
         profile: opts.openaiProfile,
         tunnelId: opts.tunnelId,
         apiKey: opts.apiKey,
@@ -124,7 +179,7 @@ async function main() {
       // Fallback to direct offline/cold one-click execution
       const result = await runOneClickSetupAndHeal({
         dataDir: opts.dataDir,
-        port: opts.port,
+        port: controlPort,
         mode: opts.mode === 'auto' ? 'openai' : opts.mode,
         profile: opts.openaiProfile,
         tunnelId: opts.tunnelId,
@@ -139,7 +194,7 @@ async function main() {
   }
 
   if (opts.command === 'status') {
-    const status = await localControlRequest(opts.dataDir, opts.port, 'GET', '/api/status');
+    const status = await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status');
     console.log(JSON.stringify({
       ok: true,
       mcpUrl: status.mcpUrl,
@@ -155,13 +210,13 @@ async function main() {
   }
 
   if (opts.command === 'pause' || opts.command === 'resume' || opts.command === 'rotate-pin') {
-    const out = await localControlRequest(opts.dataDir, opts.port, 'POST', `/api/${opts.command}`);
+    const out = await localControlRequest(opts.dataDir, controlPort, 'POST', `/api/${opts.command}`);
     console.log(JSON.stringify(out, null, 2));
     return;
   }
 
   if (opts.command === 'print-setup') {
-    const status = await localControlRequest(opts.dataDir, opts.port, 'GET', '/api/status');
+    const status = await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status');
     console.log('=== Agent Continue Windows Bridge Setup ===');
     console.log('Default Mode:        OpenAI Official Managed Tunnel (OS Watchdog Supervised)');
     console.log('Local Control Panel: http://127.0.0.1:' + status.port + '/ui');
@@ -174,7 +229,7 @@ async function main() {
   if (opts.command === 'logs') {
     const limit = Math.max(1, Math.min(300, Number(opts.limit) || 50));
     try {
-      const data = await localControlRequest(opts.dataDir, opts.port, 'GET', `/api/logs?limit=${limit}`);
+      const data = await localControlRequest(opts.dataDir, controlPort, 'GET', `/api/logs?limit=${limit}`);
       console.log(JSON.stringify(data, null, 2));
       return;
     } catch {
@@ -186,7 +241,7 @@ async function main() {
         events: eventLog.getRecent(limit),
         daemonLog: readSanitizedLogTail(path.join(opts.dataDir, DAEMON_LOG_FILENAME), { maxLines: limit }),
         installLog: readSanitizedLogTail(path.join(opts.dataDir, INSTALL_LOG_FILENAME), { maxLines: limit }),
-        hint: `Daemon unreachable on http://127.0.0.1:${opts.port}; showing local sanitized log tails.`,
+        hint: `Daemon unreachable on http://127.0.0.1:${controlPort}; showing local sanitized log tails.`,
       }, null, 2));
       return;
     }
@@ -293,13 +348,6 @@ async function main() {
   function writeNonSecretConfig(portNum = boundPort) {
     try {
       fs.writeFileSync(configFile, JSON.stringify(buildNonSecretConfig(portNum), null, 2) + '\n', 'utf8');
-    } catch { /* ignore */ }
-    // Publish the negotiated loopback port for the browser extension. When the
-    // preferred port is held by another local process, the daemon falls back to
-    // 39141..39150; the extension reads this file to connect to the live port.
-    try {
-      const portFile = path.join(opts.dataDir, 'bridge-port.json');
-      fs.writeFileSync(portFile, JSON.stringify({ port: portNum, updatedAt: Date.now() }) + '\n', 'utf8');
     } catch { /* ignore */ }
   }
 
@@ -483,6 +531,7 @@ async function main() {
 
   const started = await bridge.start();
   boundPort = started.port;
+  writeLiveBridgePort(opts.dataDir, started.port);
   ensurePublicEndpointManager();
   await startOrAttachSupervisor();
 
@@ -685,6 +734,7 @@ async function main() {
     try { await publicEndpointManager?.stop({ clearSecrets: false }); } catch { /* ignore */ }
     try { await supervisor?.stop(); } catch { /* ignore */ }
     try { await bridge.stop(); } catch { /* ignore */ }
+    clearLiveBridgePortIfOwned(opts.dataDir);
     process.exit(0);
   };
   process.once('SIGINT', () => { void shutdown('SIGINT'); });

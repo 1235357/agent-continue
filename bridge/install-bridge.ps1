@@ -60,7 +60,7 @@
     }
   } catch { }
 
-  $repo = '1235357/agent-continue'
+  $repo = 'Spartina-Technology/agent-continue'
   $base = if ($env:AC_TEST_BASE_URL -and $env:AC_TEST_BASE_URL -match '^http://127\.0\.0\.1:\d{2,5}$') {
     $env:AC_TEST_BASE_URL.TrimEnd('/')
   } elseif ($Version -eq 'latest') {

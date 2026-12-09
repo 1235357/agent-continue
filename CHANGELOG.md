@@ -1,9 +1,17 @@
 # Changelog
 
-## [5.3.0] - 2026-12-09
+## [5.4.0] - 2026-12-09
 
-### Development Log
-- **Complete 2026-12-09 development log archived under [`docs/devlog/`](docs/devlog/README.md)**: full cause-and-effect timeline, verbatim 22-message conversation record (185 KB, with credentials redacted), the raw same-day work log, technical decisions D1-D15, evidence/commit/release-digest tables, two user screenshots, the user-provided activity export, and two end-to-end verification scripts. Covers the full path from the fresh-Windows one-click install failure through the unified dev load-unpacked package, the `e45a7895` stale release bridge, the Git Data API push, and the final `openExtensionPage` / `bridge-auto` fixes.
+### Added & Fixed
+- **Fresh-PC Loopback Port Negotiation (`39140..39150`), Silent Non-Admin Startup Persistence, & Keyless Unpacked Origin Pairing (`bridge/streamable-http-server.mjs`, `bridge/windows-bridge-cli.mjs`, `bridge/extension-pairing.mjs`, `bridge/Install-WindowsBridge.ps1`, `bridge/AgentContinueBridgeTray.ps1`, `bridge-origin.mjs`)**:
+  - Automatically negotiates an available loopback port across `127.0.0.1:39140..39150` when `39140` is occupied (`EADDRINUSE`), persists the active port to `bridge-port.json` for CLI/Tray discovery, and verifies Agent Continue identity on `/ext/hello` in `bridge-origin.mjs` so unrelated local services never block fresh installs.
+  - Suppressed noisy non-admin `Register-ScheduledTask` red console errors in `Install-WindowsBridge.ps1` by choosing Current-User Startup shortcut persistence cleanly when non-elevated, while isolating per-install cleanup and keeping single-instance `tunnel-client` ownership intact.
+  - Allowed ephemeral unpacked Chromium extension origins (`chrome-extension://[a-p]{32}`) on `/ext/hello` and `/ext/pair` with strict per-origin token binding (`isAllowedOrigin`) alongside CWS, deterministic dev key, and Firefox `moz-extension://` UUID origins.
+  - Ensured `chrome.permissions.request()` uses `getDeclaredBridgeHostPattern()` synchronously inside user click handlers before any `await`, and paused off-screen `.hero-art-canvas` RAF ticks when `#tab-task` is hidden.
+- **Clean Unified Single-Zip Chrome / Edge / Firefox Load-Unpacked Architecture (`scripts/package.py`, `scripts/switch-manifest.mjs`, `LOAD-UNPACKED.md`)**:
+  - Unified GitHub release archive `agent-continue-5.4.0.zip` ships Chromium-valid `manifest.json` (`background.service_worker` only, portless `http://127.0.0.1/*` optional host permission, explicit `39140..39150` CSP `connect-src`) alongside generated `manifest.chromium.json`, `manifest.firefox.json` (`background.scripts` + `browser_specific_settings.gecko`), `scripts/switch-manifest.mjs`, and `LOAD-UNPACKED.md`.
+
+## [5.3.0] - 2026-12-09
 
 ### Changed & Polished
 - **Swiss Studio Craft Overhaul (`op7418/dsh-guizang-design`) across all 5 surfaces + SVGs (`connect.html`, `popup.html`, `support.html`, `bridge/streamable-http-server.mjs`, `bridge/oauth-server.mjs`, `docs/assets/hero-light.svg`, `docs/assets/hero-dark.svg`)**:

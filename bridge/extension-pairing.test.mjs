@@ -9,7 +9,7 @@ import {
   ALLOWED_EXTENSION_ORIGINS,
   CWS_EXTENSION_ID,
   DEV_EXTENSION_ID,
-  UNPACKED_EXTENSION_ORIGIN_RE,
+  computeExtensionIdFromManifestKey,
   writePairCodeFile,
 } from './extension-pairing.mjs';
 import { createBridgeEventLog } from './bridge-events.mjs';
@@ -28,22 +28,12 @@ function makeTempDir(prefix = 'ac-ext-pair-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test('published CWS/DEV ids are allowlisted and the load-unpacked manifest is keyless', () => {
-  // The single unified installer is loaded via "Load unpacked". A pinned
-  // "key" would make Chrome content-verify the unpacked directory (and its id
-  // would no longer follow the folder), so the shipped manifest intentionally
-  // has no key. The daemon therefore accepts path-derived unpacked ids too.
+test('DEV_EXTENSION_ID matches manifest.json key derivation and CWS ID is allowlisted', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
-  assert.equal('key' in manifest, false, 'load-unpacked manifest must not pin an extension id');
-  assert.equal(manifest.background?.service_worker, 'background.js');
+  const derived = computeExtensionIdFromManifestKey(manifest.key);
+  assert.equal(derived, DEV_EXTENSION_ID);
   assert.ok(ALLOWED_EXTENSION_ORIGINS.includes(`chrome-extension://${CWS_EXTENSION_ID}`));
   assert.ok(ALLOWED_EXTENSION_ORIGINS.includes(`chrome-extension://${DEV_EXTENSION_ID}`));
-  // A keyless "Load unpacked" extension gets a path-derived [a-p]{32} id;
-  // the pairing bootstrap must accept it while still rejecting arbitrary
-  // web origins and requests with no Origin header.
-  const unpacked = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
-  assert.equal(UNPACKED_EXTENSION_ORIGIN_RE.test(unpacked), true);
-  assert.equal(UNPACKED_EXTENSION_ORIGIN_RE.test('https://evil.example'), false);
 });
 
 test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, origin-bound tokens, and secret-free status', async () => {
@@ -112,7 +102,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '5.3.0',
+      version: '5.4.0',
       paired: false,
       pairingOpen: false,
       port,
@@ -729,7 +719,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
     })).json();
     assert.equal(extLogs.ok, true);
-    assert.equal(extLogs.version, '5.3.0');
+    assert.equal(extLogs.version, '5.4.0');
     assert.equal(extLogs.tunnelHealth.ready, true);
     assert.equal(extLogs.fleet.totalProfiles, 2);
     assert.ok(Array.isArray(extLogs.events) && extLogs.events.length <= 10);
@@ -747,7 +737,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
     })).json();
     assert.equal(apiLogs.ok, true);
-    assert.equal(apiLogs.version, '5.3.0');
+    assert.equal(apiLogs.version, '5.4.0');
     assert.ok(Array.isArray(apiLogs.daemonLog) && apiLogs.daemonLog.length >= 1);
 
     // 6. Pause triggers onPauseChanged(true) & Kill Switch enforces HTTP 423 on one-click, repair, and public-endpoint
@@ -847,6 +837,133 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
     assert.equal(mozAfterRevoke.status, 403, 'revoked moz-extension origin & token must be rejected immediately');
   } finally {
     await bridge.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});
+
+test('v5.4.0 bridge falls back past occupied port, discovers live port via bridge-origin.mjs, and isolates unpacked Chrome origins', async () => {
+  const http = await import('node:http');
+  const { discoverBridgeOrigin, getDeclaredBridgeHostPattern, getSupportedBridgePorts, originForPort } = await import('../bridge-origin.mjs');
+  const dummyServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ app: 'other-local-service' }));
+  });
+  await new Promise(resolve => dummyServer.listen(0, '127.0.0.1', resolve));
+  const occupiedPort = dummyServer.address().port;
+
+  const dataDir = makeTempDir('ac-port-fallback-');
+  const profileDir = makeTempDir('ac-port-prof-');
+  const bridge = createStreamableHttpBridge({
+    dataDir,
+    profileDir,
+    port: occupiedPort,
+    onRunOneClick: async () => ({ ok: true, mcpTools: 26, tunnelReady: true, steps: [] }),
+  });
+
+  try {
+    const started = await bridge.start();
+    assert.ok(started.port > occupiedPort && started.port <= occupiedPort + 10, `Expected fallback port > ${occupiedPort}, got ${started.port}`);
+    const fallbackBase = `http://127.0.0.1:${started.port}`;
+
+    const readyz = await (await fetch(`${fallbackBase}/readyz`)).json();
+    assert.equal(readyz.ok, true);
+    assert.equal(readyz.port, started.port);
+
+    // 1. Keyless unpacked chrome-extension origin A pairs; unrelated unpacked origin B cannot reuse token
+    const unpackedA = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
+    const unpackedB = 'chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba';
+    const localToken = fs.readFileSync(path.join(dataDir, 'local-control-token.txt'), 'utf8').trim();
+
+    assert.equal((await fetch(`${fallbackBase}/ext/status`, { headers: { Origin: unpackedA } })).status, 403);
+    const helloA = await fetch(`${fallbackBase}/ext/hello`, { headers: { Origin: unpackedA } });
+    assert.equal(helloA.status, 200);
+    const helloBody = await helloA.json();
+    assert.equal(helloBody.version, '5.4.0');
+    assert.equal(helloBody.port, started.port);
+
+    const { pairCode } = await (await fetch(`${fallbackBase}/api/open-pairing`, {
+      method: 'POST',
+      headers: { Origin: fallbackBase, 'X-Bridge-Local-Token': localToken },
+    })).json();
+    const pairA = await (await fetch(`${fallbackBase}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: unpackedA, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode }),
+    })).json();
+    assert.equal(pairA.ok, true);
+
+    assert.equal((await fetch(`${fallbackBase}/ext/status`, {
+      headers: { Origin: unpackedA, 'X-Agent-Continue-Ext-Token': pairA.token },
+    })).status, 200);
+    assert.equal((await fetch(`${fallbackBase}/ext/status`, {
+      headers: { Origin: unpackedB, 'X-Agent-Continue-Ext-Token': pairA.token },
+    })).status, 403, 'origin-bound unpacked token must not work from a different unpacked extension origin');
+
+    // 2. bridge-origin.mjs respects pinned vs portless manifests and discovers 39141 over non-bridge 39140
+    assert.equal(getDeclaredBridgeHostPattern({ optional_host_permissions: ['http://127.0.0.1:39140/*'] }), 'http://127.0.0.1:39140/*');
+    assert.deepEqual(getSupportedBridgePorts({ optional_host_permissions: ['http://127.0.0.1:39140/*'] }), [39140]);
+    const portlessManifest = { optional_host_permissions: [['http:', '', '127.0.0.1', '*'].join('/')] };
+    assert.equal(getSupportedBridgePorts(portlessManifest).length, 11);
+
+    const memStore = {};
+    const probedUrls = [];
+    const disc = await discoverBridgeOrigin({
+      manifest: portlessManifest,
+      storage: { get: async () => ({ ...memStore }), set: async patch => Object.assign(memStore, patch) },
+      fetchImpl: async url => {
+        probedUrls.push(url);
+        if (url.includes(':39140/')) {
+          return new Response(JSON.stringify({ app: 'workbuddy-occupied', ok: true }), { status: 200 });
+        }
+        if (url.includes(':39141/')) {
+          return new Response(JSON.stringify({ bridge: true, version: '5.4.0', paired: true, port: 39141 }), { status: 200 });
+        }
+        throw new Error('ECONNREFUSED');
+      },
+    });
+    assert.equal(disc.ok, true);
+    assert.equal(disc.port, 39141);
+    assert.equal(disc.origin, originForPort(39141));
+    assert.equal(memStore.acBridgePort, 39141);
+    assert.ok(probedUrls[0].includes(':39140/'));
+
+    // Reject spoofed mismatched port claim even when bridge:true is returned
+    const { probeBridgePort } = await import('../bridge-origin.mjs');
+    const spoofed = await probeBridgePort({
+      port: 39142,
+      fetchImpl: async () => new Response(JSON.stringify({ bridge: true, version: '5.4.0', paired: false, port: 39149 }), { status: 200 }),
+    });
+    assert.equal(spoofed.ok, false);
+
+    // 3. Pair-code lockout after 10 failed guesses destroys challenge
+    const lockCode = 'valid_lockout_pair_code_0123456789';
+    writePairCodeFile(dataDir, lockCode);
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const bad = await fetch(`${fallbackBase}/ext/pair`, {
+        method: 'POST',
+        headers: { Origin: unpackedA, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pairCode: `wrong-attempt-code-${attempt}-xxxxxxxx` }),
+      });
+      assert.equal(bad.status, 403);
+    }
+    const lockedAfter = await fetch(`${fallbackBase}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: unpackedA, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode: lockCode }),
+    });
+    assert.equal(lockedAfter.status, 403, 'challenge must be invalidated after 10 failed pair attempts');
+
+    // 4. readLiveBridgePort validates PID liveness and ignores dead PIDs
+    const { readLiveBridgePort } = await import('./windows-bridge-cli.mjs');
+    const portJsonFile = path.join(dataDir, 'bridge-port.json');
+    fs.writeFileSync(portJsonFile, JSON.stringify({ port: 39147, pid: 999999999 }), 'utf8');
+    assert.equal(readLiveBridgePort(dataDir, 39140), 39140);
+    fs.writeFileSync(portJsonFile, JSON.stringify({ port: started.port, pid: process.pid }), 'utf8');
+    assert.equal(readLiveBridgePort(dataDir, 39140), started.port);
+  } finally {
+    await bridge.stop();
+    await new Promise(resolve => dummyServer.close(resolve));
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.rmSync(profileDir, { recursive: true, force: true });
   }

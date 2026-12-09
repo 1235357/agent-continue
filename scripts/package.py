@@ -26,6 +26,10 @@ REVIEWED_PDF_FILE_COUNT = 188
 WINDOWS_PREVIEW_PRIVACY = "docs/WINDOWS-PREVIEW-PRIVACY.md"
 WINDOWS_SETUP_ARCHIVE = "agent-continue-setup.zip"
 WINDOWS_BRIDGE_LOOPBACK_ORIGIN = "http://127.0.0.1:39140"
+PORTLESS_LOOPBACK_ORIGIN_PATTERN = "http://127.0.0.1/*"
+DEV_UNPACKED_LOOPBACK_ORIGINS = " ".join(f"http://127.0.0.1:{port}" for port in range(39140, 39151))
+DEV_UNPACKED_CSP = f"script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' {DEV_UNPACKED_LOOPBACK_ORIGINS}; frame-src 'self'"
+DEV_UNPACKED_EXTRA_FILES = ("manifest.chromium.json", "manifest.firefox.json", "scripts/switch-manifest.mjs", "LOAD-UNPACKED.md")
 OPTIONAL_ASSISTANT_ORIGINS = (
     "https://gemini.google.com",
     "https://claude.ai",
@@ -43,9 +47,9 @@ WINDOWS_RELEASE_CSP = {
 }
 CWS_PURE_CSP = f"script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' {WINDOWS_BRIDGE_LOOPBACK_ORIGIN}; frame-src 'self'"
 CWS_PURE_RUNTIME_FILES = (
-    "manifest.json", "background.js", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js",
+    "manifest.json", "background.js", "bridge-origin.mjs", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js",
     "config.js", "preset.js", "file-import.js", "popup.html", "popup.css", "popup.js",
-    "connect.html", "connect.css", "connect.js", "bridge-origin.mjs",
+    "connect.html", "connect.css", "connect.js",
     "README.md", "README.zh-CN.md",
     "i18n.js", "i18n-html.js", "i18n-popup.js", "i18n-runtime.js", "static-locale.js",
     "support.html", "support.css", "support.js", "support-info.js", "activity-export.js", "delivery-diagnostics.js",
@@ -53,24 +57,6 @@ CWS_PURE_RUNTIME_FILES = (
     "LICENSE", "CHANGELOG.md", "PRIVACY.md", "VALIDATION.md", "ALTERNATIVES.md", "CONTRIBUTING.md",
     "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-128.png",
 )
-# Extra members shipped only in the single unified load-unpacked installer.
-# Firefox 121+ ignores background.service_worker, so it needs its own manifest;
-# the switch script swaps the two manifests in place (reversible, one command).
-DEV_UNPACKED_EXTRA_FILES = (
-    "manifest.firefox.json",
-    "scripts/switch-manifest.mjs",
-    "LOAD-UNPACKED.md",
-)
-# Private native-build artifacts are produced by `npm run prepack` from a
-# completed Windows native release stage, and are gitignored. A developer
-# load-unpacked directory never contains them (the same directory users load
-# with "Load unpacked"), and the extension treats a missing payload manifest as
-# "no native payload present" rather than an error. The dev build therefore
-# mirrors the real working source directory instead of demanding a private
-# build stage. Other release tracks still require the generated artifact.
-DEV_UNPACKED_OPTIONAL_GENERATED = frozenset({
-    "native/bootstrap/payload-manifest.json",
-})
 CWS_PURE_STRIP_FILES = ("background.js", "activity-export.js")
 CWS_PURE_BANNED_CODE_TOKENS = (
     b"nativeMessaging",
@@ -108,9 +94,9 @@ BRIDGE_PACKAGE_ENTRIES = (
 )
 
 RUNTIME_FILES = (
-    "manifest.json", "background.js", "official-browser-recovery.js", "browser-wake.js", "admin-browser.js", "admin-control.js", "admin-installation-pause.js", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js", "config.js", "preset.js",
+    "manifest.json", "background.js", "bridge-origin.mjs", "official-browser-recovery.js", "browser-wake.js", "admin-browser.js", "admin-control.js", "admin-installation-pause.js", "dialog-classifier.js", "content.js", "adapter.js", "editor-commit.js", "config.js", "preset.js",
     "file-import.js", "popup.html", "popup.css", "popup.js", "popup-device-status.js",
-    "connect.html", "connect.css", "connect.js", "bridge-origin.mjs", "README.md", "README.zh-CN.md",
+    "connect.html", "connect.css", "connect.js", "README.md", "README.zh-CN.md",
     "i18n.js", "i18n-html.js", "i18n-popup.js", "i18n-runtime.js", "static-locale.js",
     "support.html", "support.css", "support.js", "support-info.js", "activity-export.js", "delivery-diagnostics.js",
     "devices.html", "devices.css", "devices.js", "device-control.js", "native-bridge-diagnostics.js",
@@ -618,6 +604,12 @@ def package_release(root, include_source=False, store=False, output_directory=No
             manifest["optional_permissions"] = [
                 permission for permission in manifest["optional_permissions"] if permission != "power"
             ]
+        if "optional_host_permissions" in manifest:
+            manifest["optional_host_permissions"] = [
+                PORTLESS_LOOPBACK_ORIGIN_PATTERN if item == WINDOWS_BRIDGE_LOOPBACK_ORIGIN + "/*" else item
+                for item in manifest["optional_host_permissions"]
+            ]
+        manifest["content_security_policy"] = {"extension_pages": DEV_UNPACKED_CSP}
         manifest["browser_specific_settings"] = {
             "gecko": {
                 "id": FIREFOX_GECKO_ID,
@@ -641,53 +633,40 @@ def package_release(root, include_source=False, store=False, output_directory=No
         for strip_name in CWS_PURE_STRIP_FILES:
             cache[strip_name] = strip_cws_device_blocks(strip_name, read_public(root, strip_name, cache))
     elif dev_unpacked:
-        # The developer load-unpacked build is the single unified installer. Its
-        # bridge daemon negotiates a fallback loopback port (39141..39150) when
-        # 39140 is held by another local process, so this build must allow the
-        # whole port window in both host permissions and the CSP connect-src.
-        # A single wildcard-port host permission is required: permissions.request
-        # shows no dialog if any requested origin is undeclared, so we must ask
-        # for exactly one declared origin that still covers every fallback port.
-        # A pinned "key" makes Chrome content-verify an unpacked extension; any
-        # hash mismatch then fails to load pages (chrome-error) so the connect
-        # wizard and its permission prompt never appear. Unpacked builds must
-        # drop the key and let Chrome assign an ID from the directory.
-        manifest.pop("key", None)
-        # MV3 forbids background.scripts alongside background.service_worker;
-        # having both makes Chrome reject the extension page entirely (blank /
-        # chrome-error) so no permission prompt or retry can ever appear.
+        manifest.pop("browser_specific_settings", None)
         manifest["background"] = {"service_worker": service_worker, "type": "module"}
-        # The repository manifest.json IS the canonical single load-unpacked
-        # build. Keep every other declaration exactly as authored: the wildcard
-        # loopback host permission + connect-src/frame-src covering the whole
-        # 39140..39150 fallback window, the GitHub installer / CDN download
-        # origins that setup-entry.js fetches, Gemini/Claude origins, and
-        # nativeMessaging for full background local control. Rewriting them
-        # here would ship a manifest that differs from the directory users
-        # actually Load Unpacked, and would silently break installer fetches.
-        # Do NOT strip @cws-device blocks: the full RUNTIME_FILES set below
-        # keeps every backend automation module (authorization, diagnostics,
-        # CLI/Doctor, tunnel, login recovery, runtime repair, multi-account
-        # admin control) fully enabled. CWS Pure strips those for store review
-        # only; a developer build must not, or ChatGPT/Gemini lose full control.
-        cache["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+        manifest["optional_host_permissions"] = [
+            PORTLESS_LOOPBACK_ORIGIN_PATTERN,
+            *(origin + "/*" for origin in OPTIONAL_ASSISTANT_ORIGINS),
+        ]
+        manifest["optional_permissions"] = ["power"]
+        manifest["host_permissions"] = ["https://chatgpt.com/*"]
+        manifest["content_security_policy"] = {"extension_pages": DEV_UNPACKED_CSP}
+        encoded_chromium = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+        cache["manifest.json"] = encoded_chromium
+        cache["manifest.chromium.json"] = encoded_chromium
+
+        ff_manifest = json.loads(encoded_chromium)
+        ff_manifest.pop("key", None)
+        ff_manifest.pop("minimum_chrome_version", None)
+        ff_manifest["background"] = {"scripts": [service_worker], "type": "module"}
+        ff_manifest["optional_permissions"] = []
+        ff_manifest["browser_specific_settings"] = {
+            "gecko": {
+                "id": FIREFOX_GECKO_ID,
+                "strict_min_version": "140.0",
+                "data_collection_permissions": {"required": ["none"]},
+            }
+        }
+        cache["manifest.firefox.json"] = (json.dumps(ff_manifest, indent=2) + "\n").encode("utf-8")
+        for strip_name in CWS_PURE_STRIP_FILES:
+            cache[strip_name] = strip_cws_device_blocks(strip_name, read_public(root, strip_name, cache))
     elif device_candidate:
         raise PackageError("The device candidate needs an explicit mode; use --windows-preview or --dev-unpacked. "
                            "A reviewed public release requires --windows-release and a new version.")
+    files = set(CWS_PURE_RUNTIME_FILES if (cws_pure or dev_unpacked) else RUNTIME_FILES) | verified_vendor_files(root, cache)
     if dev_unpacked:
-        files = set(RUNTIME_FILES) | set(DEV_UNPACKED_EXTRA_FILES)
-        # The load-unpacked ZIP must be buildable from a plain checkout. Drop
-        # private generated artifacts that are not present (they are absent in
-        # the very directory users load with "Load unpacked"). If a completed
-        # native build did generate them, keep them automatically.
-        for name in DEV_UNPACKED_OPTIONAL_GENERATED:
-            if name in files and not (root / name).is_file():
-                files.discard(name)
-    elif cws_pure:
-        files = set(CWS_PURE_RUNTIME_FILES)
-    else:
-        files = set(RUNTIME_FILES)
-    files |= verified_vendor_files(root, cache)
+        files.update(DEV_UNPACKED_EXTRA_FILES)
     if windows_preview:
         files.add("docs/FILE_FORMATS.md")
     else:
@@ -725,6 +704,8 @@ def package_release(root, include_source=False, store=False, output_directory=No
         manifest["version_name"] += f" ({digest.hexdigest()[:16]})"
         cache["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     validate_manifest_files(read_json(root, "manifest.json", cache), runtime_files if windows_release else files)
+    if dev_unpacked:
+        validate_manifest_files(read_json(root, "manifest.firefox.json", cache), files)
 
     output_directory = root / "dist" if output_directory is None else Path(output_directory)
     if output_directory.is_symlink():

@@ -40,12 +40,29 @@ function Get-LocalToken {
   return ''
 }
 
+function Get-LiveBridgePort {
+  $pfPath = Join-Path $DataDir 'bridge-port.json'
+  if (Test-Path -LiteralPath $pfPath) {
+    try {
+      $item = Get-Item -LiteralPath $pfPath -Force -ErrorAction SilentlyContinue
+      if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $Port }
+      $pf = Get-Content -LiteralPath $pfPath -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -ErrorAction SilentlyContinue
+      if ($pf -and $pf.port -ge 1024 -and $pf.port -le 65535 -and $pf.pid) {
+        $alive = Get-Process -Id ([int]$pf.pid) -ErrorAction SilentlyContinue
+        if ($alive) { return [int]$pf.port }
+      }
+    } catch { }
+  }
+  return $Port
+}
+
 function Invoke-BridgeApi {
   param([string]$Method, [string]$Path)
   $token = Get-LocalToken
   if (-not $token) { return $null }
+  $livePort = Get-LiveBridgePort
   try {
-    return Invoke-RestMethod -Method $Method -Uri ("http://127.0.0.1:$Port$Path") -Headers @{ 'X-Bridge-Local-Token' = $token } -TimeoutSec 3
+    return Invoke-RestMethod -Method $Method -Uri ("http://127.0.0.1:$livePort$Path") -Headers @{ 'X-Bridge-Local-Token' = $token } -TimeoutSec 3
   } catch {
     if ($Method -ne 'GET') {
       Write-TrayLog "API $Method $Path failed: $($_.Exception.Message)" 'WARN'
@@ -115,7 +132,7 @@ function Update-TrayState {
     $pauseItem.Enabled = $false
     if ($script:lastTrayStateKey -ne 'offline') {
       $script:lastTrayStateKey = 'offline'
-      Write-TrayLog "State transitioned to offline (Port=$Port)" 'WARN'
+      Write-TrayLog "State transitioned to offline (Port=$(Get-LiveBridgePort))" 'WARN'
     }
     return
   }
@@ -144,8 +161,8 @@ function Update-TrayState {
   }
 }
 
-$openUiItem.Add_Click({ Start-Process "http://127.0.0.1:$Port/ui" })
-$tray.Add_DoubleClick({ Start-Process "http://127.0.0.1:$Port/ui" })
+$openUiItem.Add_Click({ Start-Process "http://127.0.0.1:$(Get-LiveBridgePort)/ui" })
+$tray.Add_DoubleClick({ Start-Process "http://127.0.0.1:$(Get-LiveBridgePort)/ui" })
 $copyUrlItem.Add_Click({
   if ($script:lastStatus -and $script:lastStatus.mcpUrl) {
     [System.Windows.Forms.Clipboard]::SetText([string]$script:lastStatus.mcpUrl)

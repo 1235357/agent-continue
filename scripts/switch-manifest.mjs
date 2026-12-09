@@ -1,66 +1,90 @@
 #!/usr/bin/env node
-// One package, three browsers. Chromium (Chrome / Edge) loads manifest.json as
-// shipped. Firefox 121+ ignores `background.service_worker` and requires
-// `background.scripts`, so it needs its own manifest. This script swaps the two
-// manifests in place without duplicating the whole extension.
-//
-//   node scripts/switch-manifest.mjs firefox   # Chrome/Edge -> Firefox
-//   node scripts/switch-manifest.mjs chromium  # Firefox -> Chrome/Edge
-//   node scripts/switch-manifest.mjs status
-//
-// The same ZIP is the single unified load-unpacked installer for every browser;
-// only Firefox needs this one-time, reversible switch.
-
-import { readFile, writeFile, access } from 'node:fs/promises';
+/**
+ * Switch the unpacked extension `manifest.json` between Chromium (Chrome / Edge MV3)
+ * and Firefox MV3 profiles inside the unified developer bundle.
+ *
+ * Usage:
+ *   node scripts/switch-manifest.mjs firefox
+ *   node scripts/switch-manifest.mjs chromium
+ *   node scripts/switch-manifest.mjs status
+ */
+import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const active = join(root, 'manifest.json');
-const chromium = join(root, 'manifest.chromium.json');
-const firefox = join(root, 'manifest.firefox.json');
-
-const exists = async path => {
-  try { await access(path); return true; } catch { return false; }
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const activeManifestPath = path.join(rootDir, 'manifest.json');
+const targets = {
+  chromium: path.join(rootDir, 'manifest.chromium.json'),
+  firefox: path.join(rootDir, 'manifest.firefox.json'),
 };
 
-async function readManifest(path) {
-  return JSON.parse(await readFile(path, 'utf8'));
+export function detectManifestProfile(manifest) {
+  const bg = manifest && typeof manifest === 'object' ? manifest.background || {} : {};
+  if (Array.isArray(bg.scripts) && bg.scripts.length > 0 && !bg.service_worker) {
+    return 'firefox';
+  }
+  if (typeof bg.service_worker === 'string' && bg.service_worker.length > 0 && !bg.scripts) {
+    return 'chromium';
+  }
+  return 'mixed';
 }
 
-function flavorOf(manifest) {
-  return Array.isArray(manifest?.background?.scripts) ? 'firefox' : 'chromium';
+export function switchManifest(baseDir, target) {
+  const normalized = String(target || '').trim().toLowerCase();
+  if (!['chromium', 'firefox'].includes(normalized)) {
+    throw new Error(`Unsupported target "${target}". Use "chromium", "firefox", or "status".`);
+  }
+  const sourcePath = path.join(baseDir, `manifest.${normalized}.json`);
+  const destPath = path.join(baseDir, 'manifest.json');
+  if (!fs.existsSync(sourcePath)) {
+    throw new Error(`Missing profile manifest: ${sourcePath}`);
+  }
+  const raw = fs.readFileSync(sourcePath, 'utf8');
+  const parsed = JSON.parse(raw);
+  if (parsed?.manifest_version !== 3) {
+    throw new Error(`Invalid MV3 manifest in ${sourcePath}`);
+  }
+  const profile = detectManifestProfile(parsed);
+  if (profile !== normalized) {
+    throw new Error(`Profile mismatch in ${sourcePath}: detected "${profile}", expected "${normalized}".`);
+  }
+  fs.writeFileSync(destPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+  return { target: normalized, profile, version: parsed.version, destPath };
 }
 
-const mode = (process.argv[2] || 'status').toLowerCase();
-const current = flavorOf(await readManifest(active));
+function main() {
+  const arg = (process.argv[2] || 'status').trim().toLowerCase();
+  if (arg === 'status' || arg === '--status') {
+    if (!fs.existsSync(activeManifestPath)) {
+      console.error(`Missing active manifest.json at ${activeManifestPath}`);
+      process.exit(1);
+    }
+    const current = JSON.parse(fs.readFileSync(activeManifestPath, 'utf8'));
+    const profile = detectManifestProfile(current);
+    console.log(JSON.stringify({
+      activeProfile: profile,
+      version: current.version || null,
+      hasChromiumManifest: fs.existsSync(targets.chromium),
+      hasFirefoxManifest: fs.existsSync(targets.firefox),
+      background: current.background || null,
+    }, null, 2));
+    return;
+  }
 
-if (mode === 'status') {
-  console.log(`active=${current}`);
-  process.exit(0);
-}
-
-if (mode === current) {
-  console.log(`already ${mode}; nothing to do`);
-  process.exit(0);
-}
-
-if (mode === 'firefox') {
-  if (!await exists(firefox)) {
-    console.error('missing manifest.firefox.json in this package');
+  try {
+    const res = switchManifest(rootDir, arg);
+    const browserHint = res.target === 'firefox'
+      ? 'Firefox (about:debugging -> This Firefox -> Load Temporary Add-on -> manifest.json)'
+      : 'Chrome / Edge (chrome://extensions or edge://extensions -> Load unpacked)';
+    console.log(`Switched manifest.json to ${res.target} v${res.version} -> ${browserHint}`);
+  } catch (err) {
+    console.error(err?.message || String(err));
     process.exit(1);
   }
-  await writeFile(chromium, JSON.stringify(await readManifest(active), null, 2) + '\n');
-  await writeFile(active, await readFile(firefox));
-  console.log('switched to Firefox (background.scripts). Load via about:debugging -> This Firefox -> Load Temporary Add-on');
-} else if (mode === 'chromium') {
-  if (!await exists(chromium)) {
-    console.error('missing manifest.chromium.json; the shipped manifest.json is already the Chromium build');
-    process.exit(1);
-  }
-  await writeFile(active, await readFile(chromium));
-  console.log('switched to Chromium (background.service_worker). Load via chrome://extensions or edge://extensions -> Load unpacked');
-} else {
-  console.error('usage: node scripts/switch-manifest.mjs <firefox|chromium|status>');
-  process.exit(1);
+}
+
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectRun) {
+  main();
 }
