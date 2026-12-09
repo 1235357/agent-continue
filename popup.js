@@ -602,7 +602,7 @@ async function refreshBridgeSummaryAndLogs() {
     const fleetTotal = Number(data.fleet?.totalProfiles || 0);
     const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
     const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
-    const metaParts = [`Bridge v${String(data.version || '5.0.2')}`, docSummary];
+    const metaParts = [`Bridge v${String(data.version || '5.1.0')}`, docSummary];
     if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
     if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = metaParts.join(' · ');
 

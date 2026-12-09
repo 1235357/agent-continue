@@ -8,12 +8,12 @@
 
 <br/>
 
-[![GitHub Release](https://img.shields.io/github/v/release/1235357/agent-continue?style=for-the-badge&logo=github&color=10b981)](https://github.com/1235357/agent-continue/releases/latest)
-[![Extension CI](https://img.shields.io/github/actions/workflow/status/1235357/agent-continue/test.yml?branch=main&style=for-the-badge&logo=githubactions&label=CI)](https://github.com/1235357/agent-continue/actions/workflows/test.yml)
-[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-Manifest_V3_Pure-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)
-[![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25_Streamable_HTTP-06b6d4?style=for-the-badge)](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)
-[![OpenAI Tunnel](https://img.shields.io/badge/OpenAI_Tunnel-v0.0.22_Auto--Managed-0f766e?style=for-the-badge)](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge)](LICENSE)
+[![GitHub Release](https://img.shields.io/github/v/release/1235357/agent-continue?style=flat-square&logo=github&color=002FA7)](https://github.com/1235357/agent-continue/releases/latest)
+[![Extension CI](https://img.shields.io/github/actions/workflow/status/1235357/agent-continue/test.yml?branch=main&style=flat-square&logo=githubactions&label=CI&color=0a0a0a)](https://github.com/1235357/agent-continue/actions/workflows/test.yml)
+[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-Manifest_V3_Pure-002FA7?style=flat-square&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)
+[![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25_Streamable_HTTP-0a0a0a?style=flat-square)](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)
+[![OpenAI Tunnel](https://img.shields.io/badge/OpenAI_Tunnel-v0.0.22_Auto--Managed-002FA7?style=flat-square)](https://github.com/1235357/agent-continue/blob/main/bridge/README.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-525252?style=flat-square)](LICENSE)
 
 <p>
   <strong>English</strong> · <a href="https://github.com/1235357/agent-continue/blob/main/README.zh-CN.md">简体中文</a>
@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.0.2)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.1.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">Assistants Guide</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
@@ -34,10 +34,8 @@
 ---
 
 > [!TIP]
-> **v5.0.2 — Unified 3-Step Connect Hub, Silent Background Auto-Heal & First-Class Connector Logs (Legacy Device Modals Retired):**
-> Agent Continue cleanly decouples into two purpose-built products that pair automatically in one click and heal silently across PC reboots:
-> 1. **Chrome Web Store Extension (`--cws-pure`)** — unifies all local connector & multi-assistant setup behind `connect.html`, removes cluttered legacy `Devices` / `Windows Device` settings panels, places the **"Hand off maintenance to Dot or ChatGPT"** 26-tool prompt card directly at the bottom of the **Prompt** tab, surfaces live connector status, sanitized background auto-heal events, Doctor checks, and MCP audit logs in both **Logs** and a collapsible diagnostic drawer in `connect.html`, and keeps install-time `host_permissions` strictly `https://chatgpt.com/*` (with opt-in runtime `https://gemini.google.com/*` and `https://claude.ai/*` adapters and zero `nativeMessaging`).
-> 2. **Standalone Windows Companion Bridge (`bridge/`)** — runs strictly as the current logged-in Windows user (zero silent admin escalation), keeps **OpenAI Official Tunnel (`v0.0.22`)** as the zero-URL default with YAML 1.2 + OS process fencing (recognizing existing elevated daemons without duplication), parallel multi-profile fleet supervision, 3s boot verification & 15m watchdog self-heal strictly gated on the Kill Switch, sanitized `bridge-events.jsonl` (`/ext/logs`, `/api/logs`), CSP nonce-hardened localhost `/ui` + 3-minute pair codes, on-demand **Public HTTPS Endpoint** + failovers, and **26-tool Windows/SSH/Desktop Computer Use MCP**.
+> **v5.1.0 — Swiss International UI System (`op7418/dsh-guizang-design`), Synced Light/Dark Themes & Humanized Copy across Popup, `connect.html`, `support.html`, and Bridge `/ui`:**
+> Building on **v5.0.2** (unified 3-step `connect.html`, silent background auto-heal, fail-closed profile SHA sync, and `Win+R` install resilience), **v5.1.0** refactors all user-facing screens onto a unified Swiss International software UI: Swiss Paper (`#fafaf8` / `#f0f0ee`) & Obsidian Graphite (`#1b1b1a` / `#111110`), International Klein Blue (`#002FA7` / `#adc2ff`), `0px` architectural corners, APCA/WCAG-verified contrast, CJK typography rules, synced `#themeToggle` in `connect.html` & `/ui`, and concise humanized UI copy with zero `--cws-pure` CSP regressions.
 
 ---
 
@@ -91,7 +89,7 @@ flowchart LR
 
 | Capability | Product A · Chrome Web Store Pure | Product B · Standalone Windows Bridge | GitHub Full Edition |
 | --- | :---: | :---: | :---: |
-| **Target Package** | `agent-continue-5.0.2.zip` (Unified Chrome / Edge / Firefox Load Unpacked) | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.0.2.zip` |
+| **Target Package** | `agent-continue-5.1.0.zip` (Unified Chrome / Edge / Firefox Load Unpacked) | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.1.0.zip` |
 | **ChatGPT, Your Dot & Optional Gemini/Claude Scheduler** | ✅ | — *(OS Daemon)* | ✅ |
 | **Local PDF / DOCX / Markdown / HTML Import** | ✅ | — | ✅ |
 | **`nativeMessaging` Permission** | ❌ Zero *(CWS Pure)* | ❌ Zero *(No Browser Needed)* | Optional |
@@ -114,7 +112,7 @@ Open **Agent Continue** in Chrome or Edge (fresh installs open [`connect.html`](
 3. **Connect Your AI Assistant** — stay on **ChatGPT / Dot** (`Open ChatGPT Connector Settings` → `Developer mode` → `Create` → `Tunnel`), or switch to **Google Gemini** (`Connectors` → `+ Custom` → `Connect to an MCP server`, leave Additional settings empty, enter Operator PIN), **Anthropic Claude**, or **DeepSeek · Kimi · GLM · MiniMax** (CLI/API/agent `mcpServers` Bearer config; consumer web chats do not universally expose custom remote MCP dialogs). See [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md).
 
 ### 1. Install the Scheduler Extension (Chrome / Edge)
-- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download the unified developer Load Unpacked package `agent-continue-5.0.2.zip` (Chrome, Edge, and Firefox) from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** — GitHub Releases ships only this unified extension archive plus the 3 Windows Bridge bootstrap assets (`agent-continue-windows-bridge.zip`, `install-bridge.ps1`, `SHA256SUMS`).
+- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download the unified developer Load Unpacked package `agent-continue-5.1.0.zip` (Chrome, Edge, and Firefox) from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** — GitHub Releases ships only this unified extension archive plus the 3 Windows Bridge bootstrap assets (`agent-continue-windows-bridge.zip`, `install-bridge.ps1`, `SHA256SUMS`).
 - Open any ChatGPT or Your Dot tab on `chatgpt.com` (or click **Grant Gemini / Claude access** in the extension to bind existing `/app/<id>` or `/chat/<id>` conversations), enter a prompt (or import local PDF/DOCX/MD), bind the target, and start. Pause anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd>.
 
 ### 2. Zero-Git One-Command Windows + OpenSSH MCP Bridge (OpenAI Official Default)
@@ -133,7 +131,7 @@ What happens automatically in **~4 seconds**:
 3. Upgrades or configures your OpenAI Official profile with the built-in **26-tool Windows + OpenSSH + Computer Use MCP** and `mcp.stdio_send_initialized_notification: true` (eliminating HTTP 409 init errors).
 4. Registers **`AgentContinue Bridge Daemon`** in Windows Task Scheduler (`AtLogOn` + `AtStartup` when elevated + `RestartOnFailure` infinite recovery) plus the System Tray Kill Switch.
 5. Runs integrated official **`tunnel-client doctor --json`** and live 26-tool MCP handshake verification.
-6. Opens your local unified Control Center at `http://127.0.0.1:39140/ui` — on a brand-new PC, simply paste your **OpenAI Tunnel ID** & **API Key** and click **⚡ One-Click Auto-Setup, Doctor & Heal**.
+6. Opens your local unified Control Center at `http://127.0.0.1:39140/ui` — on a brand-new PC, simply paste your **OpenAI Tunnel ID** & **API Key** and click **Run Auto-Setup & Heal**.
 
 > [!IMPORTANT]
 > **Need to connect a personal ChatGPT Plus/Pro account without an OpenAI Platform Organization?**

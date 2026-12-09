@@ -1,66 +1,53 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 310" width="1200" height="310" role="img" aria-label="Agent Continue - Background Prompt Scheduler and Windows MCP Bridge">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#070c17"/>
-      <stop offset="55%" stop-color="#0d1628"/>
-      <stop offset="100%" stop-color="#071a1a"/>
-    </linearGradient>
-    <radialGradient id="glow1" cx="22%" cy="30%" r="52%">
-      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="glow2" cx="85%" cy="75%" r="48%">
-      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#34d399"/>
-      <stop offset="100%" stop-color="#22d3ee"/>
-    </linearGradient>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <circle cx="2" cy="2" r="1" fill="#334155" opacity="0.35"/>
+    <pattern id="swiss-dots-d" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#f2f2f0" opacity="0.1"/>
     </pattern>
   </defs>
 
-  <rect width="1200" height="310" rx="20" fill="url(#bg)"/>
-  <rect width="1200" height="310" rx="20" fill="url(#grid)"/>
-  <rect width="1200" height="310" rx="20" fill="url(#glow1)"/>
-  <rect width="1200" height="310" rx="20" fill="url(#glow2)"/>
-  <rect x="1" y="1" width="1198" height="308" rx="19" fill="none" stroke="#1e293b" stroke-width="2"/>
+  <rect width="1200" height="310" fill="#1b1b1a"/>
+  <rect x="0" y="0" width="1200" height="310" fill="url(#swiss-dots-d)"/>
+  <rect x="0" y="0" width="1200" height="4" fill="#5B7BFF"/>
+  <rect x="0.5" y="0.5" width="1199" height="309" fill="none" stroke="#3a3a38" stroke-width="1"/>
 
-  <!-- Brand Emblem -->
-  <g transform="translate(86, 80)">
-    <rect width="92" height="92" rx="22" fill="url(#accent)"/>
-    <path d="M46 24 A22 22 0 1 1 25.2 53" fill="none" stroke="#032219" stroke-width="7" stroke-linecap="round"/>
-    <polyline points="43,15 55,24 44,33" fill="none" stroke="#032219" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="46" cy="46" r="5.5" fill="#032219"/>
+  <!-- Architectural Square Emblem -->
+  <g transform="translate(72, 68)">
+    <rect width="84" height="84" fill="#f2f2f0"/>
+    <path d="M42 22 A20 20 0 1 1 23 49" fill="none" stroke="#111110" stroke-width="6" stroke-linecap="square"/>
+    <polyline points="39,14 50,22 39,30" fill="none" stroke="#111110" stroke-width="5.5" stroke-linecap="square" stroke-linejoin="miter"/>
+    <rect x="38" y="38" width="8" height="8" fill="#002FA7"/>
   </g>
 
-  <!-- Title & Subtitle -->
-  <text x="206" y="122" fill="#f8fafc" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="54" font-weight="800" letter-spacing="-1.2">Agent Continue</text>
-  <rect x="612" y="86" width="84" height="32" rx="16" fill="#064e3b" stroke="#10b981" stroke-width="1.2"/>
-  <text x="654" y="107" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">v4.3.0</text>
+  <!-- Title & Monospace Tag -->
+  <text x="184" y="114" fill="#f2f2f0" font-family="Inter, 'Helvetica Neue', Arial, system-ui, sans-serif" font-size="54" font-weight="300" letter-spacing="-1.6">Agent Continue</text>
+  <rect x="576" y="78" width="86" height="30" fill="#002FA7" stroke="#5B7BFF" stroke-width="1"/>
+  <text x="619" y="98" text-anchor="middle" fill="#ffffff" font-family="'JetBrains Mono', Consolas, ui-monospace, monospace" font-size="13" font-weight="600" letter-spacing="0.8">V5.1.0</text>
 
-  <text x="208" y="160" fill="#94a3b8" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="20" font-weight="500">
-    Autonomous Prompt Scheduler for ChatGPT &amp; Your Dot  ·  OS-Persistent Windows + OpenSSH MCP Bridge
+  <text x="186" y="152" fill="#c2c2bf" font-family="Inter, 'Helvetica Neue', Arial, system-ui, sans-serif" font-size="19" font-weight="400">
+    Background Prompt Scheduler for ChatGPT / Gemini / Claude  ·  OS-Persistent Windows + SSH MCP Bridge
   </text>
 
-  <!-- Capability Pills -->
-  <g transform="translate(208, 198)" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">
-    <rect x="0" y="0" width="188" height="36" rx="10" fill="#111c33" stroke="#243652" stroke-width="1.2"/>
-    <circle cx="18" cy="18" r="4.5" fill="#34d399"/>
-    <text x="32" y="23" fill="#e2e8f0">Chrome Web Store Pure</text>
+  <!-- Shared-Hairline Swiss 4-Cell Grid -->
+  <g transform="translate(72, 212)" font-family="'JetBrains Mono', Consolas, ui-monospace, monospace">
+    <rect x="0" y="0" width="1056" height="62" fill="#232322" stroke="#3a3a38" stroke-width="1"/>
+    <line x1="264" y1="0" x2="264" y2="62" stroke="#3a3a38" stroke-width="1"/>
+    <line x1="528" y1="0" x2="528" y2="62" stroke="#3a3a38" stroke-width="1"/>
+    <line x1="792" y1="0" x2="792" y2="62" stroke="#3a3a38" stroke-width="1"/>
 
-    <rect x="202" y="0" width="236" height="36" rx="10" fill="#111c33" stroke="#243652" stroke-width="1.2"/>
-    <circle cx="220" cy="18" r="4.5" fill="#22d3ee"/>
-    <text x="234" y="23" fill="#e2e8f0">OpenAI Official Tunnel v0.0.22</text>
+    <rect x="16" y="18" width="7" height="7" fill="#5B7BFF"/>
+    <text x="32" y="25" fill="#b6b6b3" font-size="10.5" letter-spacing="1.2">EXTENSION</text>
+    <text x="16" y="47" fill="#f2f2f0" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600">Chrome / Edge / Firefox MV3</text>
 
-    <rect x="452" y="0" width="218" height="36" rx="10" fill="#111c33" stroke="#243652" stroke-width="1.2"/>
-    <circle cx="470" cy="18" r="4.5" fill="#a78bfa"/>
-    <text x="484" y="23" fill="#e2e8f0">26-Tool Win/SSH + GUI MCP</text>
+    <rect x="280" y="18" width="7" height="7" fill="#5B7BFF"/>
+    <text x="296" y="25" fill="#b6b6b3" font-size="10.5" letter-spacing="1.2">TUNNEL RUNTIME</text>
+    <text x="280" y="47" fill="#f2f2f0" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600">OpenAI Official + OAuth 2.1</text>
 
-    <rect x="684" y="0" width="206" height="36" rx="10" fill="#111c33" stroke="#243652" stroke-width="1.2"/>
-    <circle cx="702" cy="18" r="4.5" fill="#fbbf24"/>
-    <text x="716" y="23" fill="#e2e8f0">1-Click Doctor &amp; Auto-Heal</text>
+    <rect x="544" y="18" width="7" height="7" fill="#5B7BFF"/>
+    <text x="560" y="25" fill="#b6b6b3" font-size="10.5" letter-spacing="1.2">CAPABILITY SURFACE</text>
+    <text x="544" y="47" fill="#f2f2f0" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600">26-Tool Shell · SSH · GUI</text>
+
+    <rect x="808" y="18" width="7" height="7" fill="#5B7BFF"/>
+    <text x="824" y="25" fill="#b6b6b3" font-size="10.5" letter-spacing="1.2">RESILIENCE</text>
+    <text x="808" y="47" fill="#f2f2f0" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600">Task Scheduler + Doctor</text>
   </g>
 </svg>
