@@ -15,16 +15,20 @@ test('device access is optional and does not expose a website-to-native API', ()
   }
 });
 
-test('local device page is linked without changing the four scheduler panels', () => {
+test('unified Connect wizard replaces legacy device buttons without changing the four scheduler panels', () => {
   const html = read('popup.html');
-  assert.match(html, /<button[^>]+id="setupWindows"[^>]*>/);
-  assert.match(html, /<header\b[^>]*>[\s\S]*?<button[^>]+id="manageDevices"[^>]*>[\s\S]*?<\/header>/);
+  assert.doesNotMatch(html, /id="manageDevices"/);
+  assert.doesNotMatch(html, /id="setupWindows"/);
+  assert.doesNotMatch(html, /id="checkDeviceMcp"/);
+  assert.match(html, /<header\b[^>]*>[\s\S]*?<button[^>]+id="connectComputer"[^>]*>[\s\S]*?<\/header>/);
+  assert.match(html, /id="bridgeStatusCard"[\s\S]*?id="openConnectWizard"/);
+  assert.match(html, /id="maintenancePromptCard"[\s\S]*?id="copyMaintenancePrompt"[\s\S]*?id="fillMaintenancePrompt"/);
+  assert.match(html, /id="bridgeLogsCard"[\s\S]*?id="bridgeEventList"[\s\S]*?id="bridgeAuditList"/);
   const popup = read('popup.js');
-  assert.match(popup, /\['setupWindows', 'setup\.html'\]/);
-  assert.match(popup, /\['manageDevices', 'devices\.html\?mode=browser-managed'\]/);
-  assert.match(popup, /await persistDraftNow\(\);\s*await openExtensionPage\(chrome\.runtime\.getURL\(resource\)\);/);
+  assert.doesNotMatch(popup, /setup\.html|devices\.html|popup-device-status\.js/);
+  assert.match(popup, /openExtensionPage\(chrome\.runtime\.getURL\('connect\.html'\)\)/);
+  assert.match(popup, /if \(loaded\) await persistDraftNow\(\)\.catch\(\(\) => undefined\);/);
   assert.equal((html.match(/role="tabpanel"/g) || []).length, 4);
-  assert.match(read('i18n-html.js'), /'设备管理': 'Manage devices'/);
   assert.equal((read('devices.html').match(/https:\/\/chatgpt\.com\//g) || []).length, 2);
   assert.match(read('devices.html'), /<a href="https:\/\/chatgpt\.com\/plugins" target="_blank" rel="noopener noreferrer"/);
   assert.match(read('devices.html'), /<a href="https:\/\/chatgpt\.com\/#settings\/Connectors" target="_blank" rel="noopener noreferrer"/);

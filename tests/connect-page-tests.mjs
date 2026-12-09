@@ -30,7 +30,10 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   assert.equal(resolveConnectLocale(undefined, 'en-US'), 'en');
   assert.equal(resolveConnectLocale('en', 'zh-CN'), 'en');
   assert.equal(isBridgeStatusReady({ ok: true, oneClick: { ok: true, tunnelReady: true } }), true);
+  assert.equal(isBridgeStatusReady({ ok: true, security: { paused: true }, oneClick: { ok: true, tunnelReady: true } }), false);
   assert.equal(isBridgeStatusReady({ ok: true, oneClick: { ok: false, tunnelReady: false } }), false);
+  assert.equal(isBridgeStatusReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: true }, tunnelHealth: { ready: true } }), true);
+  assert.equal(isBridgeStatusReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: true }, tunnelHealth: { ready: false } }), false);
 
   const connectJs = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
   const connectHtml = fs.readFileSync(path.join(root, 'connect.html'), 'utf8');
@@ -98,7 +101,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '4.2.0', paired: Boolean(pairedToken), pairingOpen, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.0.0', paired: Boolean(pairedToken), pairingOpen, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -403,6 +406,148 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.waitForFunction(() => document.getElementById('scopePanel')?.hidden === true, { timeout: 5000 });
     const afterRevoke = await page.evaluate(() => chrome.storage.local.get(['acExtToken']));
     assert.equal(afterRevoke.acExtToken, undefined, 'Revoke must clear acExtToken');
+    assert.deepEqual(errors, []);
+  } finally {
+    if (context) await context.close().catch(() => {});
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('connect.html v5.0.0 detects running bridge, supports manual pair code, and loads/exports non-secret #diagDrawer logs on demand', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-connect-v5-e2e-'));
+  let context = null;
+  let extLogsHits = 0;
+  const issuedCode = 'manual_ui_pair_code_0123456789ab';
+  let pairedToken = '';
+  const fakeStatus = {
+    ok: true,
+    version: '5.0.0',
+    tunnelMode: 'openai',
+    officialProfile: { exists: true, valid: true, hasApiKeyRef: true, hasFullMcp: true, initGateEnabled: true, tunnelId: 'tunnel_live_99' },
+    tunnelHealth: { ready: true, healthy: true, mode: 'openai', status: 200 },
+    capabilities: { computerUseEnabled: true, paused: false, activeTools: 26 },
+    security: { paused: false, computerUseEnabled: true },
+    oneClick: { ok: true, tunnelReady: true, mcpTools: 26, persistenceState: 'Ready', doctor: { ok: true, passed: 3, failed: 0, checks: [] }, steps: [] },
+    dotPrompt: 'EN dot prompt',
+    dotPromptZh: 'ZH dot prompt',
+  };
+
+  try {
+    context = await chromium.launchPersistentContext(userDataDir, {
+      headless: false,
+      acceptDownloads: true,
+      args: [
+        `--disable-extensions-except=${root}`,
+        `--load-extension=${root}`,
+        '--no-sandbox',
+      ],
+    });
+    let sw = context.serviceWorkers()[0];
+    if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const extId = new URL(sw.url()).host;
+    const expectedOrigin = `chrome-extension://${extId}`;
+
+    await context.route(`${BRIDGE_ORIGIN}/ext/**`, async route => {
+      const req = route.request();
+      const pathname = new URL(req.url()).pathname;
+      const corsHeaders = {
+        'Access-Control-Allow-Origin': expectedOrigin,
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Agent-Continue-Ext-Token',
+      };
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: corsHeaders });
+      if (pathname === '/ext/hello') {
+        return route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: 'application/json',
+          body: JSON.stringify({ bridge: true, version: '5.0.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+        });
+      }
+      if (pathname === '/ext/pair') {
+        const body = JSON.parse(req.postData() || '{}');
+        if (body.pairCode !== issuedCode) {
+          return route.fulfill({ status: 403, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify({ error: 'invalid_or_expired_pair_code' }) });
+        }
+        pairedToken = 'tok_v5_manual_pair';
+        return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify({ ok: true, token: pairedToken }) });
+      }
+      if (pathname === '/ext/status') {
+        return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify(fakeStatus) });
+      }
+      if (pathname === '/ext/logs') {
+        extLogsHits += 1;
+        return route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            version: '5.0.0',
+            generatedAt: '2026-12-09T01:00:00.000Z',
+            tunnelMode: 'openai',
+            tunnelHealth: fakeStatus.tunnelHealth,
+            doctor: { ok: true, passed: 1, failed: 0, checks: [{ id: 'config_source', status: 'PASS', detail: 'ok' }] },
+            fleet: { totalProfiles: 2, healthyProfiles: 2, managedChildren: 1, profiles: [{ alias: 'private-research', tunnelId: 'tunnel_live_99', healthy: true, hasFullMcp: true, managed: false, externalPid: 22740 }] },
+            officialProfile: fakeStatus.officialProfile,
+            publicEndpoint: { enabled: false },
+            capabilities: fakeStatus.capabilities,
+            security: fakeStatus.security,
+            events: [{ at: '2026-12-09T01:00:00.000Z', level: 'info', category: 'boot', code: 'boot.verified', message: 'Official profile & tunnel verified.' }],
+            audit: [{ at: '2026-12-09T01:00:00.000Z', tool: 'windows_status', outcome: 'ok', summary: 'synthetic audit ok', allowed: true }],
+            operatorPin: 'SECRET_MUST_NOT_EXPORT',
+          }),
+        });
+      }
+      return route.fulfill({ status: 404, headers: corsHeaders, contentType: 'application/json', body: '{}' });
+    });
+
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`${expectedOrigin}/connect.html`, { waitUntil: 'networkidle' });
+    await page.evaluate(() => {
+      if (chrome.permissions) {
+        chrome.permissions.contains = async () => true;
+        chrome.permissions.request = async () => true;
+      }
+    });
+
+    // 1. #diagDrawer starts closed and does NOT fetch /ext/logs on poll/unpaired load
+    assert.equal(await page.evaluate(() => document.getElementById('diagDrawer')?.open), false);
+    assert.equal(extLogsHits, 0);
+
+    // 2. Click #detectBridgeBtn -> recognizes running unpaired Bridge & shows #existingBridgeRepairBox
+    await page.click('#detectBridgeBtn');
+    await page.waitForSelector('#existingBridgeRepairBox:not([hidden])', { timeout: 5000 });
+    assert.ok((await page.locator('#valConnector').textContent()).includes('Needs Pair') || (await page.locator('#valConnector').textContent()).includes('待配对'));
+
+    // 3. Submit manual pair code -> connects, stores initial acBridgeHealth, hides repair box
+    await page.fill('#manualPairCodeInput', issuedCode);
+    await page.click('#submitManualPairBtn');
+    await page.waitForFunction(() => document.getElementById('cardStep1')?.classList.contains('is-done'), null, { timeout: 5000 });
+    assert.equal(await page.locator('#existingBridgeRepairBox').isHidden(), true);
+    const savedHealth = await page.evaluate(() => chrome.storage.local.get(['acBridgeHealth']));
+    assert.equal(savedHealth.acBridgeHealth?.state, 'ok');
+
+    // 4. Open #diagDrawer -> fetches /ext/logs on toggle, renders Doctor, Fleet (PID 22740), Events, Audit & exports non-secret JSON
+    const hitsBeforeToggle = extLogsHits;
+    await Promise.all([
+      page.waitForResponse(res => res.url().includes('/ext/logs') && res.status() === 200, { timeout: 5000 }),
+      page.click('#diagDrawer > summary'),
+    ]);
+    await page.waitForSelector('#diagEventList .diag-item', { timeout: 5000 });
+    assert.ok(extLogsHits > hitsBeforeToggle, 'opening #diagDrawer must fetch /ext/logs');
+    assert.ok((await page.locator('#diagFleetList').textContent()).includes('external PID 22740'));
+
+    const [dl] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('#exportDiagLogsBtn'),
+    ]);
+    assert.equal(dl.suggestedFilename(), 'agent-continue-bridge-diagnostics.json');
+    const exportedJson = await fs.promises.readFile(await dl.path(), 'utf8');
+    assert.equal(exportedJson.includes('SECRET_MUST_NOT_EXPORT'), false);
+    assert.equal(JSON.parse(exportedJson).format, 'agent-continue-bridge-diagnostics');
     assert.deepEqual(errors, []);
   } finally {
     if (context) await context.close().catch(() => {});

@@ -11,6 +11,7 @@ import {
   computeExtensionIdFromManifestKey,
   writePairCodeFile,
 } from './extension-pairing.mjs';
+import { createBridgeEventLog } from './bridge-events.mjs';
 import {
   classifyOpenAIKey,
   discoverOrganizationId,
@@ -100,7 +101,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '4.8.0',
+      version: '5.0.0',
       paired: false,
       pairingOpen: false,
       port,
@@ -593,6 +594,169 @@ test('Bridge /ext/public-endpoint and /ext/reveal-secrets enforce Origin/Token a
     const revokeJson = await revokeRes.json();
     assert.equal(revokeJson.publicEndpoint.enabled, false);
     assert.equal(disableCalls, 1);
+  } finally {
+    await bridge.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});
+
+test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin+CSP+DOM, /api/open-pairing, /ext/logs, and Kill Switch 423 + onPauseChanged', async () => {
+  const dataDir = makeTempDir('ac-v5-bridge-');
+  const profileDir = makeTempDir('ac-v5-prof-');
+  const devOrigin = `chrome-extension://${DEV_EXTENSION_ID}`;
+  let clock = 1_750_000_000_000;
+  const pauseTransitions = [];
+  const eventLog = createBridgeEventLog({ dataDir, maxEntries: 5, now: () => clock });
+
+  // 1. bridge-events ring buffer & secret redaction
+  for (let i = 0; i < 7; i++) {
+    clock += 1000;
+    eventLog.record({
+      level: 'info',
+      category: 'heal',
+      code: `evt.${i}`,
+      message: `Checking bearer abc_token_secret_value_${i} and sk-proj-secretValue123456789 AC_PAIR=pairSecretAcPair9988`,
+      detail: `pairCode=pairSecretValue1234567890abcd pin=8421-9930-5512 bare=ABCD-EF23-4567`,
+    });
+  }
+  const recent5 = eventLog.getRecent(10);
+  assert.equal(recent5.length, 5, 'ring buffer caps at maxEntries=5');
+  assert.equal(recent5[0].code, 'evt.2');
+  assert.equal(recent5[4].code, 'evt.6');
+  const rawJsonl = fs.readFileSync(eventLog.logPath, 'utf8');
+  assert.ok(!rawJsonl.includes('sk-proj-secretValue'));
+  assert.ok(!rawJsonl.includes('pairSecretAcPair9988'));
+  assert.ok(!rawJsonl.includes('pairSecretValue1234567890abcd'));
+  assert.ok(!rawJsonl.includes('8421-9930-5512'));
+  assert.ok(!rawJsonl.includes('ABCD-EF23-4567'));
+  assert.ok(!rawJsonl.includes('abc_token_secret_value'));
+
+  // 2. writePairCodeFile backward compatibility & clamped ttlMs
+  const shortPairFile = writePairCodeFile(dataDir, 'custom-ttl-pair-code-12345678', { nowMs: clock, ttlMs: 180_000 });
+  const parsedPair = JSON.parse(fs.readFileSync(shortPairFile, 'utf8'));
+  assert.equal(parsedPair.ttlMs, 180_000);
+  assert.equal(parsedPair.createdAt, clock);
+
+  const bridge = createStreamableHttpBridge({
+    dataDir,
+    port: 0,
+    tunnelMode: 'openai',
+    openaiProfile: 'private-research',
+    profileDir,
+    now: () => clock,
+    eventLog,
+    getTunnelHealth: () => ({ ready: true, healthy: true, mode: 'openai', status: 200 }),
+    getFleetStatus: () => ({ totalProfiles: 2, healthyProfiles: 1, managedChildren: 1, profiles: [{ alias: 'private-research', healthy: true }] }),
+    onRunOneClick: async () => ({ ok: true, tunnelReady: true, mcpTools: 26, steps: [] }),
+    onPublicEndpoint: async () => ({ enabled: true, provider: 'cloudflare-quick', state: 'running', mcpUrl: 'https://demo.trycloudflare.com/mcp' }),
+    onDisablePublicEndpoint: async () => ({ enabled: false, provider: 'cloudflare-quick', state: 'stopped' }),
+    onPauseChanged: async paused => { pauseTransitions.push(paused); },
+  });
+
+  try {
+    const { port } = await bridge.start();
+    const base = `http://127.0.0.1:${port}`;
+
+    // 3. Same-port Origin enforcement & CSPRNG nonce CSP on /, /ui, /api/*
+    const crossPortRes = await fetch(`${base}/ui`, { headers: { Origin: 'http://127.0.0.1:9999' } });
+    assert.equal(crossPortRes.status, 403);
+    assert.equal(crossPortRes.headers.get('access-control-allow-origin'), null);
+
+    const badOriginOpt = await fetch(`${base}/api/status`, { method: 'OPTIONS', headers: { Origin: 'http://localhost:8080' } });
+    assert.equal(badOriginOpt.status, 403);
+    assert.equal(badOriginOpt.headers.get('access-control-allow-origin'), null);
+
+    const uiRes = await fetch(`${base}/ui`, { headers: { Origin: base } });
+    assert.equal(uiRes.status, 200);
+    assert.equal(uiRes.headers.get('access-control-allow-origin'), null, '/ui must never emit ACAO CORS headers');
+    const csp = uiRes.headers.get('content-security-policy') || '';
+    const nonceMatch = /script-src 'nonce-([A-Za-z0-9+/=]+)'/.exec(csp);
+    assert.ok(nonceMatch, `Missing CSPRNG script-src nonce in CSP: ${csp}`);
+    const uiHtml = await uiRes.text();
+    assert.ok(uiHtml.includes(`<script nonce="${nonceMatch[1]}">`), 'inline script must match response CSP nonce');
+    assert.equal(/\.innerHTML\s*=/.test(uiHtml), false, '/ui script must not assign .innerHTML');
+
+    // 4. POST /api/open-pairing generates 3-min pair code cleanly & pairs extension
+    const localToken = fs.readFileSync(path.join(dataDir, 'local-control-token.txt'), 'utf8').trim();
+    const openPairRes = await fetch(`${base}/api/open-pairing`, {
+      method: 'POST',
+      headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
+    });
+    assert.equal(openPairRes.status, 200);
+    const openPairJson = await openPairRes.json();
+    assert.equal(openPairJson.ok, true);
+    assert.equal(openPairJson.expiresInSec, 180);
+    assert.ok(typeof openPairJson.pairCode === 'string' && openPairJson.pairCode.length >= 24);
+    assert.ok(!JSON.stringify(eventLog.getRecent(10)).includes(openPairJson.pairCode), 'pairCode must never appear in event log');
+
+    const pairRes = await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode: openPairJson.pairCode }),
+    });
+    assert.equal(pairRes.status, 200);
+    const extToken = (await pairRes.json()).token;
+
+    // 5. GET /ext/logs & GET /api/logs
+    const extLogs = await (await fetch(`${base}/ext/logs?limit=5`, {
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
+    })).json();
+    assert.equal(extLogs.ok, true);
+    assert.equal(extLogs.version, '5.0.0');
+    assert.equal(extLogs.tunnelHealth.ready, true);
+    assert.equal(extLogs.fleet.totalProfiles, 2);
+    assert.ok(Array.isArray(extLogs.events) && extLogs.events.length <= 5);
+
+    const apiLogs = await (await fetch(`${base}/api/logs?limit=5`, {
+      headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
+    })).json();
+    assert.equal(apiLogs.ok, true);
+    assert.equal(apiLogs.version, '5.0.0');
+
+    // 6. Pause triggers onPauseChanged(true) & Kill Switch enforces HTTP 423 on one-click, repair, and public-endpoint
+    const pauseRes = await fetch(`${base}/ext/pause`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
+    });
+    assert.equal(pauseRes.status, 200);
+    assert.deepEqual(pauseTransitions, [true]);
+
+    const ocPaused = await fetch(`${base}/ext/one-click`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(ocPaused.status, 423);
+    assert.equal((await ocPaused.json()).error, 'bridge_paused');
+
+    const repairPaused = await fetch(`${base}/ext/repair`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
+    });
+    assert.equal(repairPaused.status, 423);
+
+    const pePaused = await fetch(`${base}/ext/public-endpoint`, {
+      method: 'POST',
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true, provider: 'cloudflare-quick' }),
+    });
+    assert.equal(pePaused.status, 423);
+
+    // 7. Resume triggers onPauseChanged(false); /api/revoke-all triggers onPauseChanged(true)
+    const resumeRes = await fetch(`${base}/api/resume`, {
+      method: 'POST',
+      headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
+    });
+    assert.equal(resumeRes.status, 200);
+    assert.deepEqual(pauseTransitions, [true, false]);
+
+    const revokeAllRes = await fetch(`${base}/api/revoke-all`, {
+      method: 'POST',
+      headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
+    });
+    assert.equal(revokeAllRes.status, 200);
+    assert.deepEqual(pauseTransitions, [true, false, true]);
   } finally {
     await bridge.stop();
     fs.rmSync(dataDir, { recursive: true, force: true });

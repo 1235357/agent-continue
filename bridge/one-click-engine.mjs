@@ -2,9 +2,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { detectAvailableTransports } from './tunnel-supervisor.mjs';
+import { sanitizeAuditString } from './mcp-security.mjs';
+
+const execFileAsync = promisify(execFile);
 
 export const PINNED_TUNNEL_CLIENT_VERSION = '0.0.22';
 export const DEFAULT_OPENAI_PROFILE = 'private-research';
@@ -25,8 +29,260 @@ export function resolveProfileDir(env = process.env, platform = process.platform
   return path.join(os.homedir(), '.config', 'tunnel-client');
 }
 
-export function resolveStateDir(env = process.env) {
+export function resolveStateDir(env = process.env, platform = process.platform) {
+  if (platform === 'win32' && env.LOCALAPPDATA) {
+    return path.join(env.LOCALAPPDATA, 'state', 'tunnel-client');
+  }
   return path.join(env.USERPROFILE || os.homedir(), '.local', 'state', 'tunnel-client');
+}
+
+export function resolveHealthUrlCandidates(alias, explicitUrlFile = null, options = {}) {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const cleanAlias = String(alias || DEFAULT_OPENAI_PROFILE).trim() || DEFAULT_OPENAI_PROFILE;
+  const candidates = [];
+  if (typeof explicitUrlFile === 'string' && explicitUrlFile.trim()) {
+    candidates.push(explicitUrlFile.trim());
+  }
+  if (options.stateDir) {
+    candidates.push(path.join(options.stateDir, 'health', `${cleanAlias}.url`));
+  }
+  if (env.LOCALAPPDATA) {
+    candidates.push(path.join(env.LOCALAPPDATA, 'state', 'tunnel-client', 'health', `${cleanAlias}.url`));
+  }
+  const userHome = env.USERPROFILE || env.HOME || os.homedir();
+  if (userHome) {
+    candidates.push(path.join(userHome, '.local', 'state', 'tunnel-client', 'health', `${cleanAlias}.url`));
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of candidates) {
+    const resolved = path.resolve(item);
+    const key = platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+export function readBridgePausedFailClosed(dataDir) {
+  if (typeof dataDir !== 'string' || !dataDir) return false;
+  const policyPath = path.join(dataDir, 'bridge-policy.json');
+  try {
+    const st = fs.lstatSync(policyPath);
+    if (st.isSymbolicLink() || !st.isFile()) return true;
+    const parsed = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return true;
+    return parsed.paused === true;
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return false;
+    return true;
+  }
+}
+
+function stripYamlComment(line) {
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\') { i += 1; continue; }
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function unquoteYamlScalar(raw) {
+  const s = String(raw ?? '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1);
+  }
+  if (s === 'true') return true;
+  if (s === 'false') return false;
+  if (/^-?\d+$/.test(s)) return Number(s);
+  return s;
+}
+
+export function parseOfficialProfileText(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  try {
+    const json = JSON.parse(rawText);
+    if (json && typeof json === 'object' && !Array.isArray(json)) return json;
+  } catch { /* fall through to YAML subset parser */ }
+
+  const result = {};
+  let section = '';
+  let inCommands = false;
+  let currentCmd = null;
+
+  for (const rawLine of rawText.split(/\r?\n/)) {
+    const clean = stripYamlComment(rawLine).replace(/\s+$/, '');
+    if (!clean.trim()) continue;
+    const indent = clean.match(/^(\s*)/)?.[1]?.length || 0;
+    const trimmed = clean.trim();
+
+    if (indent === 0) {
+      inCommands = false;
+      currentCmd = null;
+      const m = /^([A-Za-z0-9_]+)\s*:\s*(.*)$/.exec(trimmed);
+      if (!m) continue;
+      const [, key, val] = m;
+      if (!val) {
+        section = key;
+        if (!result[section] || typeof result[section] !== 'object') result[section] = {};
+      } else {
+        section = '';
+        result[key] = unquoteYamlScalar(val);
+      }
+      continue;
+    }
+
+    if (!section) continue;
+    if (section === 'mcp' && inCommands && trimmed.startsWith('-')) {
+      const rest = trimmed.slice(1).trim();
+      currentCmd = {};
+      if (!Array.isArray(result.mcp.commands)) result.mcp.commands = [];
+      result.mcp.commands.push(currentCmd);
+      const km = /^([A-Za-z0-9_]+)\s*:\s*(.*)$/.exec(rest);
+      if (km && km[2]) {
+        currentCmd[km[1]] = unquoteYamlScalar(km[2]);
+      } else if (rest) {
+        const scalar = unquoteYamlScalar(rest);
+        if (typeof scalar === 'string') {
+          const eq = /^([A-Za-z0-9_-]+)=(.+)$/.exec(scalar);
+          if (eq) {
+            currentCmd.channel = eq[1];
+            currentCmd.command = eq[2];
+          } else {
+            currentCmd.command = scalar;
+          }
+        }
+      }
+      continue;
+    }
+    if (section === 'mcp' && inCommands && currentCmd && indent >= 4) {
+      const km = /^([A-Za-z0-9_]+)\s*:\s*(.*)$/.exec(trimmed);
+      if (km) currentCmd[km[1]] = km[2] ? unquoteYamlScalar(km[2]) : '';
+      continue;
+    }
+
+    const kv = /^([A-Za-z0-9_]+)\s*:\s*(.*)$/.exec(trimmed);
+    if (!kv) continue;
+    const [, k, v] = kv;
+    if (section === 'mcp' && k === 'commands' && !v) {
+      inCommands = true;
+      currentCmd = null;
+      if (!Array.isArray(result.mcp.commands)) result.mcp.commands = [];
+      continue;
+    }
+    inCommands = false;
+    currentCmd = null;
+    if (v) result[section][k] = unquoteYamlScalar(v);
+  }
+  return Object.keys(result).length ? result : null;
+}
+
+function splitCommandArgs(commandText) {
+  const s = String(commandText || '').trim();
+  if (!s || /[&|;><\r\n]/.test(s)) return null;
+  const tokens = [];
+  let cur = '';
+  let quote = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quote) {
+      if (ch === quote) quote = '';
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (cur) { tokens.push(cur); cur = ''; }
+    } else {
+      cur += ch;
+    }
+  }
+  if (quote) return null;
+  if (cur) tokens.push(cur);
+  return tokens;
+}
+
+export function isFullWindowsMcpCommands(commands) {
+  if (!Array.isArray(commands) || commands.length !== 1) return false;
+  const entry = commands[0];
+  if (!entry || typeof entry !== 'object') return false;
+  if (entry.channel !== undefined && String(entry.channel) !== 'main') return false;
+  const tokens = splitCommandArgs(entry.command);
+  if (!tokens || tokens.length < 2) return false;
+  const binName = path.win32.basename(tokens[0]).toLowerCase();
+  if (binName !== 'node' && binName !== 'node.exe') return false;
+  let scriptIndex = 1;
+  while (scriptIndex < tokens.length && tokens[scriptIndex].startsWith('-')) {
+    scriptIndex += 1;
+  }
+  if (scriptIndex !== tokens.length - 1) return false;
+  const scriptBase = path.win32.basename(tokens[scriptIndex]).toLowerCase();
+  return scriptBase === 'windows-full-mcp.mjs';
+}
+
+export function parseTunnelProfileFromCmd(commandLine) {
+  if (typeof commandLine !== 'string' || !commandLine) return null;
+  const m = /(?:^|\s)--profile(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s"']+))/.exec(commandLine);
+  if (m) {
+    const raw = (m[1] ?? m[2] ?? m[3] ?? '').trim();
+    return /^[a-z0-9][a-z0-9_-]{0,48}$/i.test(raw) ? raw : null;
+  }
+  const mf = /(?:^|\s)--profile-file(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s"']+))/.exec(commandLine);
+  if (mf) {
+    const filePath = (mf[1] ?? mf[2] ?? mf[3] ?? '').trim();
+    const base = path.win32.basename(filePath).replace(/\.ya?ml$/i, '');
+    return /^[a-z0-9][a-z0-9_-]{0,48}$/i.test(base) ? base : null;
+  }
+  return null;
+}
+
+export function inspectRunningTunnelProcesses(options = {}) {
+  if (typeof options.inspectProcesses === 'function') {
+    try { return options.inspectProcesses(); } catch { return { ok: false, entries: [] }; }
+  }
+  const platform = options.platform ?? process.platform;
+  const runSpawnSync = options.spawnSync ?? spawnSync;
+  const env = options.env ?? process.env;
+  try {
+    if (platform === 'win32') {
+      const systemRoot = env.SystemRoot || 'C:\\Windows';
+      const ps = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const script = "$ErrorActionPreference='SilentlyContinue'; $items=@(Get-CimInstance Win32_Process -Filter \"Name LIKE 'tunnel-client%'\" | Select-Object -First 64 @{N='pid';E={[int]$_.ProcessId}},@{N='cmd';E={[string]$_.CommandLine}}); ConvertTo-Json -InputObject @($items) -Compress";
+      const r = runSpawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+        encoding: 'utf8', windowsHide: true, timeout: 4000,
+      });
+      if (r.status !== 0 || !r.stdout || !r.stdout.trim()) return { ok: false, entries: [] };
+      const parsed = JSON.parse(r.stdout);
+      const list = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+      return {
+        ok: true,
+        entries: list
+          .filter(it => it && Number.isInteger(it.pid) && typeof it.cmd === 'string')
+          .map(it => ({ pid: it.pid, alias: parseTunnelProfileFromCmd(it.cmd) })),
+      };
+    }
+    const r = runSpawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', timeout: 4000 });
+    if (r.status !== 0 || !r.stdout) return { ok: false, entries: [] };
+    const entries = [];
+    for (const line of r.stdout.split(/\r?\n/)) {
+      const m = /^\s*(\d+)\s+(.+)$/.exec(line);
+      if (!m || !/tunnel-client/i.test(m[2])) continue;
+      entries.push({ pid: Number(m[1]), alias: parseTunnelProfileFromCmd(m[2]) });
+    }
+    return { ok: true, entries };
+  } catch {
+    return { ok: false, entries: [] };
+  }
 }
 
 export function parseSemverTuple(text) {
@@ -566,18 +822,6 @@ export async function ensureManagedTunnelClient(options = {}) {
       };
     }
 
-    // Also update official-runtime.json clientPath if present so legacy tools stay in sync
-    if (platform === 'win32' && process.env.LOCALAPPDATA) {
-      const runtimeJsonPath = path.join(process.env.LOCALAPPDATA, 'AgentContinue', 'official-runtime.json');
-      const rt = safeReadJson(runtimeJsonPath);
-      if (rt && typeof rt === 'object') {
-        try {
-          rt.clientPath = managedExe;
-          fs.writeFileSync(runtimeJsonPath, JSON.stringify(rt), 'utf8');
-        } catch { /* non-fatal */ }
-      }
-    }
-
     const installedVer = parseTunnelClientVersion(managedExe, runSpawnSync) || PINNED_TUNNEL_CLIENT_VERSION;
     return {
       ok: true,
@@ -595,48 +839,131 @@ export async function ensureManagedTunnelClient(options = {}) {
 
 export function inspectOfficialProfile(options = {}) {
   const alias = String(options.profile || DEFAULT_OPENAI_PROFILE).trim() || DEFAULT_OPENAI_PROFILE;
-  const profileDir = options.profileDir ?? resolveProfileDir(options.env ?? process.env, options.platform ?? process.platform);
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const profileDir = options.profileDir ?? resolveProfileDir(env, platform);
   const profilePath = path.join(profileDir, `${alias}.yaml`);
   if (!fs.existsSync(profilePath)) {
-    return { exists: false, alias, profileDir, profilePath, valid: false };
+    return { exists: false, alias, profileDir, profilePath, valid: false, healthUrlCandidates: resolveHealthUrlCandidates(alias, null, { env, platform }) };
   }
   const raw = fs.readFileSync(profilePath, 'utf8');
-  // Official tunnel-client profiles are either JSON (valid YAML 1.2) or YAML
-  let parsed = safeReadJson(profilePath);
-  if (parsed && typeof parsed === 'object') {
-    const cmd = parsed?.mcp?.commands?.[0]?.command || '';
-    return {
-      exists: true,
-      alias,
-      profileDir,
-      profilePath,
-      valid: Boolean(parsed?.control_plane?.tunnel_id && parsed?.control_plane?.api_key),
-      tunnelId: parsed?.control_plane?.tunnel_id || null,
-      hasApiKeyRef: Boolean(parsed?.control_plane?.api_key),
-      hasFullMcp: /windows-full-mcp\.mjs/i.test(cmd),
-      initGateEnabled: parsed?.mcp?.stdio_send_initialized_notification === true,
-      healthUrlFile: parsed?.health?.url_file || null,
-      parsed,
-    };
-  }
-  // Minimal fallback inspection for non-JSON YAML
-  const tidMatch = /tunnel_id:\s*["']?(tunnel_[a-z0-9_-]+)/i.exec(raw);
-  const hasKey = /api_key:\s*\S+/i.test(raw);
-  const hasFullMcp = /windows-full-mcp\.mjs/i.test(raw);
-  const initGateEnabled = /stdio_send_initialized_notification:\s*true/i.test(raw);
+  const parsed = parseOfficialProfileText(raw);
+  const explicitUrlFile = parsed?.health?.url_file || null;
+  const healthUrlCandidates = resolveHealthUrlCandidates(alias, explicitUrlFile, { env, platform });
+  const hasFullMcp = isFullWindowsMcpCommands(parsed?.mcp?.commands);
+  const tid = parsed?.control_plane?.tunnel_id || null;
+  const hasApiKeyRef = Boolean(parsed?.control_plane?.api_key);
   return {
     exists: true,
     alias,
     profileDir,
     profilePath,
-    valid: Boolean(tidMatch && hasKey),
-    tunnelId: tidMatch ? tidMatch[1] : null,
-    hasApiKeyRef: hasKey,
+    valid: Boolean(tid && hasApiKeyRef),
+    tunnelId: tid,
+    hasApiKeyRef,
     hasFullMcp,
-    initGateEnabled,
-    healthUrlFile: null,
-    parsed: null,
+    initGateEnabled: parsed?.mcp?.stdio_send_initialized_notification === true,
+    healthUrlFile: explicitUrlFile || healthUrlCandidates[0] || null,
+    healthUrlCandidates,
+    parsed,
   };
+}
+
+function readLocalPausedAliasesFailClosed(env = process.env, platform = process.platform) {
+  const pausedSet = new Set();
+  const shaByAlias = new Map();
+  let corruptAllPaused = false;
+  if (platform !== 'win32' || !env.LOCALAPPDATA) {
+    return { pausedSet, shaByAlias, corruptAllPaused };
+  }
+  const acDir = path.join(env.LOCALAPPDATA, 'AgentContinue');
+  const tunnelsPath = path.join(acDir, 'official-tunnels.json');
+  try {
+    if (fs.existsSync(tunnelsPath)) {
+      const data = JSON.parse(fs.readFileSync(tunnelsPath, 'utf8'));
+      if (!data || typeof data !== 'object' || Array.isArray(data) || !data.entries || typeof data.entries !== 'object') {
+        corruptAllPaused = true;
+      } else {
+        for (const [k, entry] of Object.entries(data.entries)) {
+          if (!entry || typeof entry !== 'object' || typeof entry.paused !== 'boolean' || entry.alias !== k) {
+            corruptAllPaused = true;
+            break;
+          }
+          if (entry.paused) pausedSet.add(k);
+          if (typeof entry.profileSha256 === 'string') shaByAlias.set(k, entry.profileSha256.toLowerCase());
+        }
+      }
+    }
+  } catch {
+    corruptAllPaused = true;
+  }
+
+  const runtimePath = path.join(acDir, 'official-runtime.json');
+  try {
+    if (fs.existsSync(runtimePath)) {
+      const rt = JSON.parse(fs.readFileSync(runtimePath, 'utf8'));
+      if (!rt || typeof rt !== 'object' || Array.isArray(rt) || typeof rt.alias !== 'string' || !rt.alias || typeof rt.paused !== 'boolean') {
+        corruptAllPaused = true;
+      } else {
+        if (rt.paused === true) pausedSet.add(rt.alias);
+        if (typeof rt.profileSha256 === 'string' && !shaByAlias.has(rt.alias)) {
+          shaByAlias.set(rt.alias, rt.profileSha256.toLowerCase());
+        }
+      }
+    }
+  } catch {
+    corruptAllPaused = true;
+  }
+  return { pausedSet, shaByAlias, corruptAllPaused };
+}
+
+export function discoverOfficialProfiles(options = {}) {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const profileDir = options.profileDir ?? resolveProfileDir(env, platform);
+  if (!profileDir || !fs.existsSync(profileDir)) return [];
+  const { pausedSet, shaByAlias, corruptAllPaused } = readLocalPausedAliasesFailClosed(env, platform);
+  const profiles = [];
+  let dirEntries = [];
+  try {
+    dirEntries = fs.readdirSync(profileDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+  for (const entry of dirEntries) {
+    if (entry.isSymbolicLink() || !entry.isFile()) continue;
+    const fname = entry.name;
+    if (!fname.toLowerCase().endsWith('.yaml') || /\.bak$/i.test(fname) || /\.tmp/i.test(fname)) continue;
+    const alias = fname.slice(0, -5);
+    if (!/^[a-z0-9][a-z0-9_-]{0,48}$/i.test(alias)) continue;
+    const fullPath = path.join(profileDir, fname);
+    let shaDrift = false;
+    const expectedSha = shaByAlias.get(alias);
+    if (expectedSha) {
+      try {
+        const rawBytes = fs.readFileSync(fullPath);
+        const actualSha = crypto.createHash('sha256').update(rawBytes).digest('hex').toLowerCase();
+        if (actualSha !== expectedSha) shaDrift = true;
+      } catch {
+        shaDrift = true;
+      }
+    }
+    const inspected = inspectOfficialProfile({ profile: alias, profileDir, env, platform });
+    if (!inspected.exists) continue;
+    profiles.push({
+      alias: inspected.alias,
+      profilePath: inspected.profilePath,
+      tunnelId: inspected.tunnelId || null,
+      valid: Boolean(inspected.valid),
+      hasApiKeyRef: Boolean(inspected.hasApiKeyRef),
+      hasFullMcp: Boolean(inspected.hasFullMcp),
+      initGateEnabled: Boolean(inspected.initGateEnabled),
+      healthUrlFile: inspected.healthUrlFile || null,
+      healthUrlCandidates: inspected.healthUrlCandidates || [],
+      paused: Boolean(corruptAllPaused || pausedSet.has(alias) || shaDrift),
+    });
+  }
+  return profiles;
 }
 
 export function protectSecretFileWindows(filePath, runSpawnSync = spawnSync) {
@@ -788,6 +1115,44 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
   };
 }
 
+function parseDoctorOutputPayload(raw, exitCode) {
+  let parsed = null;
+  try {
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      parsed = JSON.parse(raw.slice(start, end + 1));
+    }
+  } catch { /* ignore */ }
+
+  const rawChecks = Array.isArray(parsed?.checks) ? parsed.checks.slice(0, 32) : [];
+  const checks = rawChecks.map(c => {
+    const msg = c?.detail ?? c?.message;
+    const cleanMsg = msg !== undefined && msg !== null ? sanitizeAuditString(msg, 120) : '';
+    return {
+      id: sanitizeAuditString(String(c?.id || c?.name || 'unknown'), 64) || 'unknown',
+      status: String(c?.status || 'UNKNOWN').toUpperCase(),
+      ...(cleanMsg ? { detail: cleanMsg } : {}),
+    };
+  });
+  const passed = checks.filter(c => c.status === 'PASS' || c.status === 'OK').length;
+  const failedChecks = checks.filter(c => c.status === 'FAIL' || c.status === 'ERROR');
+  const skipped = checks.filter(c => c.status === 'SKIP' || c.status === 'WARN').length;
+
+  return {
+    ok: failedChecks.length === 0 && checks.length > 0,
+    exitCode,
+    checks,
+    passed,
+    failed: failedChecks.length,
+    failedIds: failedChecks.map(c => c.id),
+    skipped,
+    detail: sanitizeAuditString(checks.length
+      ? `Official doctor: ${passed} PASS, ${failedChecks.length} FAIL, ${skipped} SKIP.`
+      : `Official doctor returned no structured output (exit ${exitCode}).`, 180),
+  };
+}
+
 export function runOfficialDoctorJson(options = {}) {
   const exePath = options.tunnelClientPath;
   const alias = String(options.profile || DEFAULT_OPENAI_PROFILE).trim() || DEFAULT_OPENAI_PROFILE;
@@ -805,70 +1170,71 @@ export function runOfficialDoctorJson(options = {}) {
   });
 
   const raw = (r.stdout || '').trim() || (r.stderr || '').trim();
-  let parsed = null;
-  try {
-    const start = raw.indexOf('{');
-    const end = raw.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      parsed = JSON.parse(raw.slice(start, end + 1));
-    }
-  } catch { /* ignore */ }
-
-  const rawChecks = Array.isArray(parsed?.checks) ? parsed.checks : [];
-  const checks = rawChecks.map(c => ({
-    id: String(c?.id || c?.name || 'unknown'),
-    status: String(c?.status || 'UNKNOWN').toUpperCase(),
-  }));
-  const passed = checks.filter(c => c.status === 'PASS' || c.status === 'OK').length;
-  const failedChecks = checks.filter(c => c.status === 'FAIL' || c.status === 'ERROR');
-  const skipped = checks.filter(c => c.status === 'SKIP' || c.status === 'WARN').length;
-
-  return {
-    ok: failedChecks.length === 0 && checks.length > 0,
-    exitCode: r.status,
-    checks,
-    passed,
-    failed: failedChecks.length,
-    failedIds: failedChecks.map(c => c.id),
-    skipped,
-    detail: checks.length
-      ? `Official doctor: ${passed} PASS, ${failedChecks.length} FAIL, ${skipped} SKIP.`
-      : `Official doctor returned no structured output (exit ${r.status}).`,
-  };
+  return parseDoctorOutputPayload(raw, r.status);
 }
 
-export async function probeTunnelLoopbackHealth(healthUrlFile, fetchImpl = globalThis.fetch) {
-  if (!healthUrlFile || !fs.existsSync(healthUrlFile) || typeof fetchImpl !== 'function') {
-    return { reachable: false, ready: false, mcpState: 'not_observed' };
+export async function runOfficialDoctorJsonAsync(options = {}) {
+  if (typeof options.spawnSync === 'function') {
+    return runOfficialDoctorJson(options);
   }
-  let baseUrl = '';
-  try {
-    baseUrl = fs.readFileSync(healthUrlFile, 'utf8').trim().replace(/\/+$/, '');
-  } catch {
-    return { reachable: false, ready: false, mcpState: 'not_observed' };
-  }
-  if (!/^http:\/\/127\.0\.0\.1:\d+$/i.test(baseUrl)) {
-    return { reachable: false, ready: false, mcpState: 'not_observed' };
+  const exePath = options.tunnelClientPath;
+  const alias = String(options.profile || DEFAULT_OPENAI_PROFILE).trim() || DEFAULT_OPENAI_PROFILE;
+  const profileDir = options.profileDir ?? resolveProfileDir(options.env ?? process.env, options.platform ?? process.platform);
+  if (!exePath || !fs.existsSync(exePath)) {
+    return { ok: false, checks: [], passed: 0, failed: 0, skipped: 0, detail: 'tunnel-client binary missing.' };
   }
   try {
-    const readyRes = await fetchImpl(`${baseUrl}/readyz`, { signal: AbortSignal.timeout(3000) });
-    let mcpState = 'not_observed';
+    const r = await execFileAsync(exePath, ['doctor', '--profile-dir', profileDir, '--profile', alias, '--json'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 25000,
+    });
+    const raw = (r.stdout || '').trim() || (r.stderr || '').trim();
+    return parseDoctorOutputPayload(raw, 0);
+  } catch (err) {
+    const raw = String(err?.stdout || '').trim() || String(err?.stderr || '').trim();
+    return parseDoctorOutputPayload(raw, typeof err?.code === 'number' ? err.code : 1);
+  }
+}
+
+export async function probeTunnelLoopbackHealth(healthUrlOrCandidates, fetchImpl = globalThis.fetch) {
+  const candidates = Array.isArray(healthUrlOrCandidates)
+    ? healthUrlOrCandidates.filter(c => typeof c === 'string' && c.trim())
+    : (typeof healthUrlOrCandidates === 'string' && healthUrlOrCandidates.trim() ? [healthUrlOrCandidates.trim()] : []);
+  if (!candidates.length || typeof fetchImpl !== 'function') {
+    return { reachable: false, ready: false, mcpState: 'not_observed' };
+  }
+  let sawUnreachableUrl = false;
+  for (const healthUrlFile of candidates) {
+    if (!fs.existsSync(healthUrlFile)) continue;
+    let baseUrl = '';
     try {
-      const mcpRes = await fetchImpl(`${baseUrl}/health/mcp`, { signal: AbortSignal.timeout(3000) });
-      const mcpJson = await mcpRes.json().catch(() => null);
-      if (mcpJson && typeof mcpJson.status === 'string') mcpState = mcpJson.status;
-      else if (mcpJson && typeof mcpJson.state === 'string') mcpState = mcpJson.state;
-      else if (mcpRes.ok) mcpState = 'ready';
-    } catch { /* optional endpoint */ }
-    return {
-      reachable: true,
-      ready: readyRes.ok,
-      mcpState,
-      healthUrl: baseUrl,
-    };
-  } catch {
-    return { reachable: false, ready: false, mcpState: 'unreachable' };
+      baseUrl = fs.readFileSync(healthUrlFile, 'utf8').trim().replace(/\/+$/, '');
+    } catch {
+      continue;
+    }
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/i.test(baseUrl)) continue;
+    sawUnreachableUrl = true;
+    try {
+      const readyRes = await fetchImpl(`${baseUrl}/readyz`, { signal: AbortSignal.timeout(3000) });
+      let mcpState = 'not_observed';
+      try {
+        const mcpRes = await fetchImpl(`${baseUrl}/health/mcp`, { signal: AbortSignal.timeout(3000) });
+        const mcpJson = await mcpRes.json().catch(() => null);
+        if (mcpJson && typeof mcpJson.status === 'string') mcpState = mcpJson.status;
+        else if (mcpJson && typeof mcpJson.state === 'string') mcpState = mcpJson.state;
+        else if (mcpRes.ok) mcpState = 'ready';
+      } catch { /* optional endpoint */ }
+      return {
+        reachable: true,
+        ready: readyRes.ok,
+        mcpState,
+        healthUrl: baseUrl,
+        urlFile: healthUrlFile,
+      };
+    } catch { /* try next candidate */ }
   }
+  return { reachable: false, ready: false, mcpState: sawUnreachableUrl ? 'unreachable' : 'not_observed' };
 }
 
 export function verifyMcp18ToolsHandshake(options = {}) {
@@ -1003,6 +1369,40 @@ export async function runOneClickSetupAndHeal(options = {}) {
   const port = options.port || 39140;
   const steps = [];
   const startedAt = Date.now();
+  const profileDir = options.profileDir ?? resolveProfileDir(options.env ?? process.env, options.platform ?? process.platform);
+  const pausedNow = Boolean(options.paused)
+    || Boolean(typeof options.isPaused === 'function' && options.isPaused())
+    || readBridgePausedFailClosed(dataDir);
+  if (pausedNow) {
+    const existingPausedProf = inspectOfficialProfile({ profile, profileDir, env: options.env, platform: options.platform });
+    return {
+      ok: false,
+      paused: true,
+      needsInput: false,
+      needs: [],
+      error: 'bridge_paused',
+      durationMs: Date.now() - startedAt,
+      profile,
+      mode,
+      tunnelId: existingPausedProf.tunnelId || null,
+      tunnelClientVersion: null,
+      mcpTools: 0,
+      tunnelReady: false,
+      reachable: false,
+      mcpHealth: 'paused',
+      persistenceState: 'Paused',
+      doctor: null,
+      steps: [{
+        id: 'kill-switch',
+        title: 'Kill Switch Active',
+        titleZh: '急停暂停生效中',
+        status: 'warn',
+        detail: 'Bridge is paused by local Kill Switch. Resume before repairing or starting tunnels.',
+      }],
+      summary: 'Bridge is paused by Kill Switch. Resume before repairing or connecting tunnels.',
+      summaryZh: '本机连接器处于急停暂停状态，请先恢复访问后再执行修复或启动隧道。',
+    };
+  }
 
   // Step 1: Environment check
   const envInfo = detectEnvironment(options);
@@ -1017,21 +1417,24 @@ export async function runOneClickSetupAndHeal(options = {}) {
   // Step 2: Official tunnel-client v0.0.22 auto-install / upgrade
   let binaryRes;
   try {
-    binaryRes = await ensureManagedTunnelClient({ ...options, dataDir });
+    binaryRes = await ensureManagedTunnelClient({
+      ...options,
+      dataDir,
+      allowDownload: !options.bootVerifyOnly && options.allowDownload !== false,
+    });
   } catch (err) {
-    binaryRes = { ok: false, path: null, version: null, detail: String(err?.message || err) };
+    binaryRes = { ok: false, path: null, version: null, detail: sanitizeAuditString(err?.message || err, 180) };
   }
   steps.push({
     id: 'binary',
     title: 'Official OpenAI tunnel-client',
     titleZh: 'OpenAI 官方客户端自动安装/校验',
     status: binaryRes.ok ? (binaryRes.action === 'installed' || binaryRes.action === 'upgraded' ? 'fixed' : 'pass') : 'fail',
-    detail: binaryRes.detail,
+    detail: sanitizeAuditString(binaryRes.detail, 180),
     version: binaryRes.version,
   });
 
   // Step 3: Resolve or auto-create OpenAI Tunnel ID from API Key
-  const profileDir = options.profileDir ?? resolveProfileDir(options.env ?? process.env, options.platform ?? process.platform);
   const existingProfile = inspectOfficialProfile({ profile, profileDir, env: options.env, platform: options.platform });
   const inputTunnelId = typeof options.tunnelId === 'string' ? options.tunnelId.trim() : '';
   const inputApiKey = typeof options.apiKey === 'string' ? options.apiKey.trim() : '';
@@ -1101,12 +1504,13 @@ export async function runOneClickSetupAndHeal(options = {}) {
     const needs = [];
     if (tunnelRes.needsApiKey) needs.push('apiKey');
     if (tunnelRes.needsTunnelId) needs.push('tunnelId');
+    const cleanTunnelDetail = sanitizeAuditString(tunnelRes.detail, 200);
     steps.push({
       id: 'tunnel',
       title: 'OpenAI Tunnel Auto-Create / Verify',
       titleZh: 'OpenAI 隧道自动创建/校验',
       status: needs.length ? 'action_needed' : 'fail',
-      detail: tunnelRes.detail,
+      detail: cleanTunnelDetail,
     });
     return {
       ok: false,
@@ -1119,10 +1523,10 @@ export async function runOneClickSetupAndHeal(options = {}) {
       steps,
       doctor: null,
       mcpTools: 0,
-      summary: tunnelRes.detail,
+      summary: cleanTunnelDetail,
       summaryZh: tunnelRes.needsTunnelId
         ? '当前使用的是普通 Project Key，无法自动新建隧道；请补充填入已有 Tunnel ID，或改用 Admin Key（sk-admin-...）全自动创建。'
-        : tunnelRes.detail,
+        : cleanTunnelDetail,
     };
   }
 
@@ -1131,23 +1535,36 @@ export async function runOneClickSetupAndHeal(options = {}) {
     title: 'OpenAI Tunnel Auto-Create / Verify',
     titleZh: 'OpenAI 隧道自动创建/校验',
     status: tunnelRes.action === 'created' ? 'fixed' : 'pass',
-    detail: tunnelRes.detail,
+    detail: sanitizeAuditString(tunnelRes.detail, 200),
     tunnelId: tunnelRes.tunnelId,
   });
 
   // Step 4: Profile & 26-tool Windows + SSH + Computer Use MCP auto-config
   let profileRes;
-  try {
-    profileRes = configureOrUpgradeOfficialProfile({
-      ...options,
-      dataDir,
-      profileDir,
-      profile,
-      tunnelId: tunnelRes.tunnelId,
-      apiKey: inputApiKey,
-    });
-  } catch (err) {
-    profileRes = { ok: false, needsInput: false, detail: String(err?.message || err) };
+  if (options.bootVerifyOnly && existingProfile.valid && existingProfile.hasFullMcp && existingProfile.initGateEnabled) {
+    profileRes = {
+      ok: true,
+      action: 'verified',
+      alias: profile,
+      tunnelId: existingProfile.tunnelId,
+      profilePath: existingProfile.profilePath,
+      healthUrlFile: existingProfile.healthUrlFile,
+      healthUrlCandidates: existingProfile.healthUrlCandidates,
+      detail: `Official profile '${profile}' verified read-only (26-tool MCP + 409 init gate).`,
+    };
+  } else {
+    try {
+      profileRes = configureOrUpgradeOfficialProfile({
+        ...options,
+        dataDir,
+        profileDir,
+        profile,
+        tunnelId: tunnelRes.tunnelId,
+        apiKey: inputApiKey,
+      });
+    } catch (err) {
+      profileRes = { ok: false, needsInput: false, detail: sanitizeAuditString(err?.message || err, 180) };
+    }
   }
 
   if (profileRes.needsInput) {
@@ -1156,7 +1573,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
       title: 'OpenAI Tunnel Profile & Windows MCP',
       titleZh: 'OpenAI 隧道配置与本机全权 MCP',
       status: 'action_needed',
-      detail: profileRes.detail || 'OpenAI Tunnel ID and API Key are required.',
+      detail: sanitizeAuditString(profileRes.detail || 'OpenAI Tunnel ID and API Key are required.', 180),
     });
     return {
       ok: false,
@@ -1168,7 +1585,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
       steps,
       doctor: null,
       mcpTools: 0,
-      summary: profileRes.detail,
+      summary: sanitizeAuditString(profileRes.detail, 180),
       summaryZh: '请补充缺失的配置信息以完成一键配置。',
     };
   }
@@ -1178,20 +1595,20 @@ export async function runOneClickSetupAndHeal(options = {}) {
     title: 'OpenAI Tunnel Profile & Windows MCP',
     titleZh: 'OpenAI 隧道配置与本机全权 MCP',
     status: profileRes.ok ? (profileRes.action === 'verified' ? 'pass' : 'fixed') : 'fail',
-    detail: profileRes.detail,
+    detail: sanitizeAuditString(profileRes.detail, 180),
     tunnelId: profileRes.tunnelId || null,
   });
 
   // Step 5: OS-level persistent service (Scheduled Task)
-  const persistRes = options.skipPersistence
-    ? { ok: true, action: 'skipped', mechanism: 'test', state: 'Skipped', detail: 'Persistence check skipped.' }
+  const persistRes = options.skipPersistence || options.bootVerifyOnly
+    ? { ok: true, action: options.bootVerifyOnly ? 'verified' : 'skipped', mechanism: 'test', state: envInfo.scheduledTaskState || 'Verified', detail: options.bootVerifyOnly ? `Scheduled Task state: ${envInfo.scheduledTaskState || 'Checked'}` : 'Persistence check skipped.' }
     : ensureWindowsPersistenceTask({ ...options, dataDir, port, profile, mode });
   steps.push({
     id: 'persistence',
     title: 'OS-Level Reboot Persistence Service',
     titleZh: '系统级开机常驻与自愈守护',
     status: persistRes.ok ? (persistRes.action === 'registered' ? 'fixed' : 'pass') : 'warn',
-    detail: persistRes.detail,
+    detail: sanitizeAuditString(persistRes.detail, 180),
     state: persistRes.state,
   });
 
@@ -1202,32 +1619,48 @@ export async function runOneClickSetupAndHeal(options = {}) {
     title: 'Windows + SSH + Computer Use MCP Self-Test',
     titleZh: 'Windows + SSH + Computer Use MCP 握手校验',
     status: mcpCheck.ok ? 'pass' : 'fail',
-    detail: mcpCheck.detail,
+    detail: sanitizeAuditString(mcpCheck.detail, 180),
     tools: mcpCheck.tools,
   });
 
-  let health = await probeTunnelLoopbackHealth(profileRes.healthUrlFile, options.fetch ?? globalThis.fetch);
+  const healthCandidates = resolveHealthUrlCandidates(
+    profile,
+    profileRes.healthUrlFile || existingProfile.healthUrlFile,
+    { env: options.env ?? process.env, platform: options.platform ?? process.platform },
+  );
+  let health = await probeTunnelLoopbackHealth(healthCandidates, options.fetch ?? globalThis.fetch);
+  const procCheck = inspectRunningTunnelProcesses(options);
+  const externalProcAlive = procCheck.ok && procCheck.entries.some(e => e.alias === profile);
   let healed = false;
-  if ((!health.ready || profileRes.action === 'created' || profileRes.action === 'upgraded' || binaryRes.action === 'upgraded') && typeof options.onHealTunnel === 'function') {
+  const wantsHeal = !health.ready
+    || (!options.bootVerifyOnly && !externalProcAlive && (profileRes.action === 'created' || profileRes.action === 'upgraded' || binaryRes.action === 'upgraded'));
+  if (wantsHeal && !pausedNow && !externalProcAlive && typeof options.onHealTunnel === 'function') {
     try {
       await options.onHealTunnel({
         mode,
         profile,
         tunnelClientPath: binaryRes.path,
-        profileDir: profileRes.profilePath ? path.dirname(profileRes.profilePath) : resolveProfileDir(),
+        profileDir: profileRes.profilePath ? path.dirname(profileRes.profilePath) : resolveProfileDir(options.env ?? process.env, options.platform ?? process.platform),
         healthUrlFile: profileRes.healthUrlFile,
       });
       healed = true;
-      health = await probeTunnelLoopbackHealth(profileRes.healthUrlFile, options.fetch ?? globalThis.fetch);
+      health = await probeTunnelLoopbackHealth(healthCandidates, options.fetch ?? globalThis.fetch);
     } catch { /* doctor will report */ }
   }
 
-  const doctorRes = runOfficialDoctorJson({
-    ...options,
-    profileDir,
-    tunnelClientPath: binaryRes.path,
-    profile,
-  });
+  const doctorRes = options.bootVerifyOnly
+    ? await runOfficialDoctorJsonAsync({
+        ...options,
+        profileDir,
+        tunnelClientPath: binaryRes.path,
+        profile,
+      })
+    : runOfficialDoctorJson({
+        ...options,
+        profileDir,
+        tunnelClientPath: binaryRes.path,
+        profile,
+      });
 
   const isAuthFailureWithAdminKey = isAdminKey
     && !doctorRes.ok
@@ -1262,8 +1695,8 @@ export async function runOneClickSetupAndHeal(options = {}) {
       persistenceState: persistRes.state,
       doctor: doctorRes,
       steps,
-      summary: actionMsg,
-      summaryZh: `已用 Admin Key 自动创建隧道（${profileRes.tunnelId}）；请再填入一个具备 Tunnels Read+Use 权限的 Project Key（sk-proj-...）完成运行时授权。`,
+      summary: sanitizeAuditString(actionMsg, 200),
+      summaryZh: sanitizeAuditString(`已用 Admin Key 自动创建隧道（${profileRes.tunnelId}）；请再填入一个具备 Tunnels Read+Use 权限的 Project Key（sk-proj-...）完成运行时授权。`, 200),
     };
   }
 
@@ -1272,7 +1705,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     title: 'Integrated Official Doctor & Live Tunnel',
     titleZh: '集成官方 Doctor 与实时隧道健康',
     status: doctorRes.ok ? (healed ? 'fixed' : 'pass') : (health.ready ? 'warn' : 'fail'),
-    detail: `${doctorRes.detail}${health.ready ? ' · Loopback /readyz OK' : ''}`,
+    detail: sanitizeAuditString(`${doctorRes.detail}${health.ready ? ' · Loopback /readyz OK' : ''}`, 180),
     passed: doctorRes.passed,
     failed: doctorRes.failed,
     skipped: doctorRes.skipped,
@@ -1286,6 +1719,11 @@ export async function runOneClickSetupAndHeal(options = {}) {
     (doctorRes.ok || health.ready)
   );
 
+  const sanitizedSteps = steps.map(s => ({
+    ...s,
+    detail: sanitizeAuditString(s.detail, 180),
+  }));
+
   return {
     ok: allGreen,
     needsInput: false,
@@ -1298,15 +1736,16 @@ export async function runOneClickSetupAndHeal(options = {}) {
     tunnelClientVersion: binaryRes.version || null,
     mcpTools: mcpCheck.tools,
     tunnelReady: health.ready,
+    reachable: health.reachable,
     mcpHealth: health.mcpState,
     persistenceState: persistRes.state,
     doctor: doctorRes,
-    steps,
-    summary: allGreen
+    steps: sanitizedSteps,
+    summary: sanitizeAuditString(allGreen
       ? `All green in ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s: OpenAI Official Tunnel + ${mcpCheck.tools}-tool Windows MCP + Official Doctor (${doctorRes.passed} PASS) + OS Reboot Persistence ready.`
-      : 'One-click pipeline finished with items needing attention — see step details below.',
-    summaryZh: allGreen
+      : 'One-click pipeline finished with items needing attention — see step details below.', 220),
+    summaryZh: sanitizeAuditString(allGreen
       ? `全部就绪（耗时 ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))} 秒）：OpenAI 官方隧道 + ${mcpCheck.tools} 工具 Windows MCP + 官方 Doctor（${doctorRes.passed} 项通过）+ 系统级开机常驻已全面打通。`
-      : '一键自检已完成，存在需要关注的项目，请查看下方分步结果。',
+      : '一键自检已完成，存在需要关注的项目，请查看下方分步结果。', 220),
   };
 }

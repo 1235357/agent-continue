@@ -1,8 +1,4 @@
 import { createTranslator, initializeLanguage, setLanguage, getLanguage, subscribeLanguage } from './i18n.js';
-/* @cws-device-start */
-import { renderDeviceStatusLine, readDeviceTunnelState } from './popup-device-status.js';
-import { renderStartupStatusLine, readDeviceStartupState } from './popup-device-status.js';
-/* @cws-device-end */
 import catalog from './i18n-popup.js';
 
 const translate = createTranslator(catalog);
@@ -90,7 +86,7 @@ let currentSourceIdentity = null;
 const configFields = ['interval', 'maxSends', 'stopMarkers', 'preventDiscard', 'mode',
   'scheduleMode', 'startImmediately', 'waitForIdle', 'autoAllow', 'autoAuthorizeTakeover', 'unlimitedTakeover', 'autoContinueGeneration', 'takeoverReply', 'sendMethod', 'quietEnabled', 'quietStart', 'quietEnd'];
 const editableButtons = ['importPrompt', 'importQueue', 'addToQueue', 'loadTemplate', 'deleteTemplate', 'exportPromptTxt',
-  'saveTemplate', 'importConfig', 'saveQueueItem'];
+  'saveTemplate', 'importConfig', 'saveQueueItem', 'fillMaintenancePrompt'];
 const eventLabels = () => ({
   started: t('任务已开始'), start: t('任务已开始'), resumed: t('已继续'), resume: t('已继续'),
   paused: t('已暂停'), pause: t('已暂停'), sent: t('发送已确认'), busy: t('等待 Agent'),
@@ -103,6 +99,7 @@ const eventLabels = () => ({
   'browser-restored': t('已从重启恢复'), 'takeover-replied': t('已回复接管授权'),
   'timing-diagnostics': t('只读计时诊断'), 'auto-allowed': t('自动确认权限'),
   'exception-detected': t('检测到未知对话框，需要手动检查。'),
+  'bridge-heal': t('连接器自检'),
 });
 
 if (fullView) {
@@ -155,6 +152,9 @@ function showPanel(name, focus = false) {
     $(`panel-${panel}`).hidden = panel !== name;
     $(`tab-${panel}`).setAttribute('aria-selected', String(panel === name));
     $(`tab-${panel}`).tabIndex = panel === name ? 0 : -1;
+  }
+  if (name === 'logs' || name === 'settings') {
+    void refreshBridgeSummaryAndLogs();
   }
   document.querySelector('main').scrollTop = 0;
   if (focus) $(`tab-${name}`).focus();
@@ -419,6 +419,213 @@ function renderCountdown() {
   if (!Number.isFinite(seconds)) seconds = 1200;
   $('countdown').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   $('countdownLabel').textContent = latestJob?.phase === 'sending' ? t('正在检查 / 发送') : latestJob?.awaitingReply ? t('等待回复结束') : latestJob?.enabled ? t('下一次检查') : t('设定的发送间隔');
+}
+const BRIDGE_ORIGIN_POPUP = 'http://127.0.0.1:39140';
+const BRIDGE_HOST_PATTERN_POPUP = 'http://127.0.0.1:39140/*';
+function currentMaintenancePrompt() {
+  if (getLanguage() === 'zh_CN') {
+    return [
+      '请立即检查并维持这台 Windows 电脑上的 Agent Continue Windows Bridge 26 工具连接（PowerShell + OpenSSH + Computer Use）：',
+      '1. 先调用 `windows_status` 确认主机名、当前登录 Windows 用户名及 PowerShell 可用状态。',
+      '2. 调用 `windows_powershell` 执行 `$PSVersionTable.PSVersion; Get-Location` 与 `Get-Command ssh`，验证 PowerShell 全权限执行与 OpenSSH 跳板能力（后续可使用 `ssh_exec` / `research_ssh` 连接远程 Linux 服务器）。',
+      '3. 若桌面 Computer Use 已开启，可在当前登录桌面中按需调用 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open` 完成可视化协同操作。',
+      '4. 若工具调用遇到连接或 409 初始化门控异常：使用官方 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程，严禁覆盖现有 profile、改动 EasyConnect 路由或绕过暂停开关；更新工具后提示用户在 ChatGPT Plugins 中点击 Refresh。',
+      '5. 在报告结果前，逐项简明汇报实际观测到的 26 工具 Windows + SSH + Computer Use 与官方隧道健康回执。',
+    ].join('\n');
+  }
+  return [
+    'Please verify and maintain our Agent Continue Windows Bridge MCP connection right now (26-tool Windows + SSH + Computer Use):',
+    '1. Call `windows_status` to confirm hostname, current Windows username, and PowerShell availability.',
+    '2. Call `windows_powershell` with `$PSVersionTable.PSVersion; Get-Location` and `Get-Command ssh` so you can use `ssh_exec` / `research_ssh` for remote Linux SSH hosts.',
+    '3. When Computer Use is enabled by the operator, verify desktop automation (`desktop_list_windows`, `desktop_screenshot`, `desktop_ui_tree`, `desktop_browser_open`) inside the interactive Windows session.',
+    '4. If any tool call fails with connection or 409 init-gate errors: inspect the active official profile with `tunnel-client doctor --json`, confirm `mcp.stdio_send_initialized_notification: true` and single client ownership, and never overwrite existing profiles, change EasyConnect routing, or bypass pause switches; remind the user to click Refresh in ChatGPT Plugins after updating.',
+    '5. Before claiming success, briefly report observed health across the 26-tool Windows + SSH + Computer Use suite and official tunnel status.',
+  ].join('\n');
+}
+function renderMaintenancePromptCard() {
+  const preview = $('maintenancePromptPreview');
+  if (preview) preview.textContent = currentMaintenancePrompt();
+}
+function setConnectStatusDot(state) {
+  const dot = $('connectStatusDot');
+  if (!dot) return;
+  dot.classList.remove('ok', 'warn', 'paused');
+  if (state === 'ok') {
+    dot.hidden = false;
+    dot.classList.add('ok');
+  } else if (state === 'paused') {
+    dot.hidden = false;
+    dot.classList.add('paused');
+  } else if (state === 'degraded' || state === 'unreachable' || state === 'needs-pair') {
+    dot.hidden = false;
+    dot.classList.add('warn');
+  } else {
+    dot.hidden = true;
+  }
+}
+function renderBridgeListItems(listEl, items, emptyText, formatItem) {
+  if (!listEl) return;
+  listEl.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement('li');
+    empty.className = 'bridge-log-item';
+    empty.textContent = emptyText;
+    listEl.append(empty);
+    return;
+  }
+  for (const item of items) {
+    const { level, left, right, body } = formatItem(item);
+    const li = document.createElement('li');
+    li.className = `bridge-log-item${level === 'error' ? ' error' : level === 'warn' ? ' warn' : ''}`;
+    const head = document.createElement('div');
+    head.className = 'bridge-log-head';
+    const leftSpan = document.createElement('span');
+    leftSpan.textContent = left;
+    const rightSpan = document.createElement('span');
+    rightSpan.textContent = right;
+    head.append(leftSpan, rightSpan);
+    const msg = document.createElement('div');
+    msg.className = 'bridge-log-msg';
+    msg.textContent = body;
+    li.append(head, msg);
+    listEl.append(li);
+  }
+}
+function bridgeSummaryTextForState(state, toolsCount = 26) {
+  if (state === 'ok') return `${t('已连接 · 26 工具就绪')}${toolsCount && toolsCount !== 26 ? ` (${toolsCount})` : ''}`;
+  if (state === 'paused') return t('已暂停（可在向导中恢复）');
+  if (state === 'needs-pair') return t('连接器需要重新配对');
+  if (state === 'degraded') return t('隧道降级 · 后台自愈中');
+  if (state === 'unreachable') return t('本机连接器暂未启动或未响应');
+  return t('已配对 · 点击连接向导查看详细状态');
+}
+function bridgeBadgeTextForState(state) {
+  if (state === 'ok') return t('正常');
+  if (state === 'paused') return t('已暂停');
+  if (state === 'needs-pair') return t('需配对');
+  if (state === 'degraded') return t('降级');
+  if (state === 'unreachable') return t('离线');
+  return t('未配对');
+}
+async function refreshBridgeSummaryAndLogs() {
+  if (!$('bridgeSummaryState') && !$('bridgeLogsCard')) return;
+  try {
+    const stored = await chrome.storage?.local?.get?.(['acExtToken', 'acBridgeHealth']).catch(() => null);
+    const token = typeof stored?.acExtToken === 'string' ? stored.acExtToken.trim() : '';
+    const cachedHealth = stored?.acBridgeHealth && typeof stored.acBridgeHealth === 'object' ? stored.acBridgeHealth : null;
+    let permitted = false;
+    try {
+      permitted = (await chrome.permissions?.contains?.({ origins: [BRIDGE_HOST_PATTERN_POPUP] })) === true;
+    } catch {
+      permitted = false;
+    }
+
+    if (!permitted) {
+      setConnectStatusDot(null);
+      if ($('bridgeSummaryState')) {
+        $('bridgeSummaryState').textContent = token
+          ? t('未授权本机地址 · 打开向导完成连接')
+          : t('未配对 · 打开向导 3 步一键打通');
+      }
+      if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = t('未授权');
+      if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = t('尚未授权访问本机连接器（http://127.0.0.1:39140）。');
+      if ($('bridgeLogsEmptyText')) $('bridgeLogsEmptyText').textContent = t('打开一键连接向导完成本机连接器配对后，可在此实时查看自愈事件、Doctor 体检与 MCP 审计日志。');
+      if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = false;
+      if ($('bridgeLogsBody')) $('bridgeLogsBody').hidden = true;
+      return;
+    }
+
+    if (!token) {
+      const state = cachedHealth?.state === 'needs-pair' ? 'needs-pair' : '';
+      setConnectStatusDot(state || null);
+      if ($('bridgeSummaryState')) {
+        $('bridgeSummaryState').textContent = state === 'needs-pair'
+          ? t('连接器需要重新配对')
+          : t('未配对 · 打开向导 3 步一键打通');
+      }
+      if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = bridgeBadgeTextForState(state);
+      if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = t('尚未配对本机连接器。');
+      if ($('bridgeLogsEmptyText')) $('bridgeLogsEmptyText').textContent = t('打开一键连接向导完成本机连接器配对后，可在此实时查看自愈事件、Doctor 体检与 MCP 审计日志。');
+      if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = false;
+      if ($('bridgeLogsBody')) $('bridgeLogsBody').hidden = true;
+      return;
+    }
+
+    const fallbackState = cachedHealth?.state || 'paired';
+    setConnectStatusDot(fallbackState === 'paired' ? null : fallbackState);
+    if ($('bridgeSummaryState')) {
+      $('bridgeSummaryState').textContent = bridgeSummaryTextForState(fallbackState, cachedHealth?.activeTools || 26);
+    }
+
+    let res = null;
+    try {
+      res = await fetch(`${BRIDGE_ORIGIN_POPUP}/ext/logs?limit=50`, {
+        method: 'GET',
+        headers: { 'X-Agent-Continue-Ext-Token': token },
+        signal: AbortSignal.timeout(2500),
+      });
+    } catch {
+      res = null;
+    }
+
+    if (!res) {
+      setConnectStatusDot('unreachable');
+      if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = t('本机连接器暂未启动或未响应');
+      if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = t('离线');
+      if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = t('无法连接本机连接器日志接口，请确认本地桥接服务已运行。');
+      if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = false;
+      if ($('bridgeLogsBody')) $('bridgeLogsBody').hidden = true;
+      return;
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      setConnectStatusDot('needs-pair');
+      if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = t('连接器需要重新配对');
+      if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = t('需配对');
+      if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = t('尚未配对本机连接器。');
+      if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = false;
+      if ($('bridgeLogsBody')) $('bridgeLogsBody').hidden = true;
+      return;
+    }
+
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    if (!data || data.ok !== true) return;
+
+    const tunnelOk = Boolean(data.tunnelHealth?.ready || data.tunnelHealth?.healthy);
+    const liveState = data.security?.paused === true ? 'paused' : (tunnelOk ? 'ok' : 'degraded');
+    const toolsCount = Number(data.capabilities?.activeTools || 26);
+    setConnectStatusDot(liveState);
+    if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = bridgeSummaryTextForState(liveState, toolsCount);
+    if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = bridgeBadgeTextForState(liveState);
+
+    const fleetTotal = Number(data.fleet?.totalProfiles || 0);
+    const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
+    const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
+    const metaParts = [`Bridge v${String(data.version || '5.0.0')}`, docSummary];
+    if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
+    if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = metaParts.join(' · ');
+
+    if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = true;
+    if ($('bridgeLogsBody')) $('bridgeLogsBody').hidden = false;
+
+    const events = Array.isArray(data.events) ? data.events.slice(-30).reverse() : [];
+    const audit = Array.isArray(data.audit) ? data.audit.slice(0, 25) : [];
+    renderBridgeListItems($('bridgeEventList'), events, t('当前暂无后台事件记录。'), ev => ({
+      level: ev.level || 'info',
+      left: `[${String(ev.category || 'heal')}] ${String(ev.code || '')}`,
+      right: ev.at ? new Date(ev.at).toLocaleTimeString([], { hour12: false }) : '',
+      body: String(ev.message || '') + (ev.detail ? ` — ${String(ev.detail)}` : ''),
+    }));
+    renderBridgeListItems($('bridgeAuditList'), audit, t('当前暂无 MCP 工具审计记录。'), entry => ({
+      level: entry.outcome === 'error' ? 'error' : ((entry.allowed === false || entry.outcome === 'blocked') ? 'warn' : 'info'),
+      left: `${String(entry.tool || 'tool')} (${String(entry.outcome || '')})`,
+      right: entry.at ? new Date(entry.at).toLocaleTimeString([], { hour12: false }) : '',
+      body: String(entry.summary || entry.reason || entry.outcome || ''),
+    }));
+  } catch {
+    /* Non-fatal read-only popup summary refresh */
+  }
 }
 function paint(job) {
   const sourceIdentity = job?.enabled ? `job:${job.id}` : 'draft';
@@ -956,79 +1163,30 @@ async function openExtensionPage(url) {
   catch { /* Same-tab navigation is available when a new tab is not. */ }
   location.assign(url);
 }
-/* @cws-device-start */
-let deviceTunnelView = null;
-function renderDeviceMcpState() {
-  $('deviceMcpState').textContent = renderDeviceStatusLine(deviceTunnelView, getLanguage());
-}
-let deviceStartupView = null;
-function renderDeviceStartupState() {
-  $('deviceStartupState').textContent = renderStartupStatusLine(deviceStartupView, getLanguage());
-}
-// Unattended read on open: never raises a permission prompt, so opening the popup cannot
-// interrupt the user. The button below is the only path that may ask for nativeMessaging.
-async function refreshDeviceMcpState() {
-  deviceTunnelView = { status: 'checking' };
-  deviceStartupView = { status: 'checking' };
-  renderDeviceMcpState();
-  renderDeviceStartupState();
-  try {
-    deviceTunnelView = await readDeviceTunnelState(globalThis.chrome?.runtime);
-  } catch {
-    deviceTunnelView = { status: 'unavailable', reason: 'bridge' };
-  }
-  renderDeviceMcpState();
-  try {
-    deviceStartupView = await readDeviceStartupState(globalThis.chrome?.runtime);
-  } catch {
-    deviceStartupView = { status: 'unavailable', reason: 'bridge' };
-  }
-  renderDeviceStartupState();
-}
-$('checkDeviceMcp').addEventListener('click', async event => {
-  if (!event.isTrusted) return;
-  const button = $('checkDeviceMcp');
-  if (button.getAttribute('aria-disabled') === 'true') return;
-  button.setAttribute('aria-disabled', 'true');
-  deviceTunnelView = { status: 'checking' };
-  deviceStartupView = { status: 'checking' };
-  renderDeviceMcpState();
-  renderDeviceStartupState();
-  try {
-    let view = await readDeviceTunnelState(globalThis.chrome?.runtime);
-    if (view.status === 'notPermitted' && typeof globalThis.chrome?.permissions?.request === 'function') {
-      let granted = false;
-      try { granted = await chrome.permissions.request({ permissions: ['nativeMessaging'] }); } catch { granted = false; }
-      if (granted === true) view = await readDeviceTunnelState(globalThis.chrome?.runtime);
-    }
-    deviceTunnelView = view;
-  } catch {
-    deviceTunnelView = { status: 'unavailable', reason: 'bridge' };
-  } finally {
-    button.removeAttribute('aria-disabled');
-    renderDeviceMcpState();
-  }
-  try {
-    deviceStartupView = await readDeviceStartupState(globalThis.chrome?.runtime);
-  } catch {
-    deviceStartupView = { status: 'unavailable', reason: 'bridge' };
-  }
-  renderDeviceStartupState();
-});
-for (const [id, resource] of [['setupWindows', 'setup.html'], ['manageDevices', 'devices.html?mode=browser-managed']]) {
-  $(id).addEventListener('click', async () => {
-    try {
-      await persistDraftNow();
-      await openExtensionPage(chrome.runtime.getURL(resource));
-    } catch { tell(t('无法打开设备设置或控制页面。'), true); }
-  });
-}
-/* @cws-device-end */
-$('connectComputer')?.addEventListener('click', async () => {
+async function openConnectWizardPage() {
   try {
     if (loaded) await persistDraftNow().catch(() => undefined);
     await openExtensionPage(chrome.runtime.getURL('connect.html'));
   } catch { tell(t('无法打开电脑连接向导。'), true); }
+}
+$('connectComputer')?.addEventListener('click', openConnectWizardPage);
+$('openConnectWizard')?.addEventListener('click', openConnectWizardPage);
+$('openConnectFromLogs')?.addEventListener('click', openConnectWizardPage);
+$('copyMaintenancePrompt')?.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(currentMaintenancePrompt());
+    tell(t('已复制交接提示词。'));
+  } catch {
+    tell(t('无法复制交接提示词，请展开预览手动复制。'), true);
+  }
+});
+$('fillMaintenancePrompt')?.addEventListener('click', () => {
+  if (!canEdit()) return;
+  draftConfig.prompt = currentMaintenancePrompt();
+  draftConfig.mode = 'repeat';
+  draftConfig.promptSource = 'template';
+  hidePrompt(); closeQueueEditor(); saveDraft(); queueSignature = ''; paint(latestJob);
+  tell(t('已将交接提示词填入当前草稿（不会自动发送）。'));
 });
 $('expand').addEventListener('click', async () => {
   let target;
@@ -1107,7 +1265,10 @@ $('configFile').addEventListener('change', async event => {
     if (importEpoch === contentEpoch) { draftConfig = originalDraft; tell(safeFailure(error, t('配置导入失败。')), true); }
   } finally { importing = false; $('configFile').value = ''; paint(latestJob); }
 });
-$('refreshLogs').addEventListener('click', refresh);
+$('refreshLogs').addEventListener('click', () => {
+  void refresh();
+  void refreshBridgeSummaryAndLogs();
+});
 $('clearLogs').addEventListener('click', () => act('CLEAR_LOGS'));
 $('exportLogs').addEventListener('click', async () => {
   try {
@@ -1249,7 +1410,7 @@ subscribeLanguage(() => {
   if ($('language')) $('language').value = getLanguage();
   hidePrompt();
   queueSignature = ''; targetSignature = '';
-  paint(latestJob); renderTemplates(); renderLogs(); /* @cws-device-start */ renderDeviceMcpState(); /* @cws-device-end */
+  paint(latestJob); renderTemplates(); renderLogs(); renderMaintenancePromptCard(); void refreshBridgeSummaryAndLogs();
   for (const [id, render] of messageRecipes) $(id).textContent = render();
   lastTranslation = null;
 });
@@ -1257,10 +1418,9 @@ if ($('language')) $('language').value = getLanguage();
 
 const countdownTimer = setInterval(renderCountdown, 1000);
 paint(null);
+renderMaintenancePromptCard();
 void refresh();
-/* @cws-device-start */
-void refreshDeviceMcpState();
-/* @cws-device-end */
+void refreshBridgeSummaryAndLogs();
 (async () => {
   const currentTemplateRevision = templateRevision;
   try {

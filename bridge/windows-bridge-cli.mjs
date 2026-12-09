@@ -6,8 +6,17 @@ import { fileURLToPath } from 'node:url';
 import { createStreamableHttpBridge } from './streamable-http-server.mjs';
 import { detectAvailableTransports, startTunnelSupervisor } from './tunnel-supervisor.mjs';
 import { writePairCodeFile } from './extension-pairing.mjs';
-import { DEFAULT_OPENAI_PROFILE, runOneClickSetupAndHeal } from './one-click-engine.mjs';
+import {
+  DEFAULT_OPENAI_PROFILE,
+  inspectOfficialProfile,
+  probeTunnelLoopbackHealth,
+  readBridgePausedFailClosed,
+  resolveHealthUrlCandidates,
+  runOneClickSetupAndHeal,
+} from './one-click-engine.mjs';
 import { createPublicEndpointManager } from './public-endpoint.mjs';
+import { createBridgeEventLog } from './bridge-events.mjs';
+import { sanitizeAuditString } from './mcp-security.mjs';
 
 function defaultDataDir() {
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
@@ -48,6 +57,8 @@ export function parseBridgeCliArgs(argv) {
     else if (flag === '--public-url') opts.publicBaseUrl = String(args[++i] || '');
     else if (flag === '--cloudflare-token') opts.cloudflareToken = String(args[++i] || '');
     else if (flag === '--openai-profile' || flag === '--profile') opts.openaiProfile = String(args[++i] || DEFAULT_OPENAI_PROFILE);
+    else if (flag.startsWith('--openai-profile=')) opts.openaiProfile = String(flag.slice('--openai-profile='.length) || DEFAULT_OPENAI_PROFILE);
+    else if (flag.startsWith('--profile=')) opts.openaiProfile = String(flag.slice('--profile='.length) || DEFAULT_OPENAI_PROFILE);
     else if (flag === '--tunnel-id') opts.tunnelId = String(args[++i] || '');
     else if (flag === '--api-key') opts.apiKey = String(args[++i] || '');
     else if (flag === '--pair-code-file') opts.pairCodeFile = String(args[++i] || '');
@@ -183,12 +194,18 @@ async function main() {
     else effectiveMode = 'openai';
   }
 
+  const eventLog = createBridgeEventLog({ dataDir: opts.dataDir });
+  const initialPaused = Boolean(opts.paused) || readBridgePausedFailClosed(opts.dataDir);
   let supervisor = null;
   let lastOneClick = null;
+  let bootDoctor = null;
   let publicEndpointManager = null;
   let publicEndpointInitialized = false;
   let bootRestoreToken = 0;
   let bootRetryTimer = null;
+  let bootHealTimer = null;
+  let watchdogTimer = null;
+  let bootHealInFlight = false;
   let boundPort = effectivePort;
 
   function buildNonSecretConfig(portNum = boundPort) {
@@ -244,6 +261,57 @@ async function main() {
     return publicEndpointManager;
   }
 
+  async function startOrAttachSupervisor() {
+    if (bridge.security.isPaused()) {
+      eventLog.record({
+        level: 'info',
+        category: 'tunnel',
+        code: 'boot.tunnel_paused',
+        message: 'Tunnel supervisor held in paused standby by Kill Switch',
+      });
+      bridge.setTunnelInfo({
+        mode: effectiveMode,
+        baseUrl: `http://127.0.0.1:${boundPort}`,
+        detail: 'Tunnel paused by Kill Switch; click Resume to start.',
+      });
+      return;
+    }
+    try {
+      if (supervisor && typeof supervisor.stop === 'function' && typeof supervisor.restart !== 'function') {
+        await supervisor.stop().catch(() => {});
+        supervisor = null;
+      }
+      supervisor = await startTunnelSupervisor({
+        mode: effectiveMode,
+        dataDir: opts.dataDir,
+        port: boundPort,
+        publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
+        cloudflareToken: opts.cloudflareToken || process.env.CLOUDFLARED_TOKEN || '',
+        openaiProfile: effectiveProfile,
+        detected,
+        paused: bridge.security.isPaused(),
+        isPaused: () => bridge.security.isPaused(),
+        onEvent: ev => eventLog.record(ev),
+        onUpdate(info) {
+          bridge.setTunnelInfo(info);
+        },
+      });
+    } catch (err) {
+      const cleanErr = sanitizeAuditString(err?.message || err, 180);
+      eventLog.record({
+        level: 'warn',
+        category: 'tunnel',
+        code: 'boot.tunnel_standby',
+        message: cleanErr || 'Tunnel standby',
+      });
+      bridge.setTunnelInfo({
+        mode: effectiveMode,
+        baseUrl: `http://127.0.0.1:${boundPort}`,
+        detail: `Tunnel standby (${cleanErr}); open /ui and click One-Click Auto-Setup & Heal.`,
+      });
+    }
+  }
+
   const bridge = createStreamableHttpBridge({
     dataDir: opts.dataDir,
     host: opts.host,
@@ -251,19 +319,23 @@ async function main() {
     publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
     tunnelMode: effectiveMode,
     openaiProfile: effectiveProfile,
+    eventLog,
+    getTunnelHealth: () => supervisor?.getHealth?.() || null,
+    getFleetStatus: () => supervisor?.getFleetStatus?.() || null,
+    getBootDoctor: () => bootDoctor,
     initialPublicEndpoint: savedConfig.publicEndpoint && typeof savedConfig.publicEndpoint === 'object'
       ? {
-          enabled: Boolean(savedConfig.publicEndpoint.enabled) && !opts.paused,
+          enabled: Boolean(savedConfig.publicEndpoint.enabled) && !initialPaused,
           provider: String(savedConfig.publicEndpoint.provider || 'cloudflare-quick'),
           hostname: String(savedConfig.publicEndpoint.hostname || ''),
           url: String(savedConfig.publicEndpoint.relayUrl || ''),
-          state: (savedConfig.publicEndpoint.enabled && !opts.paused) ? 'starting' : 'stopped',
+          state: (savedConfig.publicEndpoint.enabled && !initialPaused) ? 'starting' : 'stopped',
           backup: savedConfig.publicEndpoint.backupProvider
             ? {
-                enabled: Boolean(savedConfig.publicEndpoint.enabled) && !opts.paused,
+                enabled: Boolean(savedConfig.publicEndpoint.enabled) && !initialPaused,
                 provider: String(savedConfig.publicEndpoint.backupProvider || ''),
                 hostname: String(savedConfig.publicEndpoint.backupHostname || ''),
-                state: (savedConfig.publicEndpoint.enabled && !opts.paused) ? 'standby' : 'stopped',
+                state: (savedConfig.publicEndpoint.enabled && !initialPaused) ? 'standby' : 'stopped',
               }
             : undefined,
         }
@@ -271,33 +343,54 @@ async function main() {
     fullAccess: opts.fullAccess,
     protectSensitivePaths: opts.protectSensitivePaths,
     workspaceRoots: opts.workspaceRoots.length ? opts.workspaceRoots : (savedConfig.workspaceRoots || []),
-    paused: opts.paused,
+    paused: initialPaused,
+    onPauseChanged: async paused => {
+      if (paused) {
+        bootRestoreToken += 1;
+        if (bootRetryTimer) {
+          clearTimeout(bootRetryTimer);
+          bootRetryTimer = null;
+        }
+        supervisor?.stopManagedOnlyForPause?.();
+      } else if (supervisor && typeof supervisor.restart === 'function') {
+        await supervisor.restart({ targetProfile: effectiveProfile });
+      } else {
+        await startOrAttachSupervisor();
+      }
+    },
     onRunOneClick: async (reqOpts = {}) => {
       const targetProfile = String(reqOpts.profile || effectiveProfile).trim() || DEFAULT_OPENAI_PROFILE;
       const result = await runOneClickSetupAndHeal({
         dataDir: opts.dataDir,
-        port: effectivePort,
+        port: boundPort,
         mode: effectiveMode,
         profile: targetProfile,
         tunnelId: reqOpts.tunnelId || '',
         apiKey: reqOpts.apiKey || '',
         allowDownload: reqOpts.allowDownload !== false,
         skipPersistence: Boolean(reqOpts.skipPersistence),
-        onHealTunnel: async ({ tunnelClientPath }) => {
+        isPaused: () => bridge.security.isPaused(),
+        onEvent: ev => eventLog.record(ev),
+        onHealTunnel: async ({ tunnelClientPath, profile: healProfile }) => {
+          const healAlias = String(healProfile || targetProfile).trim() || DEFAULT_OPENAI_PROFILE;
           if (supervisor && typeof supervisor.restart === 'function') {
-            await supervisor.restart({ tunnelClientPath });
+            await supervisor.restart({ tunnelClientPath, targetProfile: healAlias });
           } else if (effectiveMode === 'openai') {
             supervisor = await startTunnelSupervisor({
               mode: 'openai',
               dataDir: opts.dataDir,
-              port: effectivePort,
-              openaiProfile: targetProfile,
+              port: boundPort,
+              openaiProfile: healAlias,
               tunnelClientPath,
+              paused: bridge.security.isPaused(),
+              isPaused: () => bridge.security.isPaused(),
+              onEvent: ev => eventLog.record(ev),
               onUpdate(info) { bridge.setTunnelInfo(info); },
             });
           }
         },
       });
+      if (result?.doctor) bootDoctor = result.doctor;
       lastOneClick = result;
       return result;
     },
@@ -336,32 +429,119 @@ async function main() {
   const started = await bridge.start();
   boundPort = started.port;
   ensurePublicEndpointManager();
-  try {
-    supervisor = await startTunnelSupervisor({
-      mode: effectiveMode,
-      dataDir: opts.dataDir,
-      port: started.port,
-      publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
-      cloudflareToken: opts.cloudflareToken || process.env.CLOUDFLARED_TOKEN || '',
-      openaiProfile: effectiveProfile,
-      detected,
-      onUpdate(info) {
-        bridge.setTunnelInfo(info);
-      },
-    });
-  } catch (err) {
-    bridge.setTunnelInfo({
-      mode: effectiveMode,
-      baseUrl: `http://127.0.0.1:${started.port}`,
-      detail: `Tunnel standby (${err.message}); open /ui and click One-Click Auto-Setup & Heal.`,
-    });
-  }
+  await startOrAttachSupervisor();
+
+  eventLog.record({
+    level: 'info',
+    category: 'boot',
+    code: 'bridge.started',
+    message: `Bridge listening on 127.0.0.1:${started.port} (${effectiveMode})`,
+    detail: initialPaused ? 'paused=true' : `profile=${effectiveProfile}`,
+  });
 
   writeNonSecretConfig(started.port);
 
-  if (savedConfig.publicEndpoint?.enabled && !opts.paused) {
+  const runBootSelfCheckAndHeal = async (source = 'boot') => {
+    if (bootHealInFlight || bridge.security.isPaused() || process.env.AC_DISABLE_BOOT_HEAL === '1') {
+      return;
+    }
+    if (effectiveMode !== 'openai') {
+      return;
+    }
+    bootHealInFlight = true;
+    try {
+      const prof = inspectOfficialProfile({ profile: effectiveProfile });
+      const loopback = await probeTunnelLoopbackHealth(
+        resolveHealthUrlCandidates(effectiveProfile, prof.healthUrlFile)
+      );
+      const verifyRes = await runOneClickSetupAndHeal({
+        dataDir: opts.dataDir,
+        port: boundPort,
+        mode: effectiveMode,
+        profile: effectiveProfile,
+        bootVerifyOnly: true,
+        skipPersistence: true,
+        allowDownload: false,
+        isPaused: () => bridge.security.isPaused(),
+      });
+      if (verifyRes?.doctor) bootDoctor = verifyRes.doctor;
+      if (bridge.security.isPaused()) return;
+
+      if (verifyRes?.ok && loopback?.ready) {
+        if (!lastOneClick) lastOneClick = verifyRes;
+        eventLog.record({
+          level: 'info',
+          category: source === 'boot' ? 'boot' : 'heal',
+          code: `${source}.verified`,
+          message: verifyRes.summary || 'Official profile & tunnel verified.',
+          detail: verifyRes.doctor?.detail || '',
+        });
+        return;
+      }
+
+      if (prof.valid && prof.hasApiKeyRef && !verifyRes?.needsInput) {
+        const repairRes = await runOneClickSetupAndHeal({
+          dataDir: opts.dataDir,
+          port: boundPort,
+          mode: effectiveMode,
+          profile: effectiveProfile,
+          allowDownload: opts.allowDownload !== false,
+          skipPersistence: Boolean(opts.skipPersistence),
+          isPaused: () => bridge.security.isPaused(),
+          onEvent: ev => eventLog.record(ev),
+          onHealTunnel: async ({ tunnelClientPath, profile: healProfile }) => {
+            const healAlias = String(healProfile || effectiveProfile).trim() || DEFAULT_OPENAI_PROFILE;
+            if (supervisor && typeof supervisor.restart === 'function') {
+              await supervisor.restart({ tunnelClientPath, targetProfile: healAlias });
+            }
+          },
+        });
+        if (repairRes?.doctor) bootDoctor = repairRes.doctor;
+        lastOneClick = repairRes;
+        eventLog.record({
+          level: repairRes?.ok ? 'info' : 'warn',
+          category: 'heal',
+          code: repairRes?.ok ? `${source}.healed` : `${source}.heal_incomplete`,
+          message: repairRes?.summary || 'Background self-heal completed.',
+          detail: repairRes?.doctor?.detail || '',
+        });
+      } else if (source === 'boot') {
+        eventLog.record({
+          level: 'info',
+          category: 'boot',
+          code: 'boot.needs_config',
+          message: 'Official OpenAI tunnel profile not yet configured; waiting for setup.',
+        });
+      }
+    } catch (err) {
+      eventLog.record({
+        level: 'warn',
+        category: 'heal',
+        code: `${source}.error`,
+        message: sanitizeAuditString(err?.message || err, 180) || 'Background check error',
+      });
+    } finally {
+      bootHealInFlight = false;
+    }
+  };
+
+  if (process.env.AC_DISABLE_BOOT_HEAL !== '1') {
+    bootHealTimer = setTimeout(() => {
+      bootHealTimer = null;
+      runBootSelfCheckAndHeal('boot').catch(() => {});
+    }, 3000);
+    bootHealTimer.unref?.();
+
+    watchdogTimer = setInterval(() => {
+      runBootSelfCheckAndHeal('watchdog').catch(() => {});
+    }, 15 * 60 * 1000);
+    watchdogTimer.unref?.();
+  }
+
+  if (savedConfig.publicEndpoint?.enabled && !initialPaused && !bridge.security.isPaused()) {
     const savedPe = savedConfig.publicEndpoint;
     const restorePublicEndpoint = (backoffMs = 10000) => {
+      if (bridge.security.isPaused()) return;
       const token = bootRestoreToken;
       ensurePublicEndpointManager()
         .enable({
@@ -380,8 +560,14 @@ async function main() {
         })
         .catch(err => {
           if (token !== bootRestoreToken) return;
-          const msg = String(err?.message || err);
-          const code = msg.split(':')[0];
+          const msg = sanitizeAuditString(err?.message || err, 180);
+          const code = msg.split(':')[0] || 'public_endpoint_error';
+          eventLog.record({
+            level: 'warn',
+            category: 'relay',
+            code: `boot.public_endpoint_${code}`,
+            message: msg,
+          });
           bridge.setPublicEndpoint({
             enabled: true,
             provider: savedPe.provider || 'cloudflare-quick',
@@ -392,12 +578,13 @@ async function main() {
             detail: msg,
           });
           if (
-            savedPe.provider === 'cloudflare-worker'
+            !bridge.security.isPaused()
+            && savedPe.provider === 'cloudflare-worker'
             && !['worker_relay_auth_failed', 'worker_relay_secret_required', 'invalid_worker_relay_url', 'public_endpoint_superseded'].includes(code)
           ) {
             bootRetryTimer = setTimeout(() => {
               bootRetryTimer = null;
-              if (token !== bootRestoreToken) return;
+              if (token !== bootRestoreToken || bridge.security.isPaused()) return;
               if (ensurePublicEndpointManager().getState().enabled) return;
               restorePublicEndpoint(Math.min(30000, Math.round(backoffMs * 1.5)));
             }, backoffMs);
@@ -423,6 +610,14 @@ async function main() {
       clearTimeout(bootRetryTimer);
       bootRetryTimer = null;
     }
+    if (bootHealTimer) {
+      clearTimeout(bootHealTimer);
+      bootHealTimer = null;
+    }
+    if (watchdogTimer) {
+      clearInterval(watchdogTimer);
+      watchdogTimer = null;
+    }
     try { await publicEndpointManager?.stop({ clearSecrets: false }); } catch { /* ignore */ }
     try { await supervisor?.stop(); } catch { /* ignore */ }
     try { await bridge.stop(); } catch { /* ignore */ }
@@ -434,7 +629,7 @@ async function main() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(err => {
-    console.error(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+    console.error(JSON.stringify({ ok: false, error: sanitizeAuditString(err?.message || err, 180) }));
     process.exit(1);
   });
 }

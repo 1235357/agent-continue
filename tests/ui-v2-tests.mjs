@@ -38,27 +38,27 @@ const original = { ...structuredClone(DEFAULT_CONFIG), prompt: 'SYNTHETIC-PRIVAT
   queue: [{ name: '合成队列 A', text: 'SYNTHETIC-QUEUE-A' }, { name: '合成队列 B', text: 'SYNTHETIC-QUEUE-B' }] };
 const resources = new Set(['popup.html', 'popup.css', 'popup.js', 'config.js', 'file-import.js',
   'static-locale.js', 'i18n.js', 'i18n-html.js', 'i18n-popup.js', 'i18n-runtime.js', 'activity-export.js', 'delivery-diagnostics.js', 'native-bridge-diagnostics.js',
-  'popup-device-status.js']);
+  'popup-device-status.js', 'connect.html', 'connect.js', 'connect.css']);
 
-async function createPage({ full = false, enabled = false, uiLanguage, fixture = original, title = 'Your dot', statusText = '合成测试任务。', initialTarget = 41, initialTargetUrl = 'https://chatgpt.com/dots/home', availableTargets = null, localHealth = null, sessionHealth = null, healthReadMode = null, configUnavailable = false } = {}) {
+async function createPage({ full = false, enabled = false, uiLanguage, fixture = original, title = 'Your dot', statusText = '合成测试任务。', initialTarget = 41, initialTargetUrl = 'https://chatgpt.com/dots/home', availableTargets = null, localHealth = null, sessionHealth = null, healthReadMode = null, configUnavailable = false, grantBridge = false } = {}) {
   const context = await browser.newContext({ viewport: { width: full ? 1200 : 650, height: full ? 900 : 600 }, locale: 'zh-CN', colorScheme: 'light', acceptDownloads: true });
   await context.route('**/*', async route => {
     const name = new URL(route.request().url()).pathname.slice(1);
-    if (name === 'setup.html' || name === 'devices.html') {
+    if (name === 'connect.html' || name === 'setup.html' || name === 'devices.html') {
       return route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Navigation fixture</title><p id="navigationFixture">' + name + '</p>' });
     }
     if (name === '__test-font.otf' && screenshotFont) return route.fulfill({ status: 200, contentType: 'font/otf', body: await fs.readFile(screenshotFont) });
     if (!resources.has(name)) return route.abort();
     return route.fulfill({ status: 200, contentType: name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css' : 'application/javascript', body: await fs.readFile(path.join(root, name)) });
   });
-  await context.addInitScript(({ original, enabled, uiLanguage, title, statusText, availableTargets, localHealth, sessionHealth, healthReadMode, configUnavailable }) => {
+  await context.addInitScript(({ original, enabled, uiLanguage, title, statusText, availableTargets, localHealth, sessionHealth, healthReadMode, configUnavailable, grantBridge }) => {
     const mock = {
       config: structuredClone(original), templates: [], uiTheme: 'system', listeners: [], requests: [], draftGeneration: crypto.randomUUID(), draftRevision: 0,
       logs: [{ at: Date.now(), event: 'started', message: '合成任务已就绪；没有记录正文。' }],
       job: { ...structuredClone(original), id: 'test-job', enabled, phase: 'idle', tabId: 41,
         url: 'https://chatgpt.com/dots/home', title, sentCount: 2,
         nextAt: Date.now() + 20 * 60000, discardProtection: 'active', statusText, queueIndex: 0 },
-      exports: [], tabs: [], tabAttempts: [], tabEvents: {}, configWrites: [], permissionRequests: [], grantPower: true,
+      exports: [], tabs: [], tabAttempts: [], tabEvents: {}, configWrites: [], permissionRequests: [], grantPower: true, grantBridge: Boolean(grantBridge),
       diagnosticsHealth: localHealth, sessionDiagnosticsHealth: sessionHealth, healthReadMode, configUnavailable,
       availableTargets: availableTargets || [{ id: 41, title, url: 'https://chatgpt.com/dots/home' }, { id: 42, title: '测试对话', url: 'https://chatgpt.com/c/test' }],
     };
@@ -163,7 +163,12 @@ async function createPage({ full = false, enabled = false, uiLanguage, fixture =
         },
       },
       permissions: {
-        async contains() { return mock.grantPower; },
+        async contains(query) {
+          if (Array.isArray(query?.origins) && query.origins.includes('http://127.0.0.1:39140/*')) {
+            return Boolean(mock.grantBridge);
+          }
+          return mock.grantPower;
+        },
         async request(options) { mock.permissionRequests.push(structuredClone(options)); return mock.grantPower; },
       },
       tabs: { async query() { return structuredClone(mock.activeTabs ?? mock.availableTargets.filter(tab => tab.id === 41)); }, async create(options) {
@@ -178,7 +183,7 @@ async function createPage({ full = false, enabled = false, uiLanguage, fixture =
     }
     const nativeCreate = URL.createObjectURL.bind(URL);
     URL.createObjectURL = blob => { mock.exports.push(blob); return nativeCreate(blob); };
-  }, { original: fixture, enabled, uiLanguage, title, statusText, availableTargets, localHealth, sessionHealth, healthReadMode, configUnavailable });
+  }, { original: fixture, enabled, uiLanguage, title, statusText, availableTargets, localHealth, sessionHealth, healthReadMode, configUnavailable, grantBridge });
   const page = await context.newPage();
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   const popupUrl = new URL('https://ui-fixture.invalid/popup.html');
@@ -862,15 +867,18 @@ try {
     pass(`Mandatory notice and legacy false normalization preserve Resume, Pause, draft editing and explicit Start (full=${full}, language=${uiLanguage})`);
   }
   for (const full of [false, true]) for (const enabled of [false, true])
-  for (const [id, destination] of [['setupWindows', 'setup.html'], ['manageDevices', 'devices.html?mode=browser-managed']])
+  for (const [id, destination] of [['openConnectWizard', 'connect.html'], ['connectComputer', 'connect.html']])
   for (const fallback of ['none', 'reject', 'ignore']) {
     const attemptsTab = true;
     const { page, context, errors } = await createPage({ full, enabled });
-    assert.equal(await page.locator('#manageDevices').isVisible(), true, 'device controls are reachable before visiting Settings');
-    assert.equal(await page.locator('#manageDevices').count(), 1, 'there is one device controls shortcut');
-    if (id === 'setupWindows') {
+    assert.equal(await page.locator('#manageDevices').count(), 0, 'legacy manageDevices button must be retired');
+    assert.equal(await page.locator('#setupWindows').count(), 0, 'legacy setupWindows button must be retired');
+    assert.equal(await page.locator('#checkDeviceMcp').count(), 0, 'legacy checkDeviceMcp button must be retired');
+    assert.equal(await page.locator('#connectComputer').isVisible(), true, 'unified Connect shortcut is reachable before visiting Settings');
+    assert.equal(await page.locator('#connectComputer').count(), 1, 'there is one Connect shortcut in header');
+    if (id === 'openConnectWizard') {
       await page.locator('#tab-settings').click();
-      assert.equal(await page.locator('#setupWindows').isVisible(), true, 'guided Windows setup remains available in Settings');
+      assert.equal(await page.locator('#openConnectWizard').isVisible(), true, 'unified connect wizard button remains available in Settings');
     }
     const before = await page.evaluate(() => structuredClone(__uiMock.job));
     const popupUrl = page.url();
@@ -883,7 +891,7 @@ try {
         sessionStorage.setItem('navigationSnapshot', JSON.stringify(Object.fromEntries(snapshotKeys.map(key => [key, __uiMock[key]]))));
       }, { once: true });
     }, { fallback, snapshotKeys });
-    if (!full && !enabled && id === 'setupWindows') await capture(page, 'windows-entry-en.png');
+    if (!full && !enabled && id === 'openConnectWizard') await capture(page, 'windows-entry-en.png');
     await page.locator('#' + id).click();
     await page.waitForFunction(() => typeof __uiMock.finishConfigSave === 'function');
     assert.equal(page.url(), popupUrl, 'navigation must wait for draft persistence');
@@ -1577,7 +1585,7 @@ try {
     assert.equal(await page.locator('#start').isDisabled(), true);
     assert.equal(await page.locator('#resume').isDisabled(), true);
     await page.locator('#tab-settings').click();
-    await page.locator('#setupWindows').click();
+    await page.locator('#openConnectWizard').click();
     assert.equal(await page.evaluate(() => __uiMock.configWrites.length), 0,
       'device navigation must not overwrite unreadable settings');
     assert.equal(await page.evaluate(() => __uiMock.config.prompt), original.prompt);
@@ -1833,6 +1841,78 @@ try {
       assert.equal(await page.locator('#feedback').textContent(), 'Manually paused; future scheduled sends have stopped.');
       pass('Popup clears stuck activating Pause button & Working text if an external pause lands in storage.');
     } finally { await desync.context.close(); }
+  }
+  {
+    const maint = await createPage({ full: false, enabled: false, uiLanguage: 'en' });
+    const { page } = maint;
+    try {
+      await page.locator('#tab-prompt').click();
+      assert.equal(await page.locator('#maintenancePromptCard').isVisible(), true);
+      const enPreview = await page.locator('#maintenancePromptPreview').textContent();
+      assert.equal(/[\u4e00-\u9fff]/.test(enPreview), false, 'EN maintenance preview must contain zero CJK');
+      assert.ok(enPreview.includes('windows_powershell'));
+      assert.equal(await page.locator('#fillMaintenancePrompt').isDisabled(), false);
+      await page.evaluate(() => {
+        globalThis.__copiedMaintenance = '';
+        Object.defineProperty(navigator, 'clipboard', {
+          value: { writeText: async text => { globalThis.__copiedMaintenance = text; } },
+          configurable: true,
+        });
+      });
+      await page.locator('#copyMaintenancePrompt').click();
+      await page.waitForFunction(() => Boolean(globalThis.__copiedMaintenance));
+      await page.locator('#fillMaintenancePrompt').click();
+      await page.waitForFunction(() => __uiMock.configWrites.some(c => c.prompt.includes('windows_powershell') && c.promptSource === 'template'));
+      await page.locator('#tab-logs').click();
+      assert.equal(await page.locator('#bridgeLogsCard').isVisible(), true);
+      assert.equal(await page.locator('#openConnectFromLogs').isVisible(), true);
+      await page.setViewportSize({ width: 650, height: 585 });
+      const popupOverflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+      assert.equal(popupOverflow, 0, `Horizontal overflow on popup v5.0.0 cards at 650x585: ${popupOverflow}px`);
+      pass('Maintenance prompt card (EN zero-CJK, copy, fill) and Bridge logs card render cleanly in popup (650x585).');
+    } finally { await maint.context.close(); }
+  }
+  {
+    const pairedFull = await createPage({ full: true, enabled: false, uiLanguage: 'en', grantBridge: true });
+    const { page } = pairedFull;
+    try {
+      await page.route('http://127.0.0.1:39140/ext/logs*', route => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          version: '5.0.0',
+          tunnelHealth: { ready: true, healthy: true },
+          doctor: { ok: true, passed: 3, failed: 0 },
+          fleet: { totalProfiles: 1, healthyProfiles: 1 },
+          capabilities: { activeTools: 26, paused: false },
+          security: { paused: false },
+          events: [{ at: '2026-12-09T01:00:00.000Z', level: 'info', category: 'boot', code: 'boot.verified', message: 'Verified 26-tool tunnel' }],
+          audit: [{ at: '2026-12-09T01:00:00.000Z', tool: 'windows_status', outcome: 'ok', summary: 'ok', allowed: true }],
+        }),
+      }));
+      await page.evaluate(async () => {
+        await chrome.storage.local.set({ acExtToken: 'tok_ui_test', acBridgeHealth: { state: 'ok', checkedAt: Date.now() } });
+      });
+      await page.locator('#tab-logs').click();
+      await page.waitForFunction(() => document.querySelector('#bridgeLogsBody')?.hidden === false, null, { timeout: 5000 });
+      assert.ok((await page.locator('#bridgeEventList').textContent()).includes('boot.verified'));
+      assert.ok((await page.locator('#bridgeAuditList').textContent()).includes('windows_status'));
+      for (const vp of [{ width: 380, height: 700 }, { width: 1280, height: 820 }]) {
+        await page.setViewportSize(vp);
+        const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
+        assert.equal(overflow, 0, `Horizontal overflow on full console v5.0.0 cards at ${vp.width}x${vp.height}: ${overflow}px`);
+      }
+      pass('Full console v5.0.0 paired Bridge Logs & Audit render cleanly with 0px overflow at 380x700 and 1280x820.');
+    } finally { await pairedFull.context.close(); }
+  }
+  {
+    const busyMaint = await createPage({ full: false, enabled: true, uiLanguage: 'en' });
+    try {
+      await busyMaint.page.locator('#tab-prompt').click();
+      assert.equal(await busyMaint.page.locator('#fillMaintenancePrompt').isDisabled(), true, 'fillMaintenancePrompt must be disabled while task is enabled');
+      pass('Maintenance prompt fill button respects !canEdit() while task is running.');
+    } finally { await busyMaint.context.close(); }
   }
   console.log(`\n${checks.length}/${checks.length} UI v2 scenarios passed.`);
 } finally { await browser.close(); }

@@ -24,7 +24,11 @@ export function buildInstallCommand(pairCode) {
 }
 
 export function isBridgeStatusReady(status) {
-  if (!status || status.ok !== true) return false;
+  if (!status || status.ok !== true || status.security?.paused === true) return false;
+  if (status.tunnelHealth && typeof status.tunnelHealth === 'object') {
+    return Boolean(status.tunnelHealth.ready || status.tunnelHealth.healthy)
+      && (status.tunnelMode !== 'openai' || Boolean(status.officialProfile?.valid));
+  }
   if (status.oneClick) {
     return status.oneClick.ok === true || status.oneClick.tunnelReady === true;
   }
@@ -100,6 +104,7 @@ const I18N = {
     lblPublicWorkerUrl: 'Cloudflare Worker 固定地址 (URL)',
     publicWorkerUrlPlaceholder: 'https://agent-continue-relay.subdomain.workers.dev',
     lblPublicWorkerSecret: 'Worker RELAY_SECRET（仅传给本机桥接器保存，不存入扩展）',
+    publicWorkerSecretPlaceholder: '32+ 位 RELAY_SECRET（已保存可留空）',
     lblPublicHostname: '固定域名 (Hostname)',
     publicHostnamePlaceholder: 'mcp.yourdomain.com',
     lblPublicToken: 'Cloudflare Tunnel Token（仅传给本机桥接器，不存入扩展）',
@@ -222,6 +227,37 @@ const I18N = {
     pausedMsg: '已触发急停暂停：所有远程 MCP 调用均已被拦截。',
     resumedMsg: '已恢复远程 MCP 工具访问。',
     revokedMsg: '已撤销全部扩展与 OAuth 授权并触发急停暂停，如需使用请重新配对。',
+    detectBridgeBtn: '检测 / 连接已安装的连接器',
+    existingBridgeDesc: '检测到本机连接器已在后台运行，但当前浏览器配置文件尚未配对。点击下方“打开本机控制台获取配对码”，在本地控制台生成 3 分钟一次性配对码后粘贴到此处即可直接接通：',
+    manualPairPlaceholder: '粘贴本机控制台生成的配对码...',
+    submitManualPairBtn: '验证并配对',
+    openLocalUiLink: '打开本机控制台获取配对码 ↗',
+    statusRunningNeedPair: '已运行 · 待配对',
+    badgeRunningNeedPair: '已运行 · 待配对',
+    detectOnlineToast: '已连接正在运行的本机连接器。',
+    detectNeedPairToast: '检测到本机连接器正在运行，请生成或粘贴一次性配对码完成配对。',
+    detectOfflineToast: '未检测到本地连接器进程；请点击“一键复制安装命令”完成安装。',
+    manualPairEmptyErr: '请先输入或粘贴从本机控制台获取的配对码。',
+    manualPairFailedErr: msg => `配对失败：${msg}（请确认配对码在 3 分钟有效期内）`,
+    pausedActionBlocked: '当前处于急停暂停状态，请先在下方点击“恢复访问”。',
+    diagTitle: '后台运行日志与诊断（Doctor · 多账号队列 · 审计）',
+    diagSummaryLine: '展开后加载最新后台日志；导出文件仅保留非敏感状态。',
+    refreshDiagLogsBtn: '刷新日志',
+    exportDiagLogsBtn: '导出非敏感诊断 JSON',
+    diagDoctorTitle: '官方 CLI 体检（tunnel-client doctor --json）',
+    diagFleetTitle: '多 Profile 平行守护状态',
+    diagEventsTitle: '后台自愈与桥接事件（最近 100 条）',
+    diagAuditTitle: 'MCP 工具调用审计',
+    diagBadgeUnpaired: '未配对',
+    diagBadgeOk: '健康',
+    diagNoDoctor: '尚未运行官方 Doctor 体检。',
+    diagNoFleet: '未发现额外独立多账号 Profile。',
+    diagNoEvents: '当前暂无后台自愈或桥接事件。',
+    diagNoAudit: '当前暂无 MCP 工具审计记录。',
+    diagNoRelay: '当前未启用公网 HTTPS 中转 / 备线。',
+    diagRefreshedToast: '已刷新后台诊断日志。',
+    diagExportedToast: '已导出非敏感诊断 JSON 文件。',
+    diagExportUnavailable: '请先连接并加载日志后再导出诊断文件。',
     stepStatus: { pass: '通过', fixed: '已修复', action_needed: '待输入', warn: '注意', fail: '失败' },
   },
   en: {
@@ -278,6 +314,7 @@ const I18N = {
     lblPublicWorkerUrl: 'Cloudflare Worker Permanent URL',
     publicWorkerUrlPlaceholder: 'https://agent-continue-relay.subdomain.workers.dev',
     lblPublicWorkerSecret: 'Worker RELAY_SECRET (saved locally with ACL, never saved in extension)',
+    publicWorkerSecretPlaceholder: '32+ char RELAY_SECRET (blank to keep saved)',
     lblPublicHostname: 'Fixed Hostname',
     publicHostnamePlaceholder: 'mcp.yourdomain.com',
     lblPublicToken: 'Cloudflare Tunnel Token (forwarded to local bridge only, never saved in extension)',
@@ -400,9 +437,49 @@ const I18N = {
     pausedMsg: 'Kill Switch active: all remote MCP tool calls are blocked.',
     resumedMsg: 'Remote MCP tool access resumed.',
     revokedMsg: 'Revoked extension & OAuth tokens and engaged Kill Switch. Re-pair to reconnect.',
+    detectBridgeBtn: 'Detect / Connect Existing Connector',
+    existingBridgeDesc: 'The local connector daemon is already running on this PC, but this browser profile is not paired yet. Open the local console to generate a 3-minute one-time pair code and paste it below:',
+    manualPairPlaceholder: 'Paste one-time pair code from local console...',
+    submitManualPairBtn: 'Verify & Pair',
+    openLocalUiLink: 'Open Local Console for Pair Code ↗',
+    statusRunningNeedPair: 'Running · Needs Pair',
+    badgeRunningNeedPair: 'Running · Pair',
+    detectOnlineToast: 'Connected to the running local connector.',
+    detectNeedPairToast: 'Local connector is running; generate or paste a one-time pair code to link this browser.',
+    detectOfflineToast: 'No local connector daemon detected yet; use Copy Install Command to install it.',
+    manualPairEmptyErr: 'Paste the one-time pair code generated in your local console first.',
+    manualPairFailedErr: msg => `Pairing failed: ${msg} (ensure the 3-minute code is valid).`,
+    pausedActionBlocked: 'Kill Switch is active. Click Resume Access below first.',
+    diagTitle: 'Background Logs & Diagnostics (Doctor · Multi-Profile Fleet · Audit)',
+    diagSummaryLine: 'Logs load on demand when opened; exported JSON contains only sanitized telemetry.',
+    refreshDiagLogsBtn: 'Refresh Logs',
+    exportDiagLogsBtn: 'Export Sanitized JSON',
+    diagDoctorTitle: 'Official CLI Check (tunnel-client doctor --json)',
+    diagFleetTitle: 'Multi-Profile Parallel Fleet Status',
+    diagEventsTitle: 'Background Auto-Heal & Bridge Events (latest 100)',
+    diagAuditTitle: 'MCP Tool Call Audit',
+    diagBadgeUnpaired: 'Unpaired',
+    diagBadgeOk: 'Healthy',
+    diagNoDoctor: 'Official doctor has not run yet.',
+    diagNoFleet: 'No secondary standalone profiles discovered.',
+    diagNoEvents: 'No background connector or auto-heal events yet.',
+    diagNoAudit: 'No MCP tool audit entries yet.',
+    diagNoRelay: 'Public HTTPS relay / backup is disabled.',
+    diagRefreshedToast: 'Refreshed background diagnostic logs.',
+    diagExportedToast: 'Exported sanitized diagnostics JSON.',
+    diagExportUnavailable: 'Connect and load logs before exporting diagnostics.',
     stepStatus: { pass: 'PASS', fixed: 'FIXED', action_needed: 'INPUT', warn: 'WARN', fail: 'FAIL' },
   },
 };
+
+const DEFAULT_DOT_PROMPT_ZH = [
+  '请立即检查并维持这台 Windows 电脑上的 Agent Continue Windows Bridge 26 工具连接（PowerShell + OpenSSH + Computer Use）：',
+  '1. 先调用 `windows_status` 确认主机名、当前登录 Windows 用户名及 PowerShell 可用状态。',
+  '2. 调用 `windows_powershell` 执行 `$PSVersionTable.PSVersion; Get-Location` 与 `Get-Command ssh`，验证 PowerShell 全权限执行与 OpenSSH 跳板能力（后续可使用 `ssh_exec` / `research_ssh` 连接远程 Linux 服务器）。',
+  '3. 若桌面 Computer Use 已开启，可在当前登录桌面中按需调用 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open` 完成可视化协同操作。',
+  '4. 若工具调用遇到连接或 409 初始化门控异常：使用官方 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程，严禁覆盖现有 profile、改动 EasyConnect 路由或绕过暂停开关；更新工具后提示用户在 ChatGPT Plugins 中点击 Refresh。',
+  '5. 在报告结果前，逐项简明汇报实际观测到的 26 工具 Windows + SSH + Computer Use 与官方隧道健康回执。',
+].join('\n');
 
 const DEFAULT_DOT_PROMPT = [
   'Please verify our Agent Continue Windows Bridge MCP connection right now (26-tool Windows + SSH + Computer Use):',
@@ -417,6 +494,8 @@ function initConnectPage() {
   let lang = 'zh_CN';
   let extToken = '';
   let lastStatus = null;
+  let lastHello = null;
+  let lastLogsData = null;
   let pollTimer = null;
   let pairingInFlight = false;
   let busy = false;
@@ -468,7 +547,8 @@ function initConnectPage() {
     const textIds = [
       'pageSubtitle', 'langToggle', 'lblConnector', 'lblTunnel', 'lblTools', 'lblPersist',
       'repairBtn', 'offlineTitle', 'offlineDesc', 'repairCopyCmdBtn', 'step1Title', 'step1Desc',
-      'copyInstallBtn', 'zipFallbackLink', 'kbd1Label', 'kbd2Label', 'kbd3Label',
+      'copyInstallBtn', 'detectBridgeBtn', 'zipFallbackLink', 'kbd1Label', 'kbd2Label', 'kbd3Label',
+      'existingBridgeDesc', 'submitManualPairBtn', 'openLocalUiLink',
       'step2Title', 'step2Desc', 'lblApiKey', 'adminKeyLink', 'configureBtn', 'apiKeyHint',
       'lblTunnelId', 'tunnelsLink', 'tunnelIdHint', 'step3Title', 'step3Desc',
       'tabChatgpt', 'tabGemini', 'tabClaude', 'tabCustomMcp',
@@ -484,11 +564,15 @@ function initConnectPage() {
       'revealSecretsBtn', 'hideSecretsBtn', 'lblOperatorPin', 'copyOperatorPinBtn',
       'lblBearerSnippet', 'copyBearerSnippetBtn',
       'scopeTitle', 'scopeDesc', 'badgeScopeShell', 'badgeScopeSsh', 'badgeScopeHeal', 'revokeBtn',
+      'diagTitle', 'diagSummaryLine', 'refreshDiagLogsBtn', 'exportDiagLogsBtn',
+      'diagDoctorTitle', 'diagFleetTitle', 'diagEventsTitle', 'diagAuditTitle',
     ];
     for (const id of textIds) {
       const el = $(id);
       if (el) el.textContent = t(id);
     }
+    const pairInput = $('manualPairCodeInput');
+    if (pairInput) pairInput.placeholder = t('manualPairPlaceholder');
     for (const id of ['chk1', 'chk2', 'chk3', 'chk4', 'gemChk1', 'gemChk2', 'gemChk3', 'gemChk4', 'cldChk1', 'cldChk2', 'cldChk3', 'cldChk4']) {
       const el = $(id);
       if (el) el.innerHTML = t(id);
@@ -499,6 +583,8 @@ function initConnectPage() {
     if (hostInput) hostInput.placeholder = t('publicHostnamePlaceholder');
     const workerUrlInput = $('publicWorkerUrlInput');
     if (workerUrlInput) workerUrlInput.placeholder = t('publicWorkerUrlPlaceholder');
+    const workerSecretInput = $('publicWorkerSecretInput');
+    if (workerSecretInput) workerSecretInput.placeholder = t('publicWorkerSecretPlaceholder');
     const backupHostInput = $('backupHostnameInput');
     if (backupHostInput) backupHostInput.placeholder = t('backupHostnamePlaceholder');
     renderState();
@@ -571,6 +657,12 @@ function initConnectPage() {
   }
 
   function renderState({ hello = null, unreachable = false } = {}) {
+    if (unreachable) {
+      lastHello = null;
+    } else if (hello !== null) {
+      lastHello = hello;
+    }
+    const effectiveHello = unreachable ? null : (hello !== null ? hello : lastHello);
     const connected = Boolean(extToken && lastStatus?.ok);
     const oc = lastStatus?.oneClick || null;
     const prof = lastStatus?.officialProfile || null;
@@ -594,9 +686,12 @@ function initConnectPage() {
     } else if (connected) {
       setDot('dotConnector', 'green');
       $('valConnector').textContent = t('statusOnline');
-    } else if (hello?.bridge) {
+    } else if (effectiveHello?.bridge && effectiveHello.pairingOpen) {
       setDot('dotConnector', 'amber');
       $('valConnector').textContent = t('statusPairing');
+    } else if (effectiveHello?.bridge) {
+      setDot('dotConnector', 'amber');
+      $('valConnector').textContent = t('statusRunningNeedPair');
     } else {
       setDot('dotConnector', 'muted');
       $('valConnector').textContent = t('badgePending');
@@ -627,9 +722,19 @@ function initConnectPage() {
     $('offlineNotice').hidden = !(unreachable && Boolean(extToken));
 
     // Step 1
+    const showRepairBox = Boolean(!unreachable && !connected && effectiveHello?.bridge && !extToken);
+    if ($('existingBridgeRepairBox')) $('existingBridgeRepairBox').hidden = !showRepairBox;
     $('cardStep1').classList.toggle('is-done', connected);
-    $('badgeStep1').className = `step-badge ${connected ? 'done' : 'pending'}`;
-    $('badgeStep1').textContent = connected ? t('badgeDone') : t('badgePending');
+    $('badgeStep1').className = `step-badge ${connected ? 'done' : (showRepairBox ? 'warn' : 'pending')}`;
+    $('badgeStep1').textContent = connected ? t('badgeDone') : (showRepairBox ? t('badgeRunningNeedPair') : t('badgePending'));
+    if ($('diagBadge')) {
+      $('diagBadge').textContent = !connected
+        ? t('diagBadgeUnpaired')
+        : (isPaused ? t('statusPaused') : (tunnelOk ? t('diagBadgeOk') : t('statusDegraded')));
+    }
+    if (!lastLogsData && $('diagRelaySummary') && !$('diagRelaySummary').textContent) {
+      $('diagRelaySummary').textContent = t('diagNoRelay');
+    }
 
     // Step 2
     $('cardStep2').classList.toggle('is-done', tunnelOk);
@@ -790,12 +895,186 @@ function initConnectPage() {
     if (oc) renderOneClick(oc);
   }
 
+  async function persistBridgeHealthFromStatus(statusData) {
+    if (!statusData || statusData.ok !== true) return;
+    const state = statusData.security?.paused === true
+      ? 'paused'
+      : (isBridgeStatusReady(statusData) ? 'ok' : 'degraded');
+    await chrome.storage.local.set({
+      acBridgeHealth: {
+        state,
+        checkedAt: Date.now(),
+        tunnelId: statusData.officialProfile?.tunnelId || statusData.oneClick?.tunnelId || null,
+        activeTools: statusData.capabilities?.activeTools || 26,
+      },
+    }).catch(() => undefined);
+  }
+
+  function renderDiagList(listEl, items, emptyText, formatItem) {
+    if (!listEl) return;
+    listEl.replaceChildren();
+    if (!Array.isArray(items) || !items.length) {
+      const li = document.createElement('li');
+      li.className = 'diag-item';
+      li.textContent = emptyText;
+      listEl.append(li);
+      return;
+    }
+    for (const item of items) {
+      const { level = 'info', left = '', right = '', body = '' } = formatItem(item);
+      const li = document.createElement('li');
+      li.className = `diag-item${level === 'error' ? ' error' : level === 'warn' ? ' warn' : ''}`;
+      if (left || right) {
+        const head = document.createElement('div');
+        head.className = 'diag-item-head';
+        const lSpan = document.createElement('span');
+        lSpan.textContent = left;
+        const rSpan = document.createElement('span');
+        rSpan.textContent = right;
+        head.append(lSpan, rSpan);
+        li.append(head);
+      }
+      if (body) {
+        const bodyEl = document.createElement('div');
+        bodyEl.className = 'diag-item-body';
+        bodyEl.textContent = body;
+        li.append(bodyEl);
+      }
+      listEl.append(li);
+    }
+  }
+
+  function renderDiagLogs(logsData) {
+    if (!logsData || logsData.ok !== true) return;
+    lastLogsData = logsData;
+    const checks = Array.isArray(logsData.doctor?.checks) ? logsData.doctor.checks : [];
+    renderDiagList($('diagDoctorList'), checks, t('diagNoDoctor'), chk => ({
+      level: String(chk.status || '').toLowerCase() === 'fail' ? 'error' : (String(chk.status || '').toLowerCase() === 'warn' ? 'warn' : 'info'),
+      left: String(chk.id || 'check'),
+      right: String(chk.status || '').toUpperCase(),
+      body: String(chk.detail || ''),
+    }));
+
+    const fleetProfiles = Array.isArray(logsData.fleet?.profiles) ? logsData.fleet.profiles : [];
+    renderDiagList($('diagFleetList'), fleetProfiles, t('diagNoFleet'), p => ({
+      level: p.paused ? 'warn' : (p.healthy ? 'info' : 'warn'),
+      left: String(p.alias || 'profile'),
+      right: p.paused ? 'PAUSED' : (p.healthy ? 'READY' : 'UNHEALTHY'),
+      body: [
+        p.tunnelId ? `tunnel: ${p.tunnelId}` : 'tunnel: none',
+        p.hasFullMcp ? 'MCP: 26-tool' : 'MCP: missing',
+        p.managed ? 'managed' : (p.externalPid ? `external PID ${p.externalPid}` : 'standby'),
+      ].join(' · '),
+    }));
+
+    if ($('diagRelaySummary')) {
+      const pe = logsData.publicEndpoint || {};
+      const parts = [];
+      if (pe.enabled) parts.push(`Primary: ${pe.provider || ''} (${pe.state || 'unknown'})`);
+      if (pe.backup?.enabled || pe.backup?.provider) {
+        parts.push(`Backup: ${pe.backup.provider || ''} (${pe.backup.state || 'standby'})`);
+      }
+      $('diagRelaySummary').textContent = parts.length ? parts.join(' | ') : t('diagNoRelay');
+    }
+
+    const events = Array.isArray(logsData.events) ? logsData.events.slice(-100).reverse() : [];
+    renderDiagList($('diagEventList'), events, t('diagNoEvents'), ev => ({
+      level: ev.level || 'info',
+      left: `[${String(ev.category || 'heal')}] ${String(ev.code || '')}`,
+      right: ev.at ? new Date(ev.at).toLocaleTimeString([], { hour12: false }) : '',
+      body: String(ev.message || '') + (ev.detail ? ` — ${String(ev.detail)}` : ''),
+    }));
+
+    const audit = Array.isArray(logsData.audit) ? logsData.audit.slice(0, 100) : [];
+    renderDiagList($('diagAuditList'), audit, t('diagNoAudit'), entry => ({
+      level: entry.outcome === 'error' ? 'error' : ((entry.allowed === false || entry.outcome === 'blocked') ? 'warn' : 'info'),
+      left: `${String(entry.tool || 'tool')} (${String(entry.outcome || '')})`,
+      right: entry.at ? new Date(entry.at).toLocaleTimeString([], { hour12: false }) : '',
+      body: String(entry.summary || entry.reason || entry.outcome || ''),
+    }));
+  }
+
+  async function fetchDiagLogs() {
+    if (!extToken || !(await hasHostPermission())) return null;
+    try {
+      const res = await fetchBridge('/ext/logs?limit=100', { token: extToken });
+      if (res.ok && res.data?.ok) {
+        renderDiagLogs(res.data);
+        return res.data;
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function sanitizePublicEndpointForExport(pe) {
+    if (!pe || typeof pe !== 'object') return null;
+    return {
+      enabled: Boolean(pe.enabled),
+      provider: pe.provider || null,
+      hostname: pe.hostname || null,
+      url: pe.url || null,
+      state: pe.state || null,
+      error: pe.error || null,
+      detail: pe.detail || null,
+      backup: pe.backup && typeof pe.backup === 'object'
+        ? {
+            enabled: Boolean(pe.backup.enabled),
+            provider: pe.backup.provider || null,
+            hostname: pe.backup.hostname || null,
+            url: pe.backup.url || null,
+            state: pe.backup.state || null,
+            error: pe.backup.error || null,
+            detail: pe.backup.detail || null,
+          }
+        : null,
+    };
+  }
+
+  async function exportDiagLogs() {
+    let d = lastLogsData;
+    if (!d) d = await fetchDiagLogs();
+    if (!d) {
+      showToast(t('diagExportUnavailable'), true);
+      return;
+    }
+    const payload = {
+      format: 'agent-continue-bridge-diagnostics',
+      exportedAt: new Date().toISOString(),
+      version: d.version || '5.0.0',
+      generatedAt: d.generatedAt || new Date().toISOString(),
+      tunnelMode: d.tunnelMode || null,
+      tunnelDetail: d.tunnelDetail || null,
+      tunnelHealth: d.tunnelHealth || null,
+      doctor: d.doctor || null,
+      fleet: d.fleet || null,
+      officialProfile: d.officialProfile || null,
+      publicEndpoint: sanitizePublicEndpointForExport(d.publicEndpoint),
+      capabilities: d.capabilities || null,
+      security: d.security || null,
+      events: Array.isArray(d.events) ? d.events : [],
+      audit: Array.isArray(d.audit) ? d.audit : [],
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'agent-continue-bridge-diagnostics.json';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(t('diagExportedToast'));
+  }
+
   async function tryAutoPair() {
     if (pairingInFlight) return false;
     const stored = await chrome.storage.local.get(['acPairCode', 'acPairCreatedAt']);
     const pairCode = stored?.acPairCode;
     if (typeof pairCode !== 'string' || !pairCode) return false;
-    if (Date.now() - Number(stored.acPairCreatedAt || 0) > 35 * 60 * 1000) return false;
+    if (Date.now() - Number(stored.acPairCreatedAt || 0) > 30 * 60 * 1000) {
+      await chrome.storage.local.remove(['acPairCode', 'acPairCreatedAt']).catch(() => undefined);
+      return false;
+    }
     pairingInFlight = true;
     try {
       const res = await fetchBridge('/ext/pair', { method: 'POST', body: { pairCode } });
@@ -806,7 +1085,16 @@ function initConnectPage() {
         try { await chrome.alarms?.create?.('ac-bridge-heal', { periodInMinutes: 5 }); } catch { /* ignore */ }
         $('step1WaitHint').textContent = '';
         showToast(t('pairingSuccess'));
+        const statusRes = await fetchBridge('/ext/status', { token: extToken });
+        if (statusRes.ok && statusRes.data?.ok) {
+          lastStatus = statusRes.data;
+          await persistBridgeHealthFromStatus(statusRes.data);
+        }
+        void fetchDiagLogs();
         return true;
+      }
+      if (res.status === 403) {
+        await chrome.storage.local.remove(['acPairCode', 'acPairCreatedAt']).catch(() => undefined);
       }
       return false;
     } finally {
@@ -826,6 +1114,7 @@ function initConnectPage() {
         renderState({ unreachable: true });
         return;
       }
+      lastHello = helloRes.data;
       if (helloRes.data.pairingOpen) {
         const pairedNow = await tryAutoPair();
         if (pairedNow) stopPolling();
@@ -834,6 +1123,7 @@ function initConnectPage() {
         const statusRes = await fetchBridge('/ext/status', { token: extToken });
         if (statusRes.ok && statusRes.data?.ok) {
           lastStatus = statusRes.data;
+          await persistBridgeHealthFromStatus(statusRes.data);
           const pe = statusRes.data.publicEndpoint;
           if (pe?.enabled && pe.state === 'starting') {
             startPolling();
@@ -843,9 +1133,12 @@ function initConnectPage() {
           renderState({ hello: helloRes.data, unreachable: false });
           return;
         }
-        if (statusRes.status === 403) {
+        if (statusRes.status === 401 || statusRes.status === 403) {
+          extToken = '';
           lastStatus = null;
           revealedSecrets = null;
+          lastLogsData = null;
+          await chrome.storage.local.remove(['acExtToken', 'acBridgeHealth']).catch(() => undefined);
           renderState({ hello: helloRes.data, unreachable: false });
           return;
         }
@@ -853,6 +1146,66 @@ function initConnectPage() {
       renderState({ hello: helloRes.data, unreachable: false });
     } catch {
       renderState({ unreachable: Boolean(extToken) });
+    }
+  }
+
+  async function detectExistingBridge() {
+    const granted = await requestHostPermission();
+    if (!granted) {
+      showToast(t('permissionDenied'), true);
+      return;
+    }
+    await refreshBridgeState();
+    if (extToken && lastStatus?.ok) {
+      showToast(t('detectOnlineToast'));
+    } else if (lastHello?.bridge) {
+      showToast(t('detectNeedPairToast'));
+      $('manualPairCodeInput')?.focus();
+    } else {
+      showToast(t('detectOfflineToast'), true);
+    }
+  }
+
+  async function submitManualPair() {
+    const pairCode = $('manualPairCodeInput')?.value?.trim() || '';
+    if (!pairCode) {
+      if ($('manualPairFeedback')) {
+        $('manualPairFeedback').textContent = t('manualPairEmptyErr');
+        $('manualPairFeedback').hidden = false;
+      }
+      $('manualPairCodeInput')?.focus();
+      return;
+    }
+    if (pairingInFlight) return;
+    const granted = await requestHostPermission();
+    if (!granted) {
+      showToast(t('permissionDenied'), true);
+      return;
+    }
+    pairingInFlight = true;
+    if ($('manualPairFeedback')) $('manualPairFeedback').hidden = true;
+    await chrome.storage.local.remove(['acPairCode', 'acPairCreatedAt']).catch(() => undefined);
+    try {
+      const res = await fetchBridge('/ext/pair', { method: 'POST', body: { pairCode } });
+      if (res.ok && res.data?.token) {
+        extToken = res.data.token;
+        if ($('manualPairCodeInput')) $('manualPairCodeInput').value = '';
+        await chrome.storage.local.set({ acExtToken: extToken });
+        try { await chrome.alarms?.create?.('ac-bridge-heal', { periodInMinutes: 5 }); } catch { /* ignore */ }
+        $('step1WaitHint').textContent = '';
+        await refreshBridgeState();
+        await fetchDiagLogs();
+        showToast(t('pairingSuccess'));
+        return;
+      }
+      const errMsg = res.data?.error || `HTTP ${res.status}`;
+      if ($('manualPairFeedback')) {
+        $('manualPairFeedback').textContent = t('manualPairFailedErr', errMsg);
+        $('manualPairFeedback').hidden = false;
+      }
+      showToast(t('manualPairFailedErr', errMsg), true);
+    } finally {
+      pairingInFlight = false;
     }
   }
 
@@ -904,6 +1257,12 @@ function initConnectPage() {
       const endpoint = useEmptyRepair ? '/ext/repair' : '/ext/one-click';
       const body = useEmptyRepair ? undefined : { apiKey, tunnelId };
       const res = await fetchBridge(endpoint, { method: 'POST', token: extToken, body });
+      if (res.status === 423) {
+        showToast(t('pausedActionBlocked'), true);
+        await refreshBridgeState();
+        await fetchDiagLogs();
+        return;
+      }
       if (res.data?.steps) {
         lastStatus = {
           ...(lastStatus || { ok: true }),
@@ -929,6 +1288,7 @@ function initConnectPage() {
         showToast((lang === 'zh_CN' && res.data?.summaryZh) ? res.data.summaryZh : (res.data?.summary || res.data?.error || 'Action needed'), true);
       }
       await refreshBridgeState();
+      await fetchDiagLogs();
     } catch (err) {
       showToast(String(err?.message || err), true);
     } finally {
@@ -951,6 +1311,7 @@ function initConnectPage() {
         extToken = '';
         lastStatus = null;
         revealedSecrets = null;
+        lastLogsData = null;
         lastPublicError = '';
         userSelectedProvider = false;
         userSelectedBackup = false;
@@ -970,6 +1331,7 @@ function initConnectPage() {
       };
       showToast(successMsg);
       await refreshBridgeState();
+      if ($('diagDrawer')?.open) await fetchDiagLogs();
     } catch (err) {
       showToast(String(err?.message || err), true);
     } finally {
@@ -1037,6 +1399,12 @@ function initConnectPage() {
         token: extToken,
         body: payload,
       });
+      if (res.status === 423) {
+        lastPublicError = t('pausedActionBlocked');
+        showToast(lastPublicError, true);
+        await refreshBridgeState();
+        return;
+      }
       if (!res.ok || !res.data?.ok) {
         const msg = formatPublicEndpointError(res.data?.code, res.data?.error || `HTTP ${res.status}`);
         lastPublicError = msg;
@@ -1223,9 +1591,19 @@ function initConnectPage() {
     applyStaticCopy();
   });
   $('copyInstallBtn').addEventListener('click', () => { void copyPairInstallCommand(); });
+  $('detectBridgeBtn')?.addEventListener('click', () => { void detectExistingBridge(); });
+  $('submitManualPairBtn')?.addEventListener('click', () => { void submitManualPair(); });
   $('repairCopyCmdBtn').addEventListener('click', () => { void copyPairInstallCommand(); });
   $('configureBtn').addEventListener('click', () => { void runConfigure(false); });
   $('repairBtn').addEventListener('click', () => { void runConfigure(true); });
+  $('diagDrawer')?.addEventListener('toggle', () => {
+    if ($('diagDrawer')?.open) void fetchDiagLogs();
+  });
+  $('refreshDiagLogsBtn')?.addEventListener('click', async () => {
+    const loadedLogs = await fetchDiagLogs();
+    if (loadedLogs) showToast(t('diagRefreshedToast'));
+  });
+  $('exportDiagLogsBtn')?.addEventListener('click', () => { void exportDiagLogs(); });
   $('copyTunnelIdBtn').addEventListener('click', async () => {
     const tid = $('step3TunnelId').textContent.trim();
     if (!tid || tid === '--') return;
@@ -1238,7 +1616,8 @@ function initConnectPage() {
     }
   });
   $('copyDotPromptBtn').addEventListener('click', async () => {
-    const prompt = lastStatus?.dotPrompt || DEFAULT_DOT_PROMPT;
+    const prompt = (lang === 'zh_CN' ? (lastStatus?.dotPromptZh || lastStatus?.dotPrompt) : lastStatus?.dotPrompt)
+      || (lang === 'zh_CN' ? DEFAULT_DOT_PROMPT_ZH : DEFAULT_DOT_PROMPT);
     await navigator.clipboard.writeText(prompt).catch(() => undefined);
     showToast(t('copiedPrompt'));
   });

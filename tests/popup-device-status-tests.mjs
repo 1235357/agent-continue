@@ -106,39 +106,45 @@ test('readDeviceTunnelState fails closed to bridge-unavailable reasons without t
 
 const read = file => fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8');
 
-test('popup Windows device card carries the state line and a read-only check button', () => {
+test('popup unifies Windows connector status and maintenance prompt without legacy nativeMessaging controls', () => {
   const html = read('popup.html');
-  const card = html.match(/<h3>Windows 设备<\/h3>[\s\S]*?<\/section>/);
-  assert.ok(card, 'Windows 设备 card section not found');
-  assert.match(card[0], /id="deviceMcpState"/);
-  assert.match(card[0], /id="checkDeviceMcp"/);
-  assert.doesNotMatch(card[0], /id="setupWindows"[\s\S]*(?:install|silent|exec)/i,
-    'the popup device card must stay read-only: no install or execution entry beyond the existing setup link');
+  const card = html.match(/<section class="card" id="bridgeStatusCard">[\s\S]*?<\/section>/);
+  assert.ok(card, 'bridgeStatusCard section not found');
+  assert.match(card[0], /id="bridgeSummaryState"/);
+  assert.match(card[0], /id="openConnectWizard"/);
+  assert.doesNotMatch(html, /id="manageDevices"|id="setupWindows"|id="checkDeviceMcp"|id="deviceMcpState"|id="deviceStartupState"/);
+  assert.doesNotMatch(card[0], /(?:install|silent|exec|powershell)/i,
+    'the popup bridge card must stay read-only: only open the full-tab connect wizard');
 });
 
-test('popup refreshes the device state on open and prompts for permission only from the button', () => {
+test('popup reads bridge summary/logs strictly read-only on open and never requests permissions', () => {
   const popup = read('popup.js');
-  assert.match(popup, /function refreshDeviceMcpState\(\)[\s\S]*?readDeviceTunnelState\(globalThis\.chrome\?\.runtime\)/,
-    'opening the popup must read the live MCP/tunnel state, not wait for the button');
-  assert.match(popup, /refreshDeviceMcpState\(\);/, 'the auto-read must actually be invoked at startup');
-  const start = popup.indexOf('function refreshDeviceMcpState');
-  const end = popup.indexOf("'checkDeviceMcp').addEventListener");
-  assert.ok(start >= 0 && end > start, 'the unattended reader must sit before the click handler');
-  assert.doesNotMatch(popup.slice(start, end), /permissions\.request/,
-    'the unattended auto-read must never raise a permission prompt');
-  assert.equal((popup.match(/permissions\.request\(\{ permissions: \['nativeMessaging'\] \}\)/g) ?? []).length, 1,
-    "the nativeMessaging prompt may exist in exactly one place: the trusted button click handler");
+  assert.match(popup, /function refreshBridgeSummaryAndLogs\(\)[\s\S]*?chrome\.permissions\?\.contains\?\.\(\{ origins: \[BRIDGE_HOST_PATTERN_POPUP\] \}\)/);
+  assert.match(popup, /refreshBridgeSummaryAndLogs\(\);/, 'the read-only bridge summary refresh must be invoked at startup');
+  const start = popup.indexOf('async function refreshBridgeSummaryAndLogs');
+  const end = popup.indexOf('function paint(', start);
+  assert.ok(start >= 0 && end > start, 'refreshBridgeSummaryAndLogs slice not found');
+  assert.doesNotMatch(popup.slice(start, end), /permissions\.request\(/,
+    'refreshBridgeSummaryAndLogs must stay strictly read-only without requesting permissions');
+  assert.doesNotMatch(popup, /permissions\.request\([^)]*(?:127\.0\.0\.1|nativeMessaging)/,
+    'popup.js must never request localhost bridge or nativeMessaging permissions');
+  assert.doesNotMatch(popup, /nativeMessaging|popup-device-status\.js/,
+    'popup.js must stay 100% CWS-pure with zero nativeMessaging imports');
 });
 
-test('popup wires the shared renderer and read-only loader and every new asset is whitelisted', () => {
+test('popup wires maintenance prompt card, bridge logs card, and fixture whitelists cleanly', () => {
   const popup = read('popup.js');
-  assert.match(popup, /import \{ renderDeviceStatusLine, readDeviceTunnelState \} from '\.\/popup-device-status\.js';/);
-  assert.match(popup, /getElementById\('checkDeviceMcp'\)|\$\('checkDeviceMcp'\)/);
-  assert.match(popup, /renderDeviceStatusLine\(/);
+  const html = read('popup.html');
+  assert.match(html, /id="maintenancePromptCard"[\s\S]*?id="maintenancePromptPreview"[\s\S]*?id="copyMaintenancePrompt"[\s\S]*?id="fillMaintenancePrompt"/);
+  assert.match(html, /id="bridgeLogsCard"[\s\S]*?id="bridgeLogBadge"[\s\S]*?id="bridgeEventList"[\s\S]*?id="bridgeAuditList"/);
+  assert.match(popup, /const editableButtons = \[[^\]]*'fillMaintenancePrompt'/);
+  assert.match(popup, /if \(!canEdit\(\)\) return;/);
   const uiFixture = read('tests/ui-v2-tests.mjs');
+  assert.match(uiFixture, /'connect\.html'/);
   assert.match(uiFixture, /'popup-device-status\.js'/);
   const pkg = JSON.parse(read('package.json'));
   assert.match(pkg.scripts.check, /node --check popup-device-status\.js/);
+  assert.match(pkg.scripts.check, /node --check bridge\/bridge-events\.mjs/);
 });
 
 const officialStartupState = (overrides = {}) => Object.freeze({
@@ -214,35 +220,16 @@ test('readDeviceStartupState asks no permission when nativeMessaging is absent a
   assert.deepEqual(await readDeviceStartupState(undefined), { status: 'notPermitted' });
 });
 
-test('popup device card carries the startup recovery line next to the MCP line and stays read-only', () => {
+test('popup prompt card and connect header open connect.html while keeping devices harness pure helpers intact', () => {
   const html = read('popup.html');
-  const card = html.match(/<h3>Windows 设备<\/h3>[\s\S]*?<\/section>/);
-  assert.ok(card, 'Windows 设备 card section not found');
-  assert.match(card[0], /id="deviceStartupState"/);
-  assert.doesNotMatch(card[0], /<button[^>]*(enable|repair|revoke|install)[^>]*>/i,
-    'the startup recovery line must stay read-only: no enable, repair, revoke, or install button in the device card');
-  assert.equal((card[0].match(/<button/g) ?? []).length, 2,
-    'the device card keeps exactly the two buttons it already had: check and setup');
-});
-
-test('popup reads the startup recovery state on open and from the button without ever prompting for permission', () => {
+  assert.match(html, /id="connectComputer"[\s\S]*?id="connectStatusDot"/);
+  const promptSection = html.match(/<section id="panel-prompt"[\s\S]*?<\/section>\s*<section id="panel-settings"/);
+  assert.ok(promptSection, 'prompt panel section not found');
+  assert.ok(promptSection[0].lastIndexOf('id="maintenancePromptCard"') > promptSection[0].indexOf('class="card template-card"'),
+    'maintenancePromptCard must sit at the bottom of the Prompt tab');
   const popup = read('popup.js');
-  assert.match(popup, /import \{[^}]*renderStartupStatusLine[^}]*readDeviceStartupState[^}]*\} from '\.\/popup-device-status\.js';/,
-    'the popup must use the shared startup renderer and loader instead of its own copy');
-  assert.match(popup, /function refreshDeviceMcpState\(\)[\s\S]*?readDeviceStartupState\(globalThis\.chrome\?\.runtime\)/,
-    'the unattended read on open must also read the restart self-recovery state');
-  assert.match(popup, /renderStartupStatusLine\(/, 'the startup line must actually be rendered');
-  const start = popup.indexOf('function refreshDeviceMcpState');
-  const end = popup.indexOf("'checkDeviceMcp').addEventListener");
-  assert.ok(start >= 0 && end > start);
-  assert.doesNotMatch(popup.slice(start, end), /permissions\.request/,
-    'the unattended startup read must never raise a permission prompt');
-  const clickEnd = popup.indexOf("for (const [id, resource]", end);
-  const clickBody = popup.slice(end, clickEnd);
-  assert.match(clickBody, /readDeviceStartupState\(/, 'the trusted button must refresh the startup line too');
-  assert.equal((clickBody.match(/permissions\.request/g) ?? []).length, 1,
-    'the click handler keeps exactly one permission request: the nativeMessaging prompt');
-  assert.match(popup, /function renderDeviceStartupState\(\)/, 'the startup line gets its own render function');
+  assert.match(popup, /renderMaintenancePromptCard\(\)/);
+  assert.match(popup, /openExtensionPage\(chrome\.runtime\.getURL\('connect\.html'\)\)/);
 });
 
 test('readDeviceTunnelState and readDeviceStartupState fall back to device_wake on pre-timeout rejection only', async () => {

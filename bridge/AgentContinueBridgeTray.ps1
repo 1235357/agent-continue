@@ -95,8 +95,9 @@ function Update-TrayState {
     $pauseItem.Text = 'Resume Remote Access'
   } else {
     $tray.Icon = $iconGreen
+    $toolCount = if ($st.capabilities -and $null -ne $st.capabilities.activeTools) { $st.capabilities.activeTools } else { 26 }
     $tray.Text = "Agent Continue Bridge: Online ($($st.tunnelMode))"
-    $statusItem.Text = "Status: Online · 18 Tools | $($st.tunnelMode)"
+    $statusItem.Text = "Status: Online · $toolCount Tools | $($st.tunnelMode)"
     $pauseItem.Text = 'Pause Remote Access (Kill Switch)'
   }
 }

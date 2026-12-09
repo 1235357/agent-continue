@@ -259,9 +259,14 @@ try {
   await worker.evaluate(config => chrome.storage.local.set({ config }), (await state(control)).config);
   const storedBeforeDevices = await worker.evaluate(() => chrome.storage.local.get(null));
   await control.locator('#tab-settings').click();
-  const openedDevices = context.waitForEvent('page', { timeout: 15000 });
-  await control.locator('#manageDevices').click();
-  const devices = await openedDevices;
+  const openedConnect = context.waitForEvent('page', { timeout: 15000 });
+  await control.locator('#connectComputer').click();
+  const connectPage = await openedConnect;
+  await connectPage.waitForLoadState('domcontentloaded');
+  assert.equal(connectPage.url(), `chrome-extension://${id}/connect.html`);
+  await connectPage.close();
+  const devices = await newTestPage(context);
+  await devices.goto(`chrome-extension://${id}/devices.html?mode=browser-managed`);
   await devices.waitForFunction(() => !document.querySelector('[data-action="status"]')?.disabled);
   assert.equal(devices.url(), `chrome-extension://${id}/devices.html?mode=browser-managed`);
   assert.equal(await devices.title(), 'Agent Continue | Devices');

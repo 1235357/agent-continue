@@ -11,7 +11,13 @@ import { parseQuickTunnelUrl, parseTailscaleDnsName, startTunnelSupervisor } fro
 import {
   compareSemver,
   configureOrUpgradeOfficialProfile,
+  discoverOfficialProfiles,
+  inspectOfficialProfile,
+  inspectRunningTunnelProcesses,
+  parseOfficialProfileText,
   parseSha256Sums,
+  readBridgePausedFailClosed,
+  resolveHealthUrlCandidates,
   runOneClickSetupAndHeal,
 } from './one-click-engine.mjs';
 
@@ -807,5 +813,190 @@ test('Multi-assistant OAuth 2.1: Gemini & Claude redirect URIs, RFC 9207 iss, cl
   } finally {
     await bridge.stop();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('YAML 1.2 profile parsing, dual health paths, OS process fence, fail-closed policy, and Kill Switch gated fleet supervisor', async () => {
+  const dataDir = makeTempDir('ac-yaml-data-');
+  const profileDir = makeTempDir('ac-yaml-prof-');
+  const localAppData = makeTempDir('ac-yaml-lad-');
+  const fakeHome = makeTempDir('ac-yaml-home-');
+  const fakeMcp = path.join(dataDir, 'windows-full-mcp.mjs');
+  fs.writeFileSync(fakeMcp, 'console.log("stub");\n', 'utf8');
+
+  try {
+    // 1. Parse indented YAML 1.2 profile (ignoring # comments and preserving custom keys on upgrade)
+    const yamlProfilePath = path.join(profileDir, 'private-research.yaml');
+    fs.writeFileSync(yamlProfilePath, [
+      '# header comment',
+      'custom_section:',
+      '  keep_me: true',
+      'control_plane:',
+      '  tunnel_id: "tunnel_yaml_001"',
+      '  api_key: "file:C:\\\\secrets\\\\key.txt"',
+      'health:',
+      '  listen_addr: "127.0.0.1:41999"',
+      'mcp:',
+      '  stdio_send_initialized_notification: true',
+      '  commands:',
+      '    - channel: main',
+      `      command: node "${fakeMcp}"`,
+    ].join('\n'), 'utf8');
+
+    const parsedScalarCmd = parseOfficialProfileText([
+      'control_plane:',
+      '  tunnel_id: tunnel_scalar',
+      '  api_key: env:OPENAI_API_KEY',
+      'mcp:',
+      '  commands:',
+      `    - 'main=node "${fakeMcp}"'`,
+    ].join('\n'));
+    assert.equal(parsedScalarCmd.mcp.commands[0].channel, 'main');
+    assert.ok(parsedScalarCmd.mcp.commands[0].command.includes('windows-full-mcp.mjs'));
+
+    const parsedYaml = parseOfficialProfileText(fs.readFileSync(yamlProfilePath, 'utf8'));
+    assert.ok(parsedYaml && typeof parsedYaml === 'object');
+    assert.equal(parsedYaml.control_plane.tunnel_id, 'tunnel_yaml_001');
+    assert.equal(parsedYaml.mcp.commands.length, 1);
+
+    const inspected = inspectOfficialProfile({
+      profile: 'private-research',
+      profileDir,
+      env: { LOCALAPPDATA: localAppData, USERPROFILE: fakeHome },
+      platform: 'win32',
+    });
+    assert.equal(inspected.valid, true);
+    assert.equal(inspected.hasFullMcp, true);
+    assert.equal(inspected.initGateEnabled, true);
+    assert.equal(inspected.tunnelId, 'tunnel_yaml_001');
+
+    // Dual health candidates skip empty LOCALAPPDATA cleanly and include both when non-empty
+    const dualCandidates = resolveHealthUrlCandidates('private-research', null, {
+      env: { LOCALAPPDATA: localAppData, USERPROFILE: fakeHome },
+      platform: 'win32',
+    });
+    assert.equal(dualCandidates.length, 2);
+    assert.ok(dualCandidates[0].startsWith(localAppData));
+    assert.ok(dualCandidates[1].startsWith(fakeHome));
+
+    const emptyLadCandidates = resolveHealthUrlCandidates('private-research', null, {
+      env: { LOCALAPPDATA: '', USERPROFILE: fakeHome },
+      platform: 'win32',
+    });
+    assert.equal(emptyLadCandidates.length, 1);
+    assert.ok(emptyLadCandidates[0].startsWith(fakeHome));
+
+    // Upgrading an existing YAML profile preserves unknown custom sections
+    configureOrUpgradeOfficialProfile({
+      dataDir,
+      profileDir,
+      profile: 'private-research',
+      mcpCommand: `node "${fakeMcp}"`,
+    });
+    const upgraded = inspectOfficialProfile({
+      profile: 'private-research',
+      profileDir,
+      env: { LOCALAPPDATA: localAppData, USERPROFILE: fakeHome },
+      platform: 'win32',
+    });
+    assert.equal(upgraded.parsed.custom_section.keep_me, true);
+    assert.equal(upgraded.hasFullMcp, true);
+
+    // 2. inspectRunningTunnelProcesses covers --profile, --profile=, and --profile-file
+    const mockProcs = inspectRunningTunnelProcesses({
+      platform: 'linux',
+      spawnSync: () => ({
+        status: 0,
+        stdout: [
+          '22740 tunnel-client.exe run --profile private-research',
+          '31002 tunnel-client-0.0.22.exe run --profile=work-account',
+          `31003 tunnel-client-runtime.exe --profile-file "${path.join(profileDir, 'dot-third.yaml')}"`,
+        ].join('\n'),
+      }),
+    });
+    assert.equal(mockProcs.ok, true);
+    assert.deepEqual(mockProcs.entries, [
+      { pid: 22740, alias: 'private-research' },
+      { pid: 31002, alias: 'work-account' },
+      { pid: 31003, alias: 'dot-third' },
+    ]);
+
+    // 3. Fail-closed bridge-policy.json and discoverOfficialProfiles on corrupt official state
+    assert.equal(readBridgePausedFailClosed(dataDir), false);
+    fs.writeFileSync(path.join(dataDir, 'bridge-policy.json'), '{corrupt-json', 'utf8');
+    assert.equal(readBridgePausedFailClosed(dataDir), true, 'corrupt bridge-policy.json must fail closed as paused');
+
+    const acStateDir = path.join(localAppData, 'AgentContinue');
+    fs.mkdirSync(acStateDir, { recursive: true });
+    fs.writeFileSync(path.join(acStateDir, 'official-tunnels.json'), '{not-valid-json', 'utf8');
+    const discovered = discoverOfficialProfiles({
+      profileDir,
+      env: { LOCALAPPDATA: localAppData, USERPROFILE: fakeHome },
+      platform: 'win32',
+    });
+    assert.equal(discovered.length, 1);
+    assert.equal(discovered[0].paused, true, 'corrupt official-tunnels.json must fail closed as paused');
+
+    // 4. startTunnelSupervisor respects Kill Switch (never spawns when paused) & stopManagedOnlyForPause stops only managed children
+    let pausedSpawns = 0;
+    const pausedSup = await startTunnelSupervisor({
+      mode: 'openai',
+      dataDir,
+      port: 39140,
+      profileDir,
+      openaiProfile: 'private-research',
+      tunnelClientPath: 'tunnel-client.exe',
+      paused: true,
+      healthIntervalMs: 0,
+      spawn() {
+        pausedSpawns += 1;
+        return new EventEmitter();
+      },
+    });
+    assert.equal(pausedSpawns, 0, 'Kill Switch active must prevent tunnel-client spawn');
+    assert.equal(pausedSup.getHealth().paused, true);
+    await pausedSup.stop();
+
+    // 5. v5.0.0 fail-closed official-runtime.json (rt.alias + malformed failure) & paused tailscale/cloudflare zero-spawn standby
+    const pausedDir = makeTempDir('ac-v5-paused-rt-');
+    const pausedEnv = { LOCALAPPDATA: pausedDir, USERPROFILE: pausedDir };
+    const pausedAcDir = path.join(pausedDir, 'AgentContinue');
+    const pausedProfiles = path.join(pausedDir, '.tunnel-profiles');
+    fs.mkdirSync(pausedAcDir, { recursive: true });
+    fs.mkdirSync(pausedProfiles, { recursive: true });
+    fs.writeFileSync(path.join(pausedProfiles, 'alias-target.yaml'), 'tunnel_id: tunnel_alias1\n', 'utf8');
+    fs.writeFileSync(path.join(pausedAcDir, 'official-runtime.json'), JSON.stringify({ alias: 'alias-target', paused: true }), 'utf8');
+    const discAlias = discoverOfficialProfiles({ profileDir: pausedProfiles, env: pausedEnv, platform: 'win32' });
+    assert.equal(discAlias.length, 1);
+    assert.equal(discAlias[0].paused, true, 'official-runtime.json rt.alias + paused:true must pause alias');
+
+    // Missing alias or non-boolean paused in official-runtime.json must fail closed across all profiles
+    fs.writeFileSync(path.join(pausedAcDir, 'official-runtime.json'), JSON.stringify({ profile: 'alias-target', paused: false }), 'utf8');
+    const discMalformed = discoverOfficialProfiles({ profileDir: pausedProfiles, env: pausedEnv, platform: 'win32' });
+    assert.equal(discMalformed.length, 1);
+    assert.equal(discMalformed[0].paused, true, 'malformed official-runtime.json must fail closed as paused');
+
+    let nonOpenAiSpawns = 0;
+    for (const nonOpenAiMode of ['tailscale', 'cloudflare']) {
+      const standby = await startTunnelSupervisor({
+        mode: nonOpenAiMode,
+        dataDir,
+        port: 39140,
+        paused: true,
+        detected: { tailscale: { path: 'tailscale.exe' }, cloudflared: { path: 'cloudflared.exe' } },
+        spawn: () => { nonOpenAiSpawns += 1; return new EventEmitter(); },
+        spawnSync: () => { nonOpenAiSpawns += 1; return { status: 0, stdout: '{}' }; },
+      });
+      assert.equal(standby.getHealth().paused, true, `${nonOpenAiMode} paused standby must report paused=true`);
+      assert.equal(standby.getHealth().healthy, false);
+      await standby.stop();
+    }
+    assert.equal(nonOpenAiSpawns, 0, 'paused tailscale and cloudflare supervisors must never spawn binaries');
+    fs.rmSync(pausedDir, { recursive: true, force: true });
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+    fs.rmSync(localAppData, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 });

@@ -1846,6 +1846,83 @@ await scenario('Verified top-frame documentId allows same-origin SPA pushState s
   assert.equal((await h.message({ type: 'DIALOG_EXCEPTION', kind: 'oauth-popup' }, obsSpaSender)).ok, false);
   await h.message({ type: 'PAUSE' });
 });
+
+await scenario('Bridge v5.0.0 self-heal codes, incident exclusion, badge priority, epoch fence, and CLEAR_DATA cleanup hold',async()=>{
+  // 1. writerHarness logEvent accepts all 6 bridge-* codes
+  const wh = writerHarness();
+  for (const code of ['bridge-healthy', 'bridge-degraded', 'bridge-unreachable', 'bridge-repaired', 'bridge-repair-failed', 'bridge-paused']) {
+    await wh.write('bridge-heal', `msg-${code}`, { code, trigger: 'alarm' });
+  }
+  assert.equal(wh.state.logs.length, 6);
+  for (let i = 0; i < 6; i++) assert.equal(wh.state.logs[i].event, 'bridge-heal');
+
+  // 2. CLEAR_DATA removes acExtToken, acPairCode, acPairCreatedAt, acBridgeHealth, acBridgeLastHealAt and clears ac-bridge-heal alarm
+  const h = await harness({
+    local: {
+      acExtToken: 'ext_tok_test',
+      acPairCode: 'pair_code_test',
+      acPairCreatedAt: 123456,
+      acBridgeHealth: { state: 'ok', checkedAt: 123456 },
+      acBridgeLastHealAt: 123456,
+    },
+    alarms: [['ac-bridge-heal', { name: 'ac-bridge-heal', periodInMinutes: 5 }]],
+  });
+  await h.message({ type: 'CLEAR_DATA' });
+  const cleared = await h.chrome.storage.local.get(['acExtToken', 'acPairCode', 'acPairCreatedAt', 'acBridgeHealth', 'acBridgeLastHealAt']);
+  assert.equal(cleared.acExtToken, undefined);
+  assert.equal(cleared.acPairCode, undefined);
+  assert.equal(cleared.acPairCreatedAt, undefined);
+  assert.equal(cleared.acBridgeHealth, undefined);
+  assert.equal(cleared.acBridgeLastHealAt, undefined);
+  assert.equal(await h.chrome.alarms.get('ac-bridge-heal'), undefined);
+
+  // 3. isBridgePayloadReady is strictly boolean and classifyBridgeHealth handles paused/ok/degraded/unreachable
+  const bridgeHelperSrc = backgroundSource.match(/async function applyBridgeStatusBadge\([\s\S]*?(?=\r?\nasync function syncAlarm\()/)?.[0];
+  assert.ok(bridgeHelperSrc, 'Bridge helper block missing in background.js');
+  const badgeCalls = [];
+  const evalCtx = {
+    getJob: async () => evalCtx.mockJob,
+    updateBadge: async j => { badgeCalls.push({ delegatedToJob: j.id }); },
+    chrome: {
+      action: {
+        async setBadgeText(arg) { badgeCalls.push({ text: arg.text }); },
+        async setBadgeBackgroundColor() {},
+      },
+      storage: { local: { async get() { return {}; }, async set() {}, async remove() {} } },
+      permissions: { async contains() { return false; } },
+      alarms: { async clear() {} },
+    },
+    BRIDGE_HOST_PATTERN: 'http://127.0.0.1:39140/*',
+    BRIDGE_ORIGIN: 'http://127.0.0.1:39140',
+    BRIDGE_HEAL_ALARM: 'ac-bridge-heal',
+    BRIDGE_REPAIR_COOLDOWN_MS: 900000,
+    bridgeHealInFlight: false,
+    bridgeClearEpoch: 0,
+    t: s => s,
+    logEvent: async () => {},
+    mockJob: null,
+  };
+  runInNewContext(`${bridgeHelperSrc}\nthis.fns = { applyBridgeStatusBadge, isBridgePayloadReady, classifyBridgeHealth };`, evalCtx);
+  const { applyBridgeStatusBadge, isBridgePayloadReady, classifyBridgeHealth } = evalCtx.fns;
+  assert.strictEqual(isBridgePayloadReady({ ok: true, security: { paused: true }, tunnelHealth: { ready: true }, officialProfile: { valid: true }, tunnelMode: 'openai' }), false);
+  assert.strictEqual(isBridgePayloadReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: false }, tunnelHealth: { ready: true } }), false);
+  assert.strictEqual(isBridgePayloadReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: true }, tunnelHealth: { ready: true } }), true);
+  assert.equal(classifyBridgeHealth({ ok: true, security: { paused: true } }), 'paused');
+  assert.equal(classifyBridgeHealth(null), 'unreachable');
+
+  // Active scheduler job badge always wins over degraded bridge alert
+  evalCtx.mockJob = { id: 'job-active', enabled: true };
+  await applyBridgeStatusBadge('degraded');
+  assert.deepEqual(badgeCalls[0], { delegatedToJob: 'job-active' });
+  evalCtx.mockJob = null;
+  await applyBridgeStatusBadge('degraded');
+  assert.deepEqual(badgeCalls[1], { text: '!' });
+  await applyBridgeStatusBadge('paused');
+  assert.deepEqual(badgeCalls[2], { text: '' });
+
+  // 4. persistIncidentLogAndStats excludes routine bridge-healthy and bridge-paused from incidentLogs
+  assert.match(backgroundSource, /!\['sent', 'manual-sent'\]\.includes\(event\)[\s\S]*diagnostic\?\.code === 'bridge-healthy'[\s\S]*diagnostic\?\.code === 'bridge-paused'/);
+});
 const failed=results.filter(x=>x.status==='FAIL').length;
 console.log(`RESULT ${results.length-failed}/${results.length} passed`);
 process.exitCode=failed?1:0;

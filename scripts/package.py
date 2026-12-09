@@ -53,7 +53,7 @@ CWS_PURE_RUNTIME_FILES = (
     "LICENSE", "CHANGELOG.md", "PRIVACY.md", "VALIDATION.md", "ALTERNATIVES.md", "CONTRIBUTING.md",
     "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-128.png",
 )
-CWS_PURE_STRIP_FILES = ("popup.html", "popup.js", "background.js", "activity-export.js")
+CWS_PURE_STRIP_FILES = ("background.js", "activity-export.js")
 CWS_PURE_BANNED_CODE_TOKENS = (
     b"nativeMessaging",
     b"connectNative",

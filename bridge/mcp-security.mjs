@@ -65,11 +65,11 @@ const SENSITIVE_PATH_PATTERNS = [
   /(?:^|[\\/])\.git-credentials$/i,
   /(?:^|[\\/])google[\\/]chrome[\\/]user data[\\/].*[\\/](?:login data|cookies|local state)$/i,
   /(?:^|[\\/])microsoft[\\/]edge[\\/]user data[\\/].*[\\/](?:login data|cookies|local state)$/i,
-  /(?:^|[\\/])agentcontinuebridge[\\/](?:oauth-state\.json|operator-pin\.txt|bearer-token\.txt|cloudflared-token\.txt|worker-relay-secret\.txt|local-control-token\.txt|extension-tokens\.json|extension-pairing\.json|secrets[\\/].+)$/i,
+  /(?:^|[\\/])agentcontinuebridge[\\/](?:oauth-state\.json|operator-pin\.txt|bearer-token\.txt|cloudflared-token\.txt|worker-relay-secret\.txt|local-control-token\.txt|extension-tokens\.json|extension-pairing\.json|bridge-events\.jsonl|audit\.jsonl|secrets[\\/].+)$/i,
 ];
 
 const SENSITIVE_SHELL_PATTERNS = [
-  /agentcontinuebridge[\\/](?:oauth-state\.json|operator-pin\.txt|bearer-token\.txt|cloudflared-token\.txt|worker-relay-secret\.txt|local-control-token\.txt|extension-tokens\.json|extension-pairing\.json|secrets[\\/])/i,
+  /agentcontinuebridge[\\/](?:oauth-state\.json|operator-pin\.txt|bearer-token\.txt|cloudflared-token\.txt|worker-relay-secret\.txt|local-control-token\.txt|extension-tokens\.json|extension-pairing\.json|bridge-events\.jsonl|audit\.jsonl|secrets[\\/])/i,
   /google[\\/]chrome[\\/]user data[\\/].*[\\/](?:login data|cookies)/i,
   /microsoft[\\/]edge[\\/]user data[\\/].*[\\/](?:login data|cookies)/i,
 ];
@@ -115,14 +115,24 @@ function isWithinRoot(candidate, root, platform) {
   return normCandidate.startsWith(prefix);
 }
 
-function sanitizeAuditString(value, maxLen = 160) {
-  if (typeof value !== 'string') return '';
-  const redacted = value
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, 'Bearer [REDACTED]')
+export function sanitizeAuditString(value, maxLen = 160) {
+  if (value === null || value === undefined) return '';
+  const text = typeof value === 'string'
+    ? value
+    : (value instanceof Error ? (value.message || String(value)) : String(value));
+  if (!text) return '';
+  const redacted = text
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [REDACTED]')
     .replace(/\b(?:acb|ac_at|ac_rt)_[A-Za-z0-9._-]{6,}/gi, '[REDACTED]')
     .replace(/(?:sk-[a-zA-Z0-9_-]{8,}|ghp_[a-zA-Z0-9]{10,}|eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)/g, '[REDACTED]')
+    .replace(/(\$env:AC_PAIR\s*=\s*['"])[^'"]{4,}(['"])/gi, '$1[REDACTED]$2')
+    .replace(/(-(?!-)(?:PairCode)\s+['"]?)[^\s'"]{4,}(['"]?)/gi, '$1[REDACTED]$2')
+    .replace(/(--(?:cloudflare-)?token(?:=|\s+)['"]?)[^\s'"]{4,}(['"]?)/gi, '$1[REDACTED]$2')
+    .replace(/((?:AC_PAIR|x-bridge-local-token|x-agent-continue-ext-token|authorization|apiKey|api_key|openai_admin_key|control_plane_api_key|cloudflareToken|backupCloudflareToken|cloudflared_token|relaySecret|relay_secret|client_secret|refresh_token|access_token|staticBearerToken|localControlToken|operatorPin|pairCode|pin)\s*["']?\s*[:=]\s*["']?)([^\s"',;}{]+)(["']?)/gi, '$1[REDACTED]$3')
+    .replace(/\b([A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})\b/g, '[REDACTED]')
+    .replace(/\b[a-f0-9]{48,64}\b/gi, '[REDACTED]')
     .replace(/([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]+)@/gi, '$1[REDACTED]@')
-    .replace(/([?&](?:token|access_token|refresh_token|api_key|key|code|secret|auth)=)[^&\s#]+/gi, '$1[REDACTED]')
+    .replace(/([?&](?:token|access_token|refresh_token|api_key|key|code|secret|auth|pin)=)[^&\s#]+/gi, '$1[REDACTED]')
     .replace(/[\r\n\t]+/g, ' ')
     .trim();
   return redacted.length > maxLen ? redacted.slice(0, maxLen) + '...' : redacted;

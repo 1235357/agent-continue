@@ -36,3 +36,4 @@ jobs:
       - run: python3 scripts/package.py --firefox
       - run: python3 scripts/package.py --cws-pure
       - run: xvfb-run -a env TEST_HEADED=1 node --test tests/cws-pure-tests.mjs
+      - run: xvfb-run -a env TEST_HEADED=1 node --test tests/connect-page-tests.mjs
