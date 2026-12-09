@@ -599,7 +599,7 @@ async function refreshBridgeSummaryAndLogs() {
     const cachedHealth = stored?.acBridgeHealth && typeof stored.acBridgeHealth === 'object' ? stored.acBridgeHealth : null;
     let permitted = false;
     try {
-      permitted = (await chrome.permissions?.contains?.({ origins: [getDeclaredBridgeHostPattern()] })) === true;
+      permitted = (await chrome.permissions?.contains?.({ origins: [BRIDGE_HOST_PATTERN_POPUP] })) === true;
     } catch {
       permitted = false;
     }
