@@ -1178,6 +1178,31 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
     assert.ok(logText.includes('Agent Continue Bridge bootstrap starting'), 'install.log missing start header');
     assert.ok(logText.includes('Bootstrap completed successfully.'), 'install.log missing completion line');
     assert.ok(!logText.includes(pairSecret), 'install.log must NEVER expose raw AC_PAIR secret');
+
+    // Verify Win+R pre-download failure catch pattern (''+$_|tee ~\ac.log) captures error without exposing AC_PAIR
+    const fakeHome = makeTempDir('ac-winr-home-');
+    try {
+      const deadUrl = 'http://127.0.0.1:9/install-bridge.ps1';
+      const failCmd = `try{$env:AC_PAIR='${pairSecret}';irm ${deadUrl}|iex}catch{''+$_|tee ~\\ac.log;exit 1}`;
+      let failedExit = false;
+      try {
+        await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-c', failCmd], {
+          env: { ...process.env, USERPROFILE: fakeHome, HOME: fakeHome },
+          encoding: 'utf8',
+          timeout: 15_000,
+        });
+      } catch {
+        failedExit = true;
+      }
+      assert.equal(failedExit, true, 'dead URL invocation must fail');
+      const acLogPath = path.join(fakeHome, 'ac.log');
+      assert.ok(fs.existsSync(acLogPath), 'Win+R catch must persist error to ~\\ac.log');
+      const acLog = fs.readFileSync(acLogPath, 'utf8');
+      assert.ok(acLog.trim().length > 0, '~\\ac.log must contain the error message');
+      assert.equal(acLog.includes(pairSecret), false, '~\\ac.log must NEVER leak raw AC_PAIR secret');
+    } finally {
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+    }
   } finally {
     await new Promise(resolve => (server ? server.close(resolve) : resolve()));
     fs.rmSync(tmpRoot, { recursive: true, force: true });

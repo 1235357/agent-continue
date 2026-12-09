@@ -85,6 +85,7 @@ if (-not $nodeExe -and (Test-NodeBinaryVersion "$env:ProgramFiles\nodejs\node.ex
 
 if (-not $nodeExe) {
   Write-Host 'Node.js >= 20 not detected; downloading portable Node.js LTS (no admin prompt required)...'
+  Write-BridgeInstallLog 'Node.js >= 22 not found locally; attempting portable Node.js LTS download.'
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $portableStage = Join-Path ([IO.Path]::GetTempPath()) ("ac-node-portable-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   try {
@@ -117,8 +118,10 @@ if (-not $nodeExe) {
     if (Test-NodeBinaryVersion $candidateExe) {
       $nodeExe = $candidateExe
       Write-Host "Installed portable Node.js $ver ($archSlug) at $nodeExe (SHA-256 verified)."
+      Write-BridgeInstallLog "Installed portable Node.js $ver ($archSlug) at $nodeExe (SHA-256 verified)."
     }
   } catch {
+    Write-BridgeInstallLog ("Portable Node.js LTS install failed: " + $_.Exception.Message) 'WARN'
     Write-Warning ("Portable Node.js LTS install failed ({0}); falling back to winget..." -f $_.Exception.Message)
   } finally {
     Remove-Item -LiteralPath $portableStage -Recurse -Force -ErrorAction SilentlyContinue
@@ -129,11 +132,18 @@ if (-not $nodeExe) {
   $wingetCmd = Get-Command winget.exe -ErrorAction SilentlyContinue
   if ($wingetCmd) {
     Write-Host 'Installing OpenJS.NodeJS.LTS via winget...'
-    & $wingetCmd.Source install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements --silent | Out-Null
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-    $pathNode = Get-Command node.exe -ErrorAction SilentlyContinue
-    if ($pathNode -and (Test-NodeBinaryVersion $pathNode.Source)) { $nodeExe = $pathNode.Source }
-    elseif (Test-NodeBinaryVersion "$env:ProgramFiles\nodejs\node.exe") { $nodeExe = "$env:ProgramFiles\nodejs\node.exe" }
+    Write-BridgeInstallLog 'Attempting winget install OpenJS.NodeJS.LTS.'
+    try {
+      & $wingetCmd.Source install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements --silent | Out-Null
+      $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+      $pathNode = Get-Command node.exe -ErrorAction SilentlyContinue
+      if ($pathNode -and (Test-NodeBinaryVersion $pathNode.Source)) { $nodeExe = $pathNode.Source }
+      elseif (Test-NodeBinaryVersion "$env:ProgramFiles\nodejs\node.exe") { $nodeExe = "$env:ProgramFiles\nodejs\node.exe" }
+    } catch {
+      Write-BridgeInstallLog ("winget Node.js LTS install failed: " + $_.Exception.Message) 'WARN'
+    }
+  } else {
+    Write-BridgeInstallLog 'winget.exe not available for Node.js LTS fallback.' 'WARN'
   }
 }
 if (-not $nodeExe) {
@@ -320,7 +330,22 @@ if (-not $NoStart) {
     $syntaxOut = ''
     try { $syntaxOut = (& $nodeExe --check $cliEntry 2>&1 | Out-String).Trim() } catch { $syntaxOut = $_.Exception.Message }
     Write-BridgeInstallLog "Daemon failed to respond on /readyz within 12s. node --check output: $syntaxOut" 'ERROR'
-    throw "Windows Bridge daemon failed to listen on http://127.0.0.1:$Port/readyz within 12s. Check $installLogPath"
+    $daemonLogPath = Join-Path $InstallDir 'daemon.log'
+    $lastDaemonLine = ''
+    if (Test-Path -LiteralPath $daemonLogPath) {
+      try {
+        $tailLines = @(Get-Content -LiteralPath $daemonLogPath -Tail 15 -ErrorAction SilentlyContinue)
+        foreach ($dl in $tailLines) {
+          $cleanLine = ($dl -replace '(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}', '$1 [REDACTED]' -replace 'sk-[a-zA-Z0-9_-]{8,}', '[REDACTED]').Trim()
+          if ($cleanLine) {
+            Write-BridgeInstallLog "daemon.log> $cleanLine" 'ERROR'
+            $lastDaemonLine = $cleanLine
+          }
+        }
+      } catch { }
+    }
+    $extraDetail = if ($lastDaemonLine) { " Last daemon log: $lastDaemonLine" } elseif ($syntaxOut) { " Check output: $syntaxOut" } else { '' }
+    throw "Windows Bridge daemon failed to listen on http://127.0.0.1:$Port/readyz within 12s.$extraDetail Check $installLogPath"
   }
   Write-BridgeInstallLog "Bridge /readyz healthy on port $Port (mode=$($ready.tunnelMode))"
 

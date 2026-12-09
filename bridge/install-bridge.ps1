@@ -2,7 +2,7 @@
 .SYNOPSIS
   Zero-Git One-Line Bootstrapper for Agent Continue Windows Bridge.
 .EXAMPLE
-  powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;irm https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1|iex}catch{$_;pause}"
+  powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;irm https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1|iex}catch{''+$_|tee ~\ac.log;pause}"
 #>
 & {
   param(
@@ -52,7 +52,13 @@
   }
 
   Write-StepLog "=== Agent Continue Bridge bootstrap starting (PS $($PSVersionTable.PSVersion), Arch=$($env:PROCESSOR_ARCHITECTURE)) ==="
-  Write-StepLog "InstallDir=$InstallDir Mode=$Mode Port=$Port HasPairCode=$($effectivePairCode.Length -ge 16)"
+  Write-StepLog "InstallDir=$InstallDir Mode=$Mode Port=$Port PairFlag=$($effectivePairCode.Length -ge 16) TLS=$([Net.ServicePointManager]::SecurityProtocol)"
+  try {
+    $proxyUri = [System.Net.WebRequest]::DefaultWebProxy.GetProxy([Uri]'https://github.com')
+    if ($proxyUri -and $proxyUri.Host -and $proxyUri.Host -ne 'github.com') {
+      Write-StepLog "SystemProxy=$($proxyUri.Scheme)://$($proxyUri.Host):$($proxyUri.Port)"
+    }
+  } catch { }
 
   $repo = '1235357/agent-continue'
   $base = if ($env:AC_TEST_BASE_URL -and $env:AC_TEST_BASE_URL -match '^http://127\.0\.0\.1:\d{2,5}$') {
@@ -135,8 +141,12 @@
     }
   } catch {
     $errMsg = $_.Exception.Message
+    $innerMsg = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { '' }
     $stackText = ($_.ScriptStackTrace | Out-String).Trim()
     Write-StepLog "FAILED: $errMsg" 'ERROR'
+    if ($innerMsg -and $innerMsg -ne $errMsg) {
+      Write-StepLog "INNER_ERROR: $innerMsg" 'ERROR'
+    }
     if ($stackText) {
       Write-StepLog "STACK: $stackText" 'ERROR'
     }

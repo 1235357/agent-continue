@@ -1881,13 +1881,19 @@ try {
         contentType: 'application/json',
         body: JSON.stringify({
           ok: true,
-          version: '5.0.2',
+          version: '5.2.0',
           tunnelHealth: { ready: true, healthy: true },
           doctor: { ok: true, passed: 3, failed: 0 },
           fleet: { totalProfiles: 1, healthyProfiles: 1 },
           capabilities: { activeTools: 26, paused: false },
           security: { paused: false },
-          events: [{ at: '2026-12-09T01:00:00.000Z', level: 'info', category: 'boot', code: 'boot.verified', message: 'Verified 26-tool tunnel' }],
+          summary: { eventTotal: 2, warnCount: 1, errorCount: 0, auditTotal: 1 },
+          installLog: ['2026-12-09T01:00:00Z [INFO] Bootstrap verified.'],
+          daemonLog: ['2026-12-09T01:00:01Z [WARN] daemon_sample_line'],
+          events: [
+            { at: '2026-12-09T01:00:00.000Z', level: 'info', category: 'boot', code: 'boot.verified', message: 'Verified 26-tool tunnel' },
+            { at: '2026-12-09T01:00:01.000Z', level: 'warn', category: 'heal', code: 'heal.sample_warn', message: 'Sample warning entry' },
+          ],
           audit: [{ at: '2026-12-09T01:00:00.000Z', tool: 'windows_status', outcome: 'ok', summary: 'ok', allowed: true }],
         }),
       }));
@@ -1897,13 +1903,22 @@ try {
       await page.locator('#tab-logs').click();
       await page.waitForFunction(() => document.querySelector('#bridgeLogsBody')?.hidden === false, null, { timeout: 5000 });
       assert.ok((await page.locator('#bridgeEventList').textContent()).includes('boot.verified'));
+      assert.ok((await page.locator('#bridgeSystemLogList').textContent()).includes('daemon_sample_line'));
       assert.ok((await page.locator('#bridgeAuditList').textContent()).includes('windows_status'));
+      await page.locator('#bridgeFilterWarn').click();
+      await page.waitForFunction(() => !(document.querySelector('#bridgeEventList')?.textContent || '').includes('boot.verified'), null, { timeout: 5000 });
+      assert.ok((await page.locator('#bridgeEventList').textContent()).includes('heal.sample_warn'));
+      await page.locator('#bridgeFilterAll').click();
+      await page.evaluate(() => {
+        for (const listener of __uiMock.listeners) listener({ uiTheme: { oldValue: 'system', newValue: 'dark' } }, 'local');
+      });
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
       for (const vp of [{ width: 380, height: 700 }, { width: 1280, height: 820 }]) {
         await page.setViewportSize(vp);
         const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth));
         assert.equal(overflow, 0, `Horizontal overflow on full console v5.0.0 cards at ${vp.width}x${vp.height}: ${overflow}px`);
       }
-      pass('Full console v5.0.0 paired Bridge Logs & Audit render cleanly with 0px overflow at 380x700 and 1280x820.');
+      pass('Full console v5.2.0 paired Bridge Logs, system tail, filters & live uiTheme sync render cleanly with 0px overflow at 380x700 and 1280x820.');
     } finally { await pairedFull.context.close(); }
   }
   {

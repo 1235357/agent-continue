@@ -1196,3 +1196,37 @@ body.full footer { padding: 7px 16px; font-size: 10px; }
   color: var(--ink);
   margin-top: 2px;
 }
+.bridge-log-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+}
+.bridge-filter-pills {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--line);
+}
+.bridge-filter-pill {
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+.bridge-filter-pill:last-child { border-right: 0; }
+.bridge-filter-pill:hover { background: var(--paper-2); color: var(--ink); }
+.bridge-filter-pill.active {
+  background: var(--ink);
+  color: var(--paper);
+}
+.bridge-log-actions {
+  display: flex;
+  gap: 4px;
+}

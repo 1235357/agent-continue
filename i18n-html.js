@@ -200,5 +200,10 @@ export default {
   '未配对': 'Not paired',
   '尚未配对本机连接器。': 'Local connector is not paired yet.',
   '打开一键连接向导完成本机连接器配对后，可在此实时查看自愈事件、Doctor 体检与 MCP 审计日志。': 'Pair the local Windows connector in the setup wizard to view live auto-heal events, Doctor checks, and MCP audit logs here.',
+  '本机连接器日志筛选': 'Local connector log filter',
+  '全部事件': 'All events',
+  '仅告警/错误': 'Warn / Error',
+  '复制诊断': 'Copy summary',
+  '安装与守护进程日志': 'Install & daemon logs',
   '最近 MCP 工具审计记录': 'Recent MCP tool audit entries',
 };

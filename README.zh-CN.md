@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.1.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">版本下载 (v5.2.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -34,9 +34,9 @@
 ---
 
 > [!TIP]
-> **v5.1.0 — 接入 `op7418/dsh-guizang-design` 瑞士国际主义设计系统（浅/深双色同步 + 克制排版 + 去 AI 味文案）：**
-> 1. **统一瑞士视觉规范与 APCA 对比度校验**：扩展弹窗（`650×585`）、完整控制台（`popup.html?view=full`）、3 步接入向导（`connect.html`）、支持页（`support.html`）、本机 Windows 控制台（`/ui`）与 OAuth 2.1 授权页全部改用瑞士纸白（`#fafaf8` / `#f0f0ee`）与石墨黑（`#1b1b1a` / `#111110`）、克莱因蓝单一强调色（`#002FA7` / `#adc2ff`）、直角细线栏位、等宽方括号标签及本地离线字体栈，去掉渐变、发光与多余圆角。
-> 2. **保留原有功能与安全边界**：同步增加 `connect.html` 与 `/ui` 浅深主题切换、保留 3 步一键打通、后台静默自愈、多账号守护、非提权约束及 `--cws-pure` 零 `nativeMessaging` 合规架构。
+> **v5.2.0 — 全链路诊断日志闭环 + `op7418/dsh-guizang-design` 瑞士国际主义 UI 统一版：**
+> 1. **新电脑零盲区排错日志闭环**：`Win+R` 下载前失败自动写入 `~\ac.log` 并 `pause` 驻留（不泄露配对码）、`install.log` 补充 TLS/代理/Node 下载回退细节、新增自动脱敏与滚动截断的 `daemon.log` 与托盘 `tray.log`、`/ext/logs` 与 `/api/logs` 返回运行态与级别过滤、`connect.html` 离线探针时间线与搜索筛选、弹窗实时主题同步与连接器日志导出，以及 `windows-bridge-cli logs`。
+> 2. **完整继承 v5.1.0 瑞士视觉体系与安全边界**：全站瑞士纸白/黑曜石石墨双色、克莱因蓝强调色、直角发丝线栏位与全离线字体栈，保留 3 步一键打通、后台静默自愈、多账号守护及 `--cws-pure` 零 `nativeMessaging` 合规架构。
 
 ---
 
@@ -90,7 +90,7 @@ flowchart LR
 
 | 核心能力 | Product A · 商店纯净版 | Product B · 独立 Windows 守护桥 | GitHub 完整扩展版 |
 | --- | :---: | :---: | :---: |
-| **交付产物** | `agent-continue-5.1.0.zip`（Chrome / Edge / Firefox 三端统一解压安装） | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.1.0.zip` |
+| **交付产物** | `agent-continue-5.2.0.zip`（Chrome / Edge / Firefox 三端统一解压安装） | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.2.0.zip` |
 | **ChatGPT / Your Dot / 按需 Gemini & Claude 定时续发** | ✅ | — *(系统后台服务)* | ✅ |
 | **本地 PDF / DOCX / Markdown / HTML 导入** | ✅ | — | ✅ |
 | **`nativeMessaging` 权限** | ❌ 无 *(商店纯净合规)* | ❌ 无 *(不依赖浏览器)* | 可选 |
@@ -113,7 +113,7 @@ flowchart LR
 3. **在 AI 助手完成连接** — 默认保留在 **ChatGPT / Dot**（开发者模式 → Create → Tunnel 保存即可），也可切换到 **Google Gemini**（Connectors → + Custom → Connect to an MCP server，Additional settings 留空直接 Next 并输入 Operator PIN）、**Anthropic Claude** 或 **DeepSeek · Kimi · GLM · MiniMax**（CLI/API/Agent 客户端 `mcpServers` Bearer JSON 配置；其网页版聊天框通常不提供自定义远程 MCP 弹窗）。详见 [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md)。
 
 ### 1. 安装定时续发扩展（Chrome / Edge）
-- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载唯一统一的开发者解压安装包 `agent-continue-5.1.0.zip`（同时兼容 Chrome、Edge 与 Firefox），搭配其余 3 个守护桥引导文件（`agent-continue-windows-bridge.zip`、`install-bridge.ps1`、`SHA256SUMS`）即可开箱即用。
+- 直接前往 **[Chrome 应用商店](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)** 一键安装，或在 **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** 下载唯一统一的开发者解压安装包 `agent-continue-5.2.0.zip`（同时兼容 Chrome、Edge 与 Firefox），搭配其余 3 个守护桥引导文件（`agent-continue-windows-bridge.zip`、`install-bridge.ps1`、`SHA256SUMS`）即可开箱即用。
 - 打开任意 `chatgpt.com` 对话或 Your Dot 标签页（或点击控制台 / `connect.html` 授权访问 Google Gemini 与 Claude 后绑定已有 `/app/<id>` 或 `/chat/<id>` 会话），输入提示词或导入本地文档，绑定目标即可后台运行；随时按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd> 暂停。
 
 ### 2. 全新 Windows 电脑免 Git 一行直装（默认 OpenAI 官方托管）

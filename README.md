@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.1.0)</a> ·
+  <a href="https://github.com/1235357/agent-continue/releases/latest">Downloads (v5.2.0)</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md">Assistants Guide</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
   <a href="https://github.com/1235357/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
@@ -34,8 +34,8 @@
 ---
 
 > [!TIP]
-> **v5.1.0 — Swiss International UI System (`op7418/dsh-guizang-design`), Synced Light/Dark Themes & Humanized Copy across Popup, `connect.html`, `support.html`, and Bridge `/ui`:**
-> Building on **v5.0.2** (unified 3-step `connect.html`, silent background auto-heal, fail-closed profile SHA sync, and `Win+R` install resilience), **v5.1.0** refactors all user-facing screens onto a unified Swiss International software UI: Swiss Paper (`#fafaf8` / `#f0f0ee`) & Obsidian Graphite (`#1b1b1a` / `#111110`), International Klein Blue (`#002FA7` / `#adc2ff`), `0px` architectural corners, APCA/WCAG-verified contrast, CJK typography rules, synced `#themeToggle` in `connect.html` & `/ui`, and concise humanized UI copy with zero `--cws-pure` CSP regressions.
+> **v5.2.0 — End-to-End Diagnostic Logging & Unified Swiss International UI System (`op7418/dsh-guizang-design`):**
+> Building on **v5.1.0** (full Swiss Paper/Graphite UI across Popup, `connect.html`, `support.html`, `/ui`, and OAuth 2.1), **v5.2.0** completes full-chain sanitized diagnostics: pre-download `Win+R` failure capture (`~\ac.log`), TLS/proxy & portable-Node install logging (`install.log`), bounded sanitized `daemon.log` & `tray.log`, `/ext/logs` & `/api/logs` runtime telemetry + level/category filtering, offline-capable `connect.html` probe timeline & MD/JSON export, Popup filter pills + theme sync, and `windows-bridge-cli logs`.
 
 ---
 
@@ -89,7 +89,7 @@ flowchart LR
 
 | Capability | Product A · Chrome Web Store Pure | Product B · Standalone Windows Bridge | GitHub Full Edition |
 | --- | :---: | :---: | :---: |
-| **Target Package** | `agent-continue-5.1.0.zip` (Unified Chrome / Edge / Firefox Load Unpacked) | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.1.0.zip` |
+| **Target Package** | `agent-continue-5.2.0.zip` (Unified Chrome / Edge / Firefox Load Unpacked) | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.2.0.zip` |
 | **ChatGPT, Your Dot & Optional Gemini/Claude Scheduler** | ✅ | — *(OS Daemon)* | ✅ |
 | **Local PDF / DOCX / Markdown / HTML Import** | ✅ | — | ✅ |
 | **`nativeMessaging` Permission** | ❌ Zero *(CWS Pure)* | ❌ Zero *(No Browser Needed)* | Optional |
@@ -112,7 +112,7 @@ Open **Agent Continue** in Chrome or Edge (fresh installs open [`connect.html`](
 3. **Connect Your AI Assistant** — stay on **ChatGPT / Dot** (`Open ChatGPT Connector Settings` → `Developer mode` → `Create` → `Tunnel`), or switch to **Google Gemini** (`Connectors` → `+ Custom` → `Connect to an MCP server`, leave Additional settings empty, enter Operator PIN), **Anthropic Claude**, or **DeepSeek · Kimi · GLM · MiniMax** (CLI/API/agent `mcpServers` Bearer config; consumer web chats do not universally expose custom remote MCP dialogs). See [`docs/ASSISTANTS.md`](https://github.com/1235357/agent-continue/blob/main/docs/ASSISTANTS.md).
 
 ### 1. Install the Scheduler Extension (Chrome / Edge)
-- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download the unified developer Load Unpacked package `agent-continue-5.1.0.zip` (Chrome, Edge, and Firefox) from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** — GitHub Releases ships only this unified extension archive plus the 3 Windows Bridge bootstrap assets (`agent-continue-windows-bridge.zip`, `install-bridge.ps1`, `SHA256SUMS`).
+- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download the unified developer Load Unpacked package `agent-continue-5.2.0.zip` (Chrome, Edge, and Firefox) from **[GitHub Releases](https://github.com/1235357/agent-continue/releases/latest)** — GitHub Releases ships only this unified extension archive plus the 3 Windows Bridge bootstrap assets (`agent-continue-windows-bridge.zip`, `install-bridge.ps1`, `SHA256SUMS`).
 - Open any ChatGPT or Your Dot tab on `chatgpt.com` (or click **Grant Gemini / Claude access** in the extension to bind existing `/app/<id>` or `/chat/<id>` conversations), enter a prompt (or import local PDF/DOCX/MD), bind the target, and start. Pause anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd>.
 
 ### 2. Zero-Git One-Command Windows + OpenSSH MCP Bridge (OpenAI Official Default)

@@ -6,6 +6,31 @@
 $ErrorActionPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+$script:trayLogPath = Join-Path $DataDir 'tray.log'
+$script:lastTrayStateKey = ''
+
+function Write-TrayLog {
+  param(
+    [string]$Message,
+    [string]$Level = 'INFO'
+  )
+  try {
+    if (-not (Test-Path -LiteralPath $DataDir)) {
+      New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
+    }
+    if (Test-Path -LiteralPath $script:trayLogPath) {
+      $info = Get-Item -LiteralPath $script:trayLogPath -ErrorAction SilentlyContinue
+      if ($info -and $info.Length -gt 65536) {
+        $tail = @(Get-Content -LiteralPath $script:trayLogPath -Tail 150 -ErrorAction SilentlyContinue)
+        [System.IO.File]::WriteAllText($script:trayLogPath, ($tail -join [Environment]::NewLine) + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+      }
+    }
+    $cleanMsg = ($Message -replace '(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}', '$1 [REDACTED]' -replace '[\r\n]+', ' ').Trim()
+    $line = "$([DateTimeOffset]::Now.ToString('yyyy-MM-ddTHH:mm:ss.fffK')) [$Level] $cleanMsg"
+    [System.IO.File]::AppendAllText($script:trayLogPath, $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+  } catch { }
+}
+Write-TrayLog "Tray started (Port=$Port, PID=$PID)"
 
 function Get-LocalToken {
   $tokenFile = Join-Path $DataDir 'local-control-token.txt'
@@ -22,6 +47,9 @@ function Invoke-BridgeApi {
   try {
     return Invoke-RestMethod -Method $Method -Uri ("http://127.0.0.1:$Port$Path") -Headers @{ 'X-Bridge-Local-Token' = $token } -TimeoutSec 3
   } catch {
+    if ($Method -ne 'GET') {
+      Write-TrayLog "API $Method $Path failed: $($_.Exception.Message)" 'WARN'
+    }
     return $null
   }
 }
@@ -85,6 +113,10 @@ function Update-TrayState {
     $tray.Text = 'Agent Continue Bridge: Offline'
     $statusItem.Text = 'Status: Offline (daemon not reachable)'
     $pauseItem.Enabled = $false
+    if ($script:lastTrayStateKey -ne 'offline') {
+      $script:lastTrayStateKey = 'offline'
+      Write-TrayLog "State transitioned to offline (Port=$Port)" 'WARN'
+    }
     return
   }
   $pauseItem.Enabled = $true
@@ -93,12 +125,22 @@ function Update-TrayState {
     $tray.Text = 'Agent Continue Bridge: Paused'
     $statusItem.Text = "Status: Paused (Kill Switch) | $($st.tunnelMode)"
     $pauseItem.Text = 'Resume Remote Access'
+    $nextKey = "paused:$($st.tunnelMode)"
+    if ($script:lastTrayStateKey -ne $nextKey) {
+      $script:lastTrayStateKey = $nextKey
+      Write-TrayLog "State transitioned to paused (mode=$($st.tunnelMode))" 'WARN'
+    }
   } else {
     $tray.Icon = $iconGreen
     $toolCount = if ($st.capabilities -and $null -ne $st.capabilities.activeTools) { $st.capabilities.activeTools } else { 26 }
     $tray.Text = "Agent Continue Bridge: Online ($($st.tunnelMode))"
     $statusItem.Text = "Status: Online · $toolCount Tools | $($st.tunnelMode)"
     $pauseItem.Text = 'Pause Remote Access (Kill Switch)'
+    $nextKey = "online:$($st.tunnelMode):$toolCount"
+    if ($script:lastTrayStateKey -ne $nextKey) {
+      $script:lastTrayStateKey = $nextKey
+      Write-TrayLog "State transitioned to online (mode=$($st.tunnelMode), tools=$toolCount)"
+    }
   }
 }
 
@@ -124,14 +166,17 @@ $copyPromptItem.Add_Click({
 })
 $pauseItem.Add_Click({
   if ($script:lastStatus -and $script:lastStatus.security.paused -eq $true) {
+    Write-TrayLog 'User clicked Resume Remote Access in tray.'
     [void](Invoke-BridgeApi -Method 'POST' -Path '/api/resume')
   } else {
+    Write-TrayLog 'User clicked Pause Remote Access (Kill Switch) in tray.' 'WARN'
     [void](Invoke-BridgeApi -Method 'POST' -Path '/api/pause')
   }
   Update-TrayState
 })
 $openDirItem.Add_Click({ Start-Process explorer.exe -ArgumentList $DataDir })
 $exitItem.Add_Click({
+  Write-TrayLog 'Tray exited by user.'
   $tray.Visible = $false
   $tray.Dispose()
   [System.Windows.Forms.Application]::Exit()

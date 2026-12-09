@@ -65,11 +65,11 @@ const SENSITIVE_PATH_PATTERNS = [
   /(?:^|[\\/])\.git-credentials$/i,
   /(?:^|[\\/])google[\\/]chrome[\\/]user data[\\/].*[\\/](?:login data|cookies|local state)$/i,
   /(?:^|[\\/])microsoft[\\/]edge[\\/]user data[\\/].*[\\/](?:login data|cookies|local state)$/i,
-  /(?:^|[\\/])agentcontinuebridge[\\/](?:oauth-state\.json|operator-pin\.txt|bearer-token\.txt|cloudflared-token\.txt|worker-relay-secret\.txt|local-control-token\.txt|extension-tokens\.json|extension-pairing\.json|bridge-events\.jsonl|audit\.jsonl|secrets[\\/].+)$/i,
+  /(?:^|[\\/])agentcontinuebridge[\\/](?:oauth-state\.json|operator-pin\.txt|bearer-token\.txt|cloudflared-token\.txt|worker-relay-secret\.txt|local-control-token\.txt|extension-tokens\.json|extension-pairing\.json|bridge-events\.jsonl|audit\.jsonl|daemon\.log|tray\.log|secrets[\\/].+)$/i,
 ];
 
 const SENSITIVE_SHELL_PATTERNS = [
-  /agentcontinuebridge[\\/](?:oauth-state\.json|operator-pin\.txt|bearer-token\.txt|cloudflared-token\.txt|worker-relay-secret\.txt|local-control-token\.txt|extension-tokens\.json|extension-pairing\.json|bridge-events\.jsonl|audit\.jsonl|secrets[\\/])/i,
+  /agentcontinuebridge[\\/](?:oauth-state\.json|operator-pin\.txt|bearer-token\.txt|cloudflared-token\.txt|worker-relay-secret\.txt|local-control-token\.txt|extension-tokens\.json|extension-pairing\.json|bridge-events\.jsonl|audit\.jsonl|daemon\.log|tray\.log|secrets[\\/])/i,
   /google[\\/]chrome[\\/]user data[\\/].*[\\/](?:login data|cookies)/i,
   /microsoft[\\/]edge[\\/]user data[\\/].*[\\/](?:login data|cookies)/i,
 ];

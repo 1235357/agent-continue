@@ -384,11 +384,20 @@
       </summary>
       <div class="diag-body">
         <div class="diag-toolbar">
-          <span id="diagSummaryLine" class="muted-hint">展开后加载最新后台日志；导出文件仅保留非敏感状态。</span>
+          <span id="diagSummaryLine" class="muted-hint">展开后加载最新后台日志（离线状态仍可查看本页探针并导出诊断）；导出文件仅保留非敏感状态。</span>
           <div class="cta-row">
+            <button id="copyDiagSummaryBtn" type="button" class="secondary-btn small">复制诊断摘要 (MD)</button>
             <button id="refreshDiagLogsBtn" type="button" class="secondary-btn small">刷新日志</button>
             <button id="exportDiagLogsBtn" type="button" class="secondary-btn small">导出非敏感诊断 JSON</button>
           </div>
+        </div>
+        <div class="diag-filter-row">
+          <div class="filter-pills" role="group" aria-label="日志筛选">
+            <button id="diagFilterAll" type="button" class="filter-pill active">全部日志</button>
+            <button id="diagFilterWarn" type="button" class="filter-pill">仅告警与错误</button>
+            <button id="diagFilterSystem" type="button" class="filter-pill">安装与守护进程</button>
+          </div>
+          <input id="diagSearchInput" class="diag-search" type="search" placeholder="筛选事件代码或关键词..." autocomplete="off" spellcheck="false">
         </div>
         <div class="diag-grid">
           <div class="diag-panel">
@@ -401,11 +410,15 @@
             <p id="diagRelaySummary" class="muted-hint"></p>
           </div>
         </div>
-        <div class="diag-panel">
-          <h3 id="diagEventsTitle">后台自愈与桥接事件（最近 100 条）</h3>
+        <div class="diag-panel" id="diagSystemPanel">
+          <h3 id="diagSystemTitle">安装、Win+R 与守护进程日志（ac.log · install.log · daemon.log · 浏览器探针）</h3>
+          <ol id="diagSystemLogList" class="diag-list"></ol>
+        </div>
+        <div class="diag-panel" id="diagEventsPanel">
+          <h3 id="diagEventsTitle">后台自愈与桥接事件（最近 150 条）</h3>
           <ol id="diagEventList" class="diag-list"></ol>
         </div>
-        <div class="diag-panel">
+        <div class="diag-panel" id="diagAuditPanel">
           <h3 id="diagAuditTitle">MCP 工具调用审计</h3>
           <ol id="diagAuditList" class="diag-list"></ol>
         </div>

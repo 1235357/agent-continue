@@ -20,7 +20,7 @@ export function generatePairCode() {
 }
 
 export function buildInstallCommand(pairCode) {
-  return `powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairCode}';irm ${INSTALL_PS1_URL}|iex}catch{$_;pause}"`;
+  return `powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairCode}';irm ${INSTALL_PS1_URL}|iex}catch{''+$_|tee ~\\ac.log;pause}"`;
 }
 
 export function isBridgeStatusReady(status) {
@@ -47,6 +47,22 @@ export function buildBearerMcpSnippet(mcpUrl, bearerToken = '') {
       },
     },
   }, null, 2);
+}
+
+export function sanitizeConnectDiagString(value, maxLen = 180) {
+  if (value === null || value === undefined) return '';
+  const text = String(value);
+  if (!text) return '';
+  const redacted = text
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi, '$1 [REDACTED]')
+    .replace(/(?:sk-[a-zA-Z0-9_-]{8,}|ghp_[a-zA-Z0-9]{10,}|eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)/g, '[REDACTED]')
+    .replace(/(\$env:AC_PAIR\s*=\s*['"])[^'"]{4,}(['"])/gi, '$1[REDACTED]$2')
+    .replace(/((?:AC_PAIR|x-bridge-local-token|x-agent-continue-ext-token|apiKey|pairCode|pin|operatorPin|relaySecret|cloudflareToken)\s*[:=]\s*["']?)([^\s"',;}{]+)(["']?)/gi, '$1[REDACTED]$3')
+    .replace(/\b([A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})\b/g, '[REDACTED]')
+    .replace(/\b[a-f0-9]{48,64}\b/gi, '[REDACTED]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim();
+  return redacted.length > maxLen ? `${redacted.slice(0, maxLen)}...` : redacted;
 }
 
 const I18N = {
@@ -244,23 +260,32 @@ const I18N = {
     manualPairFailedErr: msg => `配对失败：${msg}（请确认配对码在 3 分钟有效期内）`,
     pausedActionBlocked: '当前处于急停暂停状态，请先在下方点击“恢复访问”。',
     diagTitle: '后台运行日志与诊断（Doctor · 多账号队列 · 审计）',
-    diagSummaryLine: '展开后加载最新后台日志；导出文件仅保留非敏感状态。',
+    diagSummaryLine: '展开后加载最新后台日志（离线状态仍可查看本页探针并导出诊断）；导出文件仅保留非敏感状态。',
+    copyDiagSummaryBtn: '复制诊断摘要 (MD)',
     refreshDiagLogsBtn: '刷新日志',
     exportDiagLogsBtn: '导出非敏感诊断 JSON',
+    diagFilterAll: '全部日志',
+    diagFilterWarn: '仅告警与错误',
+    diagFilterSystem: '安装与守护进程',
+    diagSearchPlaceholder: '筛选事件代码或关键词...',
     diagDoctorTitle: '官方 CLI 体检（tunnel-client doctor --json）',
     diagFleetTitle: '多 Profile 平行守护状态',
-    diagEventsTitle: '后台自愈与桥接事件（最近 100 条）',
+    diagSystemTitle: '安装、Win+R 与守护进程日志（ac.log · install.log · daemon.log · 浏览器探针）',
+    diagEventsTitle: '后台自愈与桥接事件（最近 150 条）',
     diagAuditTitle: 'MCP 工具调用审计',
-    diagBadgeUnpaired: '未配对',
+    diagBadgeUnpaired: '离线 / 未配对',
     diagBadgeOk: '健康',
     diagNoDoctor: '尚未运行官方 Doctor 体检。',
     diagNoFleet: '未发现额外独立多账号 Profile。',
-    diagNoEvents: '当前暂无后台自愈或桥接事件。',
+    diagNoSystemLogs: '暂无 install.log / daemon.log / Win+R 错误日志。如刚在全新 Windows 失败，请查看 %USERPROFILE%\\ac.log 或 %LOCALAPPDATA%\\AgentContinueBridge\\install.log。',
+    diagNoEvents: '当前暂无匹配筛选条件的后台事件。',
     diagNoAudit: '当前暂无 MCP 工具审计记录。',
     diagNoRelay: '当前未启用公网 HTTPS 中转 / 备线。',
     diagRefreshedToast: '已刷新后台诊断日志。',
+    diagCopiedSummaryToast: '已复制脱敏诊断摘要（可直接贴给 Dot 或 GitHub Issue）。',
     diagExportedToast: '已导出非敏感诊断 JSON 文件。',
-    diagExportUnavailable: '请先连接并加载日志后再导出诊断文件。',
+    diagExportUnavailable: '暂无可导出的诊断数据。',
+    diagExpectedPathsHint: 'Windows 本机日志位置：%USERPROFILE%\\ac.log · %LOCALAPPDATA%\\AgentContinueBridge\\{install.log, daemon.log, tray.log} · %TEMP%\\agent-continue-install.log',
     stepStatus: { pass: '通过', fixed: '已修复', action_needed: '待输入', warn: '注意', fail: '失败' },
   },
   en: {
@@ -457,23 +482,32 @@ const I18N = {
     manualPairFailedErr: msg => `Pairing failed: ${msg} (ensure the 3-minute code is valid).`,
     pausedActionBlocked: 'Kill Switch is active. Click Resume Access below first.',
     diagTitle: 'Background Logs & Diagnostics (Doctor · Multi-Profile Fleet · Audit)',
-    diagSummaryLine: 'Logs load on demand when opened; exported JSON contains only sanitized telemetry.',
+    diagSummaryLine: 'Loads live daemon telemetry on open (browser probe timeline & JSON export also work offline); sanitized with zero secrets.',
+    copyDiagSummaryBtn: 'Copy Diagnostics (MD)',
     refreshDiagLogsBtn: 'Refresh Logs',
     exportDiagLogsBtn: 'Export Sanitized JSON',
+    diagFilterAll: 'All Logs',
+    diagFilterWarn: 'Warn & Error',
+    diagFilterSystem: 'Install & Daemon',
+    diagSearchPlaceholder: 'Filter event code or keyword...',
     diagDoctorTitle: 'Official CLI Check (tunnel-client doctor --json)',
     diagFleetTitle: 'Multi-Profile Parallel Fleet Status',
-    diagEventsTitle: 'Background Auto-Heal & Bridge Events (latest 100)',
+    diagSystemTitle: 'Install, Win+R & Daemon Logs (ac.log · install.log · daemon.log · Browser Probes)',
+    diagEventsTitle: 'Background Auto-Heal & Bridge Events (latest 150)',
     diagAuditTitle: 'MCP Tool Call Audit',
-    diagBadgeUnpaired: 'Unpaired',
+    diagBadgeUnpaired: 'Offline / Unpaired',
     diagBadgeOk: 'Healthy',
     diagNoDoctor: 'Official doctor has not run yet.',
     diagNoFleet: 'No secondary standalone profiles discovered.',
-    diagNoEvents: 'No background connector or auto-heal events yet.',
+    diagNoSystemLogs: 'No install.log / daemon.log / ac.log lines yet. If Win+R failed on a fresh PC, inspect %USERPROFILE%\\ac.log or %LOCALAPPDATA%\\AgentContinueBridge\\install.log.',
+    diagNoEvents: 'No connector or auto-heal events match the active filter.',
     diagNoAudit: 'No MCP tool audit entries yet.',
     diagNoRelay: 'Public HTTPS relay / backup is disabled.',
     diagRefreshedToast: 'Refreshed background diagnostic logs.',
+    diagCopiedSummaryToast: 'Copied sanitized diagnostic Markdown summary.',
     diagExportedToast: 'Exported sanitized diagnostics JSON.',
-    diagExportUnavailable: 'Connect and load logs before exporting diagnostics.',
+    diagExportUnavailable: 'No diagnostic telemetry available to export.',
+    diagExpectedPathsHint: 'Windows log files: %USERPROFILE%\\ac.log · %LOCALAPPDATA%\\AgentContinueBridge\\{install.log, daemon.log, tray.log} · %TEMP%\\agent-continue-install.log',
     stepStatus: { pass: 'PASS', fixed: 'FIXED', action_needed: 'INPUT', warn: 'WARN', fail: 'FAIL' },
   },
 };
@@ -503,6 +537,11 @@ function initConnectPage() {
   let lastStatus = null;
   let lastHello = null;
   let lastLogsData = null;
+  let probeLog = [];
+  let diagFilterMode = 'all';
+  let diagSearchQuery = '';
+  let lastReachableState = null;
+  let diagPollTimer = null;
   let pollTimer = null;
   let pairingInFlight = false;
   let busy = false;
@@ -571,13 +610,16 @@ function initConnectPage() {
       'revealSecretsBtn', 'hideSecretsBtn', 'lblOperatorPin', 'copyOperatorPinBtn',
       'lblBearerSnippet', 'copyBearerSnippetBtn',
       'scopeTitle', 'scopeDesc', 'badgeScopeShell', 'badgeScopeSsh', 'badgeScopeHeal', 'revokeBtn',
-      'diagTitle', 'diagSummaryLine', 'refreshDiagLogsBtn', 'exportDiagLogsBtn',
-      'diagDoctorTitle', 'diagFleetTitle', 'diagEventsTitle', 'diagAuditTitle',
+      'diagTitle', 'diagSummaryLine', 'copyDiagSummaryBtn', 'refreshDiagLogsBtn', 'exportDiagLogsBtn',
+      'diagFilterAll', 'diagFilterWarn', 'diagFilterSystem',
+      'diagDoctorTitle', 'diagFleetTitle', 'diagSystemTitle', 'diagEventsTitle', 'diagAuditTitle',
     ];
     for (const id of textIds) {
       const el = $(id);
       if (el) el.textContent = t(id);
     }
+    const diagSearchEl = $('diagSearchInput');
+    if (diagSearchEl) diagSearchEl.placeholder = t('diagSearchPlaceholder');
     const pairInput = $('manualPairCodeInput');
     if (pairInput) pairInput.placeholder = t('manualPairPlaceholder');
     for (const id of ['chk1', 'chk2', 'chk3', 'chk4', 'gemChk1', 'gemChk2', 'gemChk3', 'gemChk4', 'cldChk1', 'cldChk2', 'cldChk3', 'cldChk4']) {
@@ -634,8 +676,25 @@ function initConnectPage() {
   async function requestHostPermission() {
     if (!chrome.permissions?.request) return true;
     try {
-      return (await chrome.permissions.request({ origins: [BRIDGE_HOST_PATTERN] })) === true;
+      const granted = (await chrome.permissions.request({ origins: [BRIDGE_HOST_PATTERN] })) === true;
+      void recordProbeEvent(granted ? 'info' : 'warn', granted ? 'host_perm.granted' : 'host_perm.denied', granted ? 'Localhost connector permission granted.' : 'Localhost connector permission denied by operator.');
+      return granted;
     } catch { return false; }
+  }
+
+  async function recordProbeEvent(level, code, message) {
+    const cleanCode = sanitizeConnectDiagString(code, 48) || 'probe';
+    const cleanMsg = sanitizeConnectDiagString(message, 180) || cleanCode;
+    const nowIso = new Date().toISOString();
+    const last = probeLog[probeLog.length - 1];
+    if (last && last.code === cleanCode && last.level === level && (Date.now() - Date.parse(last.at || 0)) < 3000) {
+      return;
+    }
+    probeLog = [...probeLog, { at: nowIso, level: ['info', 'warn', 'error'].includes(level) ? level : 'info', code: cleanCode, message: cleanMsg }].slice(-40);
+    await chrome.storage?.local?.set?.({ acConnectProbeLog: probeLog })?.catch?.(() => undefined);
+    if ($('diagDrawer')?.open) {
+      renderDiagLogs(lastLogsData);
+    }
   }
 
   async function fetchBridge(pathname, { method = 'GET', token = '', body } = {}) {
@@ -762,9 +821,15 @@ function initConnectPage() {
     $('badgeStep1').className = `step-badge ${connected ? 'done' : (showRepairBox ? 'warn' : 'pending')}`;
     $('badgeStep1').textContent = connected ? t('badgeDone') : (showRepairBox ? t('badgeRunningNeedPair') : t('badgePending'));
     if ($('diagBadge')) {
-      $('diagBadge').textContent = !connected
-        ? t('diagBadgeUnpaired')
-        : (isPaused ? t('statusPaused') : (tunnelOk ? t('diagBadgeOk') : t('statusDegraded')));
+      const errCnt = Number(lastLogsData?.summary?.errorCount || 0);
+      const warnCnt = Number(lastLogsData?.summary?.warnCount || 0);
+      if (!connected) {
+        $('diagBadge').textContent = probeLog.length ? `${t('diagBadgeUnpaired')} · ${probeLog.length}` : t('diagBadgeUnpaired');
+      } else if (errCnt > 0 || warnCnt > 0) {
+        $('diagBadge').textContent = lang === 'zh_CN' ? `${errCnt} 错误 · ${warnCnt} 告警` : `${errCnt} err · ${warnCnt} warn`;
+      } else {
+        $('diagBadge').textContent = isPaused ? t('statusPaused') : (tunnelOk ? t('diagBadgeOk') : t('statusDegraded'));
+      }
     }
     if (!lastLogsData && $('diagRelaySummary') && !$('diagRelaySummary').textContent) {
       $('diagRelaySummary').textContent = t('diagNoRelay');
@@ -978,10 +1043,25 @@ function initConnectPage() {
     }
   }
 
-  function renderDiagLogs(logsData) {
-    if (!logsData || logsData.ok !== true) return;
-    lastLogsData = logsData;
-    const checks = Array.isArray(logsData.doctor?.checks) ? logsData.doctor.checks : [];
+  function matchesDiagFilter(level, ...texts) {
+    if (diagFilterMode === 'warn' && level !== 'warn' && level !== 'error') return false;
+    if (!diagSearchQuery) return true;
+    const needle = diagSearchQuery.toLowerCase();
+    return texts.some(item => String(item || '').toLowerCase().includes(needle));
+  }
+
+  function renderDiagLogs(logsData = lastLogsData) {
+    if (logsData && logsData.ok === true) lastLogsData = logsData;
+    const d = logsData && logsData.ok === true ? logsData : lastLogsData;
+
+    $('diagFilterAll')?.classList.toggle('active', diagFilterMode === 'all');
+    $('diagFilterWarn')?.classList.toggle('active', diagFilterMode === 'warn');
+    $('diagFilterSystem')?.classList.toggle('active', diagFilterMode === 'system');
+    if ($('diagSystemPanel')) $('diagSystemPanel').hidden = false;
+    if ($('diagEventsPanel')) $('diagEventsPanel').hidden = diagFilterMode === 'system';
+    if ($('diagAuditPanel')) $('diagAuditPanel').hidden = diagFilterMode === 'system';
+
+    const checks = Array.isArray(d?.doctor?.checks) ? d.doctor.checks : [];
     renderDiagList($('diagDoctorList'), checks, t('diagNoDoctor'), chk => ({
       level: String(chk.status || '').toLowerCase() === 'fail' ? 'error' : (String(chk.status || '').toLowerCase() === 'warn' ? 'warn' : 'info'),
       left: String(chk.id || 'check'),
@@ -989,7 +1069,7 @@ function initConnectPage() {
       body: String(chk.detail || ''),
     }));
 
-    const fleetProfiles = Array.isArray(logsData.fleet?.profiles) ? logsData.fleet.profiles : [];
+    const fleetProfiles = Array.isArray(d?.fleet?.profiles) ? d.fleet.profiles : [];
     renderDiagList($('diagFleetList'), fleetProfiles, t('diagNoFleet'), p => ({
       level: p.paused ? 'warn' : (p.healthy ? 'info' : 'warn'),
       left: String(p.alias || 'profile'),
@@ -1002,25 +1082,58 @@ function initConnectPage() {
     }));
 
     if ($('diagRelaySummary')) {
-      const pe = logsData.publicEndpoint || {};
+      const pe = d?.publicEndpoint || lastStatus?.publicEndpoint || {};
       const parts = [];
       if (pe.enabled) parts.push(`Primary: ${pe.provider || ''} (${pe.state || 'unknown'})`);
       if (pe.backup?.enabled || pe.backup?.provider) {
         parts.push(`Backup: ${pe.backup.provider || ''} (${pe.backup.state || 'standby'})`);
       }
+      if (d?.runtime?.nodeVersion) {
+        parts.push(`Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid || '--'} · Uptime ${d.runtime.uptimeSec ?? 0}s`);
+      }
       $('diagRelaySummary').textContent = parts.length ? parts.join(' | ') : t('diagNoRelay');
     }
 
-    const events = Array.isArray(logsData.events) ? logsData.events.slice(-100).reverse() : [];
-    renderDiagList($('diagEventList'), events, t('diagNoEvents'), ev => ({
+    const sysItems = [];
+    if (!d) {
+      sysItems.push({ level: 'warn', left: 'paths', right: 'WINDOWS', body: t('diagExpectedPathsHint') });
+    }
+    const installLines = Array.isArray(d?.installLog) ? d.installLog : [];
+    const daemonLines = Array.isArray(d?.daemonLog) ? d.daemonLog : [];
+    for (const line of [...installLines].reverse()) {
+      const lv = /\bERROR\b|FAILED/i.test(line) ? 'error' : (/\bWARN\b/i.test(line) ? 'warn' : 'info');
+      sysItems.push({ level: lv, left: line.startsWith('[ac.log]') ? 'Win+R ac.log' : 'install.log', right: '', body: line });
+    }
+    for (const line of [...daemonLines].reverse()) {
+      const lv = /\bERROR\b|Fatal/i.test(line) ? 'error' : (/\bWARN\b/i.test(line) ? 'warn' : 'info');
+      sysItems.push({ level: lv, left: 'daemon.log', right: '', body: line });
+    }
+    for (const p of [...probeLog].reverse()) {
+      sysItems.push({
+        level: p.level || 'info',
+        left: `[browser] ${p.code}`,
+        right: p.at ? new Date(p.at).toLocaleTimeString([], { hour12: false }) : '',
+        body: p.message || '',
+      });
+    }
+    const filteredSys = sysItems.filter(it => matchesDiagFilter(it.level, it.left, it.body));
+    renderDiagList($('diagSystemLogList'), filteredSys.slice(0, 100), t('diagNoSystemLogs'), it => it);
+
+    const rawEvents = d ? (Array.isArray(d.events) ? d.events.slice(-150).reverse() : []) : [...probeLog].reverse();
+    const filteredEvents = rawEvents.filter(ev => matchesDiagFilter(ev.level || 'info', ev.category, ev.code, ev.message, ev.detail));
+    renderDiagList($('diagEventList'), filteredEvents, t('diagNoEvents'), ev => ({
       level: ev.level || 'info',
-      left: `[${String(ev.category || 'heal')}] ${String(ev.code || '')}`,
+      left: `[${String(ev.category || 'browser')}] ${String(ev.code || '')}`,
       right: ev.at ? new Date(ev.at).toLocaleTimeString([], { hour12: false }) : '',
       body: String(ev.message || '') + (ev.detail ? ` — ${String(ev.detail)}` : ''),
     }));
 
-    const audit = Array.isArray(logsData.audit) ? logsData.audit.slice(0, 100) : [];
-    renderDiagList($('diagAuditList'), audit, t('diagNoAudit'), entry => ({
+    const rawAudit = Array.isArray(d?.audit) ? d.audit.slice(0, 100) : [];
+    const filteredAudit = rawAudit.filter(entry => {
+      const lv = entry.outcome === 'error' ? 'error' : ((entry.allowed === false || entry.outcome === 'blocked') ? 'warn' : 'info');
+      return matchesDiagFilter(lv, entry.tool, entry.outcome, entry.summary, entry.reason);
+    });
+    renderDiagList($('diagAuditList'), filteredAudit, t('diagNoAudit'), entry => ({
       level: entry.outcome === 'error' ? 'error' : ((entry.allowed === false || entry.outcome === 'blocked') ? 'warn' : 'info'),
       left: `${String(entry.tool || 'tool')} (${String(entry.outcome || '')})`,
       right: entry.at ? new Date(entry.at).toLocaleTimeString([], { hour12: false }) : '',
@@ -1029,15 +1142,46 @@ function initConnectPage() {
   }
 
   async function fetchDiagLogs() {
-    if (!extToken || !(await hasHostPermission())) return null;
+    if (!extToken || !(await hasHostPermission())) {
+      renderDiagLogs(null);
+      return null;
+    }
     try {
-      const res = await fetchBridge('/ext/logs?limit=100', { token: extToken });
+      const res = await fetchBridge('/ext/logs?limit=150', { token: extToken });
       if (res.ok && res.data?.ok) {
         renderDiagLogs(res.data);
         return res.data;
       }
-    } catch { /* ignore */ }
+      renderDiagLogs(null);
+    } catch {
+      renderDiagLogs(null);
+    }
     return null;
+  }
+
+  function buildDiagSummaryMarkdown() {
+    const d = lastLogsData;
+    const lines = [
+      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.2.0'})`,
+      `- Generated: ${new Date().toISOString()}`,
+      `- Mode: ${d?.tunnelMode || lastStatus?.tunnelMode || 'offline'} | Ready: ${Boolean(d?.tunnelHealth?.ready ?? lastStatus?.tunnelHealth?.ready)}`,
+      d?.runtime ? `- Runtime: Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid} · Uptime ${d.runtime.uptimeSec}s` : '- Runtime: Daemon unreachable from browser',
+      d?.summary ? `- Alerts: errors=${d.summary.errorCount || 0}, warns=${d.summary.warnCount || 0}, events=${d.summary.eventTotal || 0}, audit=${d.summary.auditTotal || 0}` : `- Browser probes recorded: ${probeLog.length}`,
+    ];
+    if (d?.installLog?.length) {
+      lines.push('', '### Install / Win+R Log Tail', ...d.installLog.slice(-6).map(x => `- ${x}`));
+    }
+    if (d?.daemonLog?.length) {
+      lines.push('', '### Daemon Log Tail', ...d.daemonLog.slice(-6).map(x => `- ${x}`));
+    }
+    const evs = (d?.events || probeLog || []).slice(-10);
+    if (evs.length) {
+      lines.push('', '### Recent Events', ...evs.map(e => `- [${e.level || 'info'}][${e.category || 'browser'}] ${e.code}: ${e.message}`));
+    }
+    if (!d) {
+      lines.push('', `### Expected Log Paths`, `- ${t('diagExpectedPathsHint')}`);
+    }
+    return lines.join('\n');
   }
 
   function sanitizePublicEndpointForExport(pe) {
@@ -1066,28 +1210,48 @@ function initConnectPage() {
 
   async function exportDiagLogs() {
     let d = lastLogsData;
-    if (!d) d = await fetchDiagLogs();
-    if (!d) {
-      showToast(t('diagExportUnavailable'), true);
-      return;
-    }
-    const payload = {
-      format: 'agent-continue-bridge-diagnostics',
-      exportedAt: new Date().toISOString(),
-      version: d.version || '5.1.0',
-      generatedAt: d.generatedAt || new Date().toISOString(),
-      tunnelMode: d.tunnelMode || null,
-      tunnelDetail: d.tunnelDetail || null,
-      tunnelHealth: d.tunnelHealth || null,
-      doctor: d.doctor || null,
-      fleet: d.fleet || null,
-      officialProfile: d.officialProfile || null,
-      publicEndpoint: sanitizePublicEndpointForExport(d.publicEndpoint),
-      capabilities: d.capabilities || null,
-      security: d.security || null,
-      events: Array.isArray(d.events) ? d.events : [],
-      audit: Array.isArray(d.audit) ? d.audit : [],
-    };
+    if (!d && extToken) d = await fetchDiagLogs();
+    const permitted = await hasHostPermission();
+    const payload = d
+      ? {
+          format: 'agent-continue-bridge-diagnostics',
+          exportedAt: new Date().toISOString(),
+          online: true,
+          version: d.version || '5.2.0',
+          generatedAt: d.generatedAt || new Date().toISOString(),
+          tunnelMode: d.tunnelMode || null,
+          tunnelDetail: d.tunnelDetail || null,
+          tunnelHealth: d.tunnelHealth || null,
+          runtime: d.runtime || null,
+          summary: d.summary || null,
+          doctor: d.doctor || null,
+          fleet: d.fleet || null,
+          officialProfile: d.officialProfile || null,
+          publicEndpoint: sanitizePublicEndpointForExport(d.publicEndpoint),
+          capabilities: d.capabilities || null,
+          security: d.security || null,
+          probeTimeline: probeLog,
+          installLog: Array.isArray(d.installLog) ? d.installLog : [],
+          daemonLog: Array.isArray(d.daemonLog) ? d.daemonLog : [],
+          events: Array.isArray(d.events) ? d.events : [],
+          audit: Array.isArray(d.audit) ? d.audit : [],
+        }
+      : {
+          format: 'agent-continue-bridge-diagnostics',
+          exportedAt: new Date().toISOString(),
+          online: false,
+          version: '5.2.0',
+          hostPermission: permitted,
+          lastHello: lastHello ? { bridge: Boolean(lastHello.bridge), version: lastHello.version || null, paired: Boolean(lastHello.paired), pairingOpen: Boolean(lastHello.pairingOpen) } : null,
+          probeTimeline: probeLog,
+          expectedLogPaths: [
+            '%USERPROFILE%\\ac.log',
+            '%LOCALAPPDATA%\\AgentContinueBridge\\install.log',
+            '%LOCALAPPDATA%\\AgentContinueBridge\\daemon.log',
+            '%LOCALAPPDATA%\\AgentContinueBridge\\tray.log',
+            '%TEMP%\\agent-continue-install.log',
+          ],
+        };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1119,6 +1283,7 @@ function initConnectPage() {
         try { await chrome.alarms?.create?.('ac-bridge-heal', { periodInMinutes: 5 }); } catch { /* ignore */ }
         $('step1WaitHint').textContent = '';
         showToast(t('pairingSuccess'));
+        void recordProbeEvent('info', 'pair.auto_ok', 'Auto-paired extension with local Windows Bridge.');
         const statusRes = await fetchBridge('/ext/status', { token: extToken });
         if (statusRes.ok && statusRes.data?.ok) {
           lastStatus = statusRes.data;
@@ -1128,6 +1293,7 @@ function initConnectPage() {
         return true;
       }
       if (res.status === 403) {
+        void recordProbeEvent('warn', 'pair.auto_rejected', 'Pending pair code rejected (HTTP 403); cleared stale code.');
         await chrome.storage.local.remove(['acPairCode', 'acPairCreatedAt']).catch(() => undefined);
       }
       return false;
@@ -1145,8 +1311,16 @@ function initConnectPage() {
     try {
       const helloRes = await fetchBridge('/ext/hello');
       if (!helloRes.ok || !helloRes.data?.bridge) {
+        if (lastReachableState !== false) {
+          lastReachableState = false;
+          void recordProbeEvent('warn', 'bridge.unreachable', `Loopback probe failed on ${BRIDGE_ORIGIN}/ext/hello (HTTP ${helloRes.status || 0}).`);
+        }
         renderState({ unreachable: true });
         return;
+      }
+      if (lastReachableState !== true) {
+        lastReachableState = true;
+        void recordProbeEvent('info', 'bridge.reachable', `Bridge v${helloRes.data.version || '?'} reachable (paired=${Boolean(helloRes.data.paired)}, pairingOpen=${Boolean(helloRes.data.pairingOpen)}).`);
       }
       lastHello = helloRes.data;
       if (helloRes.data.pairingOpen) {
@@ -1178,7 +1352,11 @@ function initConnectPage() {
         }
       }
       renderState({ hello: helloRes.data, unreachable: false });
-    } catch {
+    } catch (err) {
+      if (lastReachableState !== false) {
+        lastReachableState = false;
+        void recordProbeEvent('warn', 'bridge.offline', `Bridge offline: ${sanitizeConnectDiagString(err?.message || 'connection refused', 120)}`);
+      }
       renderState({ unreachable: Boolean(extToken) });
     }
   }
@@ -1229,10 +1407,12 @@ function initConnectPage() {
         $('step1WaitHint').textContent = '';
         await refreshBridgeState();
         await fetchDiagLogs();
+        void recordProbeEvent('info', 'pair.manual_ok', 'Manually paired browser extension via one-time code.');
         showToast(t('pairingSuccess'));
         return;
       }
       const errMsg = res.data?.error || `HTTP ${res.status}`;
+      void recordProbeEvent('warn', 'pair.manual_failed', `Manual pairing rejected: ${errMsg}`);
       if ($('manualPairFeedback')) {
         $('manualPairFeedback').textContent = t('manualPairFailedErr', errMsg);
         $('manualPairFeedback').hidden = false;
@@ -1265,6 +1445,7 @@ function initConnectPage() {
     $('cmdPreviewCode').textContent = cmd;
     $('cmdPreviewWrap').hidden = false;
     $('step1WaitHint').textContent = t('waitPolling');
+    void recordProbeEvent('info', 'install.cmd_copied', 'Copied Win+R one-line install command to clipboard.');
     try {
       await navigator.clipboard.writeText(cmd);
       showToast(t('waitPolling'));
@@ -1317,8 +1498,10 @@ function initConnectPage() {
         // Never keep raw API key in DOM or extension storage after success
         $('apiKeyInput').value = '';
         $('tunnelIdRow').hidden = true;
+        void recordProbeEvent('info', useEmptyRepair ? 'bridge.repair_ok' : 'bridge.one_click_ok', res.data.summary || 'One-click setup completed.');
         showToast((lang === 'zh_CN' && res.data.summaryZh) ? res.data.summaryZh : (res.data.summary || 'OK'));
       } else {
+        void recordProbeEvent('warn', useEmptyRepair ? 'bridge.repair_warn' : 'bridge.one_click_warn', res.data?.summary || res.data?.error || 'One-click setup reported warnings.');
         showToast((lang === 'zh_CN' && res.data?.summaryZh) ? res.data.summaryZh : (res.data?.summary || res.data?.error || 'Action needed'), true);
       }
       await refreshBridgeState();
@@ -1636,13 +1819,46 @@ function initConnectPage() {
   $('configureBtn').addEventListener('click', () => { void runConfigure(false); });
   $('repairBtn').addEventListener('click', () => { void runConfigure(true); });
   $('diagDrawer')?.addEventListener('toggle', () => {
-    if ($('diagDrawer')?.open) void fetchDiagLogs();
+    const isOpen = Boolean($('diagDrawer')?.open);
+    if (isOpen) {
+      renderDiagLogs(lastLogsData);
+      void fetchDiagLogs();
+      if (!diagPollTimer) {
+        diagPollTimer = setInterval(() => {
+          if ($('diagDrawer')?.open) void fetchDiagLogs();
+        }, 5000);
+      }
+    } else if (diagPollTimer) {
+      clearInterval(diagPollTimer);
+      diagPollTimer = null;
+    }
+  });
+  for (const [btnId, mode] of [['diagFilterAll', 'all'], ['diagFilterWarn', 'warn'], ['diagFilterSystem', 'system']]) {
+    $(btnId)?.addEventListener('click', () => {
+      diagFilterMode = mode;
+      renderDiagLogs(lastLogsData);
+    });
+  }
+  $('diagSearchInput')?.addEventListener('input', event => {
+    diagSearchQuery = String(event.target?.value || '').trim();
+    renderDiagLogs(lastLogsData);
+  });
+  $('copyDiagSummaryBtn')?.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(buildDiagSummaryMarkdown()).catch(() => undefined);
+    showToast(t('diagCopiedSummaryToast'));
   });
   $('refreshDiagLogsBtn')?.addEventListener('click', async () => {
     const loadedLogs = await fetchDiagLogs();
-    if (loadedLogs) showToast(t('diagRefreshedToast'));
+    showToast(loadedLogs ? t('diagRefreshedToast') : t('diagExportUnavailable'), !loadedLogs);
   });
   $('exportDiagLogsBtn')?.addEventListener('click', () => { void exportDiagLogs(); });
+  window.addEventListener('pagehide', () => {
+    stopPolling();
+    if (diagPollTimer) {
+      clearInterval(diagPollTimer);
+      diagPollTimer = null;
+    }
+  });
   $('copyTunnelIdBtn').addEventListener('click', async () => {
     const tid = $('step3TunnelId').textContent.trim();
     if (!tid || tid === '--') return;
@@ -1677,11 +1893,13 @@ function initConnectPage() {
   }
 
   (async () => {
-    const stored = await chrome.storage.local.get(['uiLanguage', 'uiTheme', 'acExtToken', 'acPairCode']).catch(() => ({}));
+    const stored = await chrome.storage.local.get(['uiLanguage', 'uiTheme', 'acExtToken', 'acPairCode', 'acConnectProbeLog']).catch(() => ({}));
     lang = resolveConnectLocale(stored?.uiLanguage, navigator.language);
     uiTheme = ['system', 'light', 'dark'].includes(stored?.uiTheme) ? stored.uiTheme : 'system';
     if (typeof stored?.acExtToken === 'string') extToken = stored.acExtToken;
+    if (Array.isArray(stored?.acConnectProbeLog)) probeLog = stored.acConnectProbeLog.slice(-40);
     applyStaticCopy();
+    renderDiagLogs(null);
     await Promise.all([refreshBridgeState(), refreshOptionalSitePermissions()]);
     if (typeof stored?.acPairCode === 'string' && stored.acPairCode && (!extToken || !lastStatus?.ok)) {
       startPolling();

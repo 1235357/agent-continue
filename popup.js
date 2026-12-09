@@ -507,6 +507,85 @@ function bridgeBadgeTextForState(state) {
   if (state === 'unreachable') return t('离线');
   return t('未配对');
 }
+let bridgeFilterMode = 'all';
+let lastBridgeLogsData = null;
+
+function renderBridgeLogPanels() {
+  const data = lastBridgeLogsData;
+  $('bridgeFilterAll')?.classList.toggle('active', bridgeFilterMode === 'all');
+  $('bridgeFilterWarn')?.classList.toggle('active', bridgeFilterMode === 'warn');
+  if (!data || data.ok !== true) return;
+
+  const rawEvents = Array.isArray(data.events) ? data.events.slice(-60).reverse() : [];
+  const filteredEvents = bridgeFilterMode === 'warn'
+    ? rawEvents.filter(ev => ev.level === 'warn' || ev.level === 'error')
+    : rawEvents;
+  renderBridgeListItems(
+    $('bridgeEventList'),
+    filteredEvents.slice(0, 30),
+    bridgeFilterMode === 'warn' ? t('当前筛选下暂无告警或错误事件。') : t('当前暂无后台事件记录。'),
+    ev => ({
+      level: ev.level || 'info',
+      left: `[${String(ev.category || 'heal')}] ${String(ev.code || '')}`,
+      right: ev.at ? new Date(ev.at).toLocaleTimeString([], { hour12: false }) : '',
+      body: String(ev.message || '') + (ev.detail ? ` — ${String(ev.detail)}` : ''),
+    }),
+  );
+
+  const sysLines = [];
+  for (const line of (Array.isArray(data.installLog) ? [...data.installLog].reverse().slice(0, 15) : [])) {
+    sysLines.push({
+      level: /\bERROR\b|FAILED/i.test(line) ? 'error' : (/\bWARN\b/i.test(line) ? 'warn' : 'info'),
+      left: line.startsWith('[ac.log]') ? 'Win+R ac.log' : 'install.log',
+      right: '',
+      body: line,
+    });
+  }
+  for (const line of (Array.isArray(data.daemonLog) ? [...data.daemonLog].reverse().slice(0, 20) : [])) {
+    sysLines.push({
+      level: /\bERROR\b|Fatal/i.test(line) ? 'error' : (/\bWARN\b/i.test(line) ? 'warn' : 'info'),
+      left: 'daemon.log',
+      right: '',
+      body: line,
+    });
+  }
+  const filteredSys = bridgeFilterMode === 'warn'
+    ? sysLines.filter(item => item.level === 'warn' || item.level === 'error')
+    : sysLines;
+  renderBridgeListItems($('bridgeSystemLogList'), filteredSys, t('当前暂无安装或守护进程日志。'), item => item);
+
+  const rawAudit = Array.isArray(data.audit) ? data.audit.slice(0, 35) : [];
+  const filteredAudit = bridgeFilterMode === 'warn'
+    ? rawAudit.filter(entry => entry.outcome === 'error' || entry.allowed === false || entry.outcome === 'blocked')
+    : rawAudit;
+  renderBridgeListItems($('bridgeAuditList'), filteredAudit.slice(0, 25), t('当前暂无 MCP 工具审计记录。'), entry => ({
+    level: entry.outcome === 'error' ? 'error' : ((entry.allowed === false || entry.outcome === 'blocked') ? 'warn' : 'info'),
+    left: `${String(entry.tool || 'tool')} (${String(entry.outcome || '')})`,
+    right: entry.at ? new Date(entry.at).toLocaleTimeString([], { hour12: false }) : '',
+    body: String(entry.summary || entry.reason || entry.outcome || ''),
+  }));
+}
+
+function buildBridgeSummaryMarkdown(data) {
+  const d = data || {};
+  const lines = [
+    `Agent Continue Bridge v${String(d.version || '5.2.0')} (${String(d.tunnelMode || '--')})`,
+    `Ready: ${Boolean(d.tunnelHealth?.ready || d.tunnelHealth?.healthy)} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
+  ];
+  if (d.summary) {
+    lines.push(`Alerts: warn=${d.summary.warnCount || 0}, error=${d.summary.errorCount || 0}, events=${d.summary.eventTotal || 0}`);
+  }
+  for (const ev of (Array.isArray(d.events) ? d.events.slice(-8) : [])) {
+    lines.push(`- [${ev.level || 'info'}][${ev.category || 'heal'}] ${ev.code || ''}: ${ev.message || ''}`);
+  }
+  for (const l of (Array.isArray(d.installLog) ? d.installLog.slice(-4) : [])) {
+    lines.push(`- [install] ${l}`);
+  }
+  for (const l of (Array.isArray(d.daemonLog) ? d.daemonLog.slice(-4) : [])) {
+    lines.push(`- [daemon] ${l}`);
+  }
+  return lines.join('\n');
+}
 async function refreshBridgeSummaryAndLogs() {
   if (!$('bridgeSummaryState') && !$('bridgeLogsCard')) return;
   try {
@@ -602,27 +681,17 @@ async function refreshBridgeSummaryAndLogs() {
     const fleetTotal = Number(data.fleet?.totalProfiles || 0);
     const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
     const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
-    const metaParts = [`Bridge v${String(data.version || '5.1.0')}`, docSummary];
+    const metaParts = [`Bridge v${String(data.version || '5.2.0')}`, docSummary];
     if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
+    const warnCnt = Number(data.summary?.warnCount || 0);
+    const errCnt = Number(data.summary?.errorCount || 0);
+    if (warnCnt > 0 || errCnt > 0) metaParts.push(t`告警 ${warnCnt} · 错误 ${errCnt}`);
     if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = metaParts.join(' · ');
 
+    lastBridgeLogsData = data;
     if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = true;
     if ($('bridgeLogsBody')) $('bridgeLogsBody').hidden = false;
-
-    const events = Array.isArray(data.events) ? data.events.slice(-30).reverse() : [];
-    const audit = Array.isArray(data.audit) ? data.audit.slice(0, 25) : [];
-    renderBridgeListItems($('bridgeEventList'), events, t('当前暂无后台事件记录。'), ev => ({
-      level: ev.level || 'info',
-      left: `[${String(ev.category || 'heal')}] ${String(ev.code || '')}`,
-      right: ev.at ? new Date(ev.at).toLocaleTimeString([], { hour12: false }) : '',
-      body: String(ev.message || '') + (ev.detail ? ` — ${String(ev.detail)}` : ''),
-    }));
-    renderBridgeListItems($('bridgeAuditList'), audit, t('当前暂无 MCP 工具审计记录。'), entry => ({
-      level: entry.outcome === 'error' ? 'error' : ((entry.allowed === false || entry.outcome === 'blocked') ? 'warn' : 'info'),
-      left: `${String(entry.tool || 'tool')} (${String(entry.outcome || '')})`,
-      right: entry.at ? new Date(entry.at).toLocaleTimeString([], { hour12: false }) : '',
-      body: String(entry.summary || entry.reason || entry.outcome || ''),
-    }));
+    renderBridgeLogPanels();
   } catch {
     /* Non-fatal read-only popup summary refresh */
   }
@@ -1269,6 +1338,69 @@ $('refreshLogs').addEventListener('click', () => {
   void refresh();
   void refreshBridgeSummaryAndLogs();
 });
+$('bridgeFilterAll')?.addEventListener('click', () => {
+  bridgeFilterMode = 'all';
+  renderBridgeLogPanels();
+});
+$('bridgeFilterWarn')?.addEventListener('click', () => {
+  bridgeFilterMode = 'warn';
+  renderBridgeLogPanels();
+});
+$('copyBridgeDiagBtn')?.addEventListener('click', async () => {
+  if (!lastBridgeLogsData) { tell(t('尚无本机连接器日志可导出。'), true); return; }
+  try {
+    await navigator.clipboard.writeText(buildBridgeSummaryMarkdown(lastBridgeLogsData));
+    tell(t('已复制本机连接器诊断摘要。'));
+  } catch {
+    tell(t('无法复制诊断摘要，请改用导出 JSON。'), true);
+  }
+});
+$('exportBridgeDiagBtn')?.addEventListener('click', () => {
+  if (!lastBridgeLogsData) { tell(t('尚无本机连接器日志可导出。'), true); return; }
+  const d = lastBridgeLogsData;
+  const pe = d.publicEndpoint && typeof d.publicEndpoint === 'object' ? d.publicEndpoint : null;
+  const safePe = pe ? {
+    enabled: Boolean(pe.enabled),
+    provider: pe.provider || null,
+    hostname: pe.hostname || null,
+    url: pe.url || null,
+    state: pe.state || null,
+    error: pe.error || null,
+    detail: pe.detail || null,
+    backup: pe.backup && typeof pe.backup === 'object' ? {
+      enabled: Boolean(pe.backup.enabled),
+      provider: pe.backup.provider || null,
+      hostname: pe.backup.hostname || null,
+      url: pe.backup.url || null,
+      state: pe.backup.state || null,
+      error: pe.backup.error || null,
+      detail: pe.backup.detail || null,
+    } : null,
+  } : null;
+  downloadJson('agent-continue-bridge-diagnostics.json', {
+    format: 'agent-continue-bridge-diagnostics',
+    exportedAt: new Date().toISOString(),
+    online: true,
+    version: d.version || '5.2.0',
+    generatedAt: d.generatedAt || new Date().toISOString(),
+    tunnelMode: d.tunnelMode || null,
+    tunnelDetail: d.tunnelDetail || null,
+    tunnelHealth: d.tunnelHealth || null,
+    runtime: d.runtime || null,
+    summary: d.summary || null,
+    doctor: d.doctor || null,
+    fleet: d.fleet || null,
+    officialProfile: d.officialProfile || null,
+    publicEndpoint: safePe,
+    capabilities: d.capabilities || null,
+    security: d.security || null,
+    installLog: Array.isArray(d.installLog) ? d.installLog : [],
+    daemonLog: Array.isArray(d.daemonLog) ? d.daemonLog : [],
+    events: Array.isArray(d.events) ? d.events : [],
+    audit: Array.isArray(d.audit) ? d.audit : [],
+  });
+  tell(t('已导出本机连接器诊断 JSON。'));
+});
 $('clearLogs').addEventListener('click', () => act('CLEAR_LOGS'));
 $('exportLogs').addEventListener('click', async () => {
   try {
@@ -1358,6 +1490,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
     paint(nextJob);
   }
   if (area === 'local' && changes.logs) { logRevision++; logs = Array.isArray(changes.logs.newValue) ? changes.logs.newValue : []; renderLogs(); }
+  if (area === 'local' && Object.hasOwn(changes, 'uiTheme')) {
+    const nextTheme = ['system', 'light', 'dark'].includes(changes.uiTheme.newValue) ? changes.uiTheme.newValue : 'system';
+    if ($('theme')) $('theme').value = nextTheme;
+    applyTheme(nextTheme);
+  }
   if (area === 'local' && changes.deliveryDiagnostics) {
     diagnosticListRevision++;
     deliveryDiagnostics = Array.isArray(changes.deliveryDiagnostics.newValue) ? changes.deliveryDiagnostics.newValue : [];
@@ -1410,7 +1547,7 @@ subscribeLanguage(() => {
   if ($('language')) $('language').value = getLanguage();
   hidePrompt();
   queueSignature = ''; targetSignature = '';
-  paint(latestJob); renderTemplates(); renderLogs(); renderMaintenancePromptCard(); void refreshBridgeSummaryAndLogs();
+  paint(latestJob); renderTemplates(); renderLogs(); renderMaintenancePromptCard(); renderBridgeLogPanels(); void refreshBridgeSummaryAndLogs();
   for (const [id, render] of messageRecipes) $(id).textContent = render();
   lastTranslation = null;
 });

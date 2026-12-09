@@ -1,15 +1,24 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { createWindowsFullMcpRuntime } from '../native/desktop-commander/windows-full-mcp.mjs';
 import { COMPUTER_USE_TOOLS, annotateToolDefinition, createSecurityGuard, sanitizeAuditString } from './mcp-security.mjs';
-import { createBridgeEventLog } from './bridge-events.mjs';
+import {
+  DAEMON_LOG_FILENAME,
+  INSTALL_LOG_FILENAME,
+  TRAY_LOG_FILENAME,
+  appendSanitizedDaemonLog,
+  createBridgeEventLog,
+  getLogFileMeta,
+  readSanitizedLogTail,
+} from './bridge-events.mjs';
 import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing, writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, discoverOfficialProfiles, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '5.1.0';
+const BRIDGE_VERSION = '5.2.0';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
@@ -539,11 +548,49 @@ export function createStreamableHttpBridge(options = {}) {
     return payload;
   }
 
-  function buildLogsPayload(rawLimit) {
-    const limit = Math.max(1, Math.min(200, Number(rawLimit) || 50));
+  function buildLogsPayload(rawLimit, filter = {}) {
+    const limit = Math.max(1, Math.min(300, Number(rawLimit) || 50));
+    const levelFilter = typeof filter?.level === 'string' ? filter.level.trim().toLowerCase() : '';
+    const categoryFilter = typeof filter?.category === 'string' ? filter.category.trim().toLowerCase() : '';
     const statusPayload = buildStatusPayload({ includeSecrets: false });
     const bootDoc = typeof options.getBootDoctor === 'function' ? options.getBootDoctor() : null;
     const rawDoc = statusPayload.oneClick?.doctor ?? bootDoc ?? null;
+
+    const allEvents = eventLog.getRecent(300);
+    const errorCount = allEvents.filter(e => e.level === 'error').length;
+    const warnCount = allEvents.filter(e => e.level === 'warn').length;
+    let filteredEvents = allEvents;
+    if (levelFilter === 'error') {
+      filteredEvents = filteredEvents.filter(e => e.level === 'error');
+    } else if (levelFilter === 'warn') {
+      filteredEvents = filteredEvents.filter(e => e.level === 'warn' || e.level === 'error');
+    } else if (levelFilter === 'info') {
+      filteredEvents = filteredEvents.filter(e => e.level === 'info');
+    }
+    if (categoryFilter) {
+      filteredEvents = filteredEvents.filter(e => String(e.category || '').toLowerCase() === categoryFilter);
+    }
+    const events = filteredEvents.slice(-limit);
+
+    const allAudit = security.getRecentAudit(300);
+    const auditBlockedCount = allAudit.filter(a => a.outcome === 'blocked' || a.allowed === false).length;
+    const auditErrorCount = allAudit.filter(a => a.outcome === 'error').length;
+    const audit = (levelFilter === 'error'
+      ? allAudit.filter(a => a.outcome === 'error')
+      : levelFilter === 'warn'
+        ? allAudit.filter(a => a.outcome === 'error' || a.outcome === 'blocked' || a.allowed === false)
+        : allAudit).slice(0, limit);
+
+    const installLogPath = path.join(dataDir, INSTALL_LOG_FILENAME);
+    const daemonLogPath = path.join(dataDir, DAEMON_LOG_FILENAME);
+    const trayLogPath = path.join(dataDir, TRAY_LOG_FILENAME);
+    const homeBase = typeof options.homedir === 'string' ? options.homedir : os.homedir();
+    const homeAcLogPath = homeBase ? path.join(homeBase, 'ac.log') : '';
+    const acTail = homeAcLogPath ? readSanitizedLogTail(homeAcLogPath, { maxLines: 15 }).map(l => `[ac.log] ${l}`) : [];
+    const installTail = readSanitizedLogTail(installLogPath, { maxLines: 60 });
+    const installLog = [...acTail, ...installTail].slice(-60);
+    const daemonLog = readSanitizedLogTail(daemonLogPath, { maxLines: 60 });
+
     return {
       ok: true,
       version: statusPayload.version,
@@ -564,8 +611,35 @@ export function createStreamableHttpBridge(options = {}) {
       oneClick: statusPayload.oneClick,
       capabilities: statusPayload.capabilities,
       security: statusPayload.security,
-      events: eventLog.getRecent(limit),
-      audit: security.getRecentAudit(limit),
+      runtime: {
+        nodeVersion: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        pid: process.pid,
+        uptimeSec: Math.max(0, Math.floor(process.uptime())),
+        port: boundPort,
+        logFiles: {
+          events: getLogFileMeta(eventLog.logPath),
+          audit: getLogFileMeta(path.join(dataDir, 'audit.jsonl')),
+          install: getLogFileMeta(installLogPath),
+          daemon: getLogFileMeta(daemonLogPath),
+          tray: getLogFileMeta(trayLogPath),
+        },
+      },
+      summary: {
+        eventTotal: allEvents.length,
+        errorCount,
+        warnCount,
+        auditTotal: allAudit.length,
+        auditBlockedCount,
+        auditErrorCount,
+        installLogLines: installLog.length,
+        daemonLogLines: daemonLog.length,
+      },
+      installLog,
+      daemonLog,
+      events,
+      audit,
     };
   }
 
@@ -862,6 +936,7 @@ export function createStreamableHttpBridge(options = {}) {
     const origin = resolvePublicOrigin(req);
     const auth = oauth.verifyBearerToken(req.headers.authorization);
     if (!auth.ok) {
+      eventLog.record({ level: 'warn', category: 'security', code: 'mcp.unauthorized', message: 'Rejected /mcp request without valid Bearer/OAuth token.' });
       return sendJson(res, 401, {
         error: 'unauthorized',
         error_description: 'Valid OAuth 2.1 or static Bearer token required.',
@@ -875,12 +950,14 @@ export function createStreamableHttpBridge(options = {}) {
     try {
       raw = await readBody(req);
     } catch {
+      eventLog.record({ level: 'warn', category: 'mcp', code: 'mcp.payload_too_large', message: 'Rejected oversized /mcp payload.' });
       return sendJson(res, 413, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Payload too large' } }, cors);
     }
     let parsed;
     try {
       parsed = JSON.parse(raw);
     } catch {
+      eventLog.record({ level: 'warn', category: 'mcp', code: 'mcp.parse_error', message: 'Rejected malformed JSON body on /mcp.' });
       return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, cors);
     }
 
@@ -1293,6 +1370,18 @@ export function createStreamableHttpBridge(options = {}) {
     .tag-blocked { color: var(--warn); font-weight: 600; font-family: var(--font-mono); }
     .tag-error { color: var(--danger); font-weight: 600; font-family: var(--font-mono); }
 
+    .log-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .filter-pill { padding: 5px 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; background: var(--paper); color: var(--secondary); border: 1px solid var(--line); }
+    .filter-pill.active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+    .event-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 240px; overflow-y: auto; }
+    .event-item { background: var(--paper); border: 1px solid var(--line-subtle); border-left: 3px solid var(--line-strong); padding: 8px 10px; font-size: 12px; }
+    .event-item.warn { border-left-color: var(--warn-solid); background: var(--warn-soft); }
+    .event-item.error { border-left-color: var(--danger-line); background: var(--danger-soft); }
+    .event-head { display: flex; justify-content: space-between; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--secondary); margin-bottom: 2px; }
+    .event-msg { color: var(--ink); word-break: break-word; }
+    .sys-log { margin: 0; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--body); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+
     @media (max-width: 720px) {
       .meta-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .chip:nth-child(3) { border-left: 0; }
@@ -1444,6 +1533,36 @@ export function createStreamableHttpBridge(options = {}) {
         </div>
 
         <div class="subcard">
+          <div class="log-toolbar">
+            <h3 style="margin:0" data-i18n="runtimeLogTitle">运行遥测与全链路诊断日志（已脱敏）</h3>
+            <div class="cta-row">
+              <button id="refreshLogsBtn" class="ghost" type="button" data-i18n="refreshLogsBtn">刷新日志</button>
+              <button id="copyDiagMdBtn" class="ghost" type="button" data-i18n="copyDiagMdBtn">复制诊断摘要 (MD)</button>
+              <button id="exportDiagJsonBtn" class="ghost" type="button" data-i18n="exportDiagJsonBtn">导出诊断 JSON</button>
+            </div>
+          </div>
+          <div id="runtimeStrip" class="meta-strip" style="margin:8px 0 12px">
+            <div class="chip"><strong>Node</strong><span id="rtNode">--</span></div>
+            <div class="chip"><strong>PID</strong><span id="rtPid">--</span></div>
+            <div class="chip"><strong data-i18n="chipUptime">运行时长</strong><span id="rtUptime">--</span></div>
+            <div class="chip"><strong data-i18n="chipAlerts">告警 / 错误</strong><span id="rtAlerts">0 / 0</span></div>
+          </div>
+          <div class="log-toolbar">
+            <div class="filter-pills">
+              <button id="logFilterAll" class="filter-pill active" type="button" data-i18n="filterAll">全部事件</button>
+              <button id="logFilterWarn" class="filter-pill" type="button" data-i18n="filterWarn">仅告警与错误</button>
+            </div>
+            <span id="logFileMetaNote" class="kv" style="margin:0"></span>
+          </div>
+          <h3 style="margin-top:8px" data-i18n="eventsTitle">后台自愈与桥接事件</h3>
+          <ol id="eventsList" class="event-list">
+            <li class="event-item" data-i18n="eventsEmpty">暂无后台事件记录。</li>
+          </ol>
+          <h3 style="margin-top:12px" data-i18n="sysLogTitle">安装与守护进程日志（install.log · daemon.log）</h3>
+          <pre id="sysLogPre" class="sys-log">--</pre>
+        </div>
+
+        <div class="subcard">
           <h3 data-i18n="auditTitle">最近工具调用审计（已脱敏）</h3>
           <div class="table-wrap">
             <table>
@@ -1464,6 +1583,8 @@ export function createStreamableHttpBridge(options = {}) {
     const LOCAL_TOKEN = ${safeInlineJson(localControlToken)};
     const DOT_PROMPT = ${safeInlineJson(promptText)};
     let currentStatus = null;
+    let currentLogs = null;
+    let logLevelFilter = 'all';
     let pinVisible = false;
     let userSelectedProvider = false;
     let userSelectedBackup = false;
@@ -1501,6 +1622,18 @@ export function createStreamableHttpBridge(options = {}) {
         copyUrlBtn: '复制 MCP URL', revealPinBtn: '显示 PIN', hidePinBtn: '隐藏 PIN',
         copyPinBtn: '复制 PIN', rotatePinBtn: '轮换 PIN', revokeBtn: '撤销全部 OAuth 会话',
         auditTitle: '最近工具调用审计（已脱敏）',
+        runtimeLogTitle: '运行遥测与全链路诊断日志（已脱敏）',
+        refreshLogsBtn: '刷新日志',
+        copyDiagMdBtn: '复制诊断摘要 (MD)',
+        exportDiagJsonBtn: '导出诊断 JSON',
+        chipUptime: '运行时长',
+        chipAlerts: '告警 / 错误',
+        filterAll: '全部事件',
+        filterWarn: '仅告警与错误',
+        eventsTitle: '后台自愈与桥接事件',
+        eventsEmpty: '当前筛选下暂无事件记录。',
+        sysLogTitle: '安装与守护进程日志（install.log · daemon.log）',
+        sysLogEmpty: '暂无 install.log 或 daemon.log 日志。',
         onlinePill: '在线 · 26 工具就绪', pausedPill: '已暂停（急停生效）', needInputPill: '待填入 Tunnel ID & Key',
         langNext: 'EN',
         themeToDark: '深色',
@@ -1536,6 +1669,18 @@ export function createStreamableHttpBridge(options = {}) {
         copyUrlBtn: 'Copy MCP URL', revealPinBtn: 'Reveal PIN', hidePinBtn: 'Hide PIN',
         copyPinBtn: 'Copy PIN', rotatePinBtn: 'Rotate PIN', revokeBtn: 'Revoke All OAuth Sessions',
         auditTitle: 'Recent Tool Audit Log (Sanitized)',
+        runtimeLogTitle: 'Runtime Telemetry & Diagnostic Logs (Sanitized)',
+        refreshLogsBtn: 'Refresh Logs',
+        copyDiagMdBtn: 'Copy Diagnostics (MD)',
+        exportDiagJsonBtn: 'Export Diagnostics JSON',
+        chipUptime: 'Uptime',
+        chipAlerts: 'Warn / Error',
+        filterAll: 'All Events',
+        filterWarn: 'Warn & Error',
+        eventsTitle: 'Bridge & Auto-Heal Events',
+        eventsEmpty: 'No events matching the current filter.',
+        sysLogTitle: 'Install & Daemon Log Tail (install.log · daemon.log)',
+        sysLogEmpty: 'No install.log or daemon.log lines recorded yet.',
         onlinePill: 'Online · 26 Tools Ready', pausedPill: 'Paused (Kill Switch)', needInputPill: 'Needs Tunnel ID & Key',
         langNext: '中文',
         themeToDark: 'Dark',
@@ -1576,6 +1721,7 @@ export function createStreamableHttpBridge(options = {}) {
       document.getElementById('togglePinBtn').textContent = pinVisible ? t('hidePinBtn') : t('revealPinBtn');
       applyTheme();
       if (currentStatus) renderStatus(currentStatus);
+      if (currentLogs) renderLogsSection(currentLogs);
     }
 
     async function api(method, path, payload) {
@@ -1723,44 +1869,179 @@ export function createStreamableHttpBridge(options = {}) {
       if (bkSelect && !userSelectedBackup && bkSelect !== document.activeElement) bkSelect.value = bk.enabled ? (bk.provider || '') : '';
     }
 
+    function renderLogsSection(logsData) {
+      if (!logsData || !logsData.ok) return;
+      const rt = logsData.runtime || {};
+      const sum = logsData.summary || {};
+      document.getElementById('rtNode').textContent = String(rt.nodeVersion || '--');
+      document.getElementById('rtPid').textContent = rt.pid ? String(rt.pid) : '--';
+      document.getElementById('rtUptime').textContent = typeof rt.uptimeSec === 'number' ? (rt.uptimeSec + 's') : '--';
+      document.getElementById('rtAlerts').textContent = String(sum.warnCount || 0) + ' / ' + String(sum.errorCount || 0);
+
+      const lf = rt.logFiles || {};
+      const metaParts = [];
+      for (const label of ['events', 'install', 'daemon', 'tray', 'audit']) {
+        if (lf[label] && lf[label].exists) metaParts.push(label + ':' + lf[label].bytes + 'B');
+      }
+      document.getElementById('logFileMetaNote').textContent = metaParts.join(' · ');
+
+      document.getElementById('logFilterAll').classList.toggle('active', logLevelFilter === 'all');
+      document.getElementById('logFilterWarn').classList.toggle('active', logLevelFilter === 'warn');
+
+      const eventsEl = document.getElementById('eventsList');
+      eventsEl.replaceChildren();
+      const rawEvents = Array.isArray(logsData.events) ? logsData.events : [];
+      const shownEvents = (logLevelFilter === 'warn'
+        ? rawEvents.filter(ev => ev.level === 'warn' || ev.level === 'error')
+        : rawEvents).slice(-100).reverse();
+      if (!shownEvents.length) {
+        const li = document.createElement('li');
+        li.className = 'event-item';
+        li.textContent = t('eventsEmpty');
+        eventsEl.append(li);
+      } else {
+        for (const ev of shownEvents) {
+          const li = document.createElement('li');
+          li.className = 'event-item' + (ev.level === 'error' ? ' error' : (ev.level === 'warn' ? ' warn' : ''));
+          const head = document.createElement('div');
+          head.className = 'event-head';
+          const left = document.createElement('span');
+          left.textContent = '[' + String(ev.category || 'heal') + '] ' + String(ev.code || 'event');
+          const right = document.createElement('span');
+          right.textContent = String(ev.at || '').slice(11, 19);
+          head.append(left, right);
+          const msg = document.createElement('div');
+          msg.className = 'event-msg';
+          msg.textContent = String(ev.message || '') + (ev.detail ? (' — ' + String(ev.detail)) : '');
+          li.append(head, msg);
+          eventsEl.append(li);
+        }
+      }
+
+      const installLines = Array.isArray(logsData.installLog) ? logsData.installLog : [];
+      const daemonLines = Array.isArray(logsData.daemonLog) ? logsData.daemonLog : [];
+      const mergedSys = [];
+      for (const l of installLines.slice(-30)) mergedSys.push('[install] ' + l);
+      for (const l of daemonLines.slice(-30)) mergedSys.push('[daemon] ' + l);
+      document.getElementById('sysLogPre').textContent = mergedSys.length ? mergedSys.join('\\n') : t('sysLogEmpty');
+
+      if (logsData.doctor && Array.isArray(logsData.doctor.checks) && logsData.doctor.checks.length) {
+        const docEl = document.getElementById('doctorChecks');
+        docEl.replaceChildren();
+        for (const c of logsData.doctor.checks) {
+          const span = document.createElement('span');
+          const cls = (c.status === 'PASS' || c.status === 'OK') ? 'doc-pass' : (c.status === 'FAIL' ? 'doc-fail' : '');
+          span.className = cls ? ('doc-pill ' + cls) : 'doc-pill';
+          span.textContent = String(c.id || 'unknown') + ': ' + String(c.status || 'UNKNOWN');
+          docEl.append(span);
+        }
+      }
+
+      const tbody = document.getElementById('auditBody');
+      tbody.replaceChildren();
+      const rawAudit = Array.isArray(logsData.audit) ? logsData.audit : [];
+      const shownAudit = logLevelFilter === 'warn'
+        ? rawAudit.filter(a => a.outcome === 'error' || a.outcome === 'blocked' || a.allowed === false)
+        : rawAudit;
+      if (!shownAudit.length) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.textContent = 'No tool calls recorded yet.';
+        tr.append(td);
+        tbody.append(tr);
+      } else {
+        for (const e of shownAudit) {
+          const tr = document.createElement('tr');
+          const tdTime = document.createElement('td');
+          tdTime.textContent = String(e.at || '').slice(11, 19);
+          const tdPrincipal = document.createElement('td');
+          tdPrincipal.textContent = String(e.principal || '');
+          const tdTool = document.createElement('td');
+          const codeEl = document.createElement('code');
+          codeEl.textContent = String(e.tool || '');
+          tdTool.append(codeEl);
+          const tdOutcome = document.createElement('td');
+          tdOutcome.className = e.outcome === 'ok' ? 'tag-ok' : (e.outcome === 'blocked' ? 'tag-blocked' : 'tag-error');
+          tdOutcome.textContent = String(e.outcome || '');
+          const tdSummary = document.createElement('td');
+          tdSummary.textContent = String(e.summary || e.reason || '');
+          tr.append(tdTime, tdPrincipal, tdTool, tdOutcome, tdSummary);
+          tbody.append(tr);
+        }
+      }
+    }
+
+    function buildDiagSummaryText(logsData) {
+      const d = logsData || currentLogs || {};
+      const s = currentStatus || {};
+      const lines = [
+        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.2.0'),
+        'Generated: ' + String(d.generatedAt || new Date().toISOString()),
+        'Mode: ' + String(d.tunnelMode || s.tunnelMode || '--') + ' | Ready: ' + String(Boolean(d.tunnelHealth?.ready ?? s.tunnelHealth?.ready)),
+        'Runtime: Node ' + String(d.runtime?.nodeVersion || '--') + ' · PID ' + String(d.runtime?.pid || '--') + ' · Uptime ' + String(d.runtime?.uptimeSec ?? '--') + 's',
+        'Summary: events=' + String(d.summary?.eventTotal ?? 0) + ', warn=' + String(d.summary?.warnCount ?? 0) + ', error=' + String(d.summary?.errorCount ?? 0) + ', audit=' + String(d.summary?.auditTotal ?? 0),
+        '',
+        'Recent Warn/Error or Latest Events:',
+      ];
+      const evs = (Array.isArray(d.events) ? d.events : []).slice(-12);
+      for (const ev of evs) {
+        lines.push('- [' + String(ev.level || 'info') + '][' + String(ev.category || '') + '] ' + String(ev.code || '') + ': ' + String(ev.message || ''));
+      }
+      const sysLines = [
+        ...(Array.isArray(d.installLog) ? d.installLog.slice(-6).map(x => '[install] ' + x) : []),
+        ...(Array.isArray(d.daemonLog) ? d.daemonLog.slice(-6).map(x => '[daemon] ' + x) : []),
+      ];
+      if (sysLines.length) {
+        lines.push('', 'Install & Daemon Log Tail:');
+        for (const l of sysLines) lines.push(l);
+      }
+      return lines.join('\\n');
+    }
+
     async function refresh() {
       try {
-        const [status, audit] = await Promise.all([api('GET', '/api/status'), api('GET', '/api/audit')]);
+        const [status, logsData] = await Promise.all([api('GET', '/api/status'), api('GET', '/api/logs?limit=150')]);
         currentStatus = status;
+        currentLogs = logsData;
         renderStatus(status);
-        const tbody = document.getElementById('auditBody');
-        tbody.replaceChildren();
-        if (!audit.entries.length) {
-          const tr = document.createElement('tr');
-          const td = document.createElement('td');
-          td.colSpan = 5;
-          td.textContent = 'No tool calls recorded yet.';
-          tr.append(td);
-          tbody.append(tr);
-        } else {
-          for (const e of audit.entries) {
-            const tr = document.createElement('tr');
-            const tdTime = document.createElement('td');
-            tdTime.textContent = String(e.at || '').slice(11, 19);
-            const tdPrincipal = document.createElement('td');
-            tdPrincipal.textContent = String(e.principal || '');
-            const tdTool = document.createElement('td');
-            const codeEl = document.createElement('code');
-            codeEl.textContent = String(e.tool || '');
-            tdTool.append(codeEl);
-            const tdOutcome = document.createElement('td');
-            tdOutcome.className = e.outcome === 'ok' ? 'tag-ok' : (e.outcome === 'blocked' ? 'tag-blocked' : 'tag-error');
-            tdOutcome.textContent = String(e.outcome || '');
-            const tdSummary = document.createElement('td');
-            tdSummary.textContent = String(e.summary || e.reason || '');
-            tr.append(tdTime, tdPrincipal, tdTool, tdOutcome, tdSummary);
-            tbody.append(tr);
-          }
-        }
+        renderLogsSection(logsData);
       } catch (err) {
         setFeedback('Refresh error: ' + err.message);
       }
     }
+
+    document.getElementById('logFilterAll').addEventListener('click', () => {
+      logLevelFilter = 'all';
+      if (currentLogs) renderLogsSection(currentLogs);
+    });
+    document.getElementById('logFilterWarn').addEventListener('click', () => {
+      logLevelFilter = 'warn';
+      if (currentLogs) renderLogsSection(currentLogs);
+    });
+    document.getElementById('refreshLogsBtn').addEventListener('click', () => {
+      void refresh();
+    });
+    document.getElementById('copyDiagMdBtn').addEventListener('click', () => {
+      void copyText(buildDiagSummaryText(currentLogs), 'Diagnostics');
+    });
+    document.getElementById('exportDiagJsonBtn').addEventListener('click', async () => {
+      try {
+        const logsData = await api('GET', '/api/logs?limit=250');
+        const blob = new Blob([JSON.stringify(logsData, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'agent-continue-bridge-diagnostics.json';
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setFeedback(lang === 'zh' ? '已导出脱敏诊断 JSON。' : 'Exported sanitized diagnostics JSON.');
+      } catch (err) {
+        setFeedback('Export error: ' + err.message);
+      }
+    });
 
     document.getElementById('oneClickBtn').addEventListener('click', async () => {
       const btn = document.getElementById('oneClickBtn');
@@ -1945,7 +2226,10 @@ export function createStreamableHttpBridge(options = {}) {
           return sendJson(res, 200, buildStatusPayload({ includeSecrets: false }), extCors);
         }
         if (req.method === 'GET' && pathname === '/ext/logs') {
-          return sendJson(res, 200, buildLogsPayload(url.searchParams.get('limit')), extCors);
+          return sendJson(res, 200, buildLogsPayload(url.searchParams.get('limit'), {
+            level: url.searchParams.get('level') || '',
+            category: url.searchParams.get('category') || '',
+          }), extCors);
         }
         if (req.method === 'POST' && pathname === '/ext/one-click') {
           let reqPayload = {};
@@ -2094,7 +2378,10 @@ export function createStreamableHttpBridge(options = {}) {
           return sendJson(res, 200, buildStatusPayload({ includeSecrets: true }));
         }
         if (req.method === 'GET' && pathname === '/api/logs') {
-          return sendJson(res, 200, buildLogsPayload(url.searchParams.get('limit')));
+          return sendJson(res, 200, buildLogsPayload(url.searchParams.get('limit'), {
+            level: url.searchParams.get('level') || '',
+            category: url.searchParams.get('category') || '',
+          }));
         }
         if (req.method === 'POST' && pathname === '/api/open-pairing') {
           const pairCode = crypto.randomBytes(24).toString('base64url');
@@ -2230,6 +2517,7 @@ export function createStreamableHttpBridge(options = {}) {
           res.end();
           return;
         }
+        eventLog.record({ level: 'warn', category: 'security', code: 'oauth.authorize_rejected', message: `OAuth authorization submission rejected (HTTP ${out.status}).` });
         res.writeHead(out.status, { 'Content-Type': out.contentType || 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(out.body);
         return;
@@ -2249,6 +2537,9 @@ export function createStreamableHttpBridge(options = {}) {
           params = new URLSearchParams(raw);
         }
         const out = oauth.handleToken(params, req.headers.authorization || '');
+        if (out.status >= 400) {
+          eventLog.record({ level: 'warn', category: 'security', code: 'oauth.token_error', message: `OAuth token request failed (${out.status}): ${sanitizeAuditString(out.body?.error || 'invalid_grant', 48)}` });
+        }
         return sendJson(res, out.status, out.body, cors);
       }
       if (req.method === 'POST' && pathname === '/oauth/revoke') {
@@ -2300,7 +2591,12 @@ export function createStreamableHttpBridge(options = {}) {
 
       // Non-API fallback
       return sendJson(res, 404, { error: 'not_found' }, cors);
-    } catch {
+    } catch (err) {
+      const cleanErr = sanitizeAuditString(err?.stack || err?.message || err, 200) || 'internal_error';
+      appendSanitizedDaemonLog(dataDir, 'ERROR', `HTTP server error: ${cleanErr}`);
+      try {
+        eventLog.record({ level: 'error', category: 'daemon', code: 'http.internal_error', message: cleanErr });
+      } catch { /* ignore */ }
       if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' });
     }
   });

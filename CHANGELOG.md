@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.2.0] - 2026-12-09
+
+### Added & Improved
+- **End-to-End Diagnostic Logging (`connect.js`, `connect.html`, `popup.html`, `popup.js`, `bridge/install-bridge.ps1`, `bridge/Install-WindowsBridge.ps1`, `bridge/AgentContinueBridgeTray.ps1`, `bridge/bridge-events.mjs`, `bridge/windows-bridge-cli.mjs`, `bridge/streamable-http-server.mjs`, `bridge/mcp-security.mjs`)**:
+  - Updated `buildInstallCommand()` (`258` chars `<= 259` Win+R limit) to capture pre-download PowerShell errors via `''+$_|tee ~\ac.log;pause` without leaking `$env:AC_PAIR`.
+  - Added TLS/proxy-host pre-flight logging + `InnerException` details to `bridge/install-bridge.ps1`, portable Node/winget fallback logging + `daemon.log` failure-tail reporting to `bridge/Install-WindowsBridge.ps1`, and auto-trimmed `tray.log` state/action tracing to `bridge/AgentContinueBridgeTray.ps1`.
+  - Added bounded sanitized `daemon.log`, `readSanitizedLogTail`, `getLogFileMeta`, `'daemon'`/`'install'` event categories (`maxEntries = 300`), fatal crash handlers, and `node windows-bridge-cli.mjs logs` (online + offline fallback) in `bridge/bridge-events.mjs` and `bridge/windows-bridge-cli.mjs`, while protecting `daemon.log`/`tray.log` in `bridge/mcp-security.mjs`.
+  - Enriched `/api/logs` & `/ext/logs` (`?level=`, `?category=`, `runtime`, `summary`, `installLog`, `daemonLog`), added `/mcp` & `/oauth/*` rejection event logging, upgraded `/ui` `<details>` with Runtime telemetry, filter pills, event list, install/daemon log tail, copy MD & export JSON, upgraded `connect.html` `#diagDrawer` (works offline via `acConnectProbeLog` + expected Windows paths + filter/search/copy MD/JSON export), upgraded Popup `#bridgeLogsCard` with filter pills + install/daemon log drawer + copy/export, and added live `uiTheme` sync in `popup.js`.
+
 ## [5.1.0] - 2026-12-09
 
 ### Changed
