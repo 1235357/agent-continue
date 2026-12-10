@@ -6,3 +6,6 @@ native/desktop-commander/official-startup-maintenance.mjs text eol=lf
 
 # Windows guided installer tests pin this loopback fixture by raw SHA-256.
 native/desktop-commander/test-fixtures/guided-loopback-preload.mjs text eol=lf
+
+# Executed by Bash in release CI and the Windows Git-for-Windows test fixture.
+scripts/check-release-tag-unused.sh text eol=lf
