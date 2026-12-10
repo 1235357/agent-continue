@@ -1673,7 +1673,7 @@ function renderOfficialStartup(state = controller.getState()) {
   }
 }
 
-async function checkOfficialStartupStatus({ preferredFallbackHost = null } = {}) {
+async function checkOfficialStartupStatus({ preferredFallbackHost = null, automatic = false, retryTransportOnce = automatic } = {}) {
   const state = controller.getState();
   if (!runtimeDiagnosticEligible(state) || officialStartupControlBusy) return;
   if (officialStartupDiagnosticBusy && officialStartupDiagnosticPromise) return officialStartupDiagnosticPromise;
@@ -1712,13 +1712,14 @@ async function checkOfficialStartupStatus({ preferredFallbackHost = null } = {})
           if (!stillEligible()) return;
         }
       }
+      const readOpts = retryTransportOnce ? { retryTransportOnce: true } : {};
       let result = pinnedHost
-        ? { ...await readOfficialStartupStatus(runtime, undefined, 5000, pinnedHost), host: pinnedHost }
-        : await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged && stillEligible() });
+        ? { ...await readOfficialStartupStatus(runtime, undefined, 5000, pinnedHost, readOpts), host: pinnedHost }
+        : await observeOfficialStartupBridge(runtime, { allowWake: () => browserManaged && stillEligible(), retryTransportOnce });
       if (!stillEligible()) return;
       if (!pinnedHost && result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason) &&
           preferredFallbackHost && preferredFallbackHost !== result.host) {
-        const fallback = await readOfficialStartupStatus(runtime, undefined, 5000, preferredFallbackHost);
+        const fallback = await readOfficialStartupStatus(runtime, undefined, 5000, preferredFallbackHost, readOpts);
         if (!stillEligible()) return;
         if (fallback.kind === 'observed') {
           result = { ...fallback, host: preferredFallbackHost };
@@ -2532,7 +2533,7 @@ function renderRuntimeDiagnostics(state = controller.getState()) {
   $('autoRepairSavedConnection').disabled = !state.initialized || runtimeRepairBusy;
 }
 
-async function checkRuntimeStatus({ auditPayload = false } = {}) {
+async function checkRuntimeStatus({ auditPayload = false, automatic = false, retryTransportOnce = automatic } = {}) {
   const state = controller.getState();
   if (!runtimeDiagnosticEligible(state)) return;
   if (runtimeDiagnosticBusy && runtimeDiagnosticPromise) {
@@ -2540,7 +2541,7 @@ async function checkRuntimeStatus({ auditPayload = false } = {}) {
     const inflightAudited = runtimeDiagnosticPromiseAudited;
     await inflight;
     if (auditPayload && !inflightAudited && runtimeDiagnosticEligible()) {
-      return checkRuntimeStatus({ auditPayload: true });
+      return checkRuntimeStatus({ auditPayload: true, automatic, retryTransportOnce });
     }
     return;
   }
@@ -2556,11 +2557,12 @@ async function checkRuntimeStatus({ auditPayload = false } = {}) {
       const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
       const primaryHost = observedRuntimeHost || preferredHost;
       let usedHost = primaryHost;
-      let result = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, primaryHost, { auditPayload });
+      const readOptions = retryTransportOnce ? { auditPayload, retryTransportOnce: true } : { auditPayload };
+      let result = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, primaryHost, readOptions);
       if (revision !== runtimeDiagnosticSequence || !runtimeDiagnosticEligible()) return;
       if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
         const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
-        const fallback = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, alternateHost, { auditPayload });
+        const fallback = await readRuntimeStatus(globalThis.chrome?.runtime, undefined, 5000, alternateHost, readOptions);
         if (revision !== runtimeDiagnosticSequence || !runtimeDiagnosticEligible()) return;
         if (fallback.kind === 'observed') {
           result = fallback;
@@ -2600,7 +2602,7 @@ async function checkRuntimeStatus({ auditPayload = false } = {}) {
   return run;
 }
 
-async function checkOfficialTunnelStatus() {
+async function checkOfficialTunnelStatus({ automatic = false, retryTransportOnce = automatic } = {}) {
   const state = controller.getState();
   if (!runtimeDiagnosticEligible(state)) return;
   if (officialTunnelDiagnosticBusy && officialTunnelDiagnosticPromise) return officialTunnelDiagnosticPromise;
@@ -2617,11 +2619,12 @@ async function checkOfficialTunnelStatus() {
       const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
       const primaryHost = observedOfficialHost || preferredHost;
       let usedHost = primaryHost;
-      let result = await readOfficialTunnelStatus(globalThis.chrome?.runtime, undefined, 5000, primaryHost);
+      const readOptions = retryTransportOnce ? { retryTransportOnce: true } : {};
+      let result = await readOfficialTunnelStatus(globalThis.chrome?.runtime, undefined, 5000, primaryHost, readOptions);
       if (revision !== officialTunnelDiagnosticSequence || !runtimeDiagnosticEligible()) return;
       if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
         const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
-        const fallback = await readOfficialTunnelStatus(globalThis.chrome?.runtime, undefined, 5000, alternateHost);
+        const fallback = await readOfficialTunnelStatus(globalThis.chrome?.runtime, undefined, 5000, alternateHost, readOptions);
         if (revision !== officialTunnelDiagnosticSequence || !runtimeDiagnosticEligible()) return;
         if (fallback.kind === 'observed') {
           result = fallback;
@@ -2737,8 +2740,8 @@ async function runOfficialDoctor() {
 async function refreshRuntimeDiagnostics({ auditPayload = false, official = true } = {}) {
   if (runtimeDiagnosticEligible()) {
     await Promise.all([
-      checkRuntimeStatus({ auditPayload }),
-      ...(official && !officialControlBusy && !turnkeyBusy ? [checkOfficialTunnelStatus()] : []),
+      checkRuntimeStatus({ auditPayload, automatic: true }),
+      ...(official && !officialControlBusy && !turnkeyBusy ? [checkOfficialTunnelStatus({ automatic: true })] : []),
     ]);
     await maybeAutoRepair();
     if (!officialControlBusy && !turnkeyBusy) await maybeAutoRepairOfficialRuntime();
@@ -2942,8 +2945,8 @@ async function runTurnkeyFullSetup() {
       turnkeyFeedback = '正在检查本机桥接与官方隧道状态…';
       render();
       await Promise.all([
-        checkRuntimeStatus({ auditPayload: true }),
-        checkOfficialTunnelStatus(),
+        checkRuntimeStatus({ auditPayload: true, automatic: true }),
+        checkOfficialTunnelStatus({ automatic: true }),
       ]);
       if (!stillCurrent()) return;
 
@@ -3802,8 +3805,8 @@ function officialPollDue() {
 }
 function pollVisibleRuntimeDiagnostics() {
   if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible()) return;
-  void checkRuntimeStatus();
-  if (!officialControlBusy && !turnkeyBusy && officialPollDue()) void checkOfficialTunnelStatus();
+  void checkRuntimeStatus({ automatic: true });
+  if (!officialControlBusy && !turnkeyBusy && officialPollDue()) void checkOfficialTunnelStatus({ automatic: true });
 }
 async function maintainVisibleRuntimeDiagnostics() {
   if (document.visibilityState !== 'visible' || !runtimeDiagnosticEligible() ||

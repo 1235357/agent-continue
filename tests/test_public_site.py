@@ -19,6 +19,8 @@ PUBLIC_LINKS = {
     "https://github.com/Spartina-Technology/agent-continue/issues",
     "https://1235357.github.io/",
     "https://1235357.github.io/agent-continue.html",
+    "https://1235357.github.io/blog.html",
+    "https://1235357.github.io/agent-continue-blog.html",
     "mailto:zhentongye2028@u.northwestern.edu",
     "https://www.linkedin.com/in/tony-zhentong-ye/",
 }

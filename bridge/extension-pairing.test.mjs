@@ -105,7 +105,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '5.8.0',
+      version: '5.8.1',
       paired: false,
       pairingOpen: false,
       port,
@@ -730,7 +730,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
     })).json();
     assert.equal(extLogs.ok, true);
-    assert.equal(extLogs.version, '5.8.0');
+    assert.equal(extLogs.version, '5.8.1');
     assert.equal(extLogs.tunnelHealth.ready, true);
     assert.equal(extLogs.fleet.totalProfiles, 2);
     assert.ok(Array.isArray(extLogs.events) && extLogs.events.length <= 10);
@@ -748,7 +748,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
     })).json();
     assert.equal(apiLogs.ok, true);
-    assert.equal(apiLogs.version, '5.8.0');
+    assert.equal(apiLogs.version, '5.8.1');
     assert.ok(Array.isArray(apiLogs.daemonLog) && apiLogs.daemonLog.length >= 1);
 
     // 6. Pause triggers onPauseChanged(true) & Kill Switch enforces HTTP 423 on one-click, repair, and public-endpoint
@@ -890,7 +890,7 @@ test('v5.4.0 bridge falls back past occupied port, discovers live port via bridg
     const helloA = await fetch(`${fallbackBase}/ext/hello`, { headers: { Origin: unpackedA } });
     assert.equal(helloA.status, 200);
     const helloBody = await helloA.json();
-    assert.equal(helloBody.version, '5.8.0');
+    assert.equal(helloBody.version, '5.8.1');
     assert.equal(helloBody.port, started.port);
 
     const { pairCode } = await (await fetch(`${fallbackBase}/api/open-pairing`, {
@@ -988,7 +988,7 @@ test('v5.4.0 bridge falls back past occupied port, discovers live port via bridg
       fetchImpl: async () => {
         retryPassAttempts += 1;
         if (retryPassAttempts === 1) throw new Error('ECONNREFUSED');
-        return new Response(JSON.stringify({ bridge: true, version: '5.8.0', paired: true, port: 39140 }), { status: 200 });
+        return new Response(JSON.stringify({ bridge: true, version: '5.8.1', paired: true, port: 39140 }), { status: 200 });
       },
     });
     assert.equal(retriedDisc.ok, true);

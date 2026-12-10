@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.8.0)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.8.1)</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md">Engineering Blog</a> ·
   <a href="https://1235357.github.io/agent-continue-blog.html">Interactive Web Blog</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">Draw.io Diagrams</a> ·
@@ -37,8 +37,8 @@
 ---
 
 > [!TIP]
-> **v5.8.0 — Unpaused Boot Profile SHA Sync, Popover Guard Hardening, Scoped Startup Retries & 晴纸 Editorial Refinement:**
-> **v5.8.0** keeps unpaused official Tunnel/Startup SHAs synchronized on `bootVerifyOnly` and active immutable releases (`bridge/one-click-engine.mjs`), expands benign non-modal popover classification alongside hardened `2FA`/`OTP`/`Passkey`/`SSO` guards (`dialog-classifier.js`), adds opt-in 350ms single retries on transient read-only transport/discovery startup probes (`official-browser-recovery.js`, `device-control.js`, `background.js`, `bridge-origin.mjs`), and softens hairlines and hero art into an airy **晴纸 (Clear Paper)** editorial finish — building on **v5.7.0** UI unification + `reconcileTunnelProcesses()` and **v5.6.0** OpenAI Tunnel stdio security parity (`bridge/mcp-security.mjs` + `windows-full-mcp.mjs`), `--cws-pure` loopback fallback (`39140..39150`), DPAPI Admin Key protection, and Firefox MV3 packaging.
+> **v5.8.1 — Scoped Automatic-Poll Retries, Local Console Dark-Mode Scrollbar Fix, Bauhaus Hero Parity & 晴纸 Refinement:**
+> **v5.8.1** completes automatic-poll `retryTransportOnce` coverage on device diagnostics (`devices.js`, `setup.js`) while preserving strict single-attempt manual probes, locks the light-only Local Bridge Console `color-scheme: light` against OS dark-mode scrollbars, unifies `hero-dark.svg` onto the 4-square Bauhaus emblem, refines layered card shadows, balanced headings, and the docked full-tab sidebar across the **晴纸 (Clear Paper)** surfaces, and links the engineering blog pages on the public site — building on **v5.8.0** (boot SHA sync, popover guard hardening, and 350ms startup retries), **v5.7.0** (UI unification + `reconcileTunnelProcesses()`), and **v5.6.0** (OpenAI Tunnel stdio security parity via `bridge/mcp-security.mjs` + `windows-full-mcp.mjs`, `--cws-pure` loopback fallback `39140..39150`, DPAPI Admin Key protection, and Firefox MV3 packaging).
 > Built on **v5.5.0** smart readiness auto-open (linked with [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html)), **v5.4.0** loopback port negotiation via `bridge-port.json` + [`bridge-origin.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge-origin.mjs) + keyless unpacked pairing + [`scripts/switch-manifest.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/scripts/switch-manifest.mjs) + [`LOAD-UNPACKED.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/LOAD-UNPACKED.md), **v5.3.0** Studio UI, and **v5.2.0** sanitized diagnostics.
 
 ---

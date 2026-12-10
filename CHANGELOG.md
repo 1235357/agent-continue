@@ -1,5 +1,11 @@
 # Changelog
 
+## [5.8.1] - 2026-12-10
+### Fixed & Improved
+- **Scoped Automatic-Poll Transport Retries (`devices.js`, `setup.js`)**: Opt-in single `350ms` transport retry (`retryTransportOnce: automatic`) now runs strictly on automatic background polls and read-only setup diagnostics, keeping manual status button clicks single-attempt per host.
+- **Local Bridge Console &「晴纸」UI Polish (`bridge/streamable-http-server.mjs`, `popup.css`, `connect.css`, `support.css`, `docs/assets/hero-*.svg`)**: Forced `color-scheme: light;` on the light-only Bridge Console root so native Chromium scrollbars stay light under OS dark mode; upgraded card elevation to layered shadows, added balanced heading wrapping and thin scrollbars, refined the full-tab sidebar in `popup.css`, and unified `hero-dark.svg` with the 4-square Bauhaus emblem (`#002fa7` / `#ff6b35` / `#c5e803` / `#ffd500`).
+- **Public Documentation & Blog Links (`scripts/build-public-site.py`, `tests/test_public_site.py`)**: Added developer technical deep-dive & engineering blog links to the generated GitHub Pages index and allowlist, and synchronized release metadata across manifests, UI badges, docs, and tests to `5.8.1`.
+
 ## [5.8.0] - 2026-12-10
 
 ### Startup Reliability, Popover Accuracy & Editorial Refinement

@@ -63,7 +63,7 @@
   --hero-muted: #525252;
   --hero-accent: #002fa7;
   --hero-line: #edf0f5;
-  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.025);
 
   --focus: #002fa7;
   --scrollbar-thumb: rgba(10, 10, 10, 0.22);
@@ -285,6 +285,7 @@ label {
   color: var(--ink);
 }
 h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { text-wrap: balance; }
 h2, h3 { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
 p { line-height: 1.55; }
 select { padding-right: 20px; }
@@ -1039,6 +1040,8 @@ kbd {
   min-height: 13px;
   max-height: 34px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
   margin: 3px 1px 1px;
   line-height: 1.4;
   color: var(--accent-ink);
@@ -1163,7 +1166,7 @@ body.full .badge { font-size: 10.5px; padding: 4px 10px; }
 
 body.full .workspace {
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-columns: 208px minmax(0, 1fr);
   flex: 1 0 auto;
   min-height: calc(100vh - 154px);
   max-width: 1220px;
@@ -1173,7 +1176,7 @@ body.full .workspace {
 body.full .navigation {
   display: flex;
   flex-direction: column;
-  padding: 24px 14px;
+  padding: 20px 12px;
   border: 0;
   border-right: 1px solid var(--line-subtle);
   background: var(--paper);
@@ -1193,7 +1196,7 @@ body.full .navigation > button {
   text-align: left;
   border: 0;
   border-left: 3px solid transparent;
-  border-radius: 3px;
+  border-radius: 0 6px 6px 0;
   padding: 9px 12px;
   font-size: 13px;
   justify-content: flex-start;
@@ -1327,7 +1330,7 @@ body.full footer { padding: 7px 16px; font-size: 10px; }
   button:active:enabled { transform: none !important; }
 }
 
-/* ---------- v5.8.0 Cards: Maintenance Prompt & Bridge Logs ---------- */
+/* ---------- v5.8.1 Cards: Maintenance Prompt & Bridge Logs ---------- */
 .maintenance-preview {
   margin: 8px 0 0;
   padding: 8px 10px;
@@ -1366,6 +1369,8 @@ body.full footer { padding: 7px 16px; font-size: 10px; }
   gap: 0;
   max-height: 190px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
   max-width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--line);

@@ -18,7 +18,7 @@ import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing, writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, discoverOfficialProfiles, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '5.8.0';
+const BRIDGE_VERSION = '5.8.1';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
@@ -1042,6 +1042,7 @@ export function createStreamableHttpBridge(options = {}) {
   <title>Agent Continue · Local Bridge Console</title>
   <style>
     :root {
+      color-scheme: light;
       --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
       --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'SF Mono', Consolas, ui-monospace, Menlo, monospace;
       --grey-1: #f7f8fa;
@@ -1200,7 +1201,7 @@ export function createStreamableHttpBridge(options = {}) {
       border: 1px solid var(--line);
       border-top: 3px solid var(--accent-border);
       border-radius: 6px;
-      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.025);
       display: flex;
       flex-direction: column;
       min-width: 0;
@@ -1235,7 +1236,7 @@ export function createStreamableHttpBridge(options = {}) {
       white-space: nowrap;
       color: var(--accent-ink);
     }
-    h1 { margin: 0; font-size: 18px; font-weight: 400; letter-spacing: -0.02em; line-height: 1.2; }
+    h1 { margin: 0; font-size: 18px; font-weight: 400; letter-spacing: -0.02em; line-height: 1.2; text-wrap: balance; }
     .sub { margin: 8px 0 0; font-size: 11.5px; color: var(--secondary); line-height: 1.45; }
 
     .rail-nav-list {
@@ -1320,12 +1321,12 @@ export function createStreamableHttpBridge(options = {}) {
       border: 1px solid var(--line);
       border-top: 3px solid var(--accent-border);
       border-radius: 6px;
-      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.025);
       padding: 18px 20px;
     }
     .hero-head { display: flex; flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
     .hero-head > div:first-child { min-width: 0; flex: 1 1 auto; }
-    .hero h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }
+    .hero h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.015em; color: var(--ink); text-wrap: balance; }
     .hero-desc { margin: 4px 0 0; font-size: 13px; color: var(--secondary); line-height: 1.55; }
     .hero-tag {
       font-family: var(--font-mono);
@@ -1560,11 +1561,12 @@ export function createStreamableHttpBridge(options = {}) {
       background: var(--paper);
       border: 1px solid var(--line);
       border-top: 3px solid var(--accent-border);
-      border-radius: 4px;
+      border-radius: 6px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.025);
       padding: 18px 20px;
     }
-    .oauth-top h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: var(--ink); }
-    details.drawer { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 14px 18px; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04); }
+    .oauth-top h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: var(--ink); text-wrap: balance; }
+    details.drawer { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 14px 18px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.025); }
     details.drawer > summary {
       cursor: pointer;
       font-weight: 600;
@@ -1619,13 +1621,15 @@ export function createStreamableHttpBridge(options = {}) {
     .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
     .filter-pill { padding: 5px 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; background: var(--paper); color: var(--secondary); border: 1px solid var(--line); border-radius: 3px; }
     .filter-pill.active { background: var(--accent); color: var(--accent-on); border-color: var(--accent); }
-    .event-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 240px; overflow-y: auto; }
+    .event-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 240px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(15, 23, 42, 0.22) transparent; }
     .event-item { background: var(--paper); border: 1px solid var(--line-subtle); border-left: 3px solid var(--line-strong); border-radius: 4px; padding: 8px 10px; font-size: 12px; }
     .event-item.warn { border-left-color: var(--warn-solid); background: var(--warn-soft); }
     .event-item.error { border-left-color: var(--danger-line); background: var(--danger-soft); }
-    .event-head { display: flex; justify-content: space-between; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--secondary); margin-bottom: 2px; }
+    .event-head { display: flex; justify-content: space-between; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--secondary); margin-bottom: 2px; font-variant-numeric: tabular-nums; }
     .event-msg { color: var(--ink); word-break: break-word; }
-    .sys-log { margin: 0; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--body); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+    .sys-log { margin: 0; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--body); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; scrollbar-width: thin; scrollbar-color: rgba(15, 23, 42, 0.22) transparent; }
+    html, body, .table-wrap { scrollbar-width: thin; scrollbar-color: rgba(15, 23, 42, 0.22) transparent; }
+    h1, h2, h3 { text-wrap: balance; }
 
     @media (max-width: 960px) {
       .meta-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1665,7 +1669,7 @@ export function createStreamableHttpBridge(options = {}) {
         <div class="brand">
           <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="1.5" y="1.5" width="33" height="33" rx="4" fill="#ffffff" stroke="#e2e5ea" stroke-width="1.5"/><rect x="6" y="6" width="10.5" height="10.5" rx="1" fill="#002fa7"/><rect x="19.5" y="6" width="10.5" height="10.5" rx="1" fill="#ff6b35"/><rect x="6" y="19.5" width="10.5" height="10.5" rx="1" fill="#c5e803"/><rect x="19.5" y="19.5" width="10.5" height="10.5" rx="1" fill="#ffd500"/></svg></div>
           <div>
-            <span class="eyebrow" data-i18n="eyebrow">LOCAL CONSOLE · V5.8.0</span>
+            <span class="eyebrow" data-i18n="eyebrow">LOCAL CONSOLE · V5.8.1</span>
             <h1 data-i18n="title">Agent Continue</h1>
           </div>
         </div>
@@ -1702,7 +1706,7 @@ export function createStreamableHttpBridge(options = {}) {
             <h2 data-i18n="heroTitle">Local Bridge Console &amp; Kill Switch</h2>
             <p class="hero-desc" data-i18n="heroDesc">Local operator panel on 127.0.0.1: pause all remote MCP calls immediately, manage OAuth 2.1 Operator PIN &amp; sessions, generate browser pairing codes, or run bridge doctor checks.</p>
           </div>
-          <span class="hero-tag">WINDOWS · V5.8.0</span>
+          <span class="hero-tag">WINDOWS · V5.8.1</span>
         </div>
 
         <div class="meta-strip">
@@ -1920,7 +1924,7 @@ export function createStreamableHttpBridge(options = {}) {
 
     const I18N = {
       zh: {
-        eyebrow: '本地控制台 · V5.8.0',
+        eyebrow: '本地控制台 · V5.8.1',
         title: 'Agent Continue',
         subtitle: '本机控制台 · OAuth 2.1 PIN · 急停开关 · 遥测与审计',
         navOverview: '急停与隧道',
@@ -1988,7 +1992,7 @@ export function createStreamableHttpBridge(options = {}) {
         themeToLight: '浅色',
       },
       en: {
-        eyebrow: 'LOCAL CONSOLE · V5.8.0',
+        eyebrow: 'LOCAL CONSOLE · V5.8.1',
         title: 'Agent Continue',
         subtitle: 'Local Bridge Console · OAuth 2.1 PIN · Kill Switch · Telemetry & Audit',
         navOverview: 'Kill Switch & Tunnel',
@@ -2349,7 +2353,7 @@ export function createStreamableHttpBridge(options = {}) {
       const d = logsData || currentLogs || {};
       const s = currentStatus || {};
       const lines = [
-        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.8.0'),
+        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.8.1'),
         'Generated: ' + String(d.generatedAt || new Date().toISOString()),
         'Mode: ' + String(d.tunnelMode || s.tunnelMode || '--') + ' | Ready: ' + String(Boolean(d.tunnelHealth?.ready ?? s.tunnelHealth?.ready)),
         'Runtime: Node ' + String(d.runtime?.nodeVersion || '--') + ' · PID ' + String(d.runtime?.pid || '--') + ' · Uptime ' + String(d.runtime?.uptimeSec ?? '--') + 's',

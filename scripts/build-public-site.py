@@ -9,6 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/Spartina-Technology/agent-continue"
 PORTFOLIO = "https://1235357.github.io/"
 PORTFOLIO_SHOWCASE = "https://1235357.github.io/agent-continue.html"
+BLOG = "https://1235357.github.io/blog.html"
+AGENT_CONTINUE_BLOG = "https://1235357.github.io/agent-continue-blog.html"
 EMAIL = "zhentongye2028@u.northwestern.edu"
 LINKEDIN = "https://www.linkedin.com/in/tony-zhentong-ye/"
 PAGE_NAMES = {"index.html", "privacy.html"}
@@ -88,8 +90,8 @@ nav {
   white-space: nowrap;
   color: var(--accent);
 }
-h1 { font-size: 2rem; line-height: 1.2; margin: 0.75rem 0 0.5rem; letter-spacing: -0.02em; color: var(--ink); }
-h2 { font-size: 1.15rem; margin: 0 0 0.75rem; color: var(--ink); }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0.75rem 0 0.5rem; letter-spacing: -0.02em; color: var(--ink); text-wrap: balance; }
+h2 { font-size: 1.15rem; margin: 0 0 0.75rem; color: var(--ink); text-wrap: balance; }
 p { color: var(--body); }
 a { color: var(--accent); text-underline-offset: 0.2em; overflow-wrap: anywhere; font-weight: 600; }
 a:hover { color: var(--ok); }
@@ -101,6 +103,7 @@ li { margin: 0.5rem 0; color: var(--body); }
   border: 1px solid var(--line);
   border-top: 3px solid var(--accent);
   border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.025);
   padding: 1.15rem 1.35rem;
   margin-top: 1.5rem;
 }
@@ -173,7 +176,7 @@ def render_page(title: str, content: str) -> str:
 
 
 def render_index() -> str:
-    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE BRIDGE · V5.8.0</span>
+    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE BRIDGE · V5.8.1</span>
 <h1>Agent Continue</h1>
 <p>Autonomous background prompt scheduler for ChatGPT, Your Dot, Gemini, and Claude, paired with an optional OS-persistent 26-tool Windows + OpenSSH MCP bridge.</p>
 <div class="card">
@@ -181,6 +184,8 @@ def render_index() -> str:
 <p>Developer: Zhentong Ye</p>
 <ul>
 <li><a href="{PORTFOLIO_SHOWCASE}">Agent Continue architecture showcase (Zhentong Ye portfolio)</a></li>
+<li><a href="{AGENT_CONTINUE_BLOG}">Agent Continue technical deep-dive &amp; engineering blog</a></li>
+<li><a href="{BLOG}">Engineering &amp; research blog (Zhentong Ye)</a></li>
 <li><a href="{PORTFOLIO}">Zhentong Ye AI engineering &amp; research homepage</a></li>
 <li><a href="{REPOSITORY}">GitHub source repository</a></li>
 <li><a href="{REPOSITORY}/issues">GitHub issues</a></li>

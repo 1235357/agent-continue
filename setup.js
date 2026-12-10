@@ -900,11 +900,11 @@ async function checkExistingMcp({ requestPermission = false, trusted = false } =
       existingMcpDiagnosticFeedback = '本机诊断不可用；未启动或修复任何组件。';
       return;
     }
-    let result = await readOfficialTunnelStatus(runtime, undefined, 5000);
+    let result = await readOfficialTunnelStatus(runtime, undefined, 5000, undefined, { retryTransportOnce: true });
     if (sequence === existingMcpDiagnosticSequence &&
         result.kind === 'unavailable' &&
         ['host-absent', 'transport'].includes(result.reason)) {
-      const fallback = await readOfficialTunnelStatus(runtime, undefined, 5000, BROWSER_WAKE_HOST);
+      const fallback = await readOfficialTunnelStatus(runtime, undefined, 5000, BROWSER_WAKE_HOST, { retryTransportOnce: true });
       if (sequence !== existingMcpDiagnosticSequence) return;
       if (fallback.kind === 'observed') result = fallback;
     }

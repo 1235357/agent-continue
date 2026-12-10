@@ -3342,5 +3342,79 @@ try {
       pass('#turnkeyFullSetup requests permission synchronously, adopts profile, upgrades to 18-tool Windows MCP, enables sign-in & browser recovery, and verifies tools');
     } finally { await turnkeyPage.context.close(); }
   }
+  {
+    const d1Page = await createPage({
+      granted: true, uiLanguage: 'en', query: '?mode=browser-managed', account: 'current', clock: true,
+      officialState: { mcp: 'configured', mcpHealth: 'ready', configuration: 'configured', client: 'running', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed' },
+    });
+    const { page } = d1Page;
+    try {
+      await page.waitForFunction(() => __deviceMock.officialCalls.length === 1 && __deviceMock.diagnosticCalls.length === 1);
+      await page.evaluate(() => {
+        const orig = chrome.runtime.sendNativeMessage;
+        window.__d1Trace = [];
+        window.__d1Mode = 'pass';
+        window.__d1FailedOnce = Object.create(null);
+        chrome.runtime.sendNativeMessage = async (host, req) => {
+          const tracked = ['runtime-status', 'official-tunnel-status', 'official-startup-status'].includes(req?.action);
+          if (tracked) {
+            window.__d1Trace.push({ action: req.action, host });
+            if (window.__d1Mode === 'always-transport') {
+              throw new Error('Native host has exited.');
+            }
+            if (window.__d1Mode === 'transient-once' && !window.__d1FailedOnce[req.action]) {
+              window.__d1FailedOnce[req.action] = true;
+              throw new Error('Native host has exited.');
+            }
+          }
+          return orig(host, req);
+        };
+        window.__d1Mode = 'always-transport';
+      });
+      await page.locator('#checkRuntimeStatus').click();
+      await page.waitForFunction(() => !document.querySelector('#checkRuntimeStatus').disabled);
+      await page.clock.fastForward(1000);
+      const manualRuntime = await page.evaluate(() => window.__d1Trace.filter(e => e.action === 'runtime-status'));
+      assert.equal(manualRuntime.length, 2, 'manual runtime check sends one attempt per host');
+      assert.equal(new Set(manualRuntime.map(e => e.host)).size, 2, 'manual runtime check never retries transport on same host');
+      await page.evaluate(() => { window.__d1Trace = []; });
+      await page.locator('#checkOfficialTunnelStatus').click();
+      await page.waitForFunction(() => !document.querySelector('#checkOfficialTunnelStatus').disabled);
+      await page.clock.fastForward(1000);
+      const manualOfficial = await page.evaluate(() => window.__d1Trace.filter(e => e.action === 'official-tunnel-status'));
+      assert.equal(manualOfficial.length, 2, 'manual official tunnel check sends one attempt per host');
+      assert.equal(new Set(manualOfficial.map(e => e.host)).size, 2, 'manual official tunnel check never retries transport on same host');
+      await page.evaluate(() => { window.__d1Trace = []; });
+      await openDetails(page, '.startup-recovery');
+      await page.locator('#checkOfficialStartup').click();
+      await page.waitForFunction(() => !document.querySelector('#checkOfficialStartup').disabled);
+      await page.clock.fastForward(1000);
+      const manualStartup = await page.evaluate(() => window.__d1Trace.filter(e => e.action === 'official-startup-status'));
+      assert.equal(manualStartup.length, 2, 'manual startup check sends one attempt per host');
+      assert.equal(new Set(manualStartup.map(e => e.host)).size, 2, 'manual startup check never retries transport on same host');
+
+      const [diagBefore, officialBefore] = await page.evaluate(() => {
+        window.__d1Trace = [];
+        window.__d1FailedOnce = Object.create(null);
+        window.__d1Mode = 'transient-once';
+        return [__deviceMock.diagnosticCalls.length, __deviceMock.officialCalls.length];
+      });
+      await page.clock.fastForward(15000);
+      await page.clock.fastForward(400);
+      await page.waitForFunction(n => __deviceMock.diagnosticCalls.length === n + 1, diagBefore);
+      const runtimeRetry = await page.evaluate(() => window.__d1Trace.filter(e => e.action === 'runtime-status'));
+      assert.equal(runtimeRetry.length, 2, 'automatic poll retries transient transport once on same host');
+      assert.equal(runtimeRetry[0].host, runtimeRetry[1].host);
+
+      await page.clock.fastForward(60000);
+      await page.clock.fastForward(400);
+      await page.waitForFunction(n => __deviceMock.officialCalls.length === n + 1 && document.querySelector('#officialTunnel').textContent === 'Ready', officialBefore);
+      const officialRetry = await page.evaluate(() => window.__d1Trace.filter(e => e.action === 'official-tunnel-status'));
+      assert.equal(officialRetry.length, 2, 'automatic official poll retries transient transport once on same host');
+      assert.equal(officialRetry[0].host, officialRetry[1].host);
+      assert.deepEqual(d1Page.errors, []);
+      pass('automatic runtime/official polls retry transient transport once on same host while manual checks remain single-attempt');
+    } finally { await d1Page.context.close(); }
+  }
   console.log(`Device UI: ${checks}/${checks} checks passed (synthetic only; no installed extension or native host).`);
 } finally { await browser.close(); }
