@@ -9,12 +9,23 @@ import {
   BRIDGE_ORIGIN,
   buildInstallCommand,
   generatePairCode,
+  hasVerifiedStartupRegistration,
   isBridgeStatusReady,
   resolveConnectLocale,
   buildBearerMcpSnippet,
 } from '../connect.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('startup chip requires explicit readback, not valid profile or legacy setup result', () => {
+  const status = { ok: true, officialProfile: { valid: true }, oneClick: { ok: true, persistenceState: 'Ready' } };
+  assert.equal(hasVerifiedStartupRegistration(status), false);
+  status.oneClick.persistenceRegistrationVerified = false;
+  assert.equal(hasVerifiedStartupRegistration(status), false);
+  status.oneClick.persistenceRegistrationVerified = true;
+  assert.equal(hasVerifiedStartupRegistration(status), true);
+  assert.equal(hasVerifiedStartupRegistration({ ...status, ok: false }), false);
+});
 
 test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static guards', () => {
   for (let i = 0; i < 20; i++) {

@@ -89,7 +89,13 @@
       throw "Checksum entry for $zipName not found in SHA256SUMS."
     }
     $expectedHash = ($expectedLine.Trim() -split '\s+')[0].ToLowerInvariant()
-    $actualHash = (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+      $stream = [IO.File]::OpenRead($zipFile)
+      try {
+        $actualHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+      } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
     if ($actualHash -cne $expectedHash) {
       throw "SHA-256 verification failed for $zipName (expected $expectedHash, got $actualHash)."
     }

@@ -18,6 +18,7 @@ import {
   compareSemver,
   configureOrUpgradeOfficialProfile,
   discoverOfficialProfiles,
+  ensureWindowsPersistenceTask,
   inspectOfficialProfile,
   inspectRunningTunnelProcesses,
   parseOfficialProfileText,
@@ -37,6 +38,36 @@ function makeTempDir(prefix = 'ac-bridge-test-') {
 function sha256Base64Url(input) {
   return crypto.createHash('sha256').update(input, 'utf8').digest('base64url');
 }
+
+test('Windows startup registration requires exact readback after installer success', () => {
+  const args = '"C:\\Program Files\\bridge\\windows-bridge-cli.mjs" start --mode openai --port 39140 --openai-profile "test-profile"';
+  for (const [stdout, status, expected] of [
+    ['', 0, false],
+    ['NONE|Missing|', 0, false],
+    [`TASK|Disabled|${args}`, 0, false],
+    [`TASK|Ready|${args}`, 1, false],
+    [`TASK|Ready|${args.replace('39140', '391400')}`, 0, false],
+    [`TASK|Ready|${args.replace('test-profile', 'other-profile')}`, 0, false],
+    [`TASK|Ready|${args}`, 0, true],
+    [`SHORTCUT|StartupShortcut|${args}`, 0, true],
+  ]) {
+    let calls = 0;
+    const result = ensureWindowsPersistenceTask({
+      platform: 'win32',
+      dataDir: 'C:\\fixture',
+      profile: 'test-profile',
+      spawnSync() {
+        calls++;
+        if (calls === 1) return { status: 0, stdout: 'NONE|Missing|' };
+        if (calls === 2) return { status: 0, stdout: '' };
+        return { status, stdout };
+      },
+    });
+    assert.equal(calls, 3);
+    assert.equal(result.ok, expected, stdout || 'blank readback');
+    assert.equal(result.action, expected ? 'registered' : 'unverified');
+  }
+});
 
 test('OAuth 2.1 + PKCE S256 full flow, token refresh, reboot persistence, and revocation', async () => {
   const dir = makeTempDir();
@@ -1201,6 +1232,18 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
     assert.ok(logText.includes('Agent Continue Bridge bootstrap starting'), 'install.log missing start header');
     assert.ok(logText.includes('Bootstrap completed successfully.'), 'install.log missing completion line');
     assert.ok(!logText.includes(pairSecret), 'install.log must NEVER expose raw AC_PAIR secret');
+
+    const wrongHash = (zipHash[0] === '0' ? '1' : '0') + zipHash.slice(1);
+    fs.writeFileSync(path.join(serveDir, 'SHA256SUMS'), `${wrongHash}  agent-continue-windows-bridge.zip\n`, 'utf8');
+    const badInstallRoot = path.join(tmpRoot, 'bad-checksum-appdata');
+    fs.mkdirSync(badInstallRoot);
+    await assert.rejects(execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-EncodedCommand', Buffer.from(psCmd, 'utf16le').toString('base64')], {
+      env: { ...process.env, LOCALAPPDATA: badInstallRoot, TEMP: tmpEnvDir, TMP: tmpEnvDir },
+      encoding: 'utf8',
+      timeout: 30_000,
+      windowsHide: true,
+    }), error => error.code === 1 && /SHA-256 verification failed/.test(error.stdout + error.stderr));
+    assert.equal(fs.existsSync(path.join(badInstallRoot, 'AgentContinueBridge', 'bundle')), false);
 
     // Verify Win+R pre-download failure catch pattern (''+$_|tee ~\ac.log) captures error without exposing AC_PAIR
     const fakeHome = makeTempDir('ac-winr-home-');

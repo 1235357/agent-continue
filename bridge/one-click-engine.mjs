@@ -1647,29 +1647,29 @@ export function ensureWindowsPersistenceTask(options = {}) {
     "  } else { Write-Output 'NONE|Missing|' }",
     "}",
   ].join(' ');
-  const cur = runSpawnSync('powershell.exe', ['-NoProfile', '-Command', checkCmd], {
-    encoding: 'utf8', windowsHide: true, timeout: 8000,
-  });
-  const [curKind = 'NONE', curState = 'Unknown', curArgs = ''] = (cur.stdout || '').trim().split('|');
-  const hasExpectedMode = curArgs.includes(`--mode ${mode}`) && curArgs.includes(`--port ${port}`);
-
-  if (curKind === 'TASK' && (curState === 'Running' || curState === 'Ready') && hasExpectedMode && !options.forceReinstallPersistence) {
-    return {
-      ok: true,
-      action: 'verified',
-      mechanism: 'windows-task-scheduler',
-      state: curState,
-      detail: `Windows Scheduled Task 'AgentContinue Bridge Daemon' active (${curState}, mode: ${mode}).`,
-    };
+  function readRegistration() {
+    const query = runSpawnSync('powershell.exe', ['-NoProfile', '-Command', checkCmd], {
+      encoding: 'utf8', windowsHide: true, timeout: 8000,
+    });
+    const line = String(query.stdout ?? '').trim();
+    if (query.status !== 0 || !line || /[\r\n]/.test(line)) return null;
+    const [kind, state, ...parts] = line.split('|');
+    const mechanism = kind === 'TASK' && ['Running', 'Ready'].includes(state)
+      ? 'windows-task-scheduler'
+      : kind === 'SHORTCUT' && state === 'StartupShortcut' ? 'startup-shortcut' : null;
+    if (!mechanism) return null;
+    const expected = { mode: mode === 'auto' ? 'openai' : mode, port: String(port), 'openai-profile': profile };
+    const tokens = [...parts.join('|').matchAll(/(?:^|\s)--(mode|port|openai-profile)\s+(?:"([^"]*)"|([^\s"']+))(?=$|[\s"'])/g)];
+    const matches = Object.entries(expected).every(([name, value]) => {
+      const hits = tokens.filter(token => token[1] === name);
+      return hits.length === 1 && (hits[0][2] ?? hits[0][3]) === value;
+    });
+    return matches ? { mechanism, state } : null;
   }
-  if (curKind === 'SHORTCUT' && hasExpectedMode && !options.forceReinstallPersistence) {
-    return {
-      ok: true,
-      action: 'verified',
-      mechanism: 'startup-shortcut',
-      state: curState,
-      detail: `Current-User Startup Shortcut active (${curState}, mode: ${mode}).`,
-    };
+
+  if (!options.forceReinstallPersistence) {
+    const current = readRegistration();
+    if (current) return { ok: true, action: 'verified', ...current, detail: 'Windows startup registration matched mode, port and profile.' };
   }
 
   if (!fs.existsSync(scriptToUse)) {
@@ -1677,7 +1677,7 @@ export function ensureWindowsPersistenceTask(options = {}) {
       ok: false,
       action: 'missing-installer',
       mechanism: 'none',
-      state: curState,
+      state: 'Unverified',
       detail: 'Install-WindowsBridge.ps1 not found to register startup persistence.',
     };
   }
@@ -1697,31 +1697,22 @@ export function ensureWindowsPersistenceTask(options = {}) {
       ok: false,
       action: 'failed',
       mechanism: 'none',
-      state: curState,
+      state: 'Unverified',
       detail: `Startup persistence update failed: ${(reg.stderr || reg.stdout || '').trim().slice(0, 180)}`,
     };
   }
 
-  const after = runSpawnSync('powershell.exe', ['-NoProfile', '-Command', checkCmd], {
-    encoding: 'utf8', windowsHide: true, timeout: 8000,
-  });
-  const [afterKind = 'TASK', afterState = 'Registered'] = (after.stdout || '').trim().split('|');
-  if (afterKind === 'SHORTCUT') {
+  const registered = readRegistration();
+  if (!registered) {
     return {
-      ok: true,
-      action: 'registered',
-      mechanism: 'startup-shortcut',
-      state: afterState,
-      detail: `Registered Current-User Startup Shortcut persistence (mode: ${mode}).`,
+      ok: false, action: 'unverified', mechanism: 'none', state: 'Unverified',
+      detail: 'Installer exited successfully, but no matching Windows startup registration was read back.',
     };
   }
 
   return {
-    ok: true,
-    action: 'registered',
-    mechanism: 'windows-task-scheduler',
-    state: afterState === 'Missing' ? 'Registered' : afterState,
-    detail: `Registered OS-level persistent Scheduled Task (AtLogon + RestartOnFailure, mode: ${mode}).`,
+    ok: true, action: 'registered', ...registered,
+    detail: 'Registered and read back matching Windows startup configuration.',
   };
 }
 
@@ -2065,6 +2056,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
       tunnelReady: health.ready,
       mcpHealth: health.mcpState,
       persistenceState: persistRes.state,
+      persistenceRegistrationVerified: persistRes.ok && ['windows-task-scheduler', 'startup-shortcut'].includes(persistRes.mechanism),
       doctor: doctorRes,
       steps,
       summary: sanitizeAuditString(actionMsg, 200),
@@ -2111,6 +2103,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     reachable: health.reachable,
     mcpHealth: health.mcpState,
     persistenceState: persistRes.state,
+    persistenceRegistrationVerified: persistRes.ok && ['windows-task-scheduler', 'startup-shortcut'].includes(persistRes.mechanism),
     doctor: doctorRes,
     steps: sanitizedSteps,
     summary: sanitizeAuditString(allGreen

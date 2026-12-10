@@ -66,6 +66,10 @@ export function isBridgeStatusReady(status) {
   return Boolean(status.officialProfile?.valid && status.tunnelMode);
 }
 
+export function hasVerifiedStartupRegistration(status) {
+  return status?.ok === true && status.oneClick?.persistenceRegistrationVerified === true;
+}
+
 export function buildBearerMcpSnippet(mcpUrl, bearerToken = '') {
   return JSON.stringify({
     mcpServers: {
@@ -106,7 +110,7 @@ const I18N = {
     lblConnector: '连接器',
     lblTunnel: '隧道 / 通道',
     lblTools: 'MCP 工具',
-    lblPersist: '开机常驻',
+    lblPersist: '启动注册',
     repairBtn: '一键修复',
     offlineTitle: '电脑上的连接器没有运行',
     offlineDesc: '如果电脑刚重启恢复中或尚未启动后台连接器，请复制修复命令并按 Win + R → Ctrl + V → Enter 重新唤醒。',
@@ -260,7 +264,7 @@ const I18N = {
     badgeDone: '已完成',
     badgeNeedConfig: '待配置',
     badgeWaitAuth: '去授权',
-    persistActive: '已启用',
+    persistActive: '上次已确认',
     persistUnknown: '未确认',
     toolsUnit: '{0} 个工具',
     waitPolling: '命令已复制到剪贴板！请按 Win+R → Ctrl+V → Enter，安装完成后这里会自动变成“已完成”。',
@@ -343,7 +347,7 @@ const I18N = {
     lblConnector: 'Connector',
     lblTunnel: 'Tunnel / Channel',
     lblTools: 'MCP Tools',
-    lblPersist: 'Reboot Service',
+    lblPersist: 'Startup Setup',
     repairBtn: 'One-Click Repair',
     offlineTitle: 'Local connector is not running',
     offlineDesc: 'If your PC is restarting or the background connector stopped, copy the repair command and press Win + R → Ctrl + V → Enter.',
@@ -497,7 +501,7 @@ const I18N = {
     badgeDone: 'Connected',
     badgeNeedConfig: 'Pending',
     badgeWaitAuth: 'Ready to link',
-    persistActive: 'Active',
+    persistActive: 'Last checked: OK',
     persistUnknown: 'Not verified',
     toolsUnit: '{0} tools',
     waitPolling: 'Command copied! Press Win+R → Ctrl+V → Enter. This step will complete automatically.',
@@ -1011,7 +1015,7 @@ function initConnectPage() {
     setDot('dotTools', toolsCount >= 26 ? 'green' : (toolsCount >= 18 ? 'amber' : 'muted'));
     $('valTools').textContent = connected || toolsCount ? t('toolsUnit', toolsCount) : '--';
 
-    const persistActive = Boolean(oc?.persistenceState && !/Missing|Unknown|Skipped/i.test(oc.persistenceState)) || Boolean(connected && prof?.valid);
+    const persistActive = connected && hasVerifiedStartupRegistration(lastStatus);
     setDot('dotPersist', persistActive ? 'green' : 'muted');
     $('valPersist').textContent = persistActive ? t('persistActive') : t('persistUnknown');
 
