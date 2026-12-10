@@ -40,32 +40,62 @@ function sha256Base64Url(input) {
 }
 
 test('Windows startup registration requires exact readback after installer success', () => {
-  const args = '"C:\\Program Files\\bridge\\windows-bridge-cli.mjs" start --mode openai --port 39140 --openai-profile "test-profile"';
-  for (const [stdout, status, expected] of [
-    ['', 0, false],
-    ['NONE|Missing|', 0, false],
-    [`TASK|Disabled|${args}`, 0, false],
-    [`TASK|Ready|${args}`, 1, false],
-    [`TASK|Ready|${args.replace('39140', '391400')}`, 0, false],
-    [`TASK|Ready|${args.replace('test-profile', 'other-profile')}`, 0, false],
-    [`TASK|Ready|${args}`, 0, true],
-    [`SHORTCUT|StartupShortcut|${args}`, 0, true],
+  const dir = "C:\\O'Lee --port 8\\fixture";
+  const node = 'C:\\Program Files\\nodejs\\node.exe';
+  const args = `"${dir}\\app\\bridge\\windows-bridge-cli.mjs" start --mode openai --port 39140 --data-dir "${dir}" --openai-profile "test-profile"`;
+  const vbs = `//B //NoLogo "${dir}\\app\\bridge\\Run-HiddenBridge.vbs" "${node}" ${args}`;
+  const quoted = (s) => s.replace(/'/g, "''");
+  const task = {kind:'task', state:'Ready', exe:'C:\\Windows\\System32\\wscript.exe', args:vbs, dir};
+  const shortcut = {...task, kind:'shortcut', state:'StartupShortcut'};
+  const interactive = {
+    ...task,
+    exe: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    args: `-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& { $p = Start-Process -FilePath '${quoted(node)}' -ArgumentList '${quoted(args)}' -WorkingDirectory '${quoted(dir)}' -WindowStyle Hidden -PassThru; if ($p) { $p.WaitForExit(); exit $p.ExitCode } }"`,
+  };
+  for (const [records, status, expected] of [
+    [null, 0, false],
+    [[], 0, false],
+    [[{...task, state:'Disabled'}], 0, false],
+    [[task], 1, false],
+    [[{...task, args:vbs.replace('39140', '391400')}], 0, false],
+    [[{...task, args:vbs.replace('test-profile', 'other-profile')}], 0, false],
+    [[{...task, args:vbs + ' --profile override'}], 0, false],
+    [[{...task, args:vbs.replace('windows-bridge-cli.mjs', 'different.mjs')}], 0, false],
+    [[{...task, dir:'C:\\Other'}], 0, false],
+    [[{...task, exe:'C:\\Other\\other.exe'}], 0, false],
+    [[task], 0, true],
+    [[shortcut], 0, true],
+    [[interactive], 0, true],
   ]) {
     let calls = 0;
     const result = ensureWindowsPersistenceTask({
       platform: 'win32',
-      dataDir: 'C:\\fixture',
+      dataDir: dir,
       profile: 'test-profile',
       spawnSync() {
         calls++;
-        if (calls === 1) return { status: 0, stdout: 'NONE|Missing|' };
+        if (calls === 1) return { status: 0, stdout: '[]' };
         if (calls === 2) return { status: 0, stdout: '' };
-        return { status, stdout };
+        return { status, stdout: records === null ? '' : JSON.stringify(records) };
       },
     });
     assert.equal(calls, 3);
-    assert.equal(result.ok, expected, stdout || 'blank readback');
+    assert.equal(result.ok, expected);
     assert.equal(result.action, expected ? 'registered' : 'unverified');
+  }
+  for (const [status, records, verifyOnly, expected] of [
+    [1, [], false, 'unverified'],
+    [0, [], true, 'unverified'],
+    [0, [interactive], true, 'verified'],
+    [0, [{...task, state:'Disabled'}, shortcut], false, 'verified'],
+  ]) {
+    let calls = 0;
+    const result = ensureWindowsPersistenceTask({
+      platform:'win32', dataDir:dir, profile:'test-profile', verifyOnly,
+      spawnSync() { calls++; return {status, stdout:JSON.stringify(records)}; },
+    });
+    assert.equal(result.action, expected);
+    assert.equal(calls, 1, 'verification or lookup failure must not invoke the installer');
   }
 });
 
