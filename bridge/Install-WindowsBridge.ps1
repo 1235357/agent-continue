@@ -1,3 +1,4 @@
+# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v1
 param(
   [ValidateSet('openai', 'auto', 'tailscale', 'cloudflare', 'local')]
   [string]$Mode = 'openai',
@@ -148,8 +149,106 @@ function Assert-BridgeStartupShortcutPresent {
   }
 }
 
+function Read-BridgeRuntimeFile([string]$Path) {
+  try { $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop }
+  catch {
+    if ($_.FullyQualifiedErrorId -eq 'PathNotFound,Microsoft.PowerShell.Commands.GetItemCommand' -and
+        $_.CategoryInfo.Category -eq 'ObjectNotFound') { return $null }
+    throw
+  }
+  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      $item.Length -gt 4096) { throw 'Invalid Bridge runtime evidence file.' }
+  return [IO.File]::ReadAllText($item.FullName)
+}
+
+function Get-BridgeDaemonObservation {
+  param([string]$DataDir, [int]$RequestedPort, [int]$ExpectedPid = 0)
+  $unverified = @{State='Unverified'}
+  try {
+    $record = Read-BridgeRuntimeFile (Join-Path $DataDir 'bridge-port.json')
+    $recordPort = 0
+    $recordPid = 0
+    $writtenAt = [DateTimeOffset]::MinValue
+    if ($null -ne $record) {
+      $receipt = ConvertFrom-Json -InputObject $record -ErrorAction Stop
+      if (-not [int]::TryParse([string]$receipt.port, [ref]$recordPort) -or $recordPort -lt 1024 -or $recordPort -gt 65535 -or
+          -not [int]::TryParse([string]$receipt.pid, [ref]$recordPid) -or $recordPid -lt 1 -or
+          -not [DateTimeOffset]::TryParse([string]$receipt.updatedAt, [ref]$writtenAt)) { return $unverified }
+    }
+    $lastPort = [Math]::Min(65535, $RequestedPort + 10)
+    $listeners = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object {
+      $_.State -eq 'Listen' -and ($_.LocalPort -eq $recordPort -or
+        ($_.LocalPort -ge $RequestedPort -and $_.LocalPort -le $lastPort))
+    })
+    if ($ExpectedPid -and $recordPid -ne $ExpectedPid) { return $unverified }
+    $ipv4Owners = @($listeners | Where-Object {
+      $_.LocalPort -eq $recordPort -and $_.LocalAddress -in '127.0.0.1','0.0.0.0'
+    } | Select-Object -ExpandProperty OwningProcess -Unique)
+    if (-not $recordPid -or $ipv4Owners.Count -ne 1 -or $ipv4Owners[0] -ne $recordPid) {
+      if ($ExpectedPid -or ($recordPid -and @(Get-Process -ErrorAction Stop | Where-Object Id -eq $recordPid).Count)) {
+        return $unverified
+      }
+      $occupied = @($listeners | Select-Object -ExpandProperty LocalPort -Unique)
+      if (-not @($RequestedPort..$lastPort | Where-Object { $_ -notin $occupied }).Count) { return $unverified }
+      # An unidentified Node listener could be this Bridge before it publishes its receipt.
+      foreach ($listenerPid in @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {
+        if (-not $listenerPid) { return $unverified }
+        $other = Get-Process -Id $listenerPid -ErrorAction Stop
+        if ($other.Id -ne $listenerPid -or $other.HasExited -or -not $other.Path -or
+            -not [IO.Path]::IsPathRooted($other.Path) -or
+            [IO.Path]::GetFileName($other.Path) -ieq 'node.exe') { return $unverified }
+      }
+      return @{State='Absent'}
+    }
+    $daemonProcess = Get-Process -Id $recordPid -ErrorAction Stop
+    if (-not $daemonProcess.Path -or $daemonProcess.Path -ine $nodeExe -or
+        -not $daemonProcess.StartTime -or $daemonProcess.StartTime.ToUniversalTime() -gt $writtenAt.UtcDateTime) { return $unverified }
+    $statusUri = "http://127.0.0.1:$recordPort/api/runtime-identity"
+    $localToken = Read-BridgeRuntimeFile (Join-Path $DataDir 'local-control-token.txt')
+    if (-not $localToken -or -not $localToken.Trim()) { return $unverified }
+    $headers = @{ 'X-Bridge-Local-Token' = $localToken.Trim() }
+    try {
+      $identity = Invoke-RestMethod -Uri $statusUri -Headers $headers -UseBasicParsing -TimeoutSec 2 -MaximumRedirection 0 -ErrorAction Stop
+    } catch {
+      if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
+        return @{State='LegacyIdentityUnavailable'}
+      }
+      return $unverified
+    }
+    $expectedDir = [IO.Path]::GetFullPath($DataDir)
+    if ($expectedDir -ine [IO.Path]::GetPathRoot($expectedDir)) { $expectedDir = $expectedDir.TrimEnd([char]'\') }
+    if ($identity.ok -isnot [bool] -or -not $identity.ok -or $identity.port -ne $recordPort -or
+        $identity.pid -ne $recordPid -or $identity.dataDir -ine $expectedDir -or
+        $identity.mode -cne $effectiveMode -or $identity.profile -cne $OpenAIProfile.Trim() -or
+        $daemonProcess.HasExited) { return $unverified }
+    return @{State='Authenticated'; Pid=$recordPid; Port=$recordPort; Data=@{
+      ok=$true; tunnelMode=$identity.mode; mcpUrl="http://127.0.0.1:$recordPort/mcp"
+    }}
+  } catch { return $unverified }
+}
+
+function Assert-BridgePayloadUpdateAllowed {
+  if ($Port -lt 1024 -or $Port -gt 65535) { throw 'Invalid Windows Bridge port.' }
+  $observed = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
+  if ($observed.State -eq 'Authenticated') { return }
+  if ($observed.State -eq 'Absent') {
+    try { $task = Get-BridgeRootStartupTask }
+    catch { throw 'BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: The exact root scheduled task could not be read. No payload was applied by preflight.' }
+    if (-not $task -or $task.State -in 'Ready','Disabled') { return }
+    if ($task.State -in 'Running','Queued') {
+      throw 'BRIDGE_UPGRADE_TASK_ACTIVE: The exact root scheduled task is active without an authenticated Bridge listener. No payload was applied by preflight. Wait for the task to settle or stop the verified Bridge through its operator controls, then rerun setup.'
+    }
+    throw 'BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: The exact root scheduled task is in an unrecognized state. No payload was applied by preflight.'
+  }
+  if ($observed.State -eq 'LegacyIdentityUnavailable') {
+    throw 'BRIDGE_UPGRADE_RESTART_REQUIRED: The existing listener returned 404 for runtime identity. Its process and installed payload were left untouched by preflight. Stop your existing Bridge through its verified operator controls (pausing alone is not a stop), then rerun this installer. For browser pairing, use a fresh setup command if the previous code expired.'
+  }
+  throw 'BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: Could not establish that the Bridge installation is safe to update. No payload was applied by preflight. Confirm the existing Bridge is fully stopped through its verified operator controls, then rerun the installer.'
+}
+
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptRoot
+$effectiveMode = if ($Mode -eq 'auto') { 'openai' } else { $Mode }
 
 # 1. Environment auto-check (Node.js >= 22; prefer zero-UAC portable Node LTS ZIP, fallback to winget)
 function Test-NodeBinaryVersion {
@@ -190,6 +289,7 @@ if (-not $nodeExe -and (Test-NodeBinaryVersion "$env:ProgramFiles\nodejs\node.ex
 if ($Uninstall -and -not $nodeExe) {
   throw 'Cannot reconstruct the intended Bridge startup action without a local Node.js executable; startup registrations were preserved.'
 }
+if (-not $Uninstall) { Assert-BridgePayloadUpdateAllowed }
 
 if (-not $nodeExe) {
   Write-Host 'Node.js >= 22 not detected; downloading portable Node.js LTS (no admin prompt required)...'
@@ -219,6 +319,7 @@ if (-not $nodeExe) {
     if ($actualHash -cne $expectedHash) {
       throw "SHA-256 verification failed for $zipName"
     }
+    Assert-BridgePayloadUpdateAllowed
     $nodeRoot = Join-Path $InstallDir 'node'
     New-Item -ItemType Directory -Path $nodeRoot -Force | Out-Null
     Expand-Archive -LiteralPath $zipFile -DestinationPath $nodeRoot -Force
@@ -229,6 +330,7 @@ if (-not $nodeExe) {
       Write-BridgeInstallLog "Installed portable Node.js $ver ($archSlug) at $nodeExe (SHA-256 verified)."
     }
   } catch {
+    if ($_.Exception.Message -match '^BRIDGE_UPGRADE_') { throw }
     Write-BridgeInstallLog ("Portable Node.js LTS install failed: " + $_.Exception.Message) 'WARN'
     Write-Warning ("Portable Node.js LTS install failed ({0}); falling back to winget..." -f $_.Exception.Message)
   } finally {
@@ -239,6 +341,7 @@ if (-not $nodeExe) {
 if (-not $nodeExe) {
   $wingetCmd = Get-Command winget.exe -ErrorAction SilentlyContinue
   if ($wingetCmd) {
+    Assert-BridgePayloadUpdateAllowed
     Write-Host 'Installing OpenJS.NodeJS.LTS via winget...'
     Write-BridgeInstallLog 'Attempting winget install OpenJS.NodeJS.LTS.'
     try {
@@ -264,7 +367,6 @@ $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
 $appDir = Join-Path $InstallDir 'app'
 $bridgeDst = Join-Path $appDir 'bridge'
 $mcpDst = Join-Path $appDir 'native\desktop-commander'
-$effectiveMode = if ($Mode -eq 'auto') { 'openai' } else { $Mode }
 $cliEntry = Join-Path $bridgeDst 'windows-bridge-cli.mjs'
 $cliArgs = @("`"$cliEntry`"", 'start', '--mode', $effectiveMode, '--port', "$Port", '--data-dir', "`"$InstallDir`"")
 if ($PublicUrl) { $cliArgs += @('--public-url', "`"$PublicUrl`"") }
@@ -309,6 +411,7 @@ if (-not $NoPersist) {
   $null = Select-BridgeInstallerStartup (Assert-BridgeStartupPreflight)
 }
 
+Assert-BridgePayloadUpdateAllowed
 New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
 New-Item -ItemType Directory -Path $mcpDst -Force | Out-Null
 
@@ -419,77 +522,6 @@ function Register-BridgeTrayShortcut {
     } catch { Write-Warning ('Tray startup not changed: ' + $_.Exception.Message) }
   }
   return $trayArgs
-}
-
-function Read-BridgeRuntimeFile([string]$Path) {
-  try { $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop }
-  catch {
-    if ($_.FullyQualifiedErrorId -eq 'PathNotFound,Microsoft.PowerShell.Commands.GetItemCommand' -and
-        $_.CategoryInfo.Category -eq 'ObjectNotFound') { return $null }
-    throw
-  }
-  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-      $item.Length -gt 4096) { throw 'Invalid Bridge runtime evidence file.' }
-  return [IO.File]::ReadAllText($item.FullName)
-}
-
-function Get-BridgeDaemonObservation {
-  param([string]$DataDir, [int]$RequestedPort, [int]$ExpectedPid = 0)
-  $unverified = @{State='Unverified'}
-  try {
-    $record = Read-BridgeRuntimeFile (Join-Path $DataDir 'bridge-port.json')
-    $recordPort = 0
-    $recordPid = 0
-    $writtenAt = [DateTimeOffset]::MinValue
-    if ($null -ne $record) {
-      $receipt = ConvertFrom-Json -InputObject $record -ErrorAction Stop
-      if (-not [int]::TryParse([string]$receipt.port, [ref]$recordPort) -or $recordPort -lt 1024 -or $recordPort -gt 65535 -or
-          -not [int]::TryParse([string]$receipt.pid, [ref]$recordPid) -or $recordPid -lt 1 -or
-          -not [DateTimeOffset]::TryParse([string]$receipt.updatedAt, [ref]$writtenAt)) { return $unverified }
-    }
-    $lastPort = [Math]::Min(65535, $RequestedPort + 10)
-    $listeners = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object {
-      $_.State -eq 'Listen' -and ($_.LocalPort -eq $recordPort -or
-        ($_.LocalPort -ge $RequestedPort -and $_.LocalPort -le $lastPort))
-    })
-    if ($ExpectedPid -and $recordPid -ne $ExpectedPid) { return $unverified }
-    $ipv4Owners = @($listeners | Where-Object {
-      $_.LocalPort -eq $recordPort -and $_.LocalAddress -in '127.0.0.1','0.0.0.0'
-    } | Select-Object -ExpandProperty OwningProcess -Unique)
-    if (-not $recordPid -or $ipv4Owners.Count -ne 1 -or $ipv4Owners[0] -ne $recordPid) {
-      if ($ExpectedPid -or ($recordPid -and @(Get-Process -ErrorAction Stop | Where-Object Id -eq $recordPid).Count)) {
-        return $unverified
-      }
-      $occupied = @($listeners | Select-Object -ExpandProperty LocalPort -Unique)
-      if (-not @($RequestedPort..$lastPort | Where-Object { $_ -notin $occupied }).Count) { return $unverified }
-      # An unidentified Node listener could be this Bridge before it publishes its receipt.
-      foreach ($listenerPid in @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)) {
-        if (-not $listenerPid) { return $unverified }
-        $other = Get-Process -Id $listenerPid -ErrorAction Stop
-        if ($other.Id -ne $listenerPid -or $other.HasExited -or -not $other.Path -or
-            -not [IO.Path]::IsPathRooted($other.Path) -or
-            [IO.Path]::GetFileName($other.Path) -ieq 'node.exe') { return $unverified }
-      }
-      return @{State='Absent'}
-    }
-    $daemonProcess = Get-Process -Id $recordPid -ErrorAction Stop
-    if (-not $daemonProcess.Path -or $daemonProcess.Path -ine $nodeExe -or
-        -not $daemonProcess.StartTime -or $daemonProcess.StartTime.ToUniversalTime() -gt $writtenAt.UtcDateTime) { return $unverified }
-    $statusUri = "http://127.0.0.1:$recordPort/api/runtime-identity"
-    $localToken = Read-BridgeRuntimeFile (Join-Path $DataDir 'local-control-token.txt')
-    if (-not $localToken -or -not $localToken.Trim()) { return $unverified }
-    $headers = @{ 'X-Bridge-Local-Token' = $localToken.Trim() }
-    $identity = Invoke-RestMethod -Uri $statusUri -Headers $headers -UseBasicParsing -TimeoutSec 2 -MaximumRedirection 0 -ErrorAction Stop
-    $expectedDir = [IO.Path]::GetFullPath($DataDir)
-    if ($expectedDir -ine [IO.Path]::GetPathRoot($expectedDir)) { $expectedDir = $expectedDir.TrimEnd([char]'\') }
-    if ($identity.ok -isnot [bool] -or -not $identity.ok -or $identity.port -ne $recordPort -or
-        $identity.pid -ne $recordPid -or $identity.dataDir -ine $expectedDir -or
-        $identity.mode -cne $effectiveMode -or $identity.profile -cne $OpenAIProfile.Trim() -or
-        $daemonProcess.HasExited) { return $unverified }
-    return @{State='Authenticated'; Pid=$recordPid; Port=$recordPort; Data=@{
-      ok=$true; tunnelMode=$identity.mode; mcpUrl="http://127.0.0.1:$recordPort/mcp"
-    }}
-  } catch { return $unverified }
 }
 
 function Start-BridgeDaemonWithVerifiedIdentity {

@@ -377,11 +377,15 @@ test('Windows installer daemon observation authenticates only the installation-o
     '  $script:authCalls++;',
     "  if ($Uri -cne 'http://127.0.0.1:39143/api/runtime-identity' -or $MaximumRedirection -ne 0 -or $Headers['X-Bridge-Local-Token'] -cne 'synthetic-value') { throw 'unsafe auth attempt' };",
     "  if ($script:scenario -eq 'authDenied') { throw 'synthetic denied' };",
+    "  if ($script:scenario -eq 'legacy404') {",
+    "    $error404=[InvalidOperationException]::new('synthetic 404');",
+    "    Add-Member -InputObject $error404 -NotePropertyName Response -NotePropertyValue @{StatusCode=404}; throw $error404",
+    '  };',
     "  $identity=@{ok=$true;port=39143;pid=8001;mode='openai';profile='fixture-profile';dataDir=$fixtureDir};",
     "  switch ($script:scenario) { 'wrongMode' {$identity.mode='local'} 'wrongProfile' {$identity.profile='different'} 'wrongInstall' {$identity.dataDir='C:\\Other'} 'wrongIdentityPid' {$identity.pid=8002} };",
     '  $identity',
     '};',
-    "$results=@(foreach ($case in 'same','fresh','wrongMode','wrongProfile','wrongInstall','wrongIdentityPid','noToken','authDenied','foreignListener','noReceipt','reusedPid','wrongPid','absent','staleReceipt','unrelated','unknownOwner','allOccupied','unknownListeners') {",
+    "$results=@(foreach ($case in 'same','fresh','wrongMode','wrongProfile','wrongInstall','wrongIdentityPid','noToken','authDenied','legacy404','foreignListener','noReceipt','reusedPid','wrongPid','absent','staleReceipt','unrelated','unknownOwner','allOccupied','unknownListeners') {",
     '  $script:scenario=$case; $script:tokenReads=0; $script:authCalls=0;',
     "  $expectedPid=if ($case -eq 'fresh') {8001} elseif ($case -eq 'wrongPid') {8002} else {0};",
     '  $result=Get-BridgeDaemonObservation -DataDir $fixtureDir -RequestedPort 39140 -ExpectedPid $expectedPid;',
@@ -394,10 +398,120 @@ test('Windows installer daemon observation authenticates only the installation-o
   for (const {scenario, state, tokenReads, authCalls} of JSON.parse(stdout)) {
     const authenticated = ['same', 'fresh'].includes(scenario);
     const absent = ['absent', 'staleReceipt', 'unrelated'].includes(scenario);
-    const reachedAuth = authenticated || ['wrongMode', 'wrongProfile', 'wrongInstall', 'wrongIdentityPid', 'authDenied'].includes(scenario);
-    assert.equal(state, authenticated ? 'Authenticated' : absent ? 'Absent' : 'Unverified', scenario);
+    const reachedAuth = authenticated || ['wrongMode', 'wrongProfile', 'wrongInstall', 'wrongIdentityPid', 'authDenied', 'legacy404'].includes(scenario);
+    assert.equal(state, authenticated ? 'Authenticated' : absent ? 'Absent' : scenario === 'legacy404' ? 'LegacyIdentityUnavailable' : 'Unverified', scenario);
     assert.equal(tokenReads, reachedAuth || scenario === 'noToken' ? 1 : 0, scenario);
     assert.equal(authCalls, reachedAuth ? 1 : 0, scenario);
+  }
+});
+
+test('Windows Bridge upgrade defers legacy 404 before replacing the installed payload', {skip:process.platform !== 'win32'}, () => {
+  const outer = fs.readFileSync(new URL('./install-bridge.ps1', import.meta.url), 'utf8');
+  assert.match(outer, /\$bundleDir = Join-Path \$stage 'payload'/);
+  assert.doesNotMatch(outer, /Join-Path \$InstallDir 'bundle'/);
+  const installer = fileURLToPath(new URL('./Install-WindowsBridge.ps1', import.meta.url)).replaceAll("'", "''");
+  const dir = makeTempDir('ac-bridge-upgrade-test-');
+  const installed = path.join(dir, 'installed-payload.txt');
+  const staged = path.join(dir, 'staged-payload.txt');
+  fs.writeFileSync(installed, 'installed');
+  fs.writeFileSync(staged, 'replacement');
+  try {
+    const source = [
+      "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
+      "$ast=[Management.Automation.Language.Parser]::ParseFile('" + installer + "',[ref]$null,[ref]$errors);",
+      'if ($errors) { throw ($errors | Out-String) };',
+      "$calls=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Assert-BridgePayloadUpdateAllowed'},$true));",
+      "$unpack=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Expand-Archive'},$true);",
+      "$copy=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Copy-Item'},$true);",
+      "$log=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Write-BridgeInstallLog'},$true);",
+      "if ($calls.Count -ne 4 -or $calls[0].Extent.StartOffset -ge $log.Extent.StartOffset -or $calls[1].Extent.StartOffset -ge $unpack.Extent.StartOffset -or $calls[-1].Extent.StartOffset -ge $copy.Extent.StartOffset) { throw 'Pre-copy gates are missing or out of order' };",
+      "$fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-BridgePayloadUpdateAllowed'},$true);",
+      "if (-not $fn) { throw 'Missing pre-copy diagnosis' }; . ([scriptblock]::Create($fn.Extent.Text));",
+      "$InstallDir='" + dir.replaceAll("'", "''") + "'; $Port=39140; $NoStart=$true; $NoPersist=$true;",
+      "function Get-BridgeDaemonObservation { param($DataDir,$RequestedPort); @{State=if($script:fixtureState -in 'Running','Queued','UnknownTask','TaskLookupDenied','Ready') {'Absent'} else {$script:fixtureState}} };",
+      "function Get-BridgeRootStartupTask {",
+      "  if ($script:fixtureState -eq 'TaskLookupDenied') { throw 'mock lookup denied' };",
+      "  if ($script:fixtureState -in 'Running','Queued','UnknownTask','Ready') { [pscustomobject]@{TaskName='AgentContinue Bridge Daemon';TaskPath='\\';State=$script:fixtureState} }",
+      '};',
+      "function Stop-Process { throw 'unexpected process mutation' };",
+      "function Start-Process { throw 'unexpected new launch' };",
+      "$results=@(foreach ($script:fixtureState in 'LegacyIdentityUnavailable','Unverified','Running','Queued','UnknownTask','TaskLookupDenied','Ready','Absent') {",
+      '  $message=$null;',
+      '  try { & ([scriptblock]::Create($calls[0].Extent.Text)); & ([scriptblock]::Create($calls[-1].Extent.Text)); Copy-Item -LiteralPath "' + staged + '" -Destination "' + installed + '" -Force }',
+      '  catch { $message=$_.Exception.Message };',
+      '  @{state=$script:fixtureState;message=$message;payload=[IO.File]::ReadAllText("' + installed + '")}',
+      '}); ConvertTo-Json -Compress -InputObject $results',
+    ].join('\n');
+    const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
+      {encoding:'utf8', windowsHide:true, timeout:8000});
+    const [legacy, unknown, running, queued, unknownTask, taskDenied, ready, cold] = JSON.parse(stdout);
+    assert.equal(legacy.payload, 'installed');
+    assert.match(legacy.message, /BRIDGE_UPGRADE_RESTART_REQUIRED.*rerun/i);
+    assert.equal(unknown.payload, 'installed');
+    assert.match(unknown.message, /BRIDGE_UPGRADE_IDENTITY_UNVERIFIED/);
+    for (const result of [running, queued, unknownTask, taskDenied]) {
+      assert.equal(result.payload, 'installed', result.state);
+      assert.match(result.message, ['Running', 'Queued'].includes(result.state)
+        ? /BRIDGE_UPGRADE_TASK_ACTIVE/ : /BRIDGE_UPGRADE_IDENTITY_UNVERIFIED/, result.state);
+    }
+    assert.deepEqual(ready, {state:'Ready', message:null, payload:'replacement'});
+    assert.deepEqual(cold, {state:'Absent', message:null, payload:'replacement'});
+  } finally {
+    fs.rmSync(dir, {recursive:true, force:true});
+  }
+});
+
+test('Windows Bridge bootstrap refuses a checksum-valid pinned bundle without the pre-copy capability', {skip:process.platform !== 'win32'}, () => {
+  const bootstrap = fileURLToPath(new URL('./install-bridge.ps1', import.meta.url));
+  const outer = fs.readFileSync(bootstrap, 'utf8');
+  const inner = fs.readFileSync(new URL('./Install-WindowsBridge.ps1', import.meta.url), 'utf8');
+  const marker = '# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v1';
+  assert.equal(inner.split(/\r?\n/)[0], marker);
+  assert.match(outer, /\$installer = Stage-BridgeGuardedBundle[^\r\n]+\s[\s\S]*& \$installer @passParams/);
+  const dir = makeTempDir('ac-bridge-capability-test-');
+  const q = value => "'" + value.replaceAll("'", "''") + "'";
+  try {
+    const source = [
+      "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
+      '$testRoot=' + q(dir) + ';',
+      '$ast=[Management.Automation.Language.Parser]::ParseFile(' + q(bootstrap) + ',[ref]$null,[ref]$errors);',
+      'if ($errors) { throw ($errors | Out-String) };',
+      "$fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Stage-BridgeGuardedBundle'},$true);",
+      "if (-not $fn) { throw 'Missing guarded bundle staging' }; . ([scriptblock]::Create($fn.Extent.Text));",
+      "function Write-Host {};",
+      "function Write-StepLog { param($Message); if($Message -like 'SHA-256 verified:*') { $script:hashVerified=$true } };",
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem;",
+      "$results=@(foreach ($case in 'old-pin','guarded-cold','wrong-checksum') {",
+      "  $stage=Join-Path $testRoot $case; $bundleSource=Join-Path $stage 'source'; $bridgeSource=Join-Path $bundleSource 'bridge';",
+      '  $null=New-Item -ItemType Directory -Path $bridgeSource;',
+      "  $first=if($case -eq 'old-pin') {'# Legacy bundle'} else {" + q(marker) + '};',
+      "  $fixtureInstaller=Join-Path $bridgeSource 'Install-WindowsBridge.ps1';",
+      "  [IO.File]::WriteAllLines($fixtureInstaller,@($first,\"Write-Output 'fixture installer invoked'\"));",
+      "  $zip=Join-Path $stage 'agent-continue-windows-bridge.zip'; [IO.Compression.ZipFile]::CreateFromDirectory($bundleSource,$zip);",
+      "  $sha=[Security.Cryptography.SHA256]::Create();",
+      "  try {$hash=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($zip))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()};",
+      "  if($case -eq 'wrong-checksum') { $hash=($(if($hash[0] -eq '0') {'1'} else {'0'})) + $hash.Substring(1) };",
+      "  $sums=Join-Path $stage 'SHA256SUMS'; [IO.File]::WriteAllText($sums,$hash + '  agent-continue-windows-bridge.zip');",
+      "  $script:hashVerified=$false; $invoked=$false; $message=$null;",
+      '  try { $target=Stage-BridgeGuardedBundle -ZipFile $zip -SumsFile $sums -Stage $stage; $invoked=((& $target) -eq \'fixture installer invoked\') }',
+      '  catch { $message=$_.Exception.Message };',
+      '  @{scenario=$case;hashVerified=$script:hashVerified;invoked=$invoked;message=$message}',
+      '}); ConvertTo-Json -Compress -InputObject $results',
+    ].join('\n');
+    const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
+      {encoding:'utf8', windowsHide:true, timeout:8000});
+    const [legacy, cold, corrupt] = JSON.parse(stdout);
+    assert.equal(legacy.hashVerified, true);
+    assert.equal(legacy.invoked, false);
+    assert.match(legacy.message, /BRIDGE_BUNDLE_PRECOPY_GUARD_REQUIRED/);
+    assert.deepEqual(cold, {scenario:'guarded-cold', hashVerified:true, invoked:true, message:null});
+    assert.equal(corrupt.hashVerified, false);
+    assert.equal(corrupt.invoked, false);
+    assert.match(corrupt.message, /SHA-256 verification failed/);
+  } finally {
+    fs.rmSync(dir, {recursive:true, force:true});
   }
 });
 
@@ -1738,13 +1852,46 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
 
     const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const pairSecret = 'TestPairSecret_AbCdEfGh0123456789';
-    const psCmd = `try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairSecret}';$env:AC_TEST_BASE_URL='http://127.0.0.1:${port}';$env:AC_INSTALL_NO_START='1';$env:AC_INSTALL_NO_PERSIST='1';$env:AC_NONINTERACTIVE='1';irm http://127.0.0.1:${port}/install-bridge.ps1|iex}catch{$_;exit 1}`;
-    await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-EncodedCommand', Buffer.from(psCmd, 'utf16le').toString('base64')], {
-      env: { ...process.env, LOCALAPPDATA: localAppData, TEMP: tmpEnvDir, TMP: tmpEnvDir },
-      encoding: 'utf8',
-      timeout: 30_000,
-      windowsHide: true,
-    });
+    const psCmd = [String.raw`
+      function Get-NetTCPConnection { [CmdletBinding()] param() }
+      function Get-ScheduledTask {
+        [CmdletBinding()] param([string]$TaskName, [string]$TaskPath)
+        if ($TaskName -cne 'AgentContinue Bridge Daemon' -or $TaskPath -ne '\') { throw 'unexpected fixture task lookup' }
+        if ($env:AC_FIXTURE_BRIDGE_TASK_STATE -eq 'Running') {
+          return [pscustomobject]@{TaskName=$TaskName;TaskPath=$TaskPath;State='Running'}
+        }
+        Write-Error 'fixture task absent' -ErrorId CmdletizationQuery_NotFound -Category ObjectNotFound
+      }
+      $env:AC_INSTALL_NO_START='1'; $env:AC_INSTALL_NO_PERSIST='1'; $env:AC_NONINTERACTIVE='1';
+      [Net.ServicePointManager]::SecurityProtocol=3072;
+    `, `try { irm http://127.0.0.1:${port}/install-bridge.ps1 | iex } catch { $_.Exception.Message; exit 1 }`].join('\n');
+    const pathKey = Object.keys(process.env).find(key => key.toLowerCase() === 'path') || 'PATH';
+    async function runBootstrap(appData, taskState = 'Absent') {
+      try {
+        await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-EncodedCommand', Buffer.from(psCmd, 'utf16le').toString('base64')], {
+          env: {
+            ...process.env, LOCALAPPDATA: appData, TEMP: tmpEnvDir, TMP: tmpEnvDir, AC_PAIR: pairSecret,
+            AC_TEST_BASE_URL: `http://127.0.0.1:${port}`, AC_FIXTURE_BRIDGE_TASK_STATE: taskState,
+            [pathKey]: path.dirname(process.execPath) + path.delimiter + (process.env[pathKey] || ''),
+          },
+          encoding: 'utf8',
+          timeout: 30_000,
+          windowsHide: true,
+        });
+        return { exitCode: 0, result: 'completed' };
+      } catch (error) {
+        // execFile's raw error can contain the encoded command and captured output.
+        const output = String(error.stdout || '') + String(error.stderr || '');
+        const result = [
+          ['task-active', /BRIDGE_UPGRADE_TASK_ACTIVE/],
+          ['identity-unverified', /BRIDGE_UPGRADE_IDENTITY_UNVERIFIED/],
+          ['bundle-capability', /BRIDGE_BUNDLE_PRECOPY_GUARD_REQUIRED/],
+          ['checksum', /SHA-256 verification failed/],
+        ].find(([, pattern]) => pattern.test(output))?.[0] || 'unexpected-bootstrap-failure';
+        return { exitCode: Number.isInteger(error.code) ? error.code : null, result };
+      }
+    }
+    assert.deepEqual(await runBootstrap(localAppData), { exitCode: 0, result: 'completed' });
 
     const installedRoot = path.join(localAppData, 'AgentContinueBridge');
     for (const rel of [
@@ -1764,16 +1911,16 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
     assert.ok(logText.includes('Bootstrap completed successfully.'), 'install.log missing completion line');
     assert.ok(!logText.includes(pairSecret), 'install.log must NEVER expose raw AC_PAIR secret');
 
+    const activeInstallRoot = path.join(tmpRoot, 'active-task-appdata');
+    fs.mkdirSync(activeInstallRoot);
+    assert.deepEqual(await runBootstrap(activeInstallRoot, 'Running'), { exitCode: 1, result: 'task-active' });
+    assert.equal(fs.existsSync(path.join(activeInstallRoot, 'AgentContinueBridge')), false);
+
     const wrongHash = (zipHash[0] === '0' ? '1' : '0') + zipHash.slice(1);
     fs.writeFileSync(path.join(serveDir, 'SHA256SUMS'), `${wrongHash}  agent-continue-windows-bridge.zip\n`, 'utf8');
     const badInstallRoot = path.join(tmpRoot, 'bad-checksum-appdata');
     fs.mkdirSync(badInstallRoot);
-    await assert.rejects(execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-EncodedCommand', Buffer.from(psCmd, 'utf16le').toString('base64')], {
-      env: { ...process.env, LOCALAPPDATA: badInstallRoot, TEMP: tmpEnvDir, TMP: tmpEnvDir },
-      encoding: 'utf8',
-      timeout: 30_000,
-      windowsHide: true,
-    }), error => error.code === 1 && /SHA-256 verification failed/.test(error.stdout + error.stderr));
+    assert.deepEqual(await runBootstrap(badInstallRoot), { exitCode: 1, result: 'checksum' });
     assert.equal(fs.existsSync(path.join(badInstallRoot, 'AgentContinueBridge', 'bundle')), false);
 
     // Verify Win+R pre-download failure catch pattern (''+$_|tee ~\ac.log) captures error without exposing AC_PAIR
