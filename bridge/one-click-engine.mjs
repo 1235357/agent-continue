@@ -6,6 +6,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { detectAvailableTransports } from './tunnel-supervisor.mjs';
+import { resolveActiveRelease, isRegularNonSymlinkFile as isSafeRegularFile } from './release-manager.mjs';
 import { sanitizeAuditString } from './mcp-security.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -1298,39 +1299,95 @@ function isStrictBridgeManagedProfile(inspected, mcpScript, platform = process.p
   if (!parts) return false;
   const exeTok = parts[0];
   const scriptTok = parts.length === 3 ? parts[2] : parts[1];
+
+  const installRoots = [];
+  const seenRoots = new Set();
+  const addInstallRoot = (candidate) => {
+    if (typeof candidate !== 'string' || !candidate) return;
+    const norm = normalizeComparePath(candidate, platform);
+    if (!norm || seenRoots.has(norm)) return;
+    seenRoots.add(norm);
+    installRoots.push(candidate);
+  };
+  if (typeof dataDir === 'string' && dataDir) addInstallRoot(dataDir);
+  if (typeof mcpScript === 'string' && mcpScript) {
+    const parentDir = path.dirname(mcpScript);
+    if (path.basename(parentDir).toLowerCase() === 'launcher') {
+      addInstallRoot(path.resolve(mcpScript, '..', '..'));
+    } else if (
+      path.basename(parentDir).toLowerCase() === 'desktop-commander'
+      && path.basename(path.dirname(parentDir)).toLowerCase() === 'native'
+    ) {
+      const containerDir = path.resolve(mcpScript, '..', '..', '..');
+      const containerBase = path.basename(containerDir).toLowerCase();
+      if (containerBase === 'app') {
+        addInstallRoot(path.dirname(containerDir));
+      } else if (path.basename(path.dirname(containerDir)).toLowerCase() === 'releases') {
+        addInstallRoot(path.resolve(containerDir, '..', '..'));
+      }
+    }
+  }
+
+  const candidateScripts = [];
+  const seenScripts = new Set();
+  const addCandidateScript = (candidate) => {
+    if (typeof candidate !== 'string' || !candidate) return;
+    const norm = normalizeComparePath(candidate, platform);
+    if (!norm || seenScripts.has(norm)) return;
+    seenScripts.add(norm);
+    candidateScripts.push(candidate);
+  };
+  addCandidateScript(mcpScript);
+  for (const rootDir of installRoots) {
+    const launcherCandidate = path.join(rootDir, 'launcher', 'windows-full-mcp.mjs');
+    if (isSafeRegularFile(launcherCandidate)) addCandidateScript(launcherCandidate);
+    const appCandidate = path.join(rootDir, 'app', 'native', 'desktop-commander', 'windows-full-mcp.mjs');
+    if (isSafeRegularFile(appCandidate)) addCandidateScript(appCandidate);
+    try {
+      const active = resolveActiveRelease({
+        installDir: rootDir,
+        verifyIntegrity: false,
+        allowLegacyFallback: false,
+        platform,
+      });
+      if (active?.ok && typeof active.mcpEntry === 'string' && isSafeRegularFile(active.mcpEntry)) {
+        addCandidateScript(active.mcpEntry);
+      }
+    } catch { /* ignore inactive or invalid release pointers */ }
+  }
+
   if (parts.length === 3) {
     const envPath = parts[1].slice('--env-file='.length);
     if (!envPath) return false;
     const expectedEnvCandidates = new Set();
-    const inferredRoot = path.resolve(mcpScript, '..', '..', '..');
-    const inferredLauncherRoot = path.resolve(mcpScript, '..', '..');
-    for (const rootDir of [dataDir, inferredRoot, inferredLauncherRoot].filter(Boolean)) {
+    const envRoots = [...installRoots];
+    if (typeof mcpScript === 'string' && mcpScript) {
+      envRoots.push(path.resolve(mcpScript, '..', '..', '..'), path.resolve(mcpScript, '..', '..'));
+    }
+    for (const rootDir of envRoots.filter(Boolean)) {
       const candidate = path.join(rootDir, 'mcp-stdio.env');
       expectedEnvCandidates.add(normalizeComparePath(candidate, platform));
       expectedEnvCandidates.add(normalizeComparePath(resolveShortPathIfSpaced(candidate, platform, runSpawnSync), platform));
     }
     if (!expectedEnvCandidates.has(normalizeComparePath(envPath, platform))) return false;
   }
+
   const exeNorm = normalizeComparePath(exeTok, platform);
   const scriptNorm = normalizeComparePath(scriptTok, platform);
   const allowedExes = new Set([
     normalizeComparePath(process.execPath, platform),
     normalizeComparePath(resolveShortPathIfSpaced(process.execPath, platform, runSpawnSync), platform),
   ]);
-  const allowedScripts = new Set([
-    normalizeComparePath(mcpScript, platform),
-    normalizeComparePath(resolveShortPathIfSpaced(mcpScript, platform, runSpawnSync), platform),
-  ]);
+  const allowedScripts = new Set();
+  for (const candidate of candidateScripts) {
+    allowedScripts.add(normalizeComparePath(candidate, platform));
+    allowedScripts.add(normalizeComparePath(resolveShortPathIfSpaced(candidate, platform, runSpawnSync), platform));
+  }
   return allowedExes.has(exeNorm) && allowedScripts.has(scriptNorm);
 }
 
 function isRegularNonSymlinkFile(filePath) {
-  try {
-    const st = fs.lstatSync(filePath);
-    return st.isFile() && !st.isSymbolicLink();
-  } catch {
-    return false;
-  }
+  return isSafeRegularFile(filePath);
 }
 
 export function syncNativeProfileShaIfUnpaused({
@@ -1338,12 +1395,14 @@ export function syncNativeProfileShaIfUnpaused({
   profilePath,
   mcpScript,
   dataDir = null,
+  previousProfileSha = null,
   env = process.env,
   platform = process.platform,
   runSpawnSync = spawnSync,
 } = {}) {
   try {
     if (platform !== 'win32' || !env?.LOCALAPPDATA || !alias || !profilePath || !mcpScript) return false;
+    if (dataDir && readBridgePausedFailClosed(dataDir)) return false;
     if (!isRegularNonSymlinkFile(profilePath)) return false;
     const inspected = inspectOfficialProfile({
       profile: alias,
@@ -1356,65 +1415,113 @@ export function syncNativeProfileShaIfUnpaused({
     }
     const newSha = crypto.createHash('sha256').update(fs.readFileSync(profilePath)).digest('hex').toLowerCase();
     const acDir = path.join(env.LOCALAPPDATA, 'AgentContinue');
-    let updated = false;
+    const shaHexRe = /^[a-f0-9]{64}$/i;
 
     const rtPath = path.join(acDir, 'official-runtime.json');
-    if (isRegularNonSymlinkFile(rtPath)) {
+    let rt = null;
+    let preSyncRtSha = null;
+    if (fs.existsSync(rtPath)) {
+      if (!isRegularNonSymlinkFile(rtPath)) return false;
       try {
-        const rt = JSON.parse(fs.readFileSync(rtPath, 'utf8'));
-        if (
-          rt
-          && typeof rt === 'object'
-          && !Array.isArray(rt)
-          && rt.alias === alias
-          && rt.paused === false
-          && typeof rt.profileSha256 === 'string'
-          && rt.profileSha256.toLowerCase() !== newSha
-        ) {
-          const nextRt = { ...rt, profileSha256: newSha };
-          const tmpRt = `${rtPath}.tmp.${process.pid}`;
-          fs.writeFileSync(tmpRt, JSON.stringify(nextRt) + '\n', 'utf8');
-          fs.renameSync(tmpRt, rtPath);
-          updated = true;
+        rt = JSON.parse(fs.readFileSync(rtPath, 'utf8'));
+      } catch {
+        return false;
+      }
+      if (!rt || typeof rt !== 'object' || Array.isArray(rt)) return false;
+      if (rt.alias === alias) {
+        if (rt.paused !== false) return false;
+        if (typeof rt.profileSha256 === 'string' && shaHexRe.test(rt.profileSha256)) {
+          preSyncRtSha = rt.profileSha256.toLowerCase();
         }
-      } catch { /* ignore malformed or inaccessible official-runtime.json */ }
+      }
     }
 
     const tunnelsPath = path.join(acDir, 'official-tunnels.json');
-    if (isRegularNonSymlinkFile(tunnelsPath)) {
+    let tunnelsData = null;
+    let tunnelsEntries = null;
+    let targetEntry = null;
+    if (fs.existsSync(tunnelsPath)) {
+      if (!isRegularNonSymlinkFile(tunnelsPath)) return false;
       try {
-        const data = JSON.parse(fs.readFileSync(tunnelsPath, 'utf8'));
-        const entries = data?.entries;
-        if (data && typeof data === 'object' && !Array.isArray(data) && entries && typeof entries === 'object' && !Array.isArray(entries)) {
-          let allEntriesValid = true;
-          for (const [k, entry] of Object.entries(entries)) {
-            if (!entry || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.paused !== 'boolean' || entry.alias !== k) {
-              allEntriesValid = false;
-              break;
-            }
-          }
-          const targetEntry = allEntriesValid ? entries[alias] : null;
-          if (
-            allEntriesValid
-            && targetEntry
-            && targetEntry.paused === false
-            && typeof targetEntry.profileSha256 === 'string'
-            && targetEntry.profileSha256.toLowerCase() !== newSha
-          ) {
-            const nextData = {
-              ...data,
-              entries: {
-                ...entries,
-                [alias]: { ...targetEntry, profileSha256: newSha },
-              },
-            };
-            const tmpTunnels = `${tunnelsPath}.tmp.${process.pid}`;
-            fs.writeFileSync(tmpTunnels, JSON.stringify(nextData) + '\n', 'utf8');
-            fs.renameSync(tmpTunnels, tunnelsPath);
-            updated = true;
-          }
+        tunnelsData = JSON.parse(fs.readFileSync(tunnelsPath, 'utf8'));
+      } catch {
+        return false;
+      }
+      tunnelsEntries = tunnelsData?.entries;
+      if (!tunnelsData || typeof tunnelsData !== 'object' || Array.isArray(tunnelsData)
+        || !tunnelsEntries || typeof tunnelsEntries !== 'object' || Array.isArray(tunnelsEntries)) {
+        return false;
+      }
+      for (const [k, entry] of Object.entries(tunnelsEntries)) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.paused !== 'boolean' || entry.alias !== k) {
+          return false;
         }
-      } catch { /* ignore malformed or inaccessible official-tunnels.json */ }
+      }
+      targetEntry = tunnelsEntries[alias] ?? null;
+      if (targetEntry && targetEntry.paused !== false) return false;
+    }
+
+    let updated = false;
+
+    if (
+      rt
+      && rt.alias === alias
+      && rt.paused === false
+      && typeof rt.profileSha256 === 'string'
+      && rt.profileSha256.toLowerCase() !== newSha
+    ) {
+      const nextRt = { ...rt, profileSha256: newSha };
+      const tmpRt = `${rtPath}.tmp.${process.pid}`;
+      fs.writeFileSync(tmpRt, JSON.stringify(nextRt) + '\n', 'utf8');
+      fs.renameSync(tmpRt, rtPath);
+      updated = true;
+    }
+
+    if (
+      targetEntry
+      && targetEntry.paused === false
+      && typeof targetEntry.profileSha256 === 'string'
+      && targetEntry.profileSha256.toLowerCase() !== newSha
+    ) {
+      const nextData = {
+        ...tunnelsData,
+        entries: {
+          ...tunnelsEntries,
+          [alias]: { ...targetEntry, profileSha256: newSha },
+        },
+      };
+      const tmpTunnels = `${tunnelsPath}.tmp.${process.pid}`;
+      fs.writeFileSync(tmpTunnels, JSON.stringify(nextData) + '\n', 'utf8');
+      fs.renameSync(tmpTunnels, tunnelsPath);
+      updated = true;
+    }
+
+    const expectedStartupPrevSha = typeof previousProfileSha === 'string' && shaHexRe.test(previousProfileSha)
+      ? previousProfileSha.toLowerCase()
+      : preSyncRtSha;
+    const startupPath = path.join(acDir, 'official-runtime-startup.json');
+    if (expectedStartupPrevSha && isSafeRegularFile(startupPath, 4096)) {
+      try {
+        const startup = JSON.parse(fs.readFileSync(startupPath, 'utf8'));
+        if (
+          startup
+          && typeof startup === 'object'
+          && !Array.isArray(startup)
+          && startup.format === 'agent-continue-official-startup'
+          && startup.version === 1
+          && typeof startup.enabled === 'boolean'
+          && typeof startup.profileSha256 === 'string'
+          && shaHexRe.test(startup.profileSha256)
+          && startup.profileSha256.toLowerCase() === expectedStartupPrevSha
+          && startup.profileSha256.toLowerCase() !== newSha
+        ) {
+          const nextStartup = { ...startup, profileSha256: newSha };
+          const tmpStartup = `${startupPath}.tmp.${process.pid}`;
+          fs.writeFileSync(tmpStartup, JSON.stringify(nextStartup) + '\n', 'utf8');
+          fs.renameSync(tmpStartup, startupPath);
+          updated = true;
+        }
+      } catch { /* ignore malformed or inaccessible official-runtime-startup.json */ }
     }
 
     return updated;
@@ -1570,6 +1677,13 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
     },
   };
 
+  let previousProfileSha = null;
+  if (existing.exists && isRegularNonSymlinkFile(existing.profilePath)) {
+    try {
+      previousProfileSha = crypto.createHash('sha256').update(fs.readFileSync(existing.profilePath)).digest('hex').toLowerCase();
+    } catch { previousProfileSha = null; }
+  }
+
   const tmpFile = `${existing.profilePath}.tmp.${process.pid}`;
   fs.writeFileSync(tmpFile, JSON.stringify(nextProfile, null, 2) + '\n', 'utf8');
   fs.renameSync(tmpFile, existing.profilePath);
@@ -1578,6 +1692,7 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
     profilePath: existing.profilePath,
     mcpScript,
     dataDir,
+    previousProfileSha,
     env,
     platform,
     runSpawnSync,
@@ -2210,6 +2325,18 @@ export async function runOneClickSetupAndHeal(options = {}) {
   // Step 4: Profile & 26-tool Windows + SSH + Computer Use MCP auto-config
   let profileRes;
   if (options.bootVerifyOnly && existingProfile.valid && existingProfile.hasFullMcp && existingProfile.initGateEnabled) {
+    if (!pausedNow && !readBridgePausedFailClosed(dataDir)) {
+      const verifyMcpScript = options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir);
+      syncNativeProfileShaIfUnpaused({
+        alias: profile,
+        profilePath: existingProfile.profilePath,
+        mcpScript: verifyMcpScript,
+        dataDir,
+        env: options.env ?? process.env,
+        platform: options.platform ?? process.platform,
+        runSpawnSync: options.spawnSync ?? spawnSync,
+      });
+    }
     profileRes = {
       ok: true,
       action: 'verified',

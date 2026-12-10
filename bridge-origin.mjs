@@ -185,6 +185,35 @@ async function writeCachedBridgePort(storage, setStorage, port) {
   }
 }
 
+async function runCandidateDiscoveryPass(candidateOrder, { fetchImpl, timeoutMs, storedPort, storage, setStorage, probedPorts }) {
+  const first = await probeBridgePort({ port: candidateOrder[0], fetchImpl, timeoutMs });
+  probedPorts.push(first.port);
+  if (first.ok) {
+    if (first.port !== storedPort) {
+      await writeCachedBridgePort(storage, setStorage, first.port);
+    }
+    return { hit: first, first };
+  }
+
+  const remaining = candidateOrder.slice(1);
+  if (remaining.length > 0) {
+    const restResults = await Promise.all(
+      remaining.map((port) => probeBridgePort({ port, fetchImpl, timeoutMs })),
+    );
+    for (const item of restResults) {
+      probedPorts.push(item.port);
+    }
+    const hit = restResults.find((item) => item.ok);
+    if (hit) {
+      if (hit.port !== storedPort) {
+        await writeCachedBridgePort(storage, setStorage, hit.port);
+      }
+      return { hit, first };
+    }
+  }
+  return { hit: null, first };
+}
+
 export async function discoverBridgeOrigin({
   fetchImpl,
   storage,
@@ -192,6 +221,7 @@ export async function discoverBridgeOrigin({
   manifest,
   cachedPort,
   timeoutMs = 450,
+  retryOnce = false,
 } = {}) {
   const supported = getSupportedBridgePorts(manifest);
   const storedPort = await readCachedBridgePort(storage, cachedPort);
@@ -211,29 +241,20 @@ export async function discoverBridgeOrigin({
     return { ok: false, port: DEFAULT_BRIDGE_PORT, origin: DEFAULT_BRIDGE_ORIGIN, data: null, status: 0, probedPorts };
   }
 
-  const first = await probeBridgePort({ port: candidateOrder[0], fetchImpl, timeoutMs });
-  probedPorts.push(first.port);
-  if (first.ok) {
-    if (first.port !== storedPort) {
-      await writeCachedBridgePort(storage, setStorage, first.port);
-    }
-    return { ...first, probedPorts };
+  let pass = await runCandidateDiscoveryPass(candidateOrder, {
+    fetchImpl, timeoutMs, storedPort, storage, setStorage, probedPorts,
+  });
+  if (pass.hit) {
+    return { ...pass.hit, probedPorts };
   }
 
-  const remaining = candidateOrder.slice(1);
-  if (remaining.length > 0) {
-    const restResults = await Promise.all(
-      remaining.map((port) => probeBridgePort({ port, fetchImpl, timeoutMs })),
-    );
-    for (const item of restResults) {
-      probedPorts.push(item.port);
-    }
-    const hit = restResults.find((item) => item.ok);
-    if (hit) {
-      if (hit.port !== storedPort) {
-        await writeCachedBridgePort(storage, setStorage, hit.port);
-      }
-      return { ...hit, probedPorts };
+  if (retryOnce) {
+    await new Promise(resolve => setTimeout(resolve, 350));
+    pass = await runCandidateDiscoveryPass(candidateOrder, {
+      fetchImpl, timeoutMs, storedPort, storage, setStorage, probedPorts,
+    });
+    if (pass.hit) {
+      return { ...pass.hit, probedPorts };
     }
   }
 
@@ -242,8 +263,8 @@ export async function discoverBridgeOrigin({
     ok: false,
     port: fallbackPort,
     origin: originForPort(fallbackPort),
-    status: first.status || 0,
-    data: first.data || null,
+    status: pass.first.status || 0,
+    data: pass.first.data || null,
     probedPorts,
   };
 }

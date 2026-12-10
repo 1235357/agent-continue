@@ -930,6 +930,21 @@ async function hasBridgeOriginAccess() {
     return false;
   }
 }
+async function fetchExtStatusWithRetry(bridgeOrigin, token, timeoutMs) {
+  const url = `${bridgeOrigin}/ext/status`;
+  const doFetch = () => fetch(url, {
+    method: 'GET',
+    headers: { 'X-Agent-Continue-Ext-Token': token },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  try {
+    return await doFetch();
+  } catch (err) {
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') throw err;
+    await new Promise(resolve => setTimeout(resolve, 350));
+    return doFetch();
+  }
+}
 async function probeLocalBridgeState() {
   const granted = await hasBridgeOriginAccess();
   const stored = await chrome.storage?.local?.get?.(['acExtToken', 'acBridgeHealth', 'acPairCode', 'acBridgePort']).catch(() => null);
@@ -943,16 +958,12 @@ async function probeLocalBridgeState() {
 
   let activeBridgeOrigin = BRIDGE_ORIGIN;
   if (getSupportedBridgePorts().length > 1) {
-    const discovery = await discoverBridgeOrigin().catch(() => ({ ok: false, origin: BRIDGE_ORIGIN }));
+    const discovery = await discoverBridgeOrigin({ retryOnce: true }).catch(() => ({ ok: false, origin: BRIDGE_ORIGIN }));
     activeBridgeOrigin = discovery?.origin || BRIDGE_ORIGIN;
   }
 
   try {
-    const res = await fetch(`${activeBridgeOrigin}/ext/status`, {
-      method: 'GET',
-      headers: { 'X-Agent-Continue-Ext-Token': token },
-      signal: AbortSignal.timeout(2500),
-    });
+    const res = await fetchExtStatusWithRetry(activeBridgeOrigin, token, 2500);
     if (!res.ok) {
       return { ready: false, paused: false, granted, wasPairedOrConfigured, payload: null };
     }
@@ -1031,17 +1042,13 @@ async function runBridgeSelfHealCheck() {
 
     let activeBridgeOrigin = BRIDGE_ORIGIN;
     if (getSupportedBridgePorts().length > 1) {
-      const discovery = await discoverBridgeOrigin();
+      const discovery = await discoverBridgeOrigin({ retryOnce: true });
       if (epoch !== bridgeClearEpoch) return;
       activeBridgeOrigin = discovery.origin || BRIDGE_ORIGIN;
     }
 
     const prevState = stored?.acBridgeHealth?.state || '';
-    const statusRes = await fetch(`${activeBridgeOrigin}/ext/status`, {
-      method: 'GET',
-      headers: { 'X-Agent-Continue-Ext-Token': token },
-      signal: AbortSignal.timeout(5000),
-    });
+    const statusRes = await fetchExtStatusWithRetry(activeBridgeOrigin, token, 5000);
     if (epoch !== bridgeClearEpoch) return;
 
     if (statusRes.status === 401 || statusRes.status === 403) {

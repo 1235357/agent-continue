@@ -574,7 +574,7 @@ let heroArt = null;
 function buildBridgeSummaryMarkdown(data) {
   const d = data || {};
   const lines = [
-    `Agent Continue Bridge v${String(d.version || '5.7.0')} (${String(d.tunnelMode || '--')})`,
+    `Agent Continue Bridge v${String(d.version || '5.8.0')} (${String(d.tunnelMode || '--')})`,
     `Ready: ${Boolean(d.tunnelHealth?.ready || d.tunnelHealth?.healthy)} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
   ];
   if (d.summary) {
@@ -694,7 +694,7 @@ async function refreshBridgeSummaryAndLogs() {
     const fleetTotal = Number(data.fleet?.totalProfiles || 0);
     const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
     const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
-    const metaParts = [`Bridge v${String(data.version || '5.7.0')}`, docSummary];
+    const metaParts = [`Bridge v${String(data.version || '5.8.0')}`, docSummary];
     if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
     const warnCnt = Number(data.summary?.warnCount || 0);
     const errCnt = Number(data.summary?.errorCount || 0);
@@ -1557,7 +1557,7 @@ $('exportBridgeDiagBtn')?.addEventListener('click', () => {
     format: 'agent-continue-bridge-diagnostics',
     exportedAt: new Date().toISOString(),
     online: true,
-    version: d.version || '5.7.0',
+    version: d.version || '5.8.0',
     generatedAt: d.generatedAt || new Date().toISOString(),
     tunnelMode: d.tunnelMode || null,
     tunnelDetail: d.tunnelDetail || null,

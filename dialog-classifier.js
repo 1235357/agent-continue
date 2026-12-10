@@ -424,6 +424,10 @@
       // workspace/tool popovers) render role="dialog" without aria-modal="true"
       // alongside the active composer.
       const hasDialogAttr = (el, attr) => typeof el?.hasAttribute === 'function' ? el.hasAttribute(attr) : el?.getAttribute?.(attr) != null;
+      const hasPopoverAnchorAttr = el => hasDialogAttr(el, 'data-anchor')
+        || hasDialogAttr(el, 'data-side')
+        || hasDialogAttr(el, 'data-placement');
+      const headlessUiPopover = dialog.closest?.('[data-headlessui-state]');
       const isAnchoredPopover = hasDialogAttr(dialog, 'data-side')
         || hasDialogAttr(dialog, 'data-placement')
         || hasDialogAttr(dialog, 'data-align')
@@ -432,14 +436,18 @@
         || hasDialogAttr(dialog, 'data-radix-menu-content')
         || hasDialogAttr(dialog, 'data-radix-hover-card-content')
         || hasDialogAttr(dialog, 'data-radix-tooltip-content')
-        || Boolean(dialog.closest?.('[data-radix-popper-content-wrapper], [data-popover], [data-positioner], [data-floating-ui-portal]'));
+        || hasDialogAttr(dialog, 'popover')
+        || hasDialogAttr(dialog, 'data-aria-popover')
+        || hasDialogAttr(dialog, 'data-popover-content')
+        || Boolean(headlessUiPopover && (hasPopoverAnchorAttr(headlessUiPopover) || hasPopoverAnchorAttr(dialog)))
+        || Boolean(dialog.closest?.('[data-radix-popper-content-wrapper], [data-popover], [data-positioner], [data-floating-ui-portal], [popover], [data-tippy-root], [data-aria-popover], [data-popover-content]'));
       if (hasComposer
           && dialog.getAttribute('role') === 'dialog'
           && dialog.getAttribute('aria-modal') !== 'true'
           && isAnchoredPopover
           && !hasCaptchaOrSessionText
           && !hasSensitiveWidget
-          && !/(?:sign\s*in|log\s*in|oauth|登录|授权登录)/i.test(dlgText)) {
+          && !/(?:sign\s*in|log\s*in|oauth|2fa|mfa|otp|passkey|sso|verification\s+code|verify\s+(?:your\s+)?identity|登录|授权登录|身份验证|二次验证|验证码)/i.test(dlgText)) {
         firstSeenMap.delete(dialog);
         continue;
       }

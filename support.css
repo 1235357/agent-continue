@@ -7,13 +7,13 @@
   color-scheme: light;
   --grey-1: #f7f8fa;
   --paper: #ffffff;
-  --paper-2: #f1f2f4;
+  --paper-2: #f4f5f8;
   --ink: #0a0a0a;
   --text-body: #171717;
   --text-secondary: #525252;
   --text-helper: #525252;
-  --line: #d4d4d2;
-  --line-subtle: #e5e5e3;
+  --line: #e2e5ea;
+  --line-subtle: #edf0f5;
   --accent: #002fa7;
   --accent-hover: #001d6b;
   --accent-on: #ffffff;
@@ -197,7 +197,7 @@ main {
   background: var(--paper);
   border: 1px solid var(--line);
   border-top: 3px solid var(--accent-border);
-  border-radius: 4px;
+  border-radius: 6px;
   box-shadow: var(--shadow-card);
 }
 

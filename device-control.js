@@ -37,6 +37,36 @@ const bridgeUnavailable = (runtime, action, host, startedAt, reason, details = {
   reportBridgeDiagnostic(runtime, action, host, startedAt, 'unavailable', reason, details);
   return { kind: 'unavailable', reason };
 };
+const READ_TRANSPORT_RETRY_DELAY_MS = 350;
+const validReadOptions = (options, allowed = ['retryTransportOnce']) => {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) return false;
+  for (const key of Object.keys(options)) {
+    if (!allowed.includes(key) || typeof options[key] !== 'boolean') return false;
+  }
+  return true;
+};
+async function sendNativeReadOnce(runtime, host, request, timeoutMs) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function sendNativeReadWithRetry(runtime, host, request, timeoutMs, retryTransportOnce = false) {
+  try {
+    return await sendNativeReadOnce(runtime, host, request, timeoutMs);
+  } catch (error) {
+    if (retryTransportOnce && bridgeFailureReason(error) === 'transport') {
+      await new Promise(resolve => setTimeout(resolve, READ_TRANSPORT_RETRY_DELAY_MS));
+      return sendNativeReadOnce(runtime, host, request, timeoutMs);
+    }
+    throw error;
+  }
+}
 const exactKeys = (value, required, optional = []) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
 const validOfficialState = value => exactKeys(value, ['mcp', 'mcpHealth', 'configuration', 'client', 'tunnel', 'paused', 'chatAuthorization']) &&
@@ -179,18 +209,15 @@ export async function controlDevice(runtime, action, id = crypto.randomUUID(), t
 export async function readRuntimeStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST, options = { auditPayload: true }) {
   if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
       ![HOST, 'com.agentcontinue.device_wake'].includes(host) ||
-      !options || typeof options !== 'object' || Array.isArray(options) ||
-      Object.keys(options).some(key => key !== 'auditPayload') || typeof options.auditPayload !== 'boolean') throw new Error('invalid_request');
-  const payloadManifest = options.auditPayload ? await expectedPayloadManifest(runtime) : null;
+      !validReadOptions(options, ['auditPayload', 'retryTransportOnce'])) throw new Error('invalid_request');
+  const auditPayload = Object.hasOwn(options, 'auditPayload') ? options.auditPayload : true;
+  const retryTransportOnce = Object.hasOwn(options, 'retryTransportOnce') ? options.retryTransportOnce : false;
+  const payloadManifest = auditPayload ? await expectedPayloadManifest(runtime) : null;
   const request = Object.freeze({ version: 1, id, action: 'runtime-status',
     ...(payloadManifest ? { payloadManifest } : {}) });
   const startedAt = Date.now();
-  let timer;
   try {
-    const response = await Promise.race([
-      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
-    ]);
+    const response = await sendNativeReadWithRetry(runtime, host, request, timeoutMs, retryTransportOnce);
     const s = response?.state;
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state'], ['payload']) ||
         response.version !== 1 || response.id !== id || response.action !== 'runtime-status' || response.ok !== true ||
@@ -217,20 +244,18 @@ export async function readRuntimeStatus(runtime, id = crypto.randomUUID(), timeo
     return { kind: 'observed', state: Object.freeze({ ...s }), ...(payload ? { payload } : {}) };
   } catch (error) {
     return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
-  } finally { clearTimeout(timer); }
+  }
 }
 
-export async function readOfficialTunnelStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST) {
+export async function readOfficialTunnelStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST, options = {}) {
   if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
-      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host) ||
+      !validReadOptions(options)) throw new Error('invalid_request');
+  const retryTransportOnce = Boolean(options.retryTransportOnce);
   const request = Object.freeze({ version: 1, id, action: 'official-tunnel-status' });
   const startedAt = Date.now();
-  let timer;
   try {
-    const response = await Promise.race([
-      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
-    ]);
+    const response = await sendNativeReadWithRetry(runtime, host, request, timeoutMs, retryTransportOnce);
     const s = response?.state;
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
         response.version !== 1 || response.id !== id || response.action !== 'official-tunnel-status' || response.ok !== true ||
@@ -241,20 +266,18 @@ export async function readOfficialTunnelStatus(runtime, id = crypto.randomUUID()
     return { kind: 'observed', state: Object.freeze({ ...s }) };
   } catch (error) {
     return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
-  } finally { clearTimeout(timer); }
+  }
 }
 
-export async function readOfficialTunnelDoctor(runtime, id = crypto.randomUUID(), timeoutMs = 10000, host = HOST) {
+export async function readOfficialTunnelDoctor(runtime, id = crypto.randomUUID(), timeoutMs = 10000, host = HOST, options = {}) {
   if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
-      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host) ||
+      !validReadOptions(options)) throw new Error('invalid_request');
+  const retryTransportOnce = Boolean(options.retryTransportOnce);
   const request = Object.freeze({ version: 1, id, action: 'official-tunnel-doctor' });
   const startedAt = Date.now();
-  let timer;
   try {
-    const response = await Promise.race([
-      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
-    ]);
+    const response = await sendNativeReadWithRetry(runtime, host, request, timeoutMs, retryTransportOnce);
     const s = response?.state;
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
         response.version !== 1 || response.id !== id || response.action !== request.action || response.ok !== true ||
@@ -268,20 +291,18 @@ export async function readOfficialTunnelDoctor(runtime, id = crypto.randomUUID()
       checks: Object.freeze(s.checks.map(check => Object.freeze({ id: check.id, status: check.status }))) }) };
   } catch (error) {
     return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
-  } finally { clearTimeout(timer); }
+  }
 }
 
-export async function readOfficialMcpTools(runtime, id = crypto.randomUUID(), timeoutMs = 4000, host = HOST) {
+export async function readOfficialMcpTools(runtime, id = crypto.randomUUID(), timeoutMs = 4000, host = HOST, options = {}) {
   if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
-      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host) ||
+      !validReadOptions(options)) throw new Error('invalid_request');
+  const retryTransportOnce = Boolean(options.retryTransportOnce);
   const request = Object.freeze({ version: 1, id, action: 'official-mcp-tools' });
   const startedAt = Date.now();
-  let timer;
   try {
-    const response = await Promise.race([
-      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
-    ]);
+    const response = await sendNativeReadWithRetry(runtime, host, request, timeoutMs, retryTransportOnce);
     const s = response?.state;
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
         response.version !== 1 || response.id !== id || response.action !== request.action || response.ok !== true ||
@@ -291,7 +312,7 @@ export async function readOfficialMcpTools(runtime, id = crypto.randomUUID(), ti
     return { kind: 'observed', state: Object.freeze({ ...s, toolNames: Object.freeze([...s.toolNames]) }) };
   } catch (error) {
     return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
-  } finally { clearTimeout(timer); }
+  }
 }
 
 const validAliasInput = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value);
@@ -495,17 +516,15 @@ export async function upgradeOfficialRuntimeMcp(runtime, id = crypto.randomUUID(
   } finally { clearTimeout(timer); }
 }
 
-export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST) {
+export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(), timeoutMs = 5000, host = HOST, options = {}) {
   if (!validID(id) || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
-      ![HOST, 'com.agentcontinue.device_wake'].includes(host)) throw new Error('invalid_request');
+      ![HOST, 'com.agentcontinue.device_wake'].includes(host) ||
+      !validReadOptions(options)) throw new Error('invalid_request');
+  const retryTransportOnce = Boolean(options.retryTransportOnce);
   const request = Object.freeze({ version: 1, id, action: 'official-startup-status' });
   const startedAt = Date.now();
-  let timer;
   try {
-    const response = await Promise.race([
-      Promise.resolve().then(() => runtime.sendNativeMessage(host, request)),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
-    ]);
+    const response = await sendNativeReadWithRetry(runtime, host, request, timeoutMs, retryTransportOnce);
     const s = response?.state;
     if (!exactKeys(response, ['version', 'id', 'action', 'ok', 'state']) ||
         response.version !== 1 || response.id !== id || response.action !== request.action || response.ok !== true ||
@@ -514,7 +533,7 @@ export async function readOfficialStartupStatus(runtime, id = crypto.randomUUID(
     return { kind: 'observed', state: Object.freeze({ ...s }) };
   } catch (error) {
     return bridgeUnavailable(runtime, request.action, host, startedAt, bridgeFailureReason(error), { requestId: id, failureStage: 'transport' });
-  } finally { clearTimeout(timer); }
+  }
 }
 
 export async function readOfficialStartupOperation(runtime, pending, timeoutMs = 5000) {
@@ -547,10 +566,11 @@ export async function readOfficialStartupOperation(runtime, pending, timeoutMs =
   return { kind: 'observed', operation: op === null ? null : Object.freeze({ id, action: startupAction, status: op.status }) };
 }
 
-export async function observeOfficialStartupBridge(runtime, { allowWake = () => false, timeoutMs = 5000 } = {}) {
-  const current = await readOfficialStartupStatus(runtime, undefined, timeoutMs, HOST);
+export async function observeOfficialStartupBridge(runtime, { allowWake = () => false, timeoutMs = 5000, retryTransportOnce = false } = {}) {
+  const opts = retryTransportOnce ? { retryTransportOnce: true } : {};
+  const current = await readOfficialStartupStatus(runtime, undefined, timeoutMs, HOST, opts);
   if (current.kind === 'unavailable' && current.reason === 'host-absent' && allowWake() === true) {
-    return { ...await readOfficialStartupStatus(runtime, undefined, timeoutMs, BROWSER_WAKE_HOST), host: BROWSER_WAKE_HOST };
+    return { ...await readOfficialStartupStatus(runtime, undefined, timeoutMs, BROWSER_WAKE_HOST, opts), host: BROWSER_WAKE_HOST };
   }
   return { ...current, host: HOST };
 }

@@ -21,16 +21,16 @@
   /* Spartina Forge Clear Paper (晴纸) */
   --grey-1: #f7f8fa;
   --paper: #ffffff;
-  --paper-2: #f1f2f4;
+  --paper-2: #f4f5f8;
   --ink: #0a0a0a;
   --text-primary: #0a0a0a;
   --text-body: #171717;
   --text-secondary: #525252;
   --text-helper: #525252;
   --text-placeholder: #737373;
-  --line-strong: #a3a3a0;
-  --line: #d4d4d2;
-  --line-subtle: #e5e5e3;
+  --line-strong: #94a3b8;
+  --line: #e2e5ea;
+  --line-subtle: #edf0f5;
 
   --accent: #002fa7;
   --accent-hover: #001d6b;
@@ -58,7 +58,7 @@
   --danger-soft: #fff7ed;
   --danger-line: #fdba74;
 
-  --shadow-card: 0 1px 4px rgba(10, 10, 10, 0.04);
+  --shadow-card: 0 1px 4px rgba(15, 23, 42, 0.04);
   --focus: #002fa7;
 }
 
@@ -324,7 +324,7 @@ body::before {
   margin: 18px auto 16px;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   overflow: hidden;
   box-shadow: var(--shadow-card);
   display: grid;
@@ -444,7 +444,7 @@ html[data-theme="dark"] .dot-red { background: #fb923c; }
   background: var(--paper);
   border: 1px solid var(--line);
   border-top: 3px solid var(--line-strong);
-  border-radius: 4px;
+  border-radius: 6px;
   box-shadow: var(--shadow-card);
   padding: 20px 22px;
 }
@@ -517,7 +517,7 @@ html[data-theme="dark"] .dot-red { background: #fb923c; }
 /* ---------- Buttons ---------- */
 button {
   font: inherit;
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 9px 16px;
   font-size: 13px;
   font-weight: 600;
@@ -569,7 +569,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   background: var(--paper);
   border: 1px solid var(--line);
   border-top: 3px solid var(--accent-border);
-  border-radius: 4px;
+  border-radius: 6px;
   box-shadow: var(--shadow-card);
   padding: 18px 22px;
   display: flex;
@@ -627,7 +627,7 @@ button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible
   padding: 14px 16px;
   background: var(--paper-2);
   border: 1px solid var(--line-subtle);
-  border-radius: 4px;
+  border-radius: 6px;
   flex-wrap: wrap;
 }
 
@@ -667,7 +667,7 @@ kbd {
   background: var(--paper-2);
   border: 1px solid var(--line);
   border-left: 3px solid var(--accent-border);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 10px 12px;
   overflow-x: auto;
 }
@@ -700,7 +700,7 @@ input[type="password"], input[type="text"] {
   width: 100%;
   font: inherit;
   padding: 9px 12px;
-  border-radius: 4px;
+  border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--paper-2);
   color: var(--ink);
@@ -715,7 +715,7 @@ input:focus {
 
 .sub-field {
   padding: 12px 14px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--warn-soft);
   border: 1px solid var(--warn-line);
   border-left: 3px solid var(--warn-solid);
@@ -1085,7 +1085,7 @@ svg.ic {
 .diag-drawer {
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   box-shadow: var(--shadow-card);
   overflow: hidden;
   max-width: 100%;
@@ -1193,7 +1193,7 @@ svg.ic {
 .diag-panel {
   background: var(--paper-2);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -1219,7 +1219,7 @@ svg.ic {
   max-height: 210px;
   overflow-y: auto;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   overflow-x: hidden;
 }
 

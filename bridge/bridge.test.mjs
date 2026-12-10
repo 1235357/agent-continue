@@ -2144,3 +2144,236 @@ test('startTunnelSupervisor reconciles hung/duplicate same-profile processes on 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active release, syncs matching startup JSON, and heals during bootVerifyOnly unless paused', async () => {
+  const tmpRoot = makeTempDir('ac-d1-sha-sync-');
+  try {
+    const env = { LOCALAPPDATA: tmpRoot, USERPROFILE: tmpRoot, APPDATA: tmpRoot };
+    const dataDir = path.join(tmpRoot, 'AgentContinueBridge');
+    const acDir = path.join(tmpRoot, 'AgentContinue');
+    const profileDir = path.join(tmpRoot, 'tunnel-profiles');
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.mkdirSync(acDir, { recursive: true });
+    fs.mkdirSync(profileDir, { recursive: true });
+
+    // Create launcher, legacy app, active immutable release, and fake unactivated rogue release
+    const launcherMcp = path.join(dataDir, 'launcher', 'windows-full-mcp.mjs');
+    const legacyAppMcp = path.join(dataDir, 'app', 'native', 'desktop-commander', 'windows-full-mcp.mjs');
+    const activeRelId = 'rel-v580-good';
+    const activeRelDir = path.join(dataDir, 'releases', activeRelId);
+    const activeRelMcp = path.join(activeRelDir, 'native', 'desktop-commander', 'windows-full-mcp.mjs');
+    const activeRelSec = path.join(activeRelDir, 'bridge', 'mcp-security.mjs');
+    const rogueRelMcp = path.join(dataDir, 'releases', 'rel-rogue', 'native', 'desktop-commander', 'windows-full-mcp.mjs');
+    for (const file of [launcherMcp, legacyAppMcp, activeRelMcp, activeRelSec, rogueRelMcp]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '// stub\n', 'utf8');
+    }
+    const shaFile = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex').toLowerCase();
+    const manifestObj = {
+      schemaVersion: 1,
+      releaseId: activeRelId,
+      files: {
+        'native/desktop-commander/windows-full-mcp.mjs': shaFile(activeRelMcp),
+        'bridge/mcp-security.mjs': shaFile(activeRelSec),
+      },
+    };
+    const manifestPath = path.join(activeRelDir, 'release-manifest.json');
+    fs.writeFileSync(manifestPath, JSON.stringify(manifestObj, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(path.join(dataDir, 'current-release.json'), JSON.stringify({
+      schemaVersion: 1,
+      version: '5.8.0',
+      releaseId: activeRelId,
+      relativeRoot: `releases/${activeRelId}`,
+      manifestSha256: shaFile(manifestPath),
+    }, null, 2) + '\n', 'utf8');
+
+    const envFlag = `--env-file=${path.join(dataDir, 'mcp-stdio.env').replace(/\\/g, '/')}`;
+    const makeProfile = (alias, scriptPath) => {
+      const p = path.join(profileDir, `${alias}.yaml`);
+      fs.writeFileSync(p, JSON.stringify({
+        config_version: 1,
+        control_plane: { api_key: 'env:OPENAI_API_KEY', base_url: 'https://api.openai.com', tunnel_id: 'tunnel_d1test123' },
+        mcp: { commands: [{ channel: 'main', command: `"${process.execPath}" ${envFlag} "${scriptPath.replace(/\\/g, '/')}"` }], stdio_send_initialized_notification: true },
+      }, null, 2) + '\n', 'utf8');
+      return p;
+    };
+
+    const rtPath = path.join(acDir, 'official-runtime.json');
+    const ftPath = path.join(acDir, 'official-tunnels.json');
+    const startupPath = path.join(acDir, 'official-runtime-startup.json');
+    const zeroSha = '0'.repeat(64);
+    const otherSha = 'd'.repeat(64);
+
+    // 1. Active immutable release command is accepted even when mcpScript arg points to launcher\windows-full-mcp.mjs
+    const activeProfilePath = makeProfile('active-rel', activeRelMcp);
+    fs.writeFileSync(rtPath, JSON.stringify({ alias: 'active-rel', paused: false, profileSha256: zeroSha }), 'utf8');
+    fs.writeFileSync(ftPath, JSON.stringify({ entries: { 'active-rel': { alias: 'active-rel', paused: false, profileSha256: zeroSha } } }), 'utf8');
+    assert.equal(syncNativeProfileShaIfUnpaused({
+      alias: 'active-rel',
+      profilePath: activeProfilePath,
+      mcpScript: launcherMcp,
+      dataDir,
+      env,
+      platform: 'win32',
+      runSpawnSync: () => ({ status: 1, stdout: '' }),
+    }), true);
+    assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).profileSha256, shaFile(activeProfilePath));
+
+    // 2. Unactivated releases\rel-rogue MUST fail closed when mcpScript is launcher\windows-full-mcp.mjs
+    const rogueProfilePath = makeProfile('rogue-rel', rogueRelMcp);
+    fs.writeFileSync(rtPath, JSON.stringify({ alias: 'rogue-rel', paused: false, profileSha256: zeroSha }), 'utf8');
+    fs.writeFileSync(ftPath, JSON.stringify({ entries: { 'rogue-rel': { alias: 'rogue-rel', paused: false, profileSha256: zeroSha } } }), 'utf8');
+    assert.equal(syncNativeProfileShaIfUnpaused({
+      alias: 'rogue-rel',
+      profilePath: rogueProfilePath,
+      mcpScript: launcherMcp,
+      dataDir,
+      env,
+      platform: 'win32',
+      runSpawnSync: () => ({ status: 1, stdout: '' }),
+    }), false);
+    assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).profileSha256, zeroSha);
+
+    // 3. configureOrUpgradeOfficialProfile syncs official-runtime-startup.json ONLY when prior SHA matched pre-update YAML
+    const upgradeProfilePath = path.join(profileDir, 'startup-sync.yaml');
+    fs.writeFileSync(upgradeProfilePath, [
+      'config_version: 1',
+      'control_plane:',
+      '  api_key: env:OPENAI_API_KEY',
+      '  base_url: https://api.openai.com',
+      '  tunnel_id: tunnel_d1startup',
+      'mcp:',
+      '  commands:',
+      '    - channel: main',
+      '      command: legacy-mcp.exe',
+    ].join('\n') + '\n', 'utf8');
+    const preUpdateSha = shaFile(upgradeProfilePath);
+    const startupBase = {
+      format: 'agent-continue-official-startup',
+      version: 1,
+      enabled: true,
+      taskName: 'AgentContinue Official Runtime',
+      nodePath: process.execPath,
+      helperPath: path.join(tmpRoot, 'official-startup-maintenance.mjs'),
+      helperSha256: 'a'.repeat(64),
+      userSid: 'S-1-5-21-100-200-300-1001',
+    };
+    fs.writeFileSync(rtPath, JSON.stringify({ alias: 'startup-sync', paused: false, profileSha256: preUpdateSha }), 'utf8');
+    fs.writeFileSync(ftPath, JSON.stringify({ entries: { 'startup-sync': { alias: 'startup-sync', paused: false, profileSha256: preUpdateSha } } }), 'utf8');
+    fs.writeFileSync(startupPath, JSON.stringify({ ...startupBase, profileSha256: preUpdateSha }), 'utf8');
+
+    const upgRes = configureOrUpgradeOfficialProfile({
+      dataDir,
+      profileDir,
+      profile: 'startup-sync',
+      apiKey: 'sk-proj-synthetic-d1-boot-verify',
+      mcpScriptPath: launcherMcp,
+      env,
+      platform: 'win32',
+      spawnSync: () => ({ status: 1, stdout: '' }),
+    });
+    assert.equal(upgRes.action, 'upgraded');
+    const postUpdateSha = shaFile(upgradeProfilePath);
+    assert.equal(JSON.parse(fs.readFileSync(startupPath, 'utf8')).profileSha256, postUpdateSha);
+
+    // Now test mismatch guard: if startup JSON had an unrelated SHA, profile rewrite leaves startup JSON untouched
+    fs.writeFileSync(startupPath, JSON.stringify({ ...startupBase, profileSha256: otherSha }), 'utf8');
+    configureOrUpgradeOfficialProfile({
+      dataDir,
+      profileDir,
+      profile: 'startup-sync',
+      apiKey: 'sk-proj-synthetic-d1-boot-verify',
+      tunnelId: 'tunnel_d1startup2',
+      mcpScriptPath: launcherMcp,
+      env,
+      platform: 'win32',
+      spawnSync: () => ({ status: 1, stdout: '' }),
+    });
+    assert.equal(JSON.parse(fs.readFileSync(startupPath, 'utf8')).profileSha256, otherSha, 'mismatched startup SHA must not be overwritten');
+
+    // 4. bootVerifyOnly path in runOneClickSetupAndHeal syncs stale SHA when unpaused, skips when paused
+    const fakeBin = path.join(dataDir, 'bin', process.platform === 'win32' ? 'tunnel-client.exe' : 'tunnel-client');
+    fs.mkdirSync(path.dirname(fakeBin), { recursive: true });
+    fs.writeFileSync(fakeBin, 'stub', 'utf8');
+    const healthUrlFile = resolveHealthUrlCandidates('startup-sync', null, { env, platform: 'win32' })[0];
+    fs.mkdirSync(path.dirname(healthUrlFile), { recursive: true });
+    let healthServer;
+    healthServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', mcp: 'connected' }));
+    });
+    await new Promise(resolve => healthServer.listen(0, '127.0.0.1', resolve));
+    const healthAddr = healthServer.address();
+    fs.writeFileSync(healthUrlFile, `http://127.0.0.1:${healthAddr.port}\n`, 'utf8');
+
+    try {
+      const mockBootSpawn = (exe, args) => {
+        if (exe === fakeBin && args[0] === '--version') return { status: 0, stdout: 'tunnel-client v0.0.22\n', stderr: '' };
+        if (exe === fakeBin && args[0] === 'doctor') {
+          return {
+            status: 0,
+            stdout: JSON.stringify({ checks: [{ id: 'config_source', status: 'PASS' }, { id: 'mcp_target', status: 'PASS' }] }),
+            stderr: '',
+          };
+        }
+        if (String(exe).toLowerCase().includes('powershell')) return { status: 0, stdout: '5\n', stderr: '' };
+        if (exe === process.execPath) {
+          return {
+            status: 0,
+            stdout: JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: Array.from({ length: 26 }, (_, i) => ({ name: `tool_${i}` })) } }) + '\n',
+            stderr: '',
+          };
+        }
+        return { status: 0, stdout: '', stderr: '' };
+      };
+      const bootEnv = { ...env, OPENAI_API_KEY: 'sk-proj-synthetic-d1-boot-verify' };
+      fs.writeFileSync(rtPath, JSON.stringify({ alias: 'startup-sync', paused: false, profileSha256: zeroSha }), 'utf8');
+      fs.writeFileSync(ftPath, JSON.stringify({ entries: { 'startup-sync': { alias: 'startup-sync', paused: false, profileSha256: zeroSha } } }), 'utf8');
+      fs.writeFileSync(startupPath, JSON.stringify({ ...startupBase, profileSha256: zeroSha }), 'utf8');
+
+      const verifyRes = await runOneClickSetupAndHeal({
+        bootVerifyOnly: true,
+        dataDir,
+        profileDir,
+        profile: 'startup-sync',
+        mcpScriptPath: launcherMcp,
+        tunnelClientPath: fakeBin,
+        env: bootEnv,
+        platform: 'win32',
+        skipPersistence: true,
+        allowDownload: false,
+        allowProcessTerminate: false,
+        inspectProcesses: () => ({ ok: true, entries: [{ pid: 99999, alias: 'startup-sync' }] }),
+        spawnSync: mockBootSpawn,
+      });
+      assert.equal(verifyRes.ok, true, JSON.stringify(verifyRes));
+      const verifiedProfileSha = shaFile(upgradeProfilePath);
+      assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs official-runtime.json when unpaused');
+      assert.equal(JSON.parse(fs.readFileSync(ftPath, 'utf8')).entries['startup-sync'].profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs official-tunnels.json when unpaused');
+      assert.equal(JSON.parse(fs.readFileSync(startupPath, 'utf8')).profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs matching official-runtime-startup.json when unpaused');
+
+      // When bridge-policy.json is paused, bootVerifyOnly must fail closed and NEVER sync SHAs
+      fs.writeFileSync(path.join(dataDir, 'bridge-policy.json'), JSON.stringify({ paused: true }), 'utf8');
+      fs.writeFileSync(rtPath, JSON.stringify({ alias: 'startup-sync', paused: true, profileSha256: zeroSha }), 'utf8');
+      const pausedBoot = await runOneClickSetupAndHeal({
+        bootVerifyOnly: true,
+        dataDir,
+        profileDir,
+        profile: 'startup-sync',
+        mcpScriptPath: launcherMcp,
+        tunnelClientPath: fakeBin,
+        env: bootEnv,
+        platform: 'win32',
+        skipPersistence: true,
+        allowDownload: false,
+        spawnSync: mockBootSpawn,
+      });
+      assert.equal(pausedBoot.paused, true);
+      assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).profileSha256, zeroSha);
+    } finally {
+      await new Promise(resolve => healthServer.close(resolve));
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

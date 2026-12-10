@@ -35,7 +35,7 @@
 .existing-mcp-status { margin-top: 8px; font-size: 13px; }
 #existingMcpFeedback { margin-bottom: 4px; }
 .handoff-command { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, Consolas, monospace; }
-#request-preview { margin: 16px 0; padding: 12px; border: 1px solid #d4d4d2; border-radius: 4px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, Consolas, monospace; }
+#request-preview { margin: 16px 0; padding: 12px; border: 1px solid #e2e5ea; border-radius: 6px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, Consolas, monospace; }
 #reviewSetup { background: #002fa7; border-color: #002fa7; color: #fff; }
 #reviewSetup:disabled { background: #4b5c86; border-color: #4b5c86; color: #fff; }
 .os-switch { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }

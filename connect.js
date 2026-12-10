@@ -1378,7 +1378,7 @@ function initConnectPage() {
   function buildDiagSummaryMarkdown() {
     const d = lastLogsData;
     const lines = [
-      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.7.0'})`,
+      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.8.0'})`,
       `- Generated: ${new Date().toISOString()}`,
       `- Mode: ${d?.tunnelMode || lastStatus?.tunnelMode || 'offline'} | Ready: ${Boolean(d?.tunnelHealth?.ready ?? lastStatus?.tunnelHealth?.ready)}`,
       d?.runtime ? `- Runtime: Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid} · Uptime ${d.runtime.uptimeSec}s` : '- Runtime: Daemon unreachable from browser',
@@ -1433,7 +1433,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: true,
-          version: d.version || '5.7.0',
+          version: d.version || '5.8.0',
           generatedAt: d.generatedAt || new Date().toISOString(),
           tunnelMode: d.tunnelMode || null,
           tunnelDetail: d.tunnelDetail || null,
@@ -1456,7 +1456,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: false,
-          version: '5.7.0',
+          version: '5.8.0',
           hostPermission: permitted,
           lastHello: lastHello ? { bridge: Boolean(lastHello.bridge), version: lastHello.version || null, paired: Boolean(lastHello.paired), pairingOpen: Boolean(lastHello.pairingOpen) } : null,
           probeTimeline: probeLog,

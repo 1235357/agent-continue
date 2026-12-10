@@ -407,3 +407,28 @@ test('runRecovery invokes recoverOfficialTunnelFleet only when officialFleetAuto
   assert.deepEqual(await createOfficialBrowserRecovery(fleetAlreadyHealthy).runRecovery({ trigger: 'startup' }), { recovered: false, reason: 'already-ready' });
   assert.equal(fleetAlreadyHealthy.alarmCalls.length, 0, 'already-healthy fleet must not schedule redundant boot retry alarm');
 });
+
+test('Phase 6 D3: runRecovery retries single transient startup transport failure on primary host without waking fallback or emitting unavailable diagnostic', async () => {
+  let statusAttempts = 0;
+  const h = createHarness({
+    onSend(host, request) {
+      assert.equal(host, HOST);
+      assert.equal(request.action, 'official-tunnel-status');
+      statusAttempts += 1;
+      if (statusAttempts === 1) throw new Error('Transient startup transport blip');
+      return {
+        version: 1,
+        id: request.id,
+        action: request.action,
+        ok: true,
+        state: baseState({ client: 'running', tunnel: 'ready', mcpHealth: 'ready' }),
+      };
+    },
+  });
+  const outcome = await createOfficialBrowserRecovery(h).runRecovery({ trigger: 'startup' });
+  assert.deepEqual(outcome, { recovered: false, reason: 'already-ready' });
+  assert.equal(statusAttempts, 2);
+  assert.equal(h.nativeCalls.length, 2);
+  assert.deepEqual(h.nativeCalls.map(([host]) => host), [HOST, HOST]);
+  assert.equal(h.diagnostics.length, 0, 'must not record premature unavailable diagnostic when 350ms retry succeeds');
+});

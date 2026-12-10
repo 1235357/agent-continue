@@ -150,10 +150,10 @@ export function createOfficialBrowserRecovery({
 
       const probeStart = Date.now();
       let activeHost = HOST;
-      let probe = await readOfficialTunnelStatus(runtime, undefined, 5000, activeHost);
+      let probe = await readOfficialTunnelStatus(runtime, undefined, 5000, activeHost, { retryTransportOnce: true });
       if (probe.kind === 'unavailable' && ['host-absent', 'transport'].includes(probe.reason)) {
         activeHost = BROWSER_WAKE_HOST;
-        probe = await readOfficialTunnelStatus(runtime, undefined, 5000, activeHost);
+        probe = await readOfficialTunnelStatus(runtime, undefined, 5000, activeHost, { retryTransportOnce: true });
       }
 
       if (probe.kind !== 'observed') {

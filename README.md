@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.7.0)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.8.0)</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md">Engineering Blog</a> ·
   <a href="https://1235357.github.io/agent-continue-blog.html">Interactive Web Blog</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">Draw.io Diagrams</a> ·
@@ -37,8 +37,8 @@
 ---
 
 > [!TIP]
-> **v5.7.0 — Spartina Forge "晴纸" (Clear Paper) UI Unification & Safe Tunnel Reconciliation:**
-> **v5.7.0** sets the **晴纸 (Clear Paper)** light theme (`#f7f8fa`/`#ffffff`/`#002fa7` Klein Blue, 4-square Swiss Bauhaus mark, `3–4px` architectural radii, explicit dark toggle only) as the consistent default across extension UI, Connect hub, Support, Bridge `/ui`, and GitHub Pages (`scripts/build-public-site.py`), and resolves stale/duplicate same-profile `tunnel-client` deadlocks via `reconcileTunnelProcesses()` in [`bridge/one-click-engine.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/one-click-engine.mjs) + [`bridge/tunnel-supervisor.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/tunnel-supervisor.mjs) — building on **v5.6.0** OpenAI Tunnel stdio security parity (`bridge/mcp-security.mjs` + `windows-full-mcp.mjs`), `--cws-pure` loopback fallback (`39140..39150`), DPAPI Admin Key protection, and Firefox MV3 packaging.
+> **v5.8.0 — Unpaused Boot Profile SHA Sync, Popover Guard Hardening, Scoped Startup Retries & 晴纸 Editorial Refinement:**
+> **v5.8.0** keeps unpaused official Tunnel/Startup SHAs synchronized on `bootVerifyOnly` and active immutable releases (`bridge/one-click-engine.mjs`), expands benign non-modal popover classification alongside hardened `2FA`/`OTP`/`Passkey`/`SSO` guards (`dialog-classifier.js`), adds opt-in 350ms single retries on transient read-only transport/discovery startup probes (`official-browser-recovery.js`, `device-control.js`, `background.js`, `bridge-origin.mjs`), and softens hairlines and hero art into an airy **晴纸 (Clear Paper)** editorial finish — building on **v5.7.0** UI unification + `reconcileTunnelProcesses()` and **v5.6.0** OpenAI Tunnel stdio security parity (`bridge/mcp-security.mjs` + `windows-full-mcp.mjs`), `--cws-pure` loopback fallback (`39140..39150`), DPAPI Admin Key protection, and Firefox MV3 packaging.
 > Built on **v5.5.0** smart readiness auto-open (linked with [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html)), **v5.4.0** loopback port negotiation via `bridge-port.json` + [`bridge-origin.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge-origin.mjs) + keyless unpacked pairing + [`scripts/switch-manifest.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/scripts/switch-manifest.mjs) + [`LOAD-UNPACKED.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/LOAD-UNPACKED.md), **v5.3.0** Studio UI, and **v5.2.0** sanitized diagnostics.
 
 ---

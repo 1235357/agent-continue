@@ -951,3 +951,77 @@ test('TC-18: Gemini & Claude tool dialogs, Account Linking OAuth blocks, and non
     Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
   }
 });
+
+test('TC-19: Phase 6 D2 Popover/Tippy/React-Aria/anchored HeadlessUI pass with composer while unanchored HeadlessUI, modal popover, and 2FA/OTP/passkey/SSO/CN auth popovers stay blocked', () => {
+  doc.title = 'ChatGPT';
+  window.location.hostname = 'chatgpt.com';
+  window.location.pathname = '/dots/d2-popovers';
+  const origPerfNow = performance.now;
+  let fakePerfNow = 600_000;
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => fakePerfNow });
+  try {
+    const composer = () => {
+      const el = new FakeElement('div', { 'data-composer-markdown': '', role: 'textbox', contenteditable: 'true' });
+      el.getBoundingClientRect = () => ({ width: 600, height: 40 });
+      return el;
+    };
+
+    const safeCases = [
+      () => new FakeElement('div', { role: 'dialog', popover: 'auto' }, 'Model picker'),
+      () => {
+        const root = new FakeElement('div', { 'data-tippy-root': '' });
+        const d = new FakeElement('div', { role: 'dialog' }, 'Citation source preview');
+        d.getBoundingClientRect = () => ({ width: 220, height: 110 });
+        root.appendChild(d);
+        return root;
+      },
+      () => new FakeElement('div', { role: 'dialog', 'data-aria-popover': '' }, 'Keyboard shortcuts'),
+      () => new FakeElement('div', { role: 'dialog', 'data-popover-content': '' }, 'Prompt attachments'),
+      () => new FakeElement('div', { role: 'dialog', 'data-headlessui-state': 'open', 'data-anchor': 'bottom start' }, 'Canvas menu'),
+      () => {
+        const wrap = new FakeElement('div', { 'data-headlessui-state': 'open', 'data-placement': 'top-end' });
+        const d = new FakeElement('div', { role: 'dialog' }, 'Export format menu');
+        d.getBoundingClientRect = () => ({ width: 210, height: 100 });
+        wrap.appendChild(d);
+        return wrap;
+      },
+    ];
+    for (const build of safeCases) {
+      doc.body = new FakeElement('body');
+      doc.elementsById.clear();
+      doc.body.appendChild(composer());
+      const node = build();
+      if (!node.children.length) node.getBoundingClientRect = () => ({ width: 220, height: 110 });
+      doc.body.appendChild(node);
+      assert.deepEqual(classifyDialogContext({ reset: true }), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+      fakePerfNow += 6500;
+      assert.deepEqual(classifyDialogContext(), { safe: true, kind: 'none', evidence: [], confidence: 1.0 });
+    }
+
+    const blockedCases = [
+      ['unanchored headlessui', new FakeElement('div', { role: 'dialog', 'data-headlessui-state': 'open' }, 'Blocking workspace notice'), 'Got it'],
+      ['modal popover', new FakeElement('div', { role: 'dialog', popover: 'auto', 'aria-modal': 'true' }, 'Blocking modal notice'), 'Got it'],
+      ['2fa popover', new FakeElement('div', { role: 'dialog', popover: 'auto' }, 'Enter 2FA code to verify'), 'Verify'],
+      ['otp popover', new FakeElement('div', { role: 'dialog', 'data-popover-content': '' }, 'One-time OTP required'), 'Verify'],
+      ['passkey popover', new FakeElement('div', { role: 'dialog', 'data-aria-popover': '' }, 'Use Passkey to unlock'), 'Unlock'],
+      ['sso popover', new FakeElement('div', { role: 'dialog', 'data-side': 'bottom' }, 'Corporate SSO verification required'), 'Next'],
+      ['verification code popover', new FakeElement('div', { role: 'dialog', 'data-placement': 'bottom' }, 'Enter verification code'), 'Verify'],
+      ['cn identity verify', new FakeElement('div', { role: 'dialog', 'data-headlessui-state': 'open', 'data-anchor': 'bottom' }, '需要身份验证或二次验证，请输入验证码'), '提交'],
+    ];
+    for (const [label, el, btnText] of blockedCases) {
+      doc.body = new FakeElement('body');
+      doc.elementsById.clear();
+      doc.body.appendChild(composer());
+      el.appendChild(new FakeElement('button', {}, btnText));
+      el.getBoundingClientRect = () => ({ width: 260, height: 140 });
+      doc.body.appendChild(el);
+      assert.equal(classifyDialogContext({ reset: true }).kind, 'none', `${label}: initial pass waits 5s`);
+      fakePerfNow += 5500;
+      const blocked = classifyDialogContext();
+      assert.equal(blocked.safe, false, `${label}: must block`);
+      assert.equal(blocked.kind, 'unknown-modal', `${label}: must classify unknown-modal`);
+    }
+  } finally {
+    Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: origPerfNow });
+  }
+});

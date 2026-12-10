@@ -18,12 +18,12 @@ STYLE = """
   color-scheme: light dark;
   --grey-1: #f7f8fa;
   --paper: #ffffff;
-  --paper-2: #f1f2f4;
+  --paper-2: #f4f5f8;
   --ink: #0a0a0a;
   --body: #171717;
   --secondary: #525252;
-  --line: #d4d4d2;
-  --line-subtle: #e5e5e3;
+  --line: #e2e5ea;
+  --line-subtle: #edf0f5;
   --accent: #002fa7;
   --accent-soft: #e6edfa;
   --ok: #15803d;
@@ -46,8 +46,8 @@ main {
   padding: 2.25rem 2rem 3rem;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 4px;
-  box-shadow: 0 1px 4px rgba(10, 10, 10, 0.04);
+  border-radius: 6px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
 }
 main::before {
   content: "";
@@ -100,7 +100,7 @@ li { margin: 0.5rem 0; color: var(--body); }
   background: var(--paper-2);
   border: 1px solid var(--line);
   border-top: 3px solid var(--accent);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 1.15rem 1.35rem;
   margin-top: 1.5rem;
 }
@@ -112,7 +112,7 @@ li { margin: 0.5rem 0; color: var(--body); }
   color: var(--body);
   background: var(--paper-2);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 1.25rem;
 }
 @media (prefers-color-scheme: dark) {
@@ -141,7 +141,7 @@ li { margin: 0.5rem 0; color: var(--body); }
 
 BRAND_MARK_SVG = (
     '<svg class="brand-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">'
-    '<rect x="1.5" y="1.5" width="33" height="33" rx="3" fill="#ffffff" stroke="#d4d4d2" stroke-width="1.5"/>'
+    '<rect x="1.5" y="1.5" width="33" height="33" rx="4" fill="#ffffff" stroke="#e2e5ea" stroke-width="1.5"/>'
     '<rect x="6" y="6" width="10.5" height="10.5" rx="1" fill="#002fa7"/>'
     '<rect x="19.5" y="6" width="10.5" height="10.5" rx="1" fill="#ff6b35"/>'
     '<rect x="6" y="19.5" width="10.5" height="10.5" rx="1" fill="#c5e803"/>'
@@ -173,7 +173,7 @@ def render_page(title: str, content: str) -> str:
 
 
 def render_index() -> str:
-    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE BRIDGE · V5.7.0</span>
+    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE BRIDGE · V5.8.0</span>
 <h1>Agent Continue</h1>
 <p>Autonomous background prompt scheduler for ChatGPT, Your Dot, Gemini, and Claude, paired with an optional OS-persistent 26-tool Windows + OpenSSH MCP bridge.</p>
 <div class="card">

@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.8.0] - 2026-12-10
+
+### Startup Reliability, Popover Accuracy & Editorial Refinement
+- **Unpaused Profile SHA Sync on `bootVerifyOnly` & Immutable Releases (`bridge/one-click-engine.mjs`)**:
+  - Updated `isStrictBridgeManagedProfile()` and `syncNativeProfileShaIfUnpaused()` to validate all strict bridge-owned `windows-full-mcp.mjs` locations (`launcher/`, `app/`, and verified active `releases/<id>/`), sync `official-runtime-startup.json` only when its prior `profileSha256` matched the pre-update YAML SHA, and run unpaused SHA sync during `runOneClickSetupAndHeal({ bootVerifyOnly: true })` (while remaining strictly fail-closed when paused or tampered).
+- **Benign Popover Detection & Auth Guard Expansion (`dialog-classifier.js`)**:
+  - Expanded `isAnchoredPopover` for non-modal `[popover]`, `[data-tippy-root]`, `[data-aria-popover]`, `[data-popover-content]`, and anchored Headless UI popovers paired with explicit positioning attributes (`data-anchor` / `data-side` / `data-placement`), while extending non-allow popover auth blocking to `2FA`, `MFA`, `OTP`, `passkey`, `SSO`, `verification code`, `verify your identity`, `身份验证`, `二次验证`, and `验证码`.
+- **Scoped 350ms Read-Only Transport Retries (`device-control.js`, `official-browser-recovery.js`, `devices.js`, `bridge-origin.mjs`, `background.js`)**:
+  - Added opt-in `retryTransportOnce: true` (`350ms` single retry on `transport` errors only, deferring unavailable diagnostics until final failure while keeping default 1-call contracts intact), enabled it on startup recovery probes and bounded background loopback discovery, and avoided spurious startup error alerts.
+- **晴纸 (Clear Paper) Editorial Refinement (`popup.css`, `connect.css`, `support.css`, `setup.css`, `devices.css`, `bridge/streamable-http-server.mjs`, `scripts/build-public-site.py`)**:
+  - Softened architectural hairlines (`#e2e5ea` / `#edf0f5`) and elevated `6px` cards, transformed the popup `.hero-art` right panel into an airy tinted Clear Paper composition with explicit state contrast tokens, and synchronized versions to `5.8.0`.
+
 ## [5.7.0] - 2026-12-10
 
 ### UI Unification & Tunnel Resilience

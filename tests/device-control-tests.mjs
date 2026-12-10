@@ -2093,3 +2093,93 @@ test('official tunnel fleet APIs validate closed bounded schema, key reference c
   assert.deepEqual(upgradeOk.operation, { id: 'up-mcp-1', action: 'upgrade-mcp', status: 'settled' });
   await assert.rejects(upgradeOfficialRuntimeMcp({ sendNativeMessage() {} }, 'bad id', 1000), /invalid_request/);
 });
+
+test('Phase 6 D3: opt-in retryTransportOnce retries transient transport once without spurious unavailable diagnostic while keeping default 1-call contract', async () => {
+  const runtimeState = {
+    installation: 'verified', configuration: 'configured', manager: 'ready',
+    tunnel: 'ready', paused: false, chatAuthorization: 'not-observed',
+  };
+  const officialState = {
+    mcp: 'configured', mcpHealth: 'ready', configuration: 'configured',
+    client: 'running', tunnel: 'ready', paused: false, chatAuthorization: 'not-observed',
+  };
+  const doctorState = { result: 'ok', failedChecks: [], checks: [{ id: 'profile_load', status: 'PASS' }] };
+  const mcpToolsState = {
+    available: true, profileInitNotification: true, mcpState: 'discovered',
+    initializeOk: true, serverDiscoverOk: true, toolCount: 26, toolNames: ['windows_status'],
+  };
+  const startupState = {
+    enabled: 'enabled', task: 'ready', entry: 'not-observed',
+    mechanism: 'task-scheduler', helper: 'valid', profile: 'bound', user: 'current',
+  };
+
+  // 1. Default omitted option keeps exact 1-call contract on transient transport failure
+  let defaultCalls = 0;
+  const defaultDiagnostics = [];
+  const defaultResult = await readOfficialTunnelStatus({
+    async sendNativeMessage() {
+      defaultCalls += 1;
+      throw new Error('transient pipe reset');
+    },
+    async sendMessage(msg) { defaultDiagnostics.push(msg.diagnostic); },
+  }, 'd3-default-once', 1000, HOST);
+  assert.deepEqual(defaultResult, { kind: 'unavailable', reason: 'transport' });
+  assert.equal(defaultCalls, 1);
+  assert.equal(defaultDiagnostics.length, 1);
+  assert.equal(defaultDiagnostics[0].outcome, 'unavailable');
+
+  // 2. Opt-in retryTransportOnce recovers silently across all 5 read-only probes with zero unavailable diagnostics
+  const probeCases = [
+    ['runtime-status', (rt) => readRuntimeStatus(rt, 'd3-rt-1', 1000, HOST, { auditPayload: false, retryTransportOnce: true }), { state: runtimeState }],
+    ['official-tunnel-status', (rt) => readOfficialTunnelStatus(rt, 'd3-ot-1', 1000, HOST, { retryTransportOnce: true }), { state: officialState }],
+    ['official-tunnel-doctor', (rt) => readOfficialTunnelDoctor(rt, 'd3-doc-1', 1000, HOST, { retryTransportOnce: true }), { state: doctorState }],
+    ['official-mcp-tools', (rt) => readOfficialMcpTools(rt, 'd3-mcp-1', 1000, HOST, { retryTransportOnce: true }), { state: mcpToolsState }],
+    ['official-startup-status', (rt) => readOfficialStartupStatus(rt, 'd3-st-1', 1000, HOST, { retryTransportOnce: true }), { state: startupState }],
+  ];
+  for (const [label, runProbe, payload] of probeCases) {
+    let calls = 0;
+    const diags = [];
+    const res = await runProbe({
+      async sendNativeMessage(_h, req) {
+        calls += 1;
+        if (calls === 1) throw new Error('Native host socket reset');
+        return { version: 1, id: req.id, action: req.action, ok: true, ...payload };
+      },
+      async sendMessage(msg) { diags.push(msg.diagnostic); },
+    });
+    assert.equal(calls, 2, `${label} retries once on transport`);
+    assert.equal(res.kind, 'observed', `${label} succeeds on retry`);
+    assert.equal(diags.some(d => d.outcome === 'unavailable'), false, `${label} must defer unavailable diagnostic on retry success`);
+  }
+
+  // 3. If retry also fails, emits unavailable ONCE after final attempt; host-absent does NOT retry
+  let doubleFailCalls = 0;
+  const doubleFailDiags = [];
+  const doubleFailRes = await readOfficialTunnelStatus({
+    async sendNativeMessage() {
+      doubleFailCalls += 1;
+      throw new Error('persistent transport fail');
+    },
+    async sendMessage(msg) { doubleFailDiags.push(msg.diagnostic); },
+  }, 'd3-double-fail', 1000, HOST, { retryTransportOnce: true });
+  assert.deepEqual(doubleFailRes, { kind: 'unavailable', reason: 'transport' });
+  assert.equal(doubleFailCalls, 2);
+  assert.equal(doubleFailDiags.length, 1);
+  assert.equal(doubleFailDiags[0].outcome, 'unavailable');
+
+  let hostAbsentCalls = 0;
+  const absentRes = await readOfficialStartupStatus({
+    async sendNativeMessage() {
+      hostAbsentCalls += 1;
+      throw new Error('Specified native messaging host not found.');
+    },
+  }, 'd3-absent', 1000, HOST, { retryTransportOnce: true });
+  assert.deepEqual(absentRes, { kind: 'unavailable', reason: 'host-absent' });
+  assert.equal(hostAbsentCalls, 1, 'host-absent must never wait/retry');
+
+  // 4. Reject invalid option types or unknown option keys
+  const noopRuntime = { async sendNativeMessage() { return {}; } };
+  await assert.rejects(readRuntimeStatus(noopRuntime, 'd3-bad-opt-1', 1000, HOST, { retryTransportOnce: 'yes' }), /invalid_request/);
+  await assert.rejects(readOfficialTunnelStatus(noopRuntime, 'd3-bad-opt-2', 1000, HOST, { retryTransportOnce: 1 }), /invalid_request/);
+  await assert.rejects(readOfficialMcpTools(noopRuntime, 'd3-bad-opt-3', 1000, HOST, { extra: true }), /invalid_request/);
+});

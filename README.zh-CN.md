@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">版本下载 (v5.7.0)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">版本下载 (v5.8.0)</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.zh-CN.md">工程技术长文</a> ·
   <a href="https://1235357.github.io/agent-continue-blog.html">网页交互博客</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">Draw.io 架构源文件</a> ·
@@ -37,8 +37,8 @@
 ---
 
 > [!TIP]
-> **v5.7.0 — 晴纸（Clear Paper）设计统一与同配置冗余/僵死隧道安全协调：**
-> **v5.7.0** 将默认界面统一为 **晴纸 (Clear Paper)** 浅色体系（`#f7f8fa`/`#ffffff`/`#002fa7` 克莱因蓝、四色包豪斯方块徽标、`3–4px` 建筑棱角与显式深色切换，不再受系统深色模式劫持变蓝黑），并在 [`bridge/one-click-engine.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/one-click-engine.mjs) 与 [`bridge/tunnel-supervisor.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/tunnel-supervisor.mjs) 加入 `reconcileTunnelProcesses()` 安全清理同配置冗余或失联的 `tunnel-client` 进程（绝不误杀其他独立配置）；延续 **v5.6.0** OpenAI 官方隧道 stdio 安全对齐、`--cws-pure` 端口回退、DPAPI 密钥保护与 Firefox MV3 打包能力。
+> **v5.8.0 — 启动自检 SHA 同步、Popover 精确放行、只读瞬断重试与晴纸排版精细化：**
+> **v5.8.0** 在 [`bridge/one-click-engine.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/one-click-engine.mjs) 中支持不可变发布与 `bootVerifyOnly` 下安全同步未暂停的官方配置/自启动哈希；在 [`dialog-classifier.js`](https://github.com/Spartina-Technology/agent-continue/blob/main/dialog-classifier.js) 中扩展非模态 Popover/Tippy/React Aria/有锚点 Headless UI 放行并收紧 `2FA`/`OTP`/`Passkey`/`SSO` 鉴权拦截；在开机恢复与回环发现链路上新增有界 350ms 单次瞬断重试；并进一步柔化“晴纸”界面分割线、圆角与状态主卡视觉层次。延续 **v5.7.0**（晴纸界面统一与 `reconcileTunnelProcesses()` 安全清理）、**v5.6.0** OpenAI 官方隧道 stdio 安全对齐、`--cws-pure` 端口回退、DPAPI 密钥保护与 Firefox MV3 打包能力。
 > 延续 **v5.5.0**（智能未配对自动弹窗、联动 [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html)）与 **v5.4.0**（`bridge-port.json` 顺延发现、[`bridge-origin.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge-origin.mjs) 与 [`scripts/switch-manifest.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/scripts/switch-manifest.mjs)）。
 
 ---

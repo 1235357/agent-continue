@@ -1727,7 +1727,7 @@ async function checkOfficialStartupStatus({ preferredFallbackHost = null } = {})
       if (result.kind === 'observed') {
         let tunnelForFirstEnable = null;
         if (result.state.enabled === 'not-configured' && !pending) {
-          const official = await readOfficialTunnelStatus(runtime, undefined, 5000, result.host);
+          const official = await readOfficialTunnelStatus(runtime, undefined, 5000, result.host, { retryTransportOnce: true });
           if (!stillEligible()) return;
           if (official.kind === 'observed') tunnelForFirstEnable = official.state;
         }
@@ -1909,11 +1909,11 @@ async function executeOfficialRepairUnderLock({ revision, activeHost, automatic 
   }
 
   let probeHost = activeHost;
-  let probe = await readOfficialTunnelStatus(runtime, undefined, 5000, activeHost);
+  let probe = await readOfficialTunnelStatus(runtime, undefined, 5000, activeHost, { retryTransportOnce: true });
   if (probe.kind === 'unavailable' && ['host-absent', 'transport'].includes(probe.reason)) {
     const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
     const alternateHost = activeHost === preferredHost ? (preferredHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST) : preferredHost;
-    const fallback = await readOfficialTunnelStatus(runtime, undefined, 5000, alternateHost);
+    const fallback = await readOfficialTunnelStatus(runtime, undefined, 5000, alternateHost, { retryTransportOnce: true });
     if (fallback.kind === 'observed') {
       probe = fallback;
       probeHost = alternateHost;
@@ -2672,11 +2672,11 @@ async function inspectOfficialMcpTools({ fromTurnkey = false } = {}) {
   try {
     const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
     const primaryHost = observedOfficialHost || preferredHost;
-    let result = await readOfficialMcpTools(globalThis.chrome?.runtime, undefined, 4000, primaryHost);
+    let result = await readOfficialMcpTools(globalThis.chrome?.runtime, undefined, 4000, primaryHost, { retryTransportOnce: true });
     if (revision !== officialMcpToolsSequence || !runtimeDiagnosticEligible()) return;
     if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
       const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
-      const fallback = await readOfficialMcpTools(globalThis.chrome?.runtime, undefined, 4000, alternateHost);
+      const fallback = await readOfficialMcpTools(globalThis.chrome?.runtime, undefined, 4000, alternateHost, { retryTransportOnce: true });
       if (revision !== officialMcpToolsSequence || !runtimeDiagnosticEligible()) return;
       if (fallback.kind === 'observed') {
         result = fallback;
@@ -2710,11 +2710,11 @@ async function runOfficialDoctor() {
     const preferredHost = browserManaged ? BROWSER_WAKE_HOST : HOST;
     const primaryHost = observedOfficialHost || preferredHost;
     let usedHost = primaryHost;
-    let result = await readOfficialTunnelDoctor(globalThis.chrome?.runtime, undefined, 10000, primaryHost);
+    let result = await readOfficialTunnelDoctor(globalThis.chrome?.runtime, undefined, 10000, primaryHost, { retryTransportOnce: true });
     if (revision !== officialDoctorSequence || !runtimeDiagnosticEligible()) return;
     if (result.kind === 'unavailable' && ['host-absent', 'transport'].includes(result.reason)) {
       const alternateHost = primaryHost === BROWSER_WAKE_HOST ? HOST : BROWSER_WAKE_HOST;
-      const fallback = await readOfficialTunnelDoctor(globalThis.chrome?.runtime, undefined, 10000, alternateHost);
+      const fallback = await readOfficialTunnelDoctor(globalThis.chrome?.runtime, undefined, 10000, alternateHost, { retryTransportOnce: true });
       if (revision !== officialDoctorSequence || !runtimeDiagnosticEligible()) return;
       if (fallback.kind === 'observed') {
         result = fallback;
