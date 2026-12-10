@@ -259,10 +259,12 @@ test('Windows installer daemon reuse never attributes pre-existing readiness to 
     "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
     "$ast=[Management.Automation.Language.Parser]::ParseFile('" + installer + "',[ref]$null,[ref]$errors);",
     'if ($errors) { throw ($errors | Out-String) }',
-    "$fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-BridgeDaemonWithVerifiedIdentity'},$true);",
-    "if (-not $fn) { throw 'Missing guarded daemon startup function' }; . ([scriptblock]::Create($fn.Extent.Text))",
+    "foreach($name in 'Start-BridgeDaemonWithVerifiedIdentity','Test-BridgeSameDaemonObservation') {",
+    "  $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true);",
+    "  if (-not $fn) { throw ('Missing daemon guard function: ' + $name) }; . ([scriptblock]::Create($fn.Extent.Text))",
+    '};',
     "$InstallDir='C:\\SyntheticFixture'; $Port=39140; $nodeExe='C:\\Fixture\\node.exe'; $argLine='synthetic action'; $NoPersist=$false;",
-    "function Assert-BridgeStartupPreflight { @{Task=[pscustomobject]@{State='Disabled'};Shortcut=$true} };",
+    "function Assert-BridgeStartupPreflight { $script:taskRead=$true; @{Task=[pscustomobject]@{State='Disabled'};Shortcut=$true} };",
     "function Start-ScheduledTask { throw 'disabled task was started' };",
     "function Stop-ScheduledTask { throw 'disabled task was stopped' };",
     'function Start-Sleep { param($Milliseconds) };',
@@ -272,7 +274,8 @@ test('Windows installer daemon reuse never attributes pre-existing readiness to 
     '};',
     'function Get-BridgeDaemonObservation { param($DataDir,$RequestedPort,$ExpectedPid)',
     '  if (-not $ExpectedPid) {',
-    "    if ($script:scenario -eq 'reuse') { return @{State='Authenticated';Pid=8001;Port=39140;Data=@{ok=$true}} };",
+    "    if ($script:scenario -eq 'reuse' -or ($script:scenario -eq 'appeared' -and $script:taskRead)) { return @{State='Authenticated';Pid=8001;Port=39140;StartedAt=101;Data=@{ok=$true}} };",
+    "    if ($script:scenario -eq 'pidRecycled') { return @{State='Authenticated';Pid=8001;Port=39140;StartedAt=if($script:taskRead){102}else{101};Data=@{ok=$true}} };",
     "    if ($script:scenario -eq 'occupied') { return @{State='Unverified'} };",
     "    return @{State='Absent'}",
     '  };',
@@ -280,8 +283,8 @@ test('Windows installer daemon reuse never attributes pre-existing readiness to 
     "  if ($script:scenario -eq 'stale') { return @{State='Authenticated';Pid=8001;Port=39140;Data=@{ok=$true}} };",
     "  @{State='Authenticated';Pid=9001;Port=39141;Data=@{ok=$true}}",
     '};',
-    "$results=@(foreach ($case in 'reuse','occupied','fresh','stale') {",
-    "  $script:scenario=$case; $script:launches=0; $origin='';",
+    "$results=@(foreach ($case in 'reuse','occupied','fresh','stale','appeared','pidRecycled') {",
+    "  $script:scenario=$case; $script:launches=0; $script:taskRead=$false; $origin='';",
     "  try { $result=Start-BridgeDaemonWithVerifiedIdentity; $origin=$result.Origin } catch { $origin='refused' };",
     '  @{scenario=$case;launches=$script:launches;origin=$origin}',
     '}); ConvertTo-Json -Compress -InputObject $results',
@@ -294,6 +297,8 @@ test('Windows installer daemon reuse never attributes pre-existing readiness to 
     {scenario:'occupied', launches:0, origin:'refused'},
     {scenario:'fresh', launches:1, origin:'launched'},
     {scenario:'stale', launches:1, origin:'refused'},
+    {scenario:'appeared', launches:0, origin:'refused'},
+    {scenario:'pidRecycled', launches:0, origin:'refused'},
   ]);
 });
 
@@ -424,19 +429,39 @@ test('Windows Bridge upgrade defers legacy 404 before replacing the installed pa
       "$unpack=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Expand-Archive'},$true);",
       "$copy=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Copy-Item'},$true);",
       "$log=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Write-BridgeInstallLog'},$true);",
-      "if ($calls.Count -ne 4 -or $calls[0].Extent.StartOffset -ge $log.Extent.StartOffset -or $calls[1].Extent.StartOffset -ge $unpack.Extent.StartOffset -or $calls[-1].Extent.StartOffset -ge $copy.Extent.StartOffset) { throw 'Pre-copy gates are missing or out of order' };",
-      "$fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Assert-BridgePayloadUpdateAllowed'},$true);",
-      "if (-not $fn) { throw 'Missing pre-copy diagnosis' }; . ([scriptblock]::Create($fn.Extent.Text));",
-      "$InstallDir='" + dir.replaceAll("'", "''") + "'; $Port=39140; $NoStart=$true; $NoPersist=$true;",
-      "function Get-BridgeDaemonObservation { param($DataDir,$RequestedPort); @{State=if($script:fixtureState -in 'Running','Queued','UnknownTask','TaskLookupDenied','Ready') {'Absent'} else {$script:fixtureState}} };",
-      "function Get-BridgeRootStartupTask {",
-      "  if ($script:fixtureState -eq 'TaskLookupDenied') { throw 'mock lookup denied' };",
-      "  if ($script:fixtureState -in 'Running','Queued','UnknownTask','Ready') { [pscustomobject]@{TaskName='AgentContinue Bridge Daemon';TaskPath='\\';State=$script:fixtureState} }",
+      "$plan=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-BridgeStartupActionArguments'},$true);",
+      "if ($calls.Count -ne 4 -or -not $plan -or $plan.Extent.StartOffset -ge $calls[0].Extent.StartOffset -or $calls[0].Extent.StartOffset -ge $log.Extent.StartOffset -or $calls[1].Extent.StartOffset -ge $unpack.Extent.StartOffset -or $calls[-1].Extent.StartOffset -ge $copy.Extent.StartOffset) { throw 'Pre-copy ownership plan or gates are missing or out of order' };",
+      "foreach($name in 'Assert-BridgePayloadUpdateAllowed','Test-BridgeSameDaemonObservation','Assert-BridgeStartupPreflight','Assert-BridgeOwnedTask','Get-BridgeOwnedStartupShortcut','Resolve-BridgeStartupSid') {",
+      "  $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true);",
+      "  if (-not $fn) { throw ('Missing pre-copy function: ' + $name) }; . ([scriptblock]::Create($fn.Extent.Text))",
       '};',
+      "$InstallDir='" + dir.replaceAll("'", "''") + "'; $Port=39140; $NoStart=$true; $NoPersist=$true;",
+      "$ownerSid='S-1-5-21-101-102-103-1001'; $taskName='AgentContinue Bridge Daemon'; $daemonShortcut='C:\\FixtureStartup\\AgentContinue Bridge Daemon.lnk';",
+      "$psRunner='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'; $wscriptExe='C:\\Windows\\System32\\wscript.exe';",
+      "function Get-BridgeDaemonObservation { param($DataDir,$RequestedPort);",
+      "  if ($script:fixtureState -in 'ForeignReadyWarm','StableWarm' -or ($script:fixtureState -eq 'RaceStarts' -and $script:taskRead)) { return @{State='Authenticated';Pid=9001;Port=39140;StartedAt=123} };",
+      "  if ($script:fixtureState -eq 'RaceReplaced') { return @{State='Authenticated';Pid=9001;Port=39140;StartedAt=if($script:taskRead){124}else{123}} };",
+      "  @{State=if($script:fixtureState -in 'LegacyIdentityUnavailable','Unverified') {$script:fixtureState} else {'Absent'}}",
+      '};',
+      "function Get-BridgeRootStartupTask {",
+      "  $script:taskRead=$true;",
+      "  if ($script:fixtureState -eq 'TaskLookupDenied') { throw 'mock lookup denied' };",
+      "  if ($script:fixtureState -in 'Absent','NoNodeCold','NoNodeShortcut','StableWarm') { return };",
+      "  $state=if($script:fixtureState -in 'Running','Queued','UnknownTask') {$script:fixtureState} else {'Ready'};",
+      "  $sid=if($script:fixtureState -in 'ForeignReady','ForeignReadyWarm') {'S-1-5-18'} else {$ownerSid};",
+      "  $action=if($script:fixtureState -eq 'ForeignActionReady') {'another installation action'} else {'expected PowerShell action'};",
+      "  [pscustomobject]@{TaskName=$taskName;TaskPath='\\';State=$state;",
+      "    Principal=[pscustomobject]@{UserId=$sid;GroupId='';LogonType='Interactive';RunLevel='Limited'};",
+      "    Triggers=@([pscustomobject]@{Enabled=$true;UserId=$ownerSid;CimClass=@{CimClassName='MSFT_TaskLogonTrigger'}});",
+      "    Actions=@([pscustomobject]@{Execute=$psRunner;Arguments=$action;WorkingDirectory=$InstallDir})}",
+      '};',
+      "function Read-BridgeStartupShortcut { param($Path); if($script:fixtureState -eq 'NoNodeShortcut') { [pscustomobject]@{TargetPath=$wscriptExe;Arguments='expected shortcut';WorkingDirectory=$InstallDir} } };",
       "function Stop-Process { throw 'unexpected process mutation' };",
       "function Start-Process { throw 'unexpected new launch' };",
-      "$results=@(foreach ($script:fixtureState in 'LegacyIdentityUnavailable','Unverified','Running','Queued','UnknownTask','TaskLookupDenied','Ready','Absent') {",
-      '  $message=$null;',
+      "$results=@(foreach ($script:fixtureState in 'LegacyIdentityUnavailable','Unverified','Running','Queued','UnknownTask','TaskLookupDenied','ForeignReady','ForeignReadyWarm','ForeignActionReady','NoNodeReady','NoNodeShortcut','RaceStarts','RaceReplaced','Ready','Absent','NoNodeCold','StableWarm') {",
+      "  $script:taskRead=$false; $message=$null; [IO.File]::WriteAllText(\"" + installed + "\", 'installed');",
+      "  $nodeExe=if($script:fixtureState -like 'NoNode*') {$null} else {'C:\\Fixture\\node.exe'};",
+      "  $hiddenPsCmd=if($nodeExe) {'expected PowerShell action'}; $daemonArgs=if($nodeExe) {'expected shortcut'};",
       '  try { & ([scriptblock]::Create($calls[0].Extent.Text)); & ([scriptblock]::Create($calls[-1].Extent.Text)); Copy-Item -LiteralPath "' + staged + '" -Destination "' + installed + '" -Force }',
       '  catch { $message=$_.Exception.Message };',
       '  @{state=$script:fixtureState;message=$message;payload=[IO.File]::ReadAllText("' + installed + '")}',
@@ -445,7 +470,8 @@ test('Windows Bridge upgrade defers legacy 404 before replacing the installed pa
     const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
       {encoding:'utf8', windowsHide:true, timeout:8000});
-    const [legacy, unknown, running, queued, unknownTask, taskDenied, ready, cold] = JSON.parse(stdout);
+    const results = Object.fromEntries(JSON.parse(stdout).map(result => [result.state, result]));
+    const {LegacyIdentityUnavailable:legacy, Unverified:unknown, Running:running, Queued:queued, UnknownTask:unknownTask, TaskLookupDenied:taskDenied} = results;
     assert.equal(legacy.payload, 'installed');
     assert.match(legacy.message, /BRIDGE_UPGRADE_RESTART_REQUIRED.*rerun/i);
     assert.equal(unknown.payload, 'installed');
@@ -455,8 +481,17 @@ test('Windows Bridge upgrade defers legacy 404 before replacing the installed pa
       assert.match(result.message, ['Running', 'Queued'].includes(result.state)
         ? /BRIDGE_UPGRADE_TASK_ACTIVE/ : /BRIDGE_UPGRADE_IDENTITY_UNVERIFIED/, result.state);
     }
-    assert.deepEqual(ready, {state:'Ready', message:null, payload:'replacement'});
-    assert.deepEqual(cold, {state:'Absent', message:null, payload:'replacement'});
+    for (const state of ['ForeignReady', 'ForeignReadyWarm', 'ForeignActionReady', 'NoNodeReady', 'NoNodeShortcut']) {
+      assert.equal(results[state].payload, 'installed', state);
+      assert.match(results[state].message, /BRIDGE_UPGRADE_IDENTITY_UNVERIFIED/, state);
+    }
+    for (const state of ['RaceStarts', 'RaceReplaced']) {
+      assert.equal(results[state].payload, 'installed', state);
+      assert.match(results[state].message, /BRIDGE_UPGRADE_RUNTIME_CHANGED/, state);
+    }
+    for (const state of ['Ready', 'Absent', 'NoNodeCold', 'StableWarm']) {
+      assert.deepEqual(results[state], {state, message:null, payload:'replacement'});
+    }
   } finally {
     fs.rmSync(dir, {recursive:true, force:true});
   }
@@ -466,7 +501,7 @@ test('Windows Bridge bootstrap refuses a checksum-valid pinned bundle without th
   const bootstrap = fileURLToPath(new URL('./install-bridge.ps1', import.meta.url));
   const outer = fs.readFileSync(bootstrap, 'utf8');
   const inner = fs.readFileSync(new URL('./Install-WindowsBridge.ps1', import.meta.url), 'utf8');
-  const marker = '# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v1';
+  const marker = '# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v2';
   assert.equal(inner.split(/\r?\n/)[0], marker);
   assert.match(outer, /\$installer = Stage-BridgeGuardedBundle[^\r\n]+\s[\s\S]*& \$installer @passParams/);
   const dir = makeTempDir('ac-bridge-capability-test-');
@@ -482,10 +517,10 @@ test('Windows Bridge bootstrap refuses a checksum-valid pinned bundle without th
       "function Write-Host {};",
       "function Write-StepLog { param($Message); if($Message -like 'SHA-256 verified:*') { $script:hashVerified=$true } };",
       "Add-Type -AssemblyName System.IO.Compression.FileSystem;",
-      "$results=@(foreach ($case in 'old-pin','guarded-cold','wrong-checksum') {",
+      "$results=@(foreach ($case in 'old-pin','older-guard','guarded-cold','wrong-checksum') {",
       "  $stage=Join-Path $testRoot $case; $bundleSource=Join-Path $stage 'source'; $bridgeSource=Join-Path $bundleSource 'bridge';",
       '  $null=New-Item -ItemType Directory -Path $bridgeSource;',
-      "  $first=if($case -eq 'old-pin') {'# Legacy bundle'} else {" + q(marker) + '};',
+      "  $first=if($case -eq 'old-pin') {'# Legacy bundle'} elseif($case -eq 'older-guard') {" + q(marker.replace('v2','v1')) + '} else {' + q(marker) + '};',
       "  $fixtureInstaller=Join-Path $bridgeSource 'Install-WindowsBridge.ps1';",
       "  [IO.File]::WriteAllLines($fixtureInstaller,@($first,\"Write-Output 'fixture installer invoked'\"));",
       "  $zip=Join-Path $stage 'agent-continue-windows-bridge.zip'; [IO.Compression.ZipFile]::CreateFromDirectory($bundleSource,$zip);",
@@ -502,10 +537,12 @@ test('Windows Bridge bootstrap refuses a checksum-valid pinned bundle without th
     const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
       {encoding:'utf8', windowsHide:true, timeout:8000});
-    const [legacy, cold, corrupt] = JSON.parse(stdout);
-    assert.equal(legacy.hashVerified, true);
-    assert.equal(legacy.invoked, false);
-    assert.match(legacy.message, /BRIDGE_BUNDLE_PRECOPY_GUARD_REQUIRED/);
+    const [legacy, olderGuard, cold, corrupt] = JSON.parse(stdout);
+    for (const denied of [legacy, olderGuard]) {
+      assert.equal(denied.hashVerified, true);
+      assert.equal(denied.invoked, false);
+      assert.match(denied.message, /BRIDGE_BUNDLE_PRECOPY_GUARD_REQUIRED/);
+    }
     assert.deepEqual(cold, {scenario:'guarded-cold', hashVerified:true, invoked:true, message:null});
     assert.equal(corrupt.hashVerified, false);
     assert.equal(corrupt.invoked, false);
@@ -1854,11 +1891,25 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
     const pairSecret = 'TestPairSecret_AbCdEfGh0123456789';
     const psCmd = [String.raw`
       function Get-NetTCPConnection { [CmdletBinding()] param() }
+      function Microsoft.PowerShell.Commands.GetItemCommand {
+        [CmdletBinding()] param([string]$LiteralPath, [switch]$Force)
+        if ([IO.Path]::GetFileName($LiteralPath) -ieq 'AgentContinue Bridge Daemon.lnk') {
+          Write-Error 'fixture shortcut absent' -ErrorId PathNotFound -Category ObjectNotFound
+          return
+        }
+        Microsoft.PowerShell.Management\Get-Item @PSBoundParameters
+      }
+      Set-Alias -Name Get-Item -Value Microsoft.PowerShell.Commands.GetItemCommand
       function Get-ScheduledTask {
         [CmdletBinding()] param([string]$TaskName, [string]$TaskPath)
         if ($TaskName -cne 'AgentContinue Bridge Daemon' -or $TaskPath -ne '\') { throw 'unexpected fixture task lookup' }
         if ($env:AC_FIXTURE_BRIDGE_TASK_STATE -eq 'Running') {
-          return [pscustomobject]@{TaskName=$TaskName;TaskPath=$TaskPath;State='Running'}
+          return [pscustomobject]@{
+            TaskName=$TaskName;TaskPath=$TaskPath;State='Running';
+            Principal=[pscustomobject]@{UserId=$ownerSid;GroupId='';LogonType='Interactive';RunLevel='Limited'};
+            Triggers=@([pscustomobject]@{Enabled=$true;UserId=$ownerSid;CimClass=@{CimClassName='MSFT_TaskLogonTrigger'}});
+            Actions=@([pscustomobject]@{Execute=$psRunner;Arguments=$hiddenPsCmd;WorkingDirectory=$InstallDir})
+          }
         }
         Write-Error 'fixture task absent' -ErrorId CmdletizationQuery_NotFound -Category ObjectNotFound
       }

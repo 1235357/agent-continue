@@ -1,4 +1,4 @@
-# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v1
+# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v2
 param(
   [ValidateSet('openai', 'auto', 'tailscale', 'cloudflare', 'local')]
   [string]$Mode = 'openai',
@@ -66,7 +66,8 @@ function Get-BridgeRootStartupTask {
 
 function Assert-BridgeOwnedTask($Task) {
   $mismatch = 'The root scheduled task does not match the intended Bridge registration; it was preserved.'
-  if (-not $ownerSid -or $Task.TaskName -ine $taskName -or $Task.TaskPath -ne '\' -or
+  if (-not $ownerSid -or -not $daemonArgs -or -not $hiddenPsCmd -or
+      $Task.TaskName -ine $taskName -or $Task.TaskPath -ne '\' -or
       [string]$Task.State -notin 'Disabled','Ready','Running','Queued' -or
       @($Task.Actions).Count -ne 1 -or $Task.Principal.GroupId -or
       (Resolve-BridgeStartupSid $Task.Principal.UserId) -cne $ownerSid -or
@@ -103,7 +104,7 @@ function Read-BridgeStartupShortcut([string]$Path) {
 
 function Get-BridgeOwnedStartupShortcut([string]$Path, [string]$ExpectedArguments) {
   $shortcut = Read-BridgeStartupShortcut $Path
-  if ($shortcut -and ($shortcut.TargetPath -ine $wscriptExe -or $shortcut.Arguments -cne $ExpectedArguments -or
+  if ($shortcut -and (-not $ExpectedArguments -or $shortcut.TargetPath -ine $wscriptExe -or $shortcut.Arguments -cne $ExpectedArguments -or
       $shortcut.WorkingDirectory -ine $InstallDir)) {
     throw 'The current-user Startup shortcut does not match the intended Bridge registration; it was preserved.'
   }
@@ -221,34 +222,80 @@ function Get-BridgeDaemonObservation {
         $identity.pid -ne $recordPid -or $identity.dataDir -ine $expectedDir -or
         $identity.mode -cne $effectiveMode -or $identity.profile -cne $OpenAIProfile.Trim() -or
         $daemonProcess.HasExited) { return $unverified }
-    return @{State='Authenticated'; Pid=$recordPid; Port=$recordPort; Data=@{
+    return @{State='Authenticated'; Pid=$recordPid; Port=$recordPort; StartedAt=$daemonProcess.StartTime.ToUniversalTime().Ticks; Data=@{
       ok=$true; tunnelMode=$identity.mode; mcpUrl="http://127.0.0.1:$recordPort/mcp"
     }}
   } catch { return $unverified }
 }
 
+function Test-BridgeSameDaemonObservation($Before, $After) {
+  if ($Before.State -cne $After.State) { return $false }
+  if ($Before.State -eq 'Absent') { return $true }
+  return ($Before.State -eq 'Authenticated' -and $Before.StartedAt -and
+    $Before.Pid -eq $After.Pid -and $Before.Port -eq $After.Port -and $Before.StartedAt -eq $After.StartedAt)
+}
+
 function Assert-BridgePayloadUpdateAllowed {
   if ($Port -lt 1024 -or $Port -gt 65535) { throw 'Invalid Windows Bridge port.' }
   $observed = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
-  if ($observed.State -eq 'Authenticated') { return }
-  if ($observed.State -eq 'Absent') {
-    try { $task = Get-BridgeRootStartupTask }
-    catch { throw 'BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: The exact root scheduled task could not be read. No payload was applied by preflight.' }
-    if (-not $task -or $task.State -in 'Ready','Disabled') { return }
-    if ($task.State -in 'Running','Queued') {
-      throw 'BRIDGE_UPGRADE_TASK_ACTIVE: The exact root scheduled task is active without an authenticated Bridge listener. No payload was applied by preflight. Wait for the task to settle or stop the verified Bridge through its operator controls, then rerun setup.'
-    }
-    throw 'BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: The exact root scheduled task is in an unrecognized state. No payload was applied by preflight.'
-  }
   if ($observed.State -eq 'LegacyIdentityUnavailable') {
     throw 'BRIDGE_UPGRADE_RESTART_REQUIRED: The existing listener returned 404 for runtime identity. Its process and installed payload were left untouched by preflight. Stop your existing Bridge through its verified operator controls (pausing alone is not a stop), then rerun this installer. For browser pairing, use a fresh setup command if the previous code expired.'
   }
-  throw 'BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: Could not establish that the Bridge installation is safe to update. No payload was applied by preflight. Confirm the existing Bridge is fully stopped through its verified operator controls, then rerun the installer.'
+  if ($observed.State -notin 'Absent','Authenticated') {
+    throw 'BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: Could not establish that the Bridge installation is safe to update. No payload was applied by preflight. Confirm the existing Bridge is fully stopped through its verified operator controls, then rerun the installer.'
+  }
+  try { $startup = Assert-BridgeStartupPreflight }
+  catch { throw ('BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: Startup ownership could not be verified. No payload was applied by preflight. ' + $_.Exception.Message) }
+  if ($observed.State -eq 'Absent' -and $startup.Task -and $startup.Task.State -in 'Running','Queued') {
+    throw 'BRIDGE_UPGRADE_TASK_ACTIVE: The exact root scheduled task is active without an authenticated Bridge listener. No payload was applied by preflight. Wait for the task to settle or stop the verified Bridge through its operator controls, then rerun setup.'
+  }
+  # Scheduler and runtime observations are separate. Recheck after the task read, but this is not a scheduler lock.
+  $current = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
+  if (-not (Test-BridgeSameDaemonObservation $observed $current)) {
+    throw 'BRIDGE_UPGRADE_RUNTIME_CHANGED: The Bridge runtime changed during startup inspection. No payload was applied by this check. Wait for it to settle, then rerun setup.'
+  }
 }
 
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptRoot
 $effectiveMode = if ($Mode -eq 'auto') { 'openai' } else { $Mode }
+
+$wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
+
+$appDir = Join-Path $InstallDir 'app'
+$bridgeDst = Join-Path $appDir 'bridge'
+$mcpDst = Join-Path $appDir 'native\desktop-commander'
+$cliEntry = Join-Path $bridgeDst 'windows-bridge-cli.mjs'
+$cliArgs = @("`"$cliEntry`"", 'start', '--mode', $effectiveMode, '--port', "$Port", '--data-dir', "`"$InstallDir`"")
+if ($PublicUrl) { $cliArgs += @('--public-url', "`"$PublicUrl`"") }
+if ($CloudflareToken) { $cliArgs += @('--cloudflare-token', "`"$CloudflareToken`"") }
+if ($OpenAIProfile) { $cliArgs += @('--openai-profile', "`"$OpenAIProfile`"") }
+if ($WorkspaceOnly) { $cliArgs += '--workspace-only' }
+foreach ($ws in $Workspace) {
+  if ($ws) { $cliArgs += @('--workspace', "`"$ws`"") }
+}
+$argLine = $cliArgs -join ' '
+$hiddenLauncher = Join-Path $bridgeDst 'Run-HiddenBridge.vbs'
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+try {
+  $ownerSid = $identity.User.Value
+  $currentUserId = $identity.Name
+  $isAdmin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+} finally { $identity.Dispose() }
+if (-not $ownerSid -or -not $currentUserId) { throw 'Cannot verify the Windows account; startup registrations were preserved.' }
+$psRunner = (Get-Command pwsh.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $psRunner) { $psRunner = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
+
+function Get-BridgeStartupActionArguments([string]$NodePath) {
+  if (-not $NodePath) { return @{Daemon=$null; Interactive=$null} }
+  $escNode = $NodePath.Replace("'", "''")
+  $escArgs = $argLine.Replace("'", "''")
+  $escDir = $InstallDir.Replace("'", "''")
+  $hiddenPsCmd = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"& { `$p = Start-Process -FilePath '$escNode' -ArgumentList '$escArgs' -WorkingDirectory '$escDir' -WindowStyle Hidden -PassThru; if (`$p) { `$p.WaitForExit(); exit `$p.ExitCode } }`""
+  $daemonArgs = '//B //NoLogo "{0}" "{1}" {2}' -f $hiddenLauncher,$NodePath,$argLine
+  return @{Daemon=$daemonArgs; Interactive=$hiddenPsCmd}
+}
 
 # 1. Environment auto-check (Node.js >= 22; prefer zero-UAC portable Node LTS ZIP, fallback to winget)
 function Test-NodeBinaryVersion {
@@ -289,6 +336,9 @@ if (-not $nodeExe -and (Test-NodeBinaryVersion "$env:ProgramFiles\nodejs\node.ex
 if ($Uninstall -and -not $nodeExe) {
   throw 'Cannot reconstruct the intended Bridge startup action without a local Node.js executable; startup registrations were preserved.'
 }
+$startupActions = Get-BridgeStartupActionArguments $nodeExe
+$daemonArgs = $startupActions.Daemon
+$hiddenPsCmd = $startupActions.Interactive
 if (-not $Uninstall) { Assert-BridgePayloadUpdateAllowed }
 
 if (-not $nodeExe) {
@@ -361,38 +411,9 @@ if (-not $nodeExe) {
   Write-BridgeInstallLog 'Node.js >= 22 missing; throwing fatal error.' 'ERROR'
   throw 'Node.js (>= 22) is required. Install Node.js LTS or check internet connectivity.'
 }
-Write-BridgeInstallLog "Resolved Node.js executable: $nodeExe"
-$wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
-
-$appDir = Join-Path $InstallDir 'app'
-$bridgeDst = Join-Path $appDir 'bridge'
-$mcpDst = Join-Path $appDir 'native\desktop-commander'
-$cliEntry = Join-Path $bridgeDst 'windows-bridge-cli.mjs'
-$cliArgs = @("`"$cliEntry`"", 'start', '--mode', $effectiveMode, '--port', "$Port", '--data-dir', "`"$InstallDir`"")
-if ($PublicUrl) { $cliArgs += @('--public-url', "`"$PublicUrl`"") }
-if ($CloudflareToken) { $cliArgs += @('--cloudflare-token', "`"$CloudflareToken`"") }
-if ($OpenAIProfile) { $cliArgs += @('--openai-profile', "`"$OpenAIProfile`"") }
-if ($WorkspaceOnly) { $cliArgs += '--workspace-only' }
-foreach ($ws in $Workspace) {
-  if ($ws) { $cliArgs += @('--workspace', "`"$ws`"") }
-}
-$argLine = $cliArgs -join ' '
-$hiddenLauncher = Join-Path $bridgeDst 'Run-HiddenBridge.vbs'
-$daemonArgs = '//B //NoLogo "{0}" "{1}" {2}' -f $hiddenLauncher,$nodeExe,$argLine
-
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-try {
-  $ownerSid = $identity.User.Value
-  $currentUserId = $identity.Name
-  $isAdmin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-} finally { $identity.Dispose() }
-if (-not $ownerSid -or -not $currentUserId) { throw 'Cannot verify the Windows account; startup registrations were preserved.' }
-$psRunner = (Get-Command pwsh.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-if (-not $psRunner) { $psRunner = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
-$escNode = $nodeExe.Replace("'", "''")
-$escArgs = $argLine.Replace("'", "''")
-$escDir = $InstallDir.Replace("'", "''")
-$hiddenPsCmd = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"& { `$p = Start-Process -FilePath '$escNode' -ArgumentList '$escArgs' -WorkingDirectory '$escDir' -WindowStyle Hidden -PassThru; if (`$p) { `$p.WaitForExit(); exit `$p.ExitCode } }`""
+$startupActions = Get-BridgeStartupActionArguments $nodeExe
+$daemonArgs = $startupActions.Daemon
+$hiddenPsCmd = $startupActions.Interactive
 
 if ($Uninstall) {
   $prior = Assert-BridgeStartupPreflight
@@ -412,6 +433,7 @@ if (-not $NoPersist) {
 }
 
 Assert-BridgePayloadUpdateAllowed
+Write-BridgeInstallLog "Resolved Node.js executable: $nodeExe"
 New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
 New-Item -ItemType Directory -Path $mcpDst -Force | Out-Null
 
@@ -527,15 +549,19 @@ function Register-BridgeTrayShortcut {
 function Start-BridgeDaemonWithVerifiedIdentity {
   if ($Port -lt 1024 -or $Port -gt 65535) { throw 'Invalid Windows Bridge port.' }
   $before = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
-  if ($before.State -eq 'Authenticated') {
-    return @{Origin='reused'; Port=$before.Port; Data=$before.Data}
+  if ($before.State -notin 'Absent','Authenticated') {
+    throw 'An existing Windows Bridge listener or runtime could not be identified; no daemon was launched.'
   }
-  if ($before.State -ne 'Absent') { throw 'An existing Windows Bridge listener or runtime could not be identified; no daemon was launched.' }
-  if (-not $NoPersist) {
-    $startup = Assert-BridgeStartupPreflight
-    if ($startup.Task -and $startup.Task.State -in 'Running','Queued') {
-      throw 'The existing root scheduled task is already active; no second daemon was launched.'
-    }
+  $startup = Assert-BridgeStartupPreflight
+  if ($before.State -eq 'Absent' -and $startup.Task -and $startup.Task.State -in 'Running','Queued') {
+    throw 'The existing root scheduled task is already active; no second daemon was launched.'
+  }
+  $current = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
+  if (-not (Test-BridgeSameDaemonObservation $before $current)) {
+    throw 'The Windows Bridge runtime changed during startup inspection; no daemon was launched.'
+  }
+  if ($current.State -eq 'Authenticated') {
+    return @{Origin='reused'; Port=$current.Port; Data=$current.Data}
   }
   # Capture the daemon itself, not the WScript or Scheduler wrapper.
   $launched = Start-Process -FilePath $nodeExe -ArgumentList $argLine -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru -ErrorAction Stop

@@ -77,7 +77,7 @@
       throw 'Extracted archive is missing bridge\Install-WindowsBridge.ps1.'
     }
     $capability = Get-Content -LiteralPath $installer -TotalCount 1 -ErrorAction Stop
-    if ($capability -cne '# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v1') {
+    if ($capability -cne '# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v2') {
       throw 'BRIDGE_BUNDLE_PRECOPY_GUARD_REQUIRED: The verified bundle does not declare the pre-copy runtime guard. Use a guard-capable release with this bootstrap; the staged installer was not invoked.'
     }
     return $installer
@@ -161,7 +161,7 @@
       Write-StepLog "STACK: $stackText" 'ERROR'
     }
     Write-Host ''
-    if ($errMsg -match '^BRIDGE_UPGRADE_(RESTART_REQUIRED|IDENTITY_UNVERIFIED|TASK_ACTIVE):') {
+    if ($errMsg -match '^BRIDGE_UPGRADE_(RESTART_REQUIRED|IDENTITY_UNVERIFIED|TASK_ACTIVE|RUNTIME_CHANGED):') {
       Write-Host "Upgrade deferred: $errMsg" -ForegroundColor Yellow
     } else {
       Write-Host "Installation failed: $errMsg" -ForegroundColor Red
