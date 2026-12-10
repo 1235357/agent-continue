@@ -327,6 +327,35 @@ function Assert-PauseResult($Result, [string]$Id, [string]$State) {
     }
 }
 
+function Read-FixtureMemberPid([string]$Path) {
+    if (-not [IO.File]::Exists($Path)) { return '' }
+    try {
+        return [IO.File]::ReadAllText($Path)
+    } catch [IO.IOException] {
+        # Exists can observe the marker before the child closes its writer.
+        if ($_.Exception.GetBaseException().HResult -ne -2147024864) { throw } # ERROR_SHARING_VIOLATION
+        return ''
+    }
+}
+
+function Test-FixtureMemberPidRead([string]$ScratchRoot) {
+    $path = Join-Path $ScratchRoot 'pid-reader-test.marker'
+    if ((Read-FixtureMemberPid $path) -cne '') { throw 'Missing PID marker must stay pending' }
+    try {
+        $writer = [IO.File]::Open($path,'CreateNew','Write','None')
+        try {
+            if ((Read-FixtureMemberPid $path) -cne '') { throw 'Locked PID marker must stay pending' }
+            $bytes = [Text.Encoding]::ASCII.GetBytes('123')
+            $writer.Write($bytes,0,$bytes.Length)
+        } finally {
+            $writer.Dispose()
+        }
+        if ((Read-FixtureMemberPid $path) -cne '123') { throw 'Closed PID marker was not read' }
+    } finally {
+        [IO.File]::Delete($path)
+    }
+}
+
 function Get-FixtureStateDiagnosticRoot([string]$ScratchRoot, [string]$StateRoot, [string]$ResolvedScratch) {
     $root = [IO.Path]::GetFullPath($StateRoot)
     if ([IO.Path]::GetDirectoryName($root) -ine [IO.Path]::GetFullPath($ScratchRoot).TrimEnd('\')) { return $null }
@@ -453,6 +482,7 @@ function Write-FixtureStateAclDiagnostic([string]$StateRoot) {
 
 $stateAfterWindow = $null
 try {
+    Test-FixtureMemberPidRead $scratch
     Test-FixtureStateDiagnosticRoot
     if ($NodeArchive) {
         $nodeFolder = Join-Path $scratch 'official-node'
@@ -1288,7 +1318,7 @@ try {
                     $early = $worker.EndInvoke($pendingJob)
                     throw "Job ended before $($role): $(ConvertTo-Json -InputObject $early -Compress)"
                 }
-                $memberId = if ([IO.File]::Exists($pidFile)) { [IO.File]::ReadAllText($pidFile) } else { '' }
+                $memberId = Read-FixtureMemberPid $pidFile
                 if ($memberId -cmatch '\A[1-9][0-9]{0,8}\z') { break }
                 Start-Sleep -Milliseconds 25
             } while ($watch.ElapsedMilliseconds -lt 10000)
