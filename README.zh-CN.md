@@ -22,6 +22,9 @@
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">版本下载 (v5.6.0)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.zh-CN.md">工程技术长文</a> ·
+  <a href="https://1235357.github.io/agent-continue-blog.html">网页交互博客</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">Draw.io 架构源文件</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/README.md">Windows 守护桥</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -61,30 +64,19 @@
 
 ## 双产品系统架构
 
-```mermaid
-flowchart LR
-  subgraph Browser["Product A · Chrome / Edge 扩展（商店纯净版）"]
-    EXT["Agent Continue MV3<br/>定时续发与提示词队列<br/>零 nativeMessaging · 纯 'self' CSP"]
-    CHAT["ChatGPT / Your Dot 会话页<br/>后台无感发送 · 自动允许"]
-    EXT -->|"后台 DOM 注入与回执确认"| CHAT
-  end
+<p align="center">
+  <img src="docs/figures/agent-continue-architecture.svg" alt="Agent Continue v5.6.0 — 全链路系统架构与统一安全决策树" width="100%"/>
+</p>
 
-  subgraph Cloud["默认 OpenAI 官方托管 + 按需公网 HTTPS OAuth 2.1"]
-    OAI["ChatGPT / Dot：OpenAI 官方隧道<br/>Gemini / Claude：Cloudflare / Tailscale + OAuth 2.1<br/>CLI / Agent 客户端：本机回环或 Bearer MCP"]
-    CHAT <-->|"MCP 2025-11-25 工具调用"| OAI
-  end
-
-  subgraph Windows["Product B · 独立 Windows 守护桥（系统级常驻）"]
-    SVC["Windows 计划任务 + 系统托盘急停<br/>电脑重启无浏览器自启 · 断网/崩溃自愈"]
-    OC["一键自愈引擎 + 集成官方 Doctor<br/>自动下载校验 tunnel-client v0.0.22"]
-    MCP["内置 26 工具 Windows + SSH + Computer Use MCP<br/>PowerShell · 全盘文件 · 交互进程 · 桌面 GUI/UIA · SSH 跳板"]
-    SVC --> OC
-    SVC <-->|"持续看门狗 + 急停 + 审计"| OAI
-    OAI <-->|"stdio / Streamable HTTP"| MCP
-  end
-
-  MCP -.->|"OpenSSH 跳板机"| LINUX["远端 Linux / GPU 科研服务器"]
-```
+<p align="center">
+  <strong>深度技术解析与可编辑图源：</strong>
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.zh-CN.md">5 阶段工程实践长文 (中文)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md">English Blog</a> ·
+  <a href="https://1235357.github.io/agent-continue-blog.html">网页交互版</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">架构 Draw.io XML</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-transport-recovery.svg">双传输与 120s 冷却恢复图</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-transport-recovery.drawio">恢复 Draw.io XML</a>
+</p>
 
 ### 版本能力对比
 
@@ -160,6 +152,8 @@ irm https://github.com/Spartina-Technology/agent-continue/releases/latest/downlo
 
 | 主题 | 文档链接 |
 | --- | --- |
+| **5 阶段深度工程博客（中文 / EN）** | [`docs/ENGINEERING-BLOG.zh-CN.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.zh-CN.md) · [`docs/ENGINEERING-BLOG.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md) · [`1235357.github.io/agent-continue-blog.html`](https://1235357.github.io/agent-continue-blog.html) |
+| **可编辑双栏架构图源文件 (Draw.io)** | [`agent-continue-architecture.drawio`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio) · [`agent-continue-transport-recovery.drawio`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-transport-recovery.drawio) |
 | **多助手接入矩阵（Gemini · Claude · CLI/Agent）** | [`docs/ASSISTANTS.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md) |
 | **独立 Windows 守护桥与 OAuth 2.1** | [`bridge/README.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/README.md) |
 | **观察器可靠性、取消诊断与事故遥测 (v3.4.3 / v3.6.5)** | [`DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md) |

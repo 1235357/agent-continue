@@ -22,6 +22,9 @@
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.6.0)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md">Engineering Blog</a> ·
+  <a href="https://1235357.github.io/agent-continue-blog.html">Interactive Web Blog</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">Draw.io Diagrams</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md">Assistants Guide</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
@@ -61,30 +64,18 @@
 
 ## Dual-Product Architecture
 
-```mermaid
-flowchart LR
-  subgraph Browser["Product A · Chrome / Edge Extension (CWS Pure)"]
-    EXT["Agent Continue MV3<br/>Prompt Scheduler & Queues<br/>Zero nativeMessaging · Pure 'self' CSP"]
-    CHAT["ChatGPT / Your Dot Tab<br/>Background Delivery · Auto-Allow"]
-    EXT -->|"Background DOM & Receipt Loop"| CHAT
-  end
+<p align="center">
+  <img src="docs/figures/agent-continue-architecture.svg" alt="Agent Continue v5.6.0 — End-to-End Architecture & Unified Security Gate" width="100%"/>
+</p>
 
-  subgraph Cloud["OpenAI Tunnel Default + Opt-In Public HTTPS OAuth 2.1"]
-    OAI["ChatGPT / Dot: OpenAI Official Tunnel<br/>Gemini & Claude: Cloudflare / Tailscale HTTPS + OAuth 2.1<br/>CLI / API Hosts: Local Loopback or Bearer MCP"]
-    CHAT <-->|"MCP 2025-11-25 Tool Calls"| OAI
-  end
-
-  subgraph Windows["Product B · Standalone Windows Bridge (OS-Persistent Watchdog)"]
-    SVC["Windows Task Scheduler + System Tray<br/>Survives Reboots · Crash & Network Auto-Heal"]
-    OC["One-Click Engine + Official Doctor<br/>Auto-Installs tunnel-client v0.0.22 (SHA-256)"]
-    MCP["26-Tool Windows + SSH + Computer Use MCP<br/>PowerShell · Filesystem · Processes · GUI/UIA · SSH Jump-Host"]
-    SVC --> OC
-    SVC <-->|"Watchdog + Kill Switch + Audit"| OAI
-    OAI <-->|"stdio / Streamable HTTP"| MCP
-  end
-
-  MCP -.->|"OpenSSH Jump-Host"| LINUX["Remote Linux / GPU Servers"]
-```
+<p align="center">
+  <strong>Deep-Dive &amp; Editable Sources:</strong>
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md">5-Stage Engineering Blog</a> ·
+  <a href="https://1235357.github.io/agent-continue-blog.html">Interactive Web Edition</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">Architecture Draw.io XML</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-transport-recovery.svg">Dual-Transport &amp; 120s Recovery SVG</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-transport-recovery.drawio">Recovery Draw.io XML</a>
+</p>
 
 ### Choose Your Distribution
 
@@ -160,6 +151,8 @@ What happens automatically in **~4 seconds**:
 
 | Topic | Document |
 | --- | --- |
+| **5-Stage Engineering Deep-Dive (EN / 中文)** | [`docs/ENGINEERING-BLOG.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md) · [`docs/ENGINEERING-BLOG.zh-CN.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.zh-CN.md) · [`1235357.github.io/agent-continue-blog.html`](https://1235357.github.io/agent-continue-blog.html) |
+| **Editable Kunling 2-Panel Diagrams (Draw.io)** | [`agent-continue-architecture.drawio`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio) · [`agent-continue-transport-recovery.drawio`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-transport-recovery.drawio) |
 | **Multi-Assistant Connector Hub (Gemini · Claude · CLI)** | [`docs/ASSISTANTS.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md) |
 | **Standalone Windows Bridge & OAuth 2.1** | [`bridge/README.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/README.md) |
 | **Observer Reliability & Telemetry (v3.4.3 / v3.6.5)** | [`DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md) |
