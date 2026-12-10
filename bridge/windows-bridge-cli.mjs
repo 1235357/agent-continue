@@ -8,6 +8,7 @@ import { detectAvailableTransports, startTunnelSupervisor } from './tunnel-super
 import { writePairCodeFile } from './extension-pairing.mjs';
 import {
   DEFAULT_OPENAI_PROFILE,
+  createStartupRegistrationObserver,
   inspectOfficialProfile,
   probeTunnelLoopbackHealth,
   readBridgePausedFailClosed,
@@ -301,14 +302,7 @@ async function main() {
   const initialPaused = Boolean(opts.paused) || readBridgePausedFailClosed(opts.dataDir);
   let supervisor = null;
   let lastOneClick = null;
-  let startupRegistrationVerified = null;
-  let startupCheckStarted = 0;
-  let startupCheckPublished = 0;
-  function recordStartupCheck(sequence, result) {
-    if (sequence < startupCheckPublished) return;
-    startupCheckPublished = sequence;
-    startupRegistrationVerified = result?.persistenceRegistrationVerified === true;
-  }
+  const startupRegistration = createStartupRegistrationObserver();
   let bootDoctor = null;
   let publicEndpointManager = null;
   let publicEndpointInitialized = false;
@@ -471,10 +465,7 @@ async function main() {
     },
     onRunOneClick: async (reqOpts = {}) => {
       const targetProfile = String(reqOpts.profile || effectiveProfile).trim() || DEFAULT_OPENAI_PROFILE;
-      const startupCheck = ++startupCheckStarted;
-      const sharesActiveProfile = targetProfile === effectiveProfile;
-      if (!sharesActiveProfile) recordStartupCheck(startupCheck, null);
-      const result = await runOneClickSetupAndHeal({
+      const result = await startupRegistration.observe(() => runOneClickSetupAndHeal({
         dataDir: opts.dataDir,
         port: boundPort,
         mode: effectiveMode,
@@ -503,17 +494,13 @@ async function main() {
             });
           }
         },
-      }).finally(() => {
-        // Every profile can rewrite the same registration, including after a watchdog probe.
-        if (!sharesActiveProfile) recordStartupCheck(++startupCheckStarted, null);
-      });
+      }), { changesProfile: targetProfile !== effectiveProfile });
       if (result?.doctor) bootDoctor = result.doctor;
-      if (sharesActiveProfile) recordStartupCheck(startupCheck, result);
       lastOneClick = result;
       return result;
     },
     getLastOneClick: () => lastOneClick,
-    getStartupRegistrationVerified: () => startupRegistrationVerified,
+    getStartupRegistrationVerified: startupRegistration.read,
     getPublicEndpointState: () => publicEndpointManager?.getState?.() || null,
     onPublicEndpoint: async reqOpts => {
       bootRestoreToken += 1;
@@ -579,8 +566,7 @@ async function main() {
       const loopback = await probeTunnelLoopbackHealth(
         resolveHealthUrlCandidates(effectiveProfile, prof.healthUrlFile)
       );
-      const startupCheck = ++startupCheckStarted;
-      const verifyRes = await runOneClickSetupAndHeal({
+      const verifyRes = await startupRegistration.observe(() => runOneClickSetupAndHeal({
         dataDir: opts.dataDir,
         port: boundPort,
         mode: effectiveMode,
@@ -589,9 +575,8 @@ async function main() {
         skipPersistence: true,
         allowDownload: false,
         isPaused: () => bridge.security.isPaused(),
-      });
+      }));
       if (verifyRes?.doctor) bootDoctor = verifyRes.doctor;
-      recordStartupCheck(startupCheck, verifyRes);
       if (bridge.security.isPaused()) return;
 
       if (verifyRes?.ok && loopback?.ready) {
@@ -607,8 +592,7 @@ async function main() {
       }
 
       if (prof.valid && prof.hasApiKeyRef && !verifyRes?.needsInput) {
-        const repairStartupCheck = ++startupCheckStarted;
-        const repairRes = await runOneClickSetupAndHeal({
+        const repairRes = await startupRegistration.observe(() => runOneClickSetupAndHeal({
           dataDir: opts.dataDir,
           port: boundPort,
           mode: effectiveMode,
@@ -623,9 +607,8 @@ async function main() {
               await supervisor.restart({ tunnelClientPath, targetProfile: healAlias });
             }
           },
-        });
+        }));
         if (repairRes?.doctor) bootDoctor = repairRes.doctor;
-        recordStartupCheck(repairStartupCheck, repairRes);
         lastOneClick = repairRes;
         eventLog.record({
           level: repairRes?.ok ? 'info' : 'warn',

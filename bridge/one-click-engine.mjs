@@ -1617,6 +1617,36 @@ export function verifyMcp18ToolsHandshake(options = {}) {
   };
 }
 
+export function createStartupRegistrationObserver() {
+  let verified = null;
+  let started = 0;
+  let published = 0;
+  let changesInFlight = 0;
+
+  return {
+    read: () => changesInFlight > 0 ? false : verified,
+    async observe(run, { changesProfile = false } = {}) {
+      const sequence = ++started;
+      if (changesProfile) changesInFlight++;
+      let result;
+      try {
+        result = await run();
+        return result;
+      } finally {
+        if (changesProfile) {
+          // Ignore any probe begun before the shared registration stopped changing.
+          verified = false;
+          published = ++started;
+          changesInFlight--;
+        } else if (sequence > published) {
+          published = sequence;
+          verified = result?.persistenceRegistrationVerified === true;
+        }
+      }
+    },
+  };
+}
+
 export function ensureWindowsPersistenceTask(options = {}) {
   const platform = options.platform ?? process.platform;
   const runSpawnSync = options.spawnSync ?? spawnSync;

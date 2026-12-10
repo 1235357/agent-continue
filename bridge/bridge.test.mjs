@@ -16,6 +16,7 @@ import { createSecurityGuard } from './mcp-security.mjs';
 import { parseQuickTunnelUrl, parseTailscaleDnsName, startTunnelSupervisor } from './tunnel-supervisor.mjs';
 import {
   compareSemver,
+  createStartupRegistrationObserver,
   configureOrUpgradeOfficialProfile,
   discoverOfficialProfiles,
   ensureWindowsPersistenceTask,
@@ -38,6 +39,34 @@ function makeTempDir(prefix = 'ac-bridge-test-') {
 function sha256Base64Url(input) {
   return crypto.createHash('sha256').update(input, 'utf8').digest('base64url');
 }
+
+test('cross-profile setup suppresses racing startup observations until fresh readback', async () => {
+  const startup = createStartupRegistrationObserver();
+  const verified = {persistenceRegistrationVerified:true};
+  await startup.observe(async () => verified);
+  assert.equal(startup.read(), true);
+
+  let finishSetup;
+  const setup = startup.observe(() => new Promise(resolve => { finishSetup = resolve; }), {changesProfile:true});
+  assert.equal(startup.read(), false);
+  await startup.observe(async () => verified);
+  assert.equal(startup.read(), false, 'watchdog must not show a competing startup registration');
+
+  let finishOldProbe;
+  const oldProbe = startup.observe(() => new Promise(resolve => { finishOldProbe = resolve; }));
+  finishSetup(verified);
+  await setup;
+  finishOldProbe(verified);
+  await oldProbe;
+  assert.equal(startup.read(), false, 'an in-flight probe may predate the last registration change');
+
+  await startup.observe(async () => verified);
+  assert.equal(startup.read(), true);
+  await assert.rejects(startup.observe(async () => { throw new Error('fixture'); }, {changesProfile:true}), /fixture/);
+  assert.equal(startup.read(), false);
+  await startup.observe(async () => verified);
+  assert.equal(startup.read(), true, 'a failed profile change must release the observation hold');
+});
 
 test('Windows startup registration requires exact readback after installer success', () => {
   const dir = "C:\\O'Lee --port 8\\fixture";
