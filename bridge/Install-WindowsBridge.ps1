@@ -742,7 +742,7 @@ function Publish-BridgeImmutableRelease {
     [Parameter(Mandatory = $true)][string]$SourceBridgeDir,
     [Parameter(Mandatory = $true)][string]$SourceMcpPath,
     [Parameter(Mandatory = $true)][string[]]$BridgeFiles,
-    [string]$Version = '5.6.0',
+    [string]$Version = '5.9.0',
     [string]$ReleaseId = '',
     [string]$BundleSha256 = '',
     [scriptblock]$PreflightCheck = $null
@@ -1031,7 +1031,7 @@ if (-not (Test-Path -LiteralPath $mcpSrc)) {
   throw "Required Windows MCP runtime missing: $mcpSrc"
 }
 
-$publishedRelease = Publish-BridgeImmutableRelease -TargetInstallDir $InstallDir -SourceBridgeDir $scriptRoot -SourceMcpPath $mcpSrc -BridgeFiles $bridgeFiles
+$publishedRelease = Publish-BridgeImmutableRelease -TargetInstallDir $InstallDir -SourceBridgeDir $scriptRoot -SourceMcpPath $mcpSrc -BridgeFiles $bridgeFiles -Version '5.9.0'
 Write-BridgeInstallLog "Published immutable release $($publishedRelease.ReleaseId) (reused=$($publishedRelease.Reused), prev=$($publishedRelease.PreviousReleaseId)) and updated current-release.json atomically."
 
 # Sync legacy app\ compatibility tree only when no live daemon is running so active code is never mutated in place.

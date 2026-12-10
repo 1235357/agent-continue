@@ -17,7 +17,7 @@ body:
     attributes:
       label: Extension version
       description: Check your browser's extensions page and type the installed extension version manually.
-      placeholder: "For example: 2.1.0"
+      placeholder: "For example: 5.9.0"
     validations:
       required: true
   - type: input
@@ -39,14 +39,33 @@ body:
   - type: dropdown
     id: target
     attributes:
-      label: Conversation type
-      description: Select the target, or Not applicable for an extension interface, settings, or import problem. Do not include a conversation URL.
+      label: Platform or Surface
+      description: Select the affected surface or platform, or Not applicable for an extension interface or import problem. Do not include a conversation URL.
       options:
         - Ordinary ChatGPT
         - Your dot
+        - Google Gemini
+        - Anthropic Claude
+        - Windows Bridge / Tray
+        - Cloudflare Workers Relay
         - Not applicable / extension interface
     validations:
       required: true
+  - type: dropdown
+    id: failing_layer
+    attributes:
+      label: Failing Layer (L1–L6)
+      description: Optional diagnostic layer shown in connect.html's 6-Layer Diagnostic Strip or Run Bounded Self-Test.
+      options:
+        - Unknown / Not tested
+        - L1 Browser (Permissions / Tab Scheduler / Consent Card)
+        - L2 Device / AtLogOn Watchdog (39140..39150)
+        - L3 Tunnel / Relay (OpenAI Tunnel / Workers / Named / Tailscale)
+        - L4 Identity / OAuth 2.1 / Pairing
+        - L5 26-Tool Streamable HTTP / Stdio (404 / 409 / Round-Trip)
+        - L6 Kill Switch / Revocation (423 / Audit)
+    validations:
+      required: false
   - type: textarea
     id: reproduction
     attributes:

@@ -36,6 +36,12 @@
   const chromeButtonPattern = /^(?:copy(?:\s+code)?|good(?:\s+response)?|bad(?:\s+response)?|thumbs?\s+(?:up|down)|share|retry|try\s+again|regenerate(?:\s+response)?|edit(?:\s+message)?|read\s+aloud|speak|more(?:\s+actions)?|branch(?:\s+in\s+new\s+chat)?|switch\s+model|(?:show|hide)\s+thinking|sources?|citations?|reply|replies|view\s+repl(?:y|ies)|\d+\s+repl(?:y|ies)|\d+\s*条回复|stop|pause|resume|send|attach|upload|voice|continue\s+generating|继续生成|复制|赞|踩|分享|重试|重新生成|编辑|朗读|更多|引用|来源|回复|思考过程|停止|暂停|发送)$/i;
   const utilityChipPattern = /^(?:(?:export(?:\s+as)?|download(?:\s+as)?|save(?:\s+as)?|copy(?:\s+as)?|share|print|view|preview|open\s+(?:in|file))\b|导出(?:为)?|下载(?:为)?|另存为|复制(?:为)?|分享|打印|查看|预览)/i;
   const buttonDestructiveOrPaymentPattern = /\b(?:disconnect|unlink|revoke|delete\s+(?:this\s+|your\s+|the\s+|all\s+)?(?:account|workspace|org|organization|project|repo|repository|database|db|table|production|data|files|branch|deployment|secret|token|key|cluster|bucket|volume)|permanently\s+delete|remove\s+(?:this\s+|your\s+)?(?:account|workspace|database|production|secret|token)|destroy(?:\s+(?:database|production|all))?|force[\s-]?push|confirm\s+(?:deletion|removal)|drop\s+(?:table|database)|sign\s*out|log\s*out|unsubscribe|pay(?:\s+now|\s+with\s+card|\s+invoice|\s+[$€£¥₹]?\d|\s+for\b|\s+online)?|purchase|buy\s+now|checkout|place\s+order|submit\s+payment|confirm\s+payment|authorize\s+(?:payment|transfer|purchase|charge)|wire\s+transfer|billing\s+charge)\b|断开连接|解除绑定|撤销(?:所有|全部)?授权|退出登录|注销账号|删除(?:您的|此|该|当前|所有|全部|生产)?(?:账号|账户|仓库|分支|项目|部署|密钥|数据库|全部数据|数据|缓存)|确认删除|永久删除|清空(?:数据|数据库|缓存)?|销毁|立即支付|确认付款|提交付款|确认购买|确认转账|立即购买|立即下单|转账|扣款/i;
+  const highRiskActionOptionPattern = /\b(?:merge(?:\s+(?:and|&|pr\b|branch\b|to\b|into\b)|$)|deploy(?:\s+(?:and|&|to\b|now\b)|$)|push(?:\s+(?:and|&|to\b)|$)|publish(?:\s+(?:and|&|to\b|release\b)|$)|delete(?:\s+(?:and|&|this\b|all\b)|$)|ship\s+(?:and|&)\b)\b|(?:合并|部署|推送|发布|删除)\s*(?:并|&|\+|以及)|(?:^(?:授权|批准|准许|允许|确认|继续|直接|立即|马上|开始)(?:\s*并)?|修复再)\s*(?:合并|发布|上线|部署|推送|删除)/i;
+  const OUTER_GUARD_WORDS = /\b(?:copy(?:\s+(?:code|response))?|good\s+response|bad\s+response|thumbs?\s+(?:up|down)|regenerate(?:\s+response)?|try\s+again|modify\s+response|double[- ]check\s+response|export\s+to\s+(?:docs|sheets)|draft\s+in\s+gmail|listen|read\s+aloud|share(?:\s+chat)?|more\s+options|show\s+drafts|hide\s+drafts)\b|好回复|坏回复|赞|踩|复制(?:代码|回答)?|分享|重新生成|重试|修改回复|核对回答|导出到|朗读|更多选项/i;
+  const FORBIDDEN_HIDE_TAGS = new Set(['HTML', 'BODY', 'MAIN', 'HEADER', 'NAV', 'ASIDE', 'FOOTER', 'FORM', 'TEXTAREA', 'RICH-TEXTAREA', 'MODEL-RESPONSE', 'USER-QUERY', 'ARTICLE', 'PRE', 'CODE']);
+  const GEMINI_CARD_ONLY_SELECTOR = 'remy-confirmation-card, remy-confirmation-card-v2, section.gem-banner-container, .gem-banner-container, gem-banner, [data-preview-consent-card]';
+  const GEMINI_BANNER_SLOT_SELECTOR = '[data-test-id="gem-banner-title-slot"], [data-test-id="gem-banner-description-slot"]';
+  const GEMINI_CONSENT_CARD_SELECTOR = `${GEMINI_CARD_ONLY_SELECTOR}, action-card, [data-testid="tool-use-approval"]`;
   const containerDestructiveOrPaymentPattern = /\b(?:permanently\s+delete\s+(?:your|this|the)\s+(?:account|workspace|database|repository|project|data|branch|deployment|secret)|delete\s+(?:your|this|the)\s+(?:account|repository|repo|branch|database)|drop\s+(?:database|production\s+table)|force[\s-]?push|pay\s+now\b|place\s+(?:your\s+)?order\b|charge\s+[$€£¥₹]\d|subscribe\s+(?:for|at)\s+[$€£¥₹]\d|confirm\s+(?:your\s+)?(?:payment|purchase|transfer|order|deletion)\b|total\s+(?:due|amount|charge)\s*[:=]\s*[$€£¥₹]|complete\s+(?:your\s+)?purchase|wire\s+transfer\s+of\s+[$€£¥₹])\b|永久删除(?:您的|此|该)?(?:账号|账户|数据库|仓库|分支|全部数据)|删除(?:您的|此|该)?(?:账号|账户|仓库|分支|部署|项目|数据库|全部数据)|确认删除|确认(?:本次)?(?:支付|付款|购买|转账|下单)|应付金额|立即支付/i;
   const recommendationSuffixPattern = /(?:\s*[（(\[【]\s*(?:推荐|强烈推荐|建议|首选|recommended|preferred|default)\s*[）)\]】]|\s+recommended)\s*$/i;
   const denyOptionRegex = /^(?:deny|decline|reject|don't\s+allow|do\s+not\s+allow|never\s+allow|cancel|dismiss|skip|not\s+now|no|nope|no,?\s+thanks|disagree|block|abort|hold(?:\s+(?:off|for\s+now|release|deployment|merge))?|defer|wait|later|stop|keep\s+(?:as\s+is|current|existing|pr\s+open|draft|locked|without|unchanged)|leave\s+(?:it|as\s+is|unchanged)|stay\s+on|do\s+nothing)\b|^(?:yes|是(?:的)?|好(?:的)?|可以)[，,\s]+(?:skip|abort|reject|decline|deny|defer|wait|stop|cancel|not\s+now|don'?t|do\s+not|hold|keep\s+(?:current|as\s+is|unchanged)|暂不|先不|不要|不(?:发布|合并|上线|部署|执行)|保留(?:现状|当前|原有)|维持(?:现状|原状)|取消|跳过|放弃|暂停)\b|(?:,\s*(?:not\s+now|don'?t\s+(?:deploy|publish|merge|push|run|proceed|release|apply)|do\s+not\s+(?:deploy|publish|merge|push|run|proceed|release|apply)|skip\b|abort\b|reject\b|decline\b|deny\b|defer\b|wait\b|stop\b|keep\s+(?:pr|as\s+is|current|unchanged)|hold\s+(?:off|release|for\s+now)|cancel\b)|\bwithout\s+(?:deploying|publishing|merging|releasing|pushing)\b)|^(?:拒绝|不允许|取消|驳回|跳过|暂不|先不|不要|暂缓|别|勿|先别|稍后|不用|否(?:$|[\s，,、])|不同意|阻止|忽略|放弃|维持(?:原状|现状)|保持(?:原状|现状|不变)|先保留|仅保留|只保留|保留(?:当前|现有|旧|原有|课程|已验证|现状)|不(?:发布|合并|上线|部署|提交|推送|执行|授权|允许|继续|操作|修改|更新|升级)|暂停|停止)|[，,、;；]\s*(?:暂不|先不|不要|暂缓|不(?:发布|合并|上线|部署|提交|推送|执行|授权|继续|更新|升级)|跳过|取消|稍后|维持(?:现状|原状)|保持不变|保留(?:现状|当前|原有)|放弃|暂停)|(?:并|后)(?:取消|放弃|跳过|停止|中止)$/i;
@@ -160,7 +166,8 @@
     if (typeof el.getBoundingClientRect === 'function') {
       if (hasPositiveElementBox(el)) return true;
       try {
-        if (getCachedStyle(el, styleCache)?.display === 'contents') {
+        const display = getCachedStyle(el, styleCache)?.display;
+        if (display === 'contents' || (display === 'inline' && String(el.tagName || '').includes('-'))) {
           return hasVisibleContentsDescendant(el, styleCache);
         }
       } catch {}
@@ -344,8 +351,8 @@
     const recentTurns = visibleTurns.slice(-2);
     const latestTurn = recentTurns.at(-1) || null;
     const inlineRoots = [];
-    const controlSel = 'button, [role="button"], [role="option"], [role="radio"]';
-    const excludedRoot = '[data-message-author-role="user"], article.message-row.self, article.self, user-query, [data-testid="user-message"], pre, code, nav, header, aside, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"]';
+    const controlSel = 'button, [role="button"], [role="option"], [role="radio"], gem-button';
+    const excludedRoot = '[data-message-author-role="user"], article.message-row.self, article.self, user-query, [data-testid="user-message"], pre, code, nav, header, aside, footer, [role="navigation"], [role="banner"], [data-testid*="sidebar"], message-actions, .response-footer, .message-footer';
     const allButtons = document.querySelectorAll(controlSel);
     const isMdcDisabled = el => {
       if (!el) return false;
@@ -355,6 +362,7 @@
     };
     for (let i = 0; i < allButtons.length; i++) {
       const btn = allButtons[i];
+      if (btn?.matches?.('gem-button') && btn.querySelector?.('button, [role="button"]')) continue;
       const maxKids = btn?.matches?.('button, [role="button"], gem-button') ? 10 : 4;
       if (!btn?.isConnected || btn.disabled || btn.getAttribute('aria-disabled') === 'true'
           || isMdcDisabled(btn)
@@ -377,6 +385,7 @@
       let curr = btn.parentElement;
       for (let depth = 0; depth < 6 && curr && curr !== document.body && curr !== document.documentElement; depth++, curr = curr.parentElement) {
         if (curr.getAttribute('aria-hidden') === 'true' || curr.closest?.(excludedRoot)) break;
+        if (FORBIDDEN_HIDE_TAGS.has(String(curr.tagName || '').toUpperCase())) continue;
         const len = (curr.textContent || '').length;
         if (len > 4000) break;
         if (!isVisibleNonOverlay(curr, { overlayRoots, styleCache })) break;
@@ -390,10 +399,11 @@
       }
     }
     if (geminiOrClaude) {
-      const cardNodes = document.querySelectorAll('remy-confirmation-card-v2, action-card, [data-testid="tool-use-approval"]');
+      const cardNodes = document.querySelectorAll(GEMINI_CONSENT_CARD_SELECTOR);
       for (let i = cardNodes.length - 1; i >= 0; i--) {
         const card = cardNodes[i];
         if (!card?.isConnected || card.closest?.(excludedRoot) || !isVisibleNonOverlay(card, { overlayRoots, styleCache })) continue;
+        if (FORBIDDEN_HIDE_TAGS.has(String(card.tagName || '').toUpperCase()) && !card.matches?.(GEMINI_CARD_ONLY_SELECTOR)) continue;
         if (lastUserTurn && isStrictlyBefore(card, lastUserTurn)) continue;
         if (!recentTurns.some(r => r === card || r.contains?.(card)) && !inlineRoots.some(r => r === card || r.contains?.(card))) {
           inlineRoots.push(card);
@@ -456,12 +466,24 @@
       const nonDenyRanks = [];
       let sawCompleted = false;
       let sawAuth = false;
+      let sawOuterGuardCount = 0;
+      const denyParentSet = new Set();
+      const allowParentSet = new Set();
       let rootRecheckMs = Infinity;
       let rootInCooldown = false;
+      const isGeminiConsentCard = Boolean(
+        root.matches?.(GEMINI_CARD_ONLY_SELECTOR)
+        || root.querySelector?.(GEMINI_BANNER_SLOT_SELECTOR)
+      );
+      const isStrictGeminiCard = isGeminiConsentCard || (isGeminiSite() && !fromDialog);
+      if (isStrictGeminiCard && FORBIDDEN_HIDE_TAGS.has(String(root.tagName || '').toUpperCase()) && !isGeminiConsentCard) {
+        continue;
+      }
       const hasDecisionText = dotPage && !fromDialog && decisionPromptPattern.test(turnText);
       const hasToolText = toolPromptPattern.test(rootText) || (!fromDialog && toolPromptPattern.test(turnText));
       for (let i = 0; i < buttons.length; i++) {
         const el = buttons[i];
+        if (el?.matches?.('gem-button') && el.querySelector?.('button, [role="button"]')) continue;
         // O(1) fast rejection before visibility/layout work.
         const maxElKids = el?.matches?.('button, [role="button"], gem-button') ? 10 : 4;
         if (el.childElementCount > maxElKids) continue;
@@ -472,16 +494,21 @@
         if (rawTxt.length > 180) continue;
         let txt = readButtonText(el);
         if (!txt) txt = String(el.getAttribute?.('aria-label') || '').trim();
-        if (!txt || txt.length > 140 || chromeButtonPattern.test(txt)) continue;
+        if (!txt || txt.length > 140) continue;
+        if (OUTER_GUARD_WORDS.test(txt)) {
+          sawOuterGuardCount++;
+          continue;
+        }
+        if (chromeButtonPattern.test(txt)) continue;
         const isCompletedAttr = ['aria-checked', 'aria-pressed', 'aria-selected'].some(a => el.getAttribute(a) === 'true')
           || ['checked', 'selected', 'active'].includes(el.getAttribute('data-state'))
           || /[✓✔☑]/.test(rawTxt);
         const badgeNormalized = txt.replace(/[\s✓✔☑→›↗]+$/g, '').replace(/^([A-D1-4])(?=[\u4e00-\u9fa5])/, '$1 ');
         const badgeFree = badgeNormalized.replace(/^(?:\([A-D1-4]\)\s*|[A-D1-4][.):\-、]+\s*|[A-D1-4]\s+(?=[\u4e00-\u9fa5]|[A-Z][a-z]))/, '').trim();
-        if (!badgeFree || chromeButtonPattern.test(badgeFree)) continue;
+        if (!badgeFree || chromeButtonPattern.test(badgeFree) || OUTER_GUARD_WORDS.test(badgeFree)) continue;
         const isRec = recommendationSuffixPattern.test(badgeFree);
         const core = badgeFree.replace(recommendationSuffixPattern, '').trim();
-        if (!core || buttonDestructiveOrPaymentPattern.test(core)) continue;
+        if (!core || buttonDestructiveOrPaymentPattern.test(core) || (isStrictGeminiCard && highRiskActionOptionPattern.test(core))) continue;
         const isUtilityChip = utilityChipPattern.test(core);
         const isRoutineAuthorize = routineNonAuthAuthorizePattern.test(core) && !oauthKeywordPattern.test(core);
         const isAuthBtn = !isRoutineAuthorize && (
@@ -503,6 +530,7 @@
         if (isChoiceAlreadyClicked(el)) { sawCompleted = true; break; }
         if (isDenyBtn) {
           sawDeny = true;
+          if (el.parentElement) denyParentSet.add(el.parentElement);
         } else {
           const allowedAt = Math.max(getAllowedTimestamp(el), Number(root.getAttribute?.('data-agent-continue-allowed') || 0));
           const remainingCooldown = allowedAt > 0 ? 4000 - (nowMs - allowedAt) : 0;
@@ -510,7 +538,10 @@
             rootRecheckMs = Math.min(rootRecheckMs, remainingCooldown);
             rootInCooldown = true;
           } else {
-            if (isAllowBtn) sawAllow = true;
+            if (isAllowBtn) {
+              sawAllow = true;
+              if (el.parentElement) allowParentSet.add(el.parentElement);
+            }
             if (isExplicitAllow) { sawExplicitAllow = true; sawNonChoiceAllow = true; }
             if (isRec && !isUtilityChip) sawRecommended = true;
             if (isAffirmChoice) sawNonChoiceAllow = true;
@@ -523,8 +554,30 @@
         }
       }
       if (sawAuth || sawCompleted) continue;
+      if (sawOuterGuardCount >= 2 && !isGeminiConsentCard && !fromDialog) continue;
       nonDenyRanks.sort((a, b) => b - a);
       const isAmbiguousTie = !fromDialog && !hasToolText && nonDenyRanks.length >= 2 && nonDenyRanks[0] === nonDenyRanks[1];
+      if (isStrictGeminiCard) {
+        let pairedSiblings = false;
+        for (const dp of denyParentSet) {
+          for (const ap of allowParentSet) {
+            if (dp === ap || dp?.parentElement === ap || ap?.parentElement === dp
+                || (dp?.parentElement && dp.parentElement === ap?.parentElement)) {
+              pairedSiblings = true;
+              break;
+            }
+          }
+          if (pairedSiblings) break;
+        }
+        if (sawDeny && sawAllow && pairedSiblings && !sawOuterGuardCount) {
+          return { found: true };
+        }
+        if (rootInCooldown) {
+          anyInCooldown = true;
+          minRecheckMs = Math.min(minRecheckMs, rootRecheckMs);
+        }
+        continue;
+      }
       if (!isAmbiguousTie && sawAllow && ((sawDeny && (dotPage || hasToolText || fromDialog) && (!fromDialog || sawNonDenyChoice >= 1)) || (hasToolText && (sawExplicitAllow || fromDialog)))) {
         return { found: true };
       }
@@ -974,7 +1027,7 @@
 
   if (typeof MutationObserver !== 'undefined' && document.body) {
     const noiseContainerSelector = '[contenteditable="true"], textarea, #prompt-textarea, rich-textarea, .typing-indicator, [aria-busy="true"], [data-is-streaming="true"], svg, nav, aside, [role="navigation"], [data-testid*="sidebar"]';
-    const approvalExemptSelector = '[data-testid="tool-use-approval"], remy-confirmation-card-v2, action-card, button, [role="button"], [role="dialog"], [role="alertdialog"]';
+    const approvalExemptSelector = `${GEMINI_CONSENT_CARD_SELECTOR}, gem-button, button, [role="button"], [role="dialog"], [role="alertdialog"]`;
     const isExemptNode = node => node?.nodeType === 1
       && Boolean(node.closest?.(approvalExemptSelector) || node.matches?.(approvalExemptSelector) || node.querySelector?.(approvalExemptSelector));
     new MutationObserver(records => {

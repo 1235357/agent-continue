@@ -1833,7 +1833,7 @@ export async function probeTunnelLoopbackHealth(healthUrlOrCandidates, fetchImpl
   return { reachable: false, ready: false, mcpState: sawUnreachableUrl ? 'unreachable' : 'not_observed' };
 }
 
-export function verifyMcp18ToolsHandshake(options = {}) {
+export function verifyMcpToolsHandshake(options = {}) {
   const dataDir = options.dataDir;
   const mcpScript = options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir);
   const runSpawnSync = options.spawnSync ?? spawnSync;
@@ -1841,7 +1841,7 @@ export function verifyMcp18ToolsHandshake(options = {}) {
     return { ok: false, tools: 0, detail: 'windows-full-mcp.mjs not found.' };
   }
   const input = [
-    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'one-click-doctor', version: '4.1.0' } } }),
+    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'one-click-doctor', version: '5.9.0' } } }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }),
     JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
   ].join('\n') + '\n';
@@ -1879,6 +1879,8 @@ export function verifyMcp18ToolsHandshake(options = {}) {
         : `MCP handshake returned ${toolCount} tool(s).`),
   };
 }
+
+export const verifyMcp18ToolsHandshake = verifyMcpToolsHandshake;
 
 export function createStartupRegistrationObserver() {
   let verified = null;
@@ -2409,7 +2411,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
   });
 
   // Step 6: 26-Tool Windows + OpenSSH + Computer Use MCP Handshake + Official `tunnel-client doctor --json`
-  const mcpCheck = verifyMcp18ToolsHandshake({ ...options, dataDir });
+  const mcpCheck = verifyMcpToolsHandshake({ ...options, dataDir });
   steps.push({
     id: 'mcp',
     title: 'Windows + SSH + Computer Use MCP Self-Test',

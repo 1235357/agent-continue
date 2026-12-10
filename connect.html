@@ -65,12 +65,71 @@
     </div>
   </section>
 
+  <section id="layerMatrixSection" class="layer-matrix-wrap" aria-label="6-Layer Architecture Diagnostics">
+    <div class="layer-matrix-head">
+      <h2 id="layerMatrixTitle" class="layer-matrix-title">6-Layer Verification Architecture (L1–L6)</h2>
+      <div class="cta-row">
+        <button id="runSelfTestBtn" type="button" class="secondary-btn small" disabled>Run Bounded Self-Test (L5 &amp; L6)</button>
+      </div>
+    </div>
+    <div class="layer-grid">
+      <div class="layer-cell" id="layerCellL1" data-state="warn">
+        <span class="layer-code" id="layerCodeL1">L1 · Browser</span>
+        <strong class="layer-val" id="layerValL1">Checking</strong>
+        <span class="layer-sub" id="layerSubL1">Host access &amp; pairing</span>
+      </div>
+      <div class="layer-cell" id="layerCellL2" data-state="muted">
+        <span class="layer-code" id="layerCodeL2">L2 · Device</span>
+        <strong class="layer-val" id="layerValL2">--</strong>
+        <span class="layer-sub" id="layerSubL2">Bridge &amp; Task Scheduler</span>
+      </div>
+      <div class="layer-cell" id="layerCellL3" data-state="muted">
+        <span class="layer-code" id="layerCodeL3">L3 · Transport</span>
+        <strong class="layer-val" id="layerValL3">--</strong>
+        <span class="layer-sub" id="layerSubL3">Tunnel / Relay / Local</span>
+      </div>
+      <div class="layer-cell" id="layerCellL4" data-state="muted">
+        <span class="layer-code" id="layerCodeL4">L4 · Identity</span>
+        <strong class="layer-val" id="layerValL4">--</strong>
+        <span class="layer-sub" id="layerSubL4">Pairing &amp; OAuth 2.1</span>
+      </div>
+      <div class="layer-cell" id="layerCellL5" data-state="muted">
+        <span class="layer-code" id="layerCodeL5">L5 · Tools</span>
+        <strong class="layer-val" id="layerValL5">26 Tools</strong>
+        <span class="layer-sub" id="layerSubL5">18 Core + 8 Computer Use</span>
+      </div>
+      <div class="layer-cell" id="layerCellL6" data-state="muted">
+        <span class="layer-code" id="layerCodeL6">L6 · Safety</span>
+        <strong class="layer-val" id="layerValL6">--</strong>
+        <span class="layer-sub" id="layerSubL6">Kill Switch &amp; Revoke</span>
+      </div>
+    </div>
+    <div id="selfTestResult" class="self-test-result" hidden>
+      <div class="self-test-head">
+        <strong id="selfTestSummaryText">Bounded Self-Test</strong>
+        <span id="selfTestStatusPill" class="scope-pill off">--</span>
+      </div>
+      <div id="selfTestChecks" class="self-test-checks"></div>
+    </div>
+  </section>
+
   <div id="offlineNotice" class="offline-banner" hidden>
     <div class="offline-text">
       <strong id="offlineTitle">Local connector is not running</strong>
-      <p id="offlineDesc">If your PC is restarting or the background connector stopped, copy the repair command and press Win + R → Ctrl + V → Enter.</p>
+      <p id="offlineDesc">Bridge is unreachable across ports 39140–39150. Follow the targeted recovery steps below before falling back to a full reinstall.</p>
+      <div id="offlineLadderSteps" class="ladder-steps">
+        <span id="ladderStep1">1. Launch installed bridge or check Windows Task Scheduler (AgentContinueBridge).</span>
+        <span id="ladderStep2">2. Re-scan ports 39140–39150 or inspect Diagnostic Logs below for ac.log / daemon.log clues.</span>
+        <span id="ladderStep3">3. Final fallback only: copy the full Win+R reinstall command if the installation was removed.</span>
+      </div>
     </div>
-    <button id="repairCopyCmdBtn" type="button" class="primary-btn">Copy Repair Command</button>
+    <div class="offline-actions">
+      <button id="ladderRePairBtn" type="button" class="primary-btn" hidden>Open Local Console &amp; Re-Pair</button>
+      <button id="ladderHealTunnelBtn" type="button" class="primary-btn" hidden>Heal Tunnel Only</button>
+      <button id="ladderProbeBtn" type="button" class="secondary-btn">Re-scan Ports 39140–39150</button>
+      <button id="ladderOpenLogsBtn" type="button" class="secondary-btn">Inspect Logs</button>
+      <button id="repairCopyCmdBtn" type="button" class="ghost-btn">Fallback: Full Reinstall Command</button>
+    </div>
   </div>
 
   <p id="toast" class="toast" role="status" aria-live="polite" hidden></p>
@@ -135,35 +194,57 @@
       <div class="step-head">
         <span class="step-num">02</span>
         <div class="step-title-group">
-          <h2 id="step2Title">Enter your OpenAI API key</h2>
-          <p id="step2Desc">Once paired, enter your own OpenAI API key to install tunnel-client, auto-create/verify the tunnel, configure 26-tool MCP (Shell + SSH + Computer Use), and run official Doctor.</p>
+          <h2 id="step2Title">Choose &amp; activate your AI channel</h2>
+          <p id="step2Desc">Select ChatGPT / Your Dot (OpenAI Tunnel), Google Gemini / Claude (Workers Relay + OAuth 2.1), or Local CLI / IDE (18 core + 8 toggleable Computer Use = 26 tools).</p>
         </div>
         <span class="step-badge pending" id="badgeStep2">Pending</span>
       </div>
 
       <div class="step-body">
-        <div class="field-head">
-          <label for="apiKeyInput" id="lblApiKey">OpenAI API Key</label>
-          <a id="adminKeyLink" class="inline-link" href="https://platform.openai.com/settings/organization/admin-keys" target="_blank" rel="noopener noreferrer">Get Admin Key →</a>
+        <div id="step2ChannelGroup" class="channel-tabs" role="group" aria-label="AI Channel">
+          <button id="chanOpenaiBtn" type="button" class="channel-btn active" data-channel="openai" aria-pressed="true">ChatGPT / Your Dot [OpenAI Tunnel]</button>
+          <button id="chanRelayBtn" type="button" class="channel-btn" data-channel="relay" aria-pressed="false">Google Gemini / Claude [Workers Relay + OAuth]</button>
+          <button id="chanCliBtn" type="button" class="channel-btn" data-channel="cli" aria-pressed="false">Local CLI / IDE [Loopback HTTP]</button>
         </div>
-        <div class="input-action-row">
-          <input id="apiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-admin-... or sk-proj-...">
-          <button id="configureBtn" type="button" class="primary-btn">One-Click Setup &amp; Connect</button>
-        </div>
-        <p class="muted-hint" id="apiKeyHint">An Admin Key (sk-admin-...) auto-creates your tunnel; a regular Project Key also needs an existing Tunnel ID. Your key is never saved in extension storage.</p>
 
-        <div id="tunnelIdRow" class="sub-field" hidden>
+        <div id="step2OpenaiBox">
           <div class="field-head">
-            <label for="tunnelIdInput" id="lblTunnelId">OpenAI Tunnel ID</label>
-            <a id="tunnelsLink" class="inline-link" href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer">Open OpenAI Tunnels →</a>
+            <label for="apiKeyInput" id="lblApiKey">OpenAI API Key</label>
+            <a id="adminKeyLink" class="inline-link" href="https://platform.openai.com/settings/organization/admin-keys" target="_blank" rel="noopener noreferrer">Get Admin Key →</a>
           </div>
-          <input id="tunnelIdInput" type="text" autocomplete="off" spellcheck="false" placeholder="tunnel_...">
-          <p class="muted-hint" id="tunnelIdHint">Enter an existing Tunnel ID, then click &quot;One-Click Setup &amp; Connect&quot; again.</p>
+          <div class="input-action-row">
+            <input id="apiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-admin-... or sk-proj-...">
+            <button id="configureBtn" type="button" class="primary-btn">One-Click Setup &amp; Connect</button>
+          </div>
+          <p class="muted-hint" id="apiKeyHint">An Admin Key (sk-admin-...) auto-creates your tunnel; a regular Project Key also needs an existing Tunnel ID. Your key is never saved in extension storage.</p>
+
+          <div id="tunnelIdRow" class="sub-field" hidden>
+            <div class="field-head">
+              <label for="tunnelIdInput" id="lblTunnelId">OpenAI Tunnel ID</label>
+              <a id="tunnelsLink" class="inline-link" href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer">Open OpenAI Tunnels →</a>
+            </div>
+            <input id="tunnelIdInput" type="text" autocomplete="off" spellcheck="false" placeholder="tunnel_...">
+            <p class="muted-hint" id="tunnelIdHint">Enter an existing Tunnel ID, then click &quot;One-Click Setup &amp; Connect&quot; again.</p>
+          </div>
+
+          <div id="pipelineWrap" class="pipeline-wrap" hidden>
+            <p id="pipelineSummary" class="pipeline-summary"></p>
+            <ul id="pipelineSteps" class="pipeline-steps"></ul>
+          </div>
         </div>
 
-        <div id="pipelineWrap" class="pipeline-wrap" hidden>
-          <p id="pipelineSummary" class="pipeline-summary"></p>
-          <ul id="pipelineSteps" class="pipeline-steps"></ul>
+        <div id="step2RelayBox" class="sub-field" hidden>
+          <p id="step2RelayDesc" class="muted-hint">Gemini and Claude connect via a permanent Cloudflare Workers Relay (or Named Tunnel / Tailscale Funnel) + OAuth 2.1 DCR &amp; Operator PIN — no OpenAI API key required.</p>
+          <div class="cta-row">
+            <button id="jumpToPublicRelayBtn" type="button" class="primary-btn">Configure Workers Relay &amp; OAuth Below ↓</button>
+          </div>
+        </div>
+
+        <div id="step2CliBox" class="sub-field" hidden>
+          <p id="step2CliDesc" class="muted-hint">Local CLI &amp; IDEs (Claude Code, Cursor, VS Code, OpenCode) connect directly over local loopback HTTP with Bearer auth — no OpenAI key or public tunnel required.</p>
+          <div class="cta-row">
+            <button id="jumpToCustomMcpBtn" type="button" class="primary-btn">Copy Loopback CLI / IDE Config Below ↓</button>
+          </div>
         </div>
       </div>
     </section>
@@ -269,22 +350,28 @@
                 <label for="publicProviderSelect" id="publicProviderLabel">Public HTTPS provider (off by default; loopback + OpenAI tunnel only)</label>
               </div>
               <select id="publicProviderSelect" class="select-input">
-                <option id="optCloudflareQuick" value="cloudflare-quick">Cloudflare Quick Tunnel (Zero-config · Ephemeral trycloudflare.com URL)</option>
-                <option id="optCloudflareWorker" value="cloudflare-worker">Cloudflare Workers Relay (Recommended · Permanent HTTPS URL)</option>
+                <option id="optCloudflareWorker" value="cloudflare-worker" selected>Cloudflare Workers Relay (Recommended · Permanent HTTPS URL)</option>
+                <option id="optCloudflareQuick" value="cloudflare-quick">Cloudflare Quick Tunnel (Zero-config · Ephemeral — changes on reboot)</option>
                 <option id="optCloudflareNamed" value="cloudflare-named">Cloudflare Named Tunnel (Fixed hostname + Tunnel token)</option>
                 <option id="optTailscaleFunnel" value="tailscale-funnel">Tailscale Funnel (Fixed *.ts.net · Requires Tailscale login)</option>
               </select>
 
-              <p id="publicEphemeralWarn" class="warn-note">Heads up: Quick Tunnel URLs change on every restart, so you must re-add the connector in Gemini/Claude after a reboot. Choose Cloudflare Workers Relay, Cloudflare Named Tunnel, or Tailscale Funnel for a permanent URL.</p>
+              <p id="publicEphemeralWarn" class="warn-note" hidden>Heads up: Quick Tunnel URLs change on every restart, so you must re-add the connector in Gemini/Claude after a reboot. Choose Cloudflare Workers Relay, Cloudflare Named Tunnel, or Tailscale Funnel for a permanent URL.</p>
 
-              <div id="publicWorkerFields" class="named-grid" hidden>
+              <div id="publicWorkerFields" class="named-grid">
                 <div>
-                  <label for="publicWorkerUrlInput" id="lblPublicWorkerUrl">Cloudflare Worker Permanent URL</label>
+                  <div class="field-head">
+                    <label for="publicWorkerUrlInput" id="lblPublicWorkerUrl">Cloudflare Worker Permanent URL</label>
+                    <a id="workerDeployGuideLink" class="inline-link" href="https://github.com/Spartina-Technology/agent-continue-relay" target="_blank" rel="noopener noreferrer">Deploy Worker Relay Guide →</a>
+                  </div>
                   <input id="publicWorkerUrlInput" type="text" autocomplete="off" spellcheck="false" placeholder="https://agent-continue-relay.subdomain.workers.dev">
                 </div>
                 <div>
                   <label for="publicWorkerSecretInput" id="lblPublicWorkerSecret">Worker RELAY_SECRET (saved locally with ACL, never saved in extension)</label>
-                  <input id="publicWorkerSecretInput" type="password" autocomplete="off" spellcheck="false" placeholder="32+ char RELAY_SECRET (blank to keep saved)">
+                  <div class="input-action-row">
+                    <input id="publicWorkerSecretInput" type="password" autocomplete="off" spellcheck="false" placeholder="32+ char RELAY_SECRET (blank to keep saved)">
+                    <button id="generateWorkerSecretBtn" type="button" class="secondary-btn small">Generate 32-char Secret</button>
+                  </div>
                 </div>
               </div>
 
@@ -329,14 +416,20 @@
 
               <div class="cta-row">
                 <button id="enablePublicEndpointBtn" type="button" class="primary-btn">Enable Public HTTPS MCP</button>
+                <button id="verifyPublicDiscoveryBtn" type="button" class="secondary-btn" disabled>Verify Public HTTPS &amp; OAuth Discovery</button>
                 <button id="disablePublicEndpointBtn" type="button" class="secondary-btn" disabled>Disable Public Endpoint</button>
               </div>
+              <p id="publicDiscoveryStatus" class="muted-hint" hidden></p>
               <p id="publicEndpointError" class="error-note" hidden></p>
             </div>
           </div>
 
           <div id="guideGemini" class="guide-box" hidden>
             <h3 id="geminiChecklistTitle">Google Gemini Setup (Connectors → + Custom → Connect to an MCP server)</h3>
+            <div class="oauth-summary-bar">
+              <span id="geminiOauthSummary">L4 OAuth Connected: Not checked</span>
+              <button id="copyGeminiPinBtn" type="button" class="secondary-btn small" disabled>Copy Operator PIN</button>
+            </div>
             <ol class="checklist">
               <li id="gemChk1">Enable Public HTTPS MCP above, wait for <code>https://.../mcp</code>, and click <strong>Copy URL</strong>.</li>
               <li id="gemChk2">Open Gemini → <strong>Connectors → + Custom → Connect to an MCP server</strong>, and paste into <strong>MCP Server URL</strong>.</li>
@@ -345,11 +438,16 @@
             </ol>
             <div class="cta-row">
               <a id="openGeminiBtn" class="primary-btn link-btn" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">Open Google Gemini →</a>
+              <button id="copyGeminiPromptBtn" type="button" class="secondary-btn">Copy Verification &amp; Maintenance Prompt</button>
             </div>
           </div>
 
           <div id="guideClaude" class="guide-box" hidden>
             <h3 id="claudeChecklistTitle">Anthropic Claude Setup (Settings → Connectors → Add custom connector)</h3>
+            <div class="oauth-summary-bar">
+              <span id="claudeOauthSummary">L4 OAuth Connected: Not checked</span>
+              <button id="copyClaudePinBtn" type="button" class="secondary-btn small" disabled>Copy Operator PIN</button>
+            </div>
             <ol class="checklist">
               <li id="cldChk1">Enable Public HTTPS MCP above and copy the generated <code>https://.../mcp</code> endpoint URL.</li>
               <li id="cldChk2">Open Claude → <strong>Settings → Connectors → Add custom connector</strong>, paste <strong>MCP Server URL</strong> (<code>https://claude.ai/api/mcp/auth_callback</code> is allowlisted).</li>
@@ -358,6 +456,7 @@
             </ol>
             <div class="cta-row">
               <a id="openClaudeBtn" class="primary-btn link-btn" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener noreferrer">Open Claude Connector Settings →</a>
+              <button id="copyClaudePromptBtn" type="button" class="secondary-btn">Copy Verification &amp; Maintenance Prompt</button>
             </div>
           </div>
 
@@ -368,6 +467,10 @@
               <span class="tunnel-label" id="lblLocalMcpUrl">Local loopback endpoint (same-PC CLI/Agent access, no public tunnel needed):</span>
               <code id="localMcpUrlCode" class="tunnel-code">http://127.0.0.1:39140/mcp</code>
               <button id="copyLocalMcpUrlBtn" type="button" class="secondary-btn small">Copy</button>
+            </div>
+            <div class="cta-row">
+              <button id="copyClaudeCliCmdBtn" type="button" class="secondary-btn small">Copy claude mcp add --transport http</button>
+              <button id="copyIdeJsonPresetBtn" type="button" class="secondary-btn small">Copy Cursor / VS Code JSON</button>
             </div>
           </div>
 

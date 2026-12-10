@@ -1,14 +1,12 @@
 # Capabilities and Roadmap
 
-Updated: 2026-11-02. Baseline: committed v2.2.0 source. The uninstalled later
-source candidate pauses unknown submissions pending user review; see
-[Mandatory Composer Priority](COMPOSER-PRIORITY.md) for that candidate.
+Updated: 2026-12-10. Baseline: committed `v5.9.0` source. Unknown submissions pause pending user review rather than blindly guessing delivery state; see [Mandatory Composer Priority](COMPOSER-PRIORITY.md).
 
-This page describes source capabilities, not store approval, publication, or the version installed in a browser. Device-control, setup/onboarding, and native-messaging candidates remain unshipped and outside this baseline; stable v2.2.0 does not request `nativeMessaging`.
+This page describes current source capabilities across the pure browser scheduler (`--cws-pure`) and optional companion Windows Bridge (`bridge/`), not store review approval or a browser's installed version. `--cws-pure` store builds strip `nativeMessaging` and keep `host_permissions` limited to `https://chatgpt.com/*`.
 
-## Current Capabilities
+## Current Capabilities (`v5.9.0`)
 
-| Area | v2.2.0 behavior | Limits |
+| Area | `v5.9.0` behavior | Limits |
 | --- | --- | --- |
 | Targets and prompts | One existing ChatGPT or Your dot conversation; repeat a prompt, loop a queue, or run it once; local templates | One task at a time; at most 50 queue items and 600,000 queue characters; no attachment queue |
 | Scheduling | 1-10080 minutes, default 20; interval or reply-aware timing, optional immediate first send and local-time quiet hours | No calendar, cron, weekday, named-timezone, or random schedules |
@@ -16,7 +14,7 @@ This page describes source capabilities, not store approval, publication, or the
 | Local import | Text, Markdown, structured text, HTML, DOCX and text-based PDF; bundled local parsing | Text extraction is not layout preservation; no OCR or online conversion; see [File Formats](FILE_FORMATS.md) |
 | Interface and language | English by default, optional Simplified Chinese; popup and full console, themes, countdown, templates and settings backups | Language changes do not translate user content; no cloud sync or multi-user collaboration |
 | Developer support | Developer email, GitHub bug/suggestion forms, LinkedIn and installed version on the support page | Users enter browser/OS details and manually review any public report or attachment; see [Support](../.github/SUPPORT.md) |
-| Diagnostics | Up to 200 local activity entries; schema 3 exports use allowlisted metadata, omit free-text messages and default to relative timings | Exact timestamps require support-page opt-in; exports do not upload automatically and are not guaranteed anonymous |
+| Diagnostics | Up to 200 local activity entries; **schema 7** exports use allowlisted metadata (`deliveryDiagnostics`, `timing-probe`), omit free-text messages and default to relative timings; `L1–L6` diagnostic strip & `/ext/self-test` | Exact timestamps require support-page opt-in; exports do not upload automatically and are not guaranteed anonymous |
 | Background operation | Does not activate the target tab or use the system clipboard; discard protection and optional idle-sleep prevention | Computer, browser and target must remain running and executable; no exact-timing, universal focus, freeze-prevention or uptime guarantee |
 | Recovery | Saved task recovery only when the original target is uniquely identified; old tab IDs are not trusted | Missing targets are not opened automatically; account, page or identity changes may block sending |
 | Privacy | Prompt text hidden until explicitly revealed; no developer backend or analytics telemetry | Local storage is not encrypted; authorized prompts are sent to ChatGPT under that service's policies |
@@ -35,7 +33,7 @@ These are validation needs, not claims of completed acceptance. Existing results
 
 ## Future Candidates
 
-These capabilities are not included in the v2.2.0 baseline. Priorities are proposals, not release or delivery commitments.
+These capabilities extend beyond the shipped `v5.9.0` baseline. Priorities are proposals, not release or delivery commitments.
 
 | Priority | Candidate | Acceptance condition |
 | --- | --- | --- |
@@ -52,7 +50,7 @@ These capabilities are not included in the v2.2.0 baseline. Priorities are propo
 
 ## Historical Scope
 
-The 2026-10-23 roadmap described v0.2.2, a Chinese-first interface and 150 local headless scenarios plus one headed-release scenario. Those are historical statements, not v2.2.0 status or a current test total. The original 20-project comparison remains in [Alternatives](../ALTERNATIVES.md); competitor claims, source inspection and runtime evidence are distinct.
+The early 2026-10-23 roadmap prototype described v0.2.2, a Chinese-first interface, and 150 headless scenarios. Historical scheduler baselines (`v2.2.1`) remain reference milestones only; competitor comparisons are recorded in [Alternatives](../ALTERNATIVES.md).
 
 ## Non-Negotiable Boundaries
 

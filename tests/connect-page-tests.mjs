@@ -13,6 +13,9 @@ import {
   isBridgeStatusReady,
   resolveConnectLocale,
   buildBearerMcpSnippet,
+  buildClaudeCliMcpCommand,
+  classifyRecoveryLadder,
+  generateWorkerSecretString,
 } from '../connect.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -52,6 +55,13 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   assert.equal(isBridgeStatusReady({ ok: true, publicEndpoint: { enabled: true, state: 'running', url: 'https://relay.example.workers.dev', mcpUrl: 'https://relay.example.workers.dev/mcp' } }), true);
   assert.equal(isBridgeStatusReady({ ok: true, publicEndpoint: { enabled: true, state: 'failover_active', url: '', mcpUrl: '', backup: { enabled: true, activeFailover: true, mcpUrl: 'https://backup.trycloudflare.com/mcp' } } }), true);
   assert.equal(isBridgeStatusReady({ ok: true, publicEndpoint: { enabled: true, state: 'stopped', url: '', mcpUrl: '' } }), false);
+  assert.equal(isBridgeStatusReady({ ok: true, layers: { L3_transport: { anyChannelReady: true } } }), true);
+  assert.equal(classifyRecoveryLadder({ readyzOk: true, statusHttp: 401 }), 'l4-re-pair');
+  assert.equal(classifyRecoveryLadder({ readyzOk: true, statusHttp: 403 }), 'l4-re-pair');
+  assert.equal(classifyRecoveryLadder({ readyzOk: true, statusHttp: 200, statusData: { ok: true, tunnelMode: 'openai', officialProfile: { valid: false }, tunnelHealth: { ready: false } } }), 'l3-tunnel-down');
+  assert.equal(classifyRecoveryLadder({ readyzOk: false, statusHttp: 0 }), 'offline');
+  assert.match(generateWorkerSecretString(), /^[A-Za-z0-9_-]{32}$/);
+  assert.ok(buildClaudeCliMcpCommand('http://127.0.0.1:39140/mcp', 'tok123').includes('claude mcp add --transport http windows-bridge http://127.0.0.1:39140/mcp'));
 
   const connectCss = fs.readFileSync(path.join(root, 'connect.css'), 'utf8');
   assert.ok(connectCss.includes('--grey-1: #f7f8fa;') && !connectCss.includes('#f0f0ee') && !connectCss.includes('#111110'), 'connect.css must use Porcelain Light / Midnight Indigo tokens consistently');
@@ -140,6 +150,13 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           officialProfile: { exists: false, valid: false, tunnelId: null, hasApiKeyRef: false },
           security: { paused: false, computerUseEnabled: true },
           capabilities: { shellAndFiles: true, sshJumpHost: true, computerUse: true, computerUseEnabled: true, paused: false, activeTools: 26, totalTools: 26 },
+          layers: {
+            L2_device: { state: 'ok', version: '5.9.0', port: 39140, startupRegistrationVerified: false },
+            L3_transport: { state: 'muted', anyChannelReady: false, mode: 'openai', openaiTunnel: { configured: false, ready: false }, publicEndpoint: { active: false }, localLoopback: { ready: true } },
+            L4_identity: { state: 'ok', pairedExtensionCount: 1, oauthClientCount: 0, oauthClientNames: [], activeOAuthTokenCount: 0, openaiKeyStored: false },
+            L5_tools: { state: 'ok', activeToolCount: 26, coreTools: 18, computerUseTools: 8, computerUseEnabled: true },
+            L6_revocation: { state: 'ok', paused: false },
+          },
           oneClick: null,
           dotPrompt: 'Call windows_status now.',
           publicEndpoint: { enabled: false, provider: 'cloudflare-quick', hostname: '', state: 'stopped', url: '', mcpUrl: '', stable: false, error: '' },
@@ -296,6 +313,31 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           }),
         });
       }
+      if (pathname === '/ext/self-test') {
+        const body = JSON.parse(req.postData() || '{}');
+        const selfTestReceipt = {
+          ok: true,
+          testedAt: '2026-12-10T16:30:00.000Z',
+          totalLatencyMs: 24,
+          failingLayer: null,
+          checks: {
+            unauthRejected: { ok: true, status: 401 },
+            loopbackToolRoundTrip: { ok: true, latencyMs: 14, invalidSessionStatus: 404 },
+            publicDiscovery: body.probePublicDiscovery ? { ok: true, status: 200, latencyMs: 9 } : { skipped: true },
+            revokedTokenRejected: { ok: true, status: 401 },
+            pauseGateVerified: body.verifyPauseGate === false ? { skipped: true } : { ok: true, status: 423 },
+          },
+          layers: {
+            L2_device: { state: 'ok', version: '5.9.0', port: 39140, startupRegistrationVerified: true },
+            L3_transport: { state: 'ok', anyChannelReady: true, mode: 'cloudflare-worker', openaiTunnel: { configured: true, ready: true }, publicEndpoint: { active: Boolean(statusState.publicEndpoint?.state === 'running'), provider: statusState.publicEndpoint?.provider || '' }, localLoopback: { ready: true } },
+            L4_identity: { state: 'ok', pairedExtensionCount: 1, oauthClientCount: 2, oauthClientNames: ['ChatGPT', 'Gemini'], activeOAuthTokenCount: 2, openaiKeyStored: true },
+            L5_tools: { state: 'ok', activeToolCount: 26, coreTools: 18, computerUseTools: 8, computerUseEnabled: true },
+            L6_revocation: { state: 'ok', paused: false },
+          },
+        };
+        statusState.layers = selfTestReceipt.layers;
+        return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify(selfTestReceipt) });
+      }
       if (pathname === '/ext/revoke') {
         pairedToken = '';
         statusState.publicEndpoint = { enabled: false, provider: 'cloudflare-quick', hostname: '', state: 'stopped', url: '', mcpUrl: '', stable: false, error: '' };
@@ -353,10 +395,26 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     assert.equal(await page.inputValue('#apiKeyInput'), '', 'API key input must clear on success');
     assert.equal(await page.locator('#step3TunnelId').textContent(), 'tunnel_e2e_12345678');
 
-    // Multi-Assistant Connector Hub: Gemini, Cloudflare Worker Relay, Claude, DeepSeek/Kimi/GLM/MiniMax, Reveal Secrets, Responsive Check
+    // Multi-Assistant Connector Hub: 6-Layer Self-Test, Gemini, Cloudflare Worker Relay (default), Secret Gen, Discovery Probe, Claude, DeepSeek/Kimi/GLM/MiniMax, Reveal Secrets, Responsive Check
+    await page.click('#runSelfTestBtn');
+    await page.waitForSelector('#selfTestResult:not([hidden])', { timeout: 5000 });
+    assert.equal(await page.locator('#selfTestStatusPill').textContent(), 'PASS');
+    assert.ok((await page.locator('#selfTestChecks').textContent()).includes('echo+windows_status: ok 14ms'));
+    assert.ok((await page.locator('#layerValL4').textContent()).includes('OAuth 2'));
+
+    await page.click('#chanRelayBtn');
+    await page.waitForSelector('#step2RelayBox:not([hidden])', { timeout: 5000 });
     await page.click('#tabGemini');
     await page.waitForSelector('#guideGemini:not([hidden])', { timeout: 5000 });
     assert.equal(await page.locator('#panelChatgpt').isHidden(), true);
+    assert.equal(await page.locator('#publicProviderSelect').inputValue(), 'cloudflare-worker', 'default provider must be cloudflare-worker');
+    assert.equal(await page.locator('#publicWorkerFields').isHidden(), false);
+    assert.equal(await page.locator('#publicEphemeralWarn').isHidden(), true);
+    await page.click('#generateWorkerSecretBtn');
+    const generatedSecret = await page.inputValue('#publicWorkerSecretInput');
+    assert.match(generatedSecret, /^[A-Za-z0-9_-]{32}$/);
+    const storageGenSecret = JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null)));
+    assert.equal(storageGenSecret.includes(generatedSecret), false, 'Generated RELAY_SECRET must never persist in chrome.storage');
     await page.selectOption('#publicProviderSelect', 'cloudflare-named');
     await page.waitForSelector('#publicNamedFields:not([hidden])', { timeout: 5000 });
     await page.selectOption('#publicProviderSelect', 'cloudflare-worker');
@@ -371,6 +429,8 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.fill('#publicWorkerSecretInput', 'worker_secret_never_saved_in_ext_123456');
     await page.click('#enablePublicEndpointBtn');
     await page.waitForFunction(() => (document.getElementById('publicMcpUrlCode')?.textContent || '').includes('agent-continue-relay.example.workers.dev/mcp'), null, { timeout: 5000 });
+    await page.click('#verifyPublicDiscoveryBtn');
+    await page.waitForFunction(() => (document.getElementById('publicDiscoveryStatus')?.textContent || '').includes('verified'), null, { timeout: 5000 });
     await page.waitForSelector('#backupStatusRow:not([hidden])', { timeout: 5000 });
     assert.equal(await page.inputValue('#publicWorkerSecretInput'), '', 'RELAY_SECRET input must clear after enable');
     assert.equal(await page.inputValue('#backupTokenInput'), '', 'Backup tunnel token must clear after enable');
@@ -380,10 +440,12 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     assert.equal(storageAfterWorker.includes('relaySecret'), false, 'relaySecret key must never be saved in chrome.storage');
 
     await page.selectOption('#publicProviderSelect', 'cloudflare-quick');
+    await page.waitForSelector('#publicEphemeralWarn:not([hidden])', { timeout: 5000 });
     await page.selectOption('#backupProviderSelect', '');
     await page.click('#enablePublicEndpointBtn');
     await page.waitForFunction(() => (document.getElementById('publicMcpUrlCode')?.textContent || '').includes('demo-public.trycloudflare.com/mcp'), null, { timeout: 5000 });
     assert.ok((await page.locator('#badgeScopePublic').getAttribute('class')).includes('active'));
+    assert.ok((await page.locator('#geminiOauthSummary').textContent()).includes('ChatGPT, Gemini'));
 
     await page.click('#revealSecretsBtn');
     await page.waitForSelector('#secretsBody:not([hidden])', { timeout: 5000 });
@@ -393,10 +455,16 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     assert.equal(midStorage.includes('8421-9930-5512'), false, 'Operator PIN must never be saved in chrome.storage');
     assert.equal(midStorage.includes('acb_synthetic_bearer_token_for_test'), false, 'Bearer token must never be saved in chrome.storage');
 
+    await page.click('#copyGeminiPromptBtn');
+    await page.click('#copyGeminiPinBtn');
     await page.click('#tabClaude');
     await page.waitForSelector('#guideClaude:not([hidden])', { timeout: 5000 });
+    assert.equal(await page.locator('#copyClaudePromptBtn').isVisible(), true);
+    assert.equal(await page.locator('#copyClaudePinBtn').isVisible(), true);
     await page.click('#tabCustomMcp');
     await page.waitForSelector('#guideCustomMcp:not([hidden])', { timeout: 5000 });
+    assert.equal(await page.locator('#copyClaudeCliCmdBtn').isVisible(), true);
+    assert.equal(await page.locator('#copyIdeJsonPresetBtn').isVisible(), true);
     assert.ok((await page.locator('#localMcpUrlCode').textContent()).includes('127.0.0.1:39140/mcp'));
 
     for (const width of [1280, 380]) {
@@ -409,6 +477,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.click('#disablePublicEndpointBtn');
     await page.waitForFunction(() => document.getElementById('publicMcpUrlCode')?.textContent === '--', null, { timeout: 5000 });
     assert.equal(await page.locator('#secretsBody').isHidden(), true, 'Revealed secrets must hide and clear on disable');
+    await page.click('#chanOpenaiBtn');
     await page.click('#tabChatgpt');
 
     const allStorage = JSON.stringify(await page.evaluate(() => chrome.storage.local.get(null)));
@@ -442,7 +511,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
   let pairedToken = '';
   const fakeStatus = {
     ok: true,
-    version: '5.8.1',
+    version: '5.9.0',
     tunnelMode: 'openai',
     officialProfile: { exists: true, valid: true, hasApiKeyRef: true, hasFullMcp: true, initGateEnabled: true, tunnelId: 'tunnel_live_99' },
     tunnelHealth: { ready: true, healthy: true, mode: 'openai', status: 200 },
@@ -482,7 +551,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.8.1', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.9.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -504,7 +573,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
-            version: '5.8.1',
+            version: '5.9.0',
             generatedAt: '2026-12-09T01:00:00.000Z',
             tunnelMode: 'openai',
             tunnelHealth: fakeStatus.tunnelHealth,
@@ -684,7 +753,7 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
   try {
     globalThis.fetch = async url => {
       if (String(url).includes('/ext/hello')) {
-        return new Response(JSON.stringify({ bridge: true, version: '5.8.1', paired: true, port: 39140 }), { status: 200 });
+        return new Response(JSON.stringify({ bridge: true, version: '5.9.0', paired: true, port: 39140 }), { status: 200 });
       }
       return new Response(JSON.stringify(fetchResponse.body), { status: fetchResponse.status });
     };
@@ -716,7 +785,7 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
       scripting: { async executeScript() { return [{ frameId: 0, result: { status: 'ready' } }]; } },
       runtime: {
         id: 'ext-smart-open',
-        getManifest: () => ({ version: '5.8.1', optional_host_permissions: ['http://127.0.0.1/*'] }),
+        getManifest: () => ({ version: '5.9.0', optional_host_permissions: ['http://127.0.0.1/*'] }),
         getPlatformInfo: async () => ({ os: mockOs }),
         getURL: p => 'chrome-extension://ext-smart-open/' + p,
         onMessage: { addListener: fn => listeners.onMessage.push(fn) },
@@ -798,7 +867,7 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
     let transientStatusAttempts = 0;
     globalThis.fetch = async url => {
       if (String(url).includes('/ext/hello')) {
-        return new Response(JSON.stringify({ bridge: true, version: '5.8.1', paired: true, port: 39140 }), { status: 200 });
+        return new Response(JSON.stringify({ bridge: true, version: '5.9.0', paired: true, port: 39140 }), { status: 200 });
       }
       transientStatusAttempts += 1;
       if (transientStatusAttempts === 1) throw new TypeError('Failed to fetch');
@@ -818,7 +887,7 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
     let persistentFailAttempts = 0;
     globalThis.fetch = async url => {
       if (String(url).includes('/ext/hello')) {
-        return new Response(JSON.stringify({ bridge: true, version: '5.8.1', paired: true, port: 39140 }), { status: 200 });
+        return new Response(JSON.stringify({ bridge: true, version: '5.9.0', paired: true, port: 39140 }), { status: 200 });
       }
       persistentFailAttempts += 1;
       throw new TypeError('Failed to fetch');
@@ -833,5 +902,101 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
   } finally {
     globalThis.chrome = origChrome;
     globalThis.fetch = origFetch;
+  }
+});
+
+test('connect.html v5.9.0 targeted post-reboot ladder separates L4 re-pair, L3 heal, and full offline steps', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-connect-ladder-e2e-'));
+  let context = null;
+  let scenario = 'l4-expired';
+  try {
+    context = await chromium.launchPersistentContext(userDataDir, {
+      headless: false,
+      args: [`--disable-extensions-except=${root}`, `--load-extension=${root}`, '--no-sandbox'],
+    });
+    let sw = context.serviceWorkers()[0];
+    if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const extId = new URL(sw.url()).host;
+    const expectedOrigin = `chrome-extension://${extId}`;
+
+    await context.route(`${BRIDGE_ORIGIN}/**`, async route => {
+      const url = new URL(route.request().url());
+      const corsHeaders = {
+        'Access-Control-Allow-Origin': expectedOrigin,
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Agent-Continue-Ext-Token',
+      };
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: corsHeaders });
+      if (scenario === 'offline') return route.abort();
+      if (url.pathname === '/readyz') {
+        return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: '{"ok":true}' });
+      }
+      if (url.pathname === '/ext/hello') {
+        return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify({ bridge: true, version: '5.9.0', paired: false, pairingOpen: false, port: 39140 }) });
+      }
+      if (url.pathname === '/ext/status') {
+        if (scenario === 'l4-expired') {
+          return route.fulfill({ status: 401, headers: corsHeaders, contentType: 'application/json', body: '{"error":"invalid_ext_token"}' });
+        }
+        return route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            version: '5.9.0',
+            tunnelMode: 'openai',
+            officialProfile: { valid: true, tunnelId: 'tunnel_reboot_check' },
+            tunnelHealth: { ready: false },
+            capabilities: { activeTools: 26, paused: false },
+            security: { paused: false },
+            layers: {
+              L2_device: { state: 'ok', version: '5.9.0', port: 39140, startupRegistrationVerified: true },
+              L3_transport: { state: 'error', anyChannelReady: false, mode: 'openai', openaiTunnel: { configured: true, ready: false }, publicEndpoint: { active: false }, localLoopback: { ready: true } },
+            },
+          }),
+        });
+      }
+      return route.fulfill({ status: 404, headers: corsHeaders, body: '{}' });
+    });
+
+    const page = await context.newPage();
+    await page.goto(`${expectedOrigin}/connect.html`, { waitUntil: 'networkidle' });
+    await page.evaluate(async () => {
+      await chrome.storage.local.set({ acExtToken: 'expired_tok_123' });
+    });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.evaluate(() => {
+      chrome.permissions.contains = async () => true;
+      chrome.permissions.request = async () => true;
+    });
+    await page.click('#detectBridgeBtn');
+
+    // Case 1: /readyz 200 + /ext/status 401 -> L4 Pairing Expired banner + re-pair CTA (not blind reinstall)
+    await page.waitForSelector('#offlineNotice:not([hidden])', { timeout: 5000 });
+    assert.ok((await page.locator('#offlineTitle').textContent()).includes('L4 Pairing Expired'));
+    assert.equal(await page.locator('#ladderRePairBtn').isVisible(), true);
+    assert.equal(await page.locator('#existingBridgeRepairBox').isVisible(), true);
+
+    // Case 2: /readyz 200 + L3 down -> L3 Tunnel Down + Heal Tunnel Only
+    scenario = 'l3-down';
+    await page.evaluate(async () => { await chrome.storage.local.set({ acExtToken: 'valid_tok_l3_down' }); });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.evaluate(() => {
+      chrome.permissions.contains = async () => true;
+      chrome.permissions.request = async () => true;
+    });
+    await page.click('#detectBridgeBtn');
+    await page.waitForFunction(() => (document.getElementById('offlineTitle')?.textContent || '').includes('L3 Tunnel Down'), null, { timeout: 5000 });
+    assert.equal(await page.locator('#ladderHealTunnelBtn').isVisible(), true);
+
+    // Case 3: All ports offline -> full 3-step ladder shown with reinstall as final Step 3 fallback
+    scenario = 'offline';
+    await page.click('#ladderProbeBtn');
+    await page.waitForSelector('#offlineLadderSteps:not([hidden])', { timeout: 5000 });
+    assert.ok((await page.locator('#ladderStep3').textContent()).toLowerCase().includes('final fallback'));
+  } finally {
+    if (context) await context.close().catch(() => {});
+    fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });

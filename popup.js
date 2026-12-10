@@ -428,21 +428,21 @@ const BRIDGE_HOST_PATTERN_POPUP = getDeclaredBridgeHostPattern();
 function currentMaintenancePrompt() {
   if (getLanguage() === 'zh_CN') {
     return [
-      '请立即检查并维持这台 Windows 电脑上的 Agent Continue Windows Bridge 26 工具连接（PowerShell + OpenSSH + Computer Use）：',
+      '请立即检查并维持这台 Windows 电脑上的 Agent Continue Windows Bridge（18 个核心工具 + 8 个可切换 Computer Use = 共 26 个工具）：',
       '1. 先调用 `windows_status` 确认主机名、当前登录 Windows 用户名及 PowerShell 可用状态。',
       '2. 调用 `windows_powershell` 执行 `$PSVersionTable.PSVersion; Get-Location` 与 `Get-Command ssh`，验证 PowerShell 全权限执行与 OpenSSH 跳板能力（后续可使用 `ssh_exec` / `research_ssh` 连接远程 Linux 服务器）。',
-      '3. 若桌面 Computer Use 已开启，可在当前登录桌面中按需调用 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open` 完成可视化协同操作。',
-      '4. 若工具调用遇到连接或 409 初始化门控异常：使用官方 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程，严禁覆盖现有 profile、改动现有 VPN / SSH 跳板路由或绕过暂停开关；更新工具后提示用户在 ChatGPT Plugins 中点击 Refresh。',
-      '5. 在报告结果前，逐项简明汇报实际观测到的 26 工具 Windows + SSH + Computer Use 与官方隧道健康回执。',
+      '3. 当操作者启用桌面 Computer Use 时，仅在当前登录桌面中按需调用 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open` 完成可视化协同。',
+      '4. 若遇连接、409 初始化门控或 OAuth 异常：运行非破坏性 `tunnel-client doctor --json` 或检查公网 OAuth `.well-known` 发现端点，核对 `mcp.stdio_send_initialized_notification: true` 与单客户端归属；严禁覆盖现有 profile、更改现有 VPN / SSH 跳板路由或绕过急停开关，且定时任务维护须严格限制在用户明确授权范围内（更新后请在 ChatGPT Plugins / Connectors 点击 Refresh）。',
+      '5. 在报告结果前，逐项简明汇报实际观测到的 18 核心 + 8 Computer Use 工具与通道健康回执。',
     ].join('\n');
   }
   return [
-    'Please verify and maintain our Agent Continue Windows Bridge MCP connection right now (26-tool Windows + SSH + Computer Use):',
-    '1. Call `windows_status` to confirm hostname, current Windows username, and PowerShell availability.',
-    '2. Call `windows_powershell` with `$PSVersionTable.PSVersion; Get-Location` and `Get-Command ssh` so you can use `ssh_exec` / `research_ssh` for remote Linux SSH hosts.',
-    '3. When Computer Use is enabled by the operator, verify desktop automation (`desktop_list_windows`, `desktop_screenshot`, `desktop_ui_tree`, `desktop_browser_open`) inside the interactive Windows session.',
-    '4. If any tool call fails with connection or 409 init-gate errors: inspect the active official profile with `tunnel-client doctor --json`, confirm `mcp.stdio_send_initialized_notification: true` and single client ownership, and never overwrite existing profiles, change active VPN / SSH jump host routing, or bypass pause switches; remind the user to click Refresh in ChatGPT Plugins after updating.',
-    '5. Before claiming success, briefly report observed health across the 26-tool Windows + SSH + Computer Use suite and official tunnel status.',
+    'Please verify and maintain our Agent Continue Windows Bridge MCP connection right now (18 core + 8 toggleable Computer Use = 26 tools):',
+    '1. Call `windows_status` to confirm hostname, current Windows username, and PowerShell readiness.',
+    '2. Call `windows_powershell` with `$PSVersionTable.PSVersion; Get-Location` and `Get-Command ssh` to confirm shell execution and OpenSSH jump-host access (`ssh_exec` / `research_ssh`).',
+    '3. When Computer Use is enabled by the operator, verify desktop automation (`desktop_list_windows`, `desktop_screenshot`, `desktop_ui_tree`, `desktop_browser_open`) strictly inside the active signed-in session.',
+    '4. If any call hits a transport, 409 init-gate, or OAuth error: run non-destructive `tunnel-client doctor --json` or verify `.well-known` discovery, confirm `mcp.stdio_send_initialized_notification: true` and single client ownership; never overwrite profiles, alter active VPN / SSH jump-host routes, bypass the Kill Switch, or schedule tasks outside explicit user-approved scope (click Refresh in ChatGPT Plugins / Connectors after updates).',
+    '5. Before claiming success, report observed core + Computer Use tool health and channel receipts concisely.',
   ].join('\n');
 }
 function renderMaintenancePromptCard() {
@@ -574,7 +574,7 @@ let heroArt = null;
 function buildBridgeSummaryMarkdown(data) {
   const d = data || {};
   const lines = [
-    `Agent Continue Bridge v${String(d.version || '5.8.1')} (${String(d.tunnelMode || '--')})`,
+    `Agent Continue Bridge v${String(d.version || '5.9.0')} (${String(d.tunnelMode || '--')})`,
     `Ready: ${Boolean(d.tunnelHealth?.ready || d.tunnelHealth?.healthy)} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
   ];
   if (d.summary) {
@@ -684,7 +684,13 @@ async function refreshBridgeSummaryAndLogs() {
     const data = await res.json().catch(() => null);
     if (!data || data.ok !== true) return;
 
-    const tunnelOk = Boolean(data.tunnelHealth?.ready || data.tunnelHealth?.healthy);
+    const pe = data.publicEndpoint;
+    const publicOk = Boolean(
+      pe && typeof pe === 'object'
+      && (String(pe.mcpUrl || pe.url || '').trim() || (pe.backup?.activeFailover === true && String(pe.backup?.mcpUrl || pe.backup?.url || '').trim()))
+      && (['running', 'failover_active'].includes(String(pe.state || pe.status || '').toLowerCase()) || pe.backup?.activeFailover === true)
+    );
+    const tunnelOk = Boolean(data.tunnelHealth?.ready || data.tunnelHealth?.healthy || publicOk || data.layers?.L3_transport?.anyChannelReady === true);
     const liveState = data.security?.paused === true ? 'paused' : (tunnelOk ? 'ok' : 'degraded');
     const toolsCount = Number(data.capabilities?.activeTools || 26);
     setConnectStatusDot(liveState);
@@ -694,7 +700,7 @@ async function refreshBridgeSummaryAndLogs() {
     const fleetTotal = Number(data.fleet?.totalProfiles || 0);
     const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
     const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
-    const metaParts = [`Bridge v${String(data.version || '5.8.1')}`, docSummary];
+    const metaParts = [`Bridge v${String(data.version || '5.9.0')}`, docSummary];
     if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
     const warnCnt = Number(data.summary?.warnCount || 0);
     const errCnt = Number(data.summary?.errorCount || 0);
@@ -1557,7 +1563,7 @@ $('exportBridgeDiagBtn')?.addEventListener('click', () => {
     format: 'agent-continue-bridge-diagnostics',
     exportedAt: new Date().toISOString(),
     online: true,
-    version: d.version || '5.8.1',
+    version: d.version || '5.9.0',
     generatedAt: d.generatedAt || new Date().toISOString(),
     tunnelMode: d.tunnelMode || null,
     tunnelDetail: d.tunnelDetail || null,

@@ -636,3 +636,44 @@ test('createPublicEndpointManager supports auto-failover standby, dual-active ze
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('Phase 8: public-endpoint classifies TUN Fake-IP (198.18.0.0/15) and Cloudflare 429/Error 1033 failures', async () => {
+  const dataDir = makeTempDir('ac-public-diag-');
+  const fakeCloudflared = path.join(dataDir, process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
+  fs.writeFileSync(fakeCloudflared, 'fake', 'utf8');
+  const { spawn, children } = makeFakeSpawn();
+
+  const mgr = createPublicEndpointManager({
+    dataDir,
+    port: 39140,
+    platform: 'win32',
+    cloudflaredPath: fakeCloudflared,
+    spawn,
+    initialBackoffMs: 25,
+    maxBackoffMs: 60,
+    quickTunnelTimeoutMs: 120,
+  });
+
+  try {
+    // 1. TUN Fake-IP output classification
+    const pEnable1 = mgr.enable({ provider: 'cloudflare-quick' });
+    await new Promise(r => setTimeout(r, 10));
+    const proc1 = children.at(-1);
+    proc1.stderr.emit('data', Buffer.from('ERR failed to dial origin dial tcp 198.18.0.15:443 fake-ip clash tun\n'));
+    proc1.emit('exit', 1);
+    await assert.rejects(pEnable1);
+    assert.equal(mgr.getState().error, 'cloudflared_tun_fake_ip');
+
+    // 2. Cloudflare Error 1033 / 429 classification
+    const pEnable2 = mgr.enable({ provider: 'cloudflare-quick' });
+    await new Promise(r => setTimeout(r, 10));
+    const proc2 = children.at(-1);
+    proc2.stderr.emit('data', Buffer.from('error code: 1033 Unable to resolve tunnel · 429 Too Many Requests\n'));
+    proc2.emit('exit', 1);
+    await assert.rejects(pEnable2);
+    assert.equal(mgr.getState().error, 'cloudflared_rate_limited');
+  } finally {
+    await mgr.stop({ clearSecrets: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

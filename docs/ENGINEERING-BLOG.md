@@ -1,14 +1,14 @@
-# Designing Agent Continue v5.6.0: From Fragile Browser Hacks to an OS-Persistent, Security-Unified AI Control Plane
+# Designing Agent Continue v5.9.0: 6-Layer Verification, Dual-Transport Hardening & OS-Persistent MCP Control
 
-**Language:** **English** · [简体中文](ENGINEERING-BLOG.zh-CN.md) · [Interactive Web Edition](https://1235357.github.io/agent-continue-blog.html) · [Project README](../README.md)
+**Language:** **English** · [简体中文](ENGINEERING-BLOG.zh-CN.md) · [Interactive Web Edition](https://1235357.github.io/agent-continue-blog.html) · [Project README](../README.md) · [L1–L6 Troubleshooting](TROUBLESHOOTING.md)
 
 ---
 
-Modern AI coding and research workflows stall on two deceptively boring problems: browser tabs fall asleep mid-task or prompt for confirmation, and local tool bridges silently break after a port collision, a Windows reboot, or an unguarded remote call. **Agent Continue v5.6.0** solves both halves together: an isolated Manifest V3 browser scheduler (**Product A**) paired with an OS-persistent, dual-transport Windows + OpenSSH MCP control bridge (**Product B**).
+Modern AI coding and research workflows stall on two deceptively boring problems: browser tabs fall asleep mid-task or prompt for confirmation, and local tool bridges silently break or report "Connected" falsely after a port collision, a Windows reboot, a Fake-IP proxy rule, or an unguarded remote call. **Agent Continue v5.9.0** solves both halves together: an isolated Manifest V3 browser scheduler (**Product A**) paired with an OS-persistent, 6-layer verifiable Windows + OpenSSH MCP control bridge (**Product B**).
 
-This post follows the **read-the-diagram-first, 5-stage progression** behind v5.6.0—showing **why naive scripts fail**, **how each failure motivated the production mechanism**, and **which exact runtime invariants and verification gates hold it together**.
+This post follows the **read-the-diagram-first, 5-stage progression** behind v5.9.0—showing **why naive scripts fail**, **how each failure motivated the production mechanism**, and **which exact runtime invariants and verification gates hold it together**.
 
-![Agent Continue v5.6.0 End-to-End Architecture & Unified Security Gate](figures/agent-continue-architecture.svg)
+![Agent Continue v5.9.0 End-to-End Architecture & Unified Security Gate](figures/agent-continue-architecture.svg)
 
 *Download or edit source: [Architecture SVG](figures/agent-continue-architecture.svg) · [Editable Draw.io XML](figures/agent-continue-architecture.drawio)*
 
@@ -28,7 +28,7 @@ This post follows the **read-the-diagram-first, 5-stage progression** behind v5.
 | **3** | **HTTP / OAuth Control Plane** | `bridge/streamable-http-server.mjs`, `bridge/oauth-server.mjs`, `bridge/extension-pairing.mjs` | Local-only `/ui`, `/api/*`, `/ext/*` (`isStrictlyLocalRequest`); `/mcp` + `/oauth/*` PKCE `S256` with 10-try PIN lockout | Exposed operator UI through reverse proxies or unauthenticated redirect hijacks |
 | **4** | **Unified MCP Security Gate** | `bridge/mcp-security.mjs` (`createSecurityGuard`, `evaluateToolCall`), `windows-full-mcp.mjs` (`startStdioServer`) | Hot-reloads `bridge-policy.json`; filters 8 `COMPUTER_USE_TOOLS` in `tools/list`; enforces `SENSITIVE_PATH_PATTERNS` on HTTP & `stdio` | Standalone OpenAI Tunnel `stdio` bypassing Kill Switch, CU toggle, or secret-path guards |
 | **5** | **DPAPI Secret & Audit Store** | `bridge/one-click-engine.mjs` (`protectAdminKeyAtRest`), `bridge/bridge-events.mjs` | Encrypts key via DPAPI `ProtectedData::Protect(..., CurrentUser)` -> `secrets/openai-admin-key.dpapi`; writes redacted `audit.jsonl` | Plaintext OpenAI Admin Key persistence and bearer/pair secrets leaking into logs |
-| **6** | **26-Tool Host & SSH Runtime** | `native/desktop-commander/windows-full-mcp.mjs` (`createWindowsFullMcpRuntime`) | 18 core/filesystem/shell/process/OpenSSH tools + 8 consent-gated Win32 UIA tools (`MAX_SESSIONS=32`, `STRIPPED_ENV_PATTERN`) | Unbounded child shells, leaked bridge tokens in child env, or public SSH exposure |
+| **6** | **26-Tool Host & SSH Runtime** | `native/desktop-commander/windows-full-mcp.mjs` (`createWindowsFullMcpRuntime`, `SERVER_VERSION = '5.9.0'`) | **18 core** (shell/process/filesystem/OpenSSH) + **8 toggleable** Win32 UIA Computer Use tools (`MAX_SESSIONS=32`) | Unbounded child shells, leaked bridge tokens in child env, or public SSH exposure |
 
 ```json
 // Shared HTTP + OpenAI Tunnel stdio policy contract (bridge-policy.json & mcp-stdio.env)
@@ -51,7 +51,7 @@ A prototype of an autonomous assistant harness is easy to wire up in an afternoo
 4. **Raw stdio servers skip HTTP middleware**: Guarding `/mcp` HTTP requests means nothing if `tunnel-client` spawns `windows-full-mcp.mjs` directly over stdin/stdout without reading `bridge-policy.json` or honoring Computer Use consent toggles.
 5. **Unbuffered tunnel failover drops active sessions**: Immediately killing a working backup Quick Tunnel the instant a named tunnel emits a startup event severs in-flight tool calls during route propagation.
 
-Each stage of Agent Continue v5.6.0 closes one of these failure modes cleanly.
+Each stage of Agent Continue v5.9.0 closes one of these failure modes cleanly (adding `L1–L6` layer isolation, `< 5s` live `/ext/self-test`, unknown `Mcp-Session-Id` `404` & OAuth DCR caps, and `198.18.0.0/15` TUN Fake-IP diagnostics).
 
 ---
 
@@ -91,7 +91,7 @@ Meanwhile, `onInstalled` (`reason === 'update'`) in [`background.js`](../backgro
 
 ## Stage 3: Dual Transport & `120s` Failover Stand-Down Cooldown
 
-![Agent Continue v5.6.0 Dual Transport, DPAPI Secrets & Failover Recovery](figures/agent-continue-transport-recovery.svg)
+![Agent Continue v5.9.0 Dual Transport, DPAPI Secrets & Failover Recovery](figures/agent-continue-transport-recovery.svg)
 
 *Download or edit source: [Transport & Recovery SVG](figures/agent-continue-transport-recovery.svg) · [Editable Draw.io XML](figures/agent-continue-transport-recovery.drawio)*
 
@@ -119,9 +119,9 @@ On the Cloudflare Workers Free-Plan transport path, [`bridge/worker-relay-client
 
 ## Stage 4: Stdio Security Parity (`mcp-security.mjs`) & Windows DPAPI Secrets
 
-Before v5.6.0, closing the local HTTP port or pausing the Bridge could still leave a standalone OpenAI Tunnel stdio child unguarded unless configured externally. v5.6.0 unifies both transports under [`bridge/mcp-security.mjs`](../bridge/mcp-security.mjs):
+By v5.6.0+, unifying HTTP and OpenAI Tunnel stdio eliminated standalone subprocess policy drift; **v5.9.0** extends that baseline across [`bridge/mcp-security.mjs`](../bridge/mcp-security.mjs) and [`bridge/streamable-http-server.mjs`](../bridge/streamable-http-server.mjs):
 
-- **Default Stdio Enforcement**: [`native/desktop-commander/windows-full-mcp.mjs`](../native/desktop-commander/windows-full-mcp.mjs) (`SERVER_VERSION = '5.6.0'`) imports `createSecurityGuard` and `annotateToolDefinition` from `../../bridge/mcp-security.mjs`. `createWindowsFullMcpRuntime()` keeps `enforceSecurity` opt-in (`false` by default) so `streamable-http-server.mjs` never double-audits HTTP calls, while `startStdioServer()` enables `enforceSecurity: runtimeOptions.enforceSecurity !== false` automatically.
+- **Default Stdio Enforcement & `404` Session Hygiene**: [`native/desktop-commander/windows-full-mcp.mjs`](../native/desktop-commander/windows-full-mcp.mjs) (`SERVER_VERSION = '5.9.0'`) imports `createSecurityGuard` and `annotateToolDefinition` from `../../bridge/mcp-security.mjs`. `createWindowsFullMcpRuntime()` keeps `enforceSecurity` opt-in (`false` by default) so `streamable-http-server.mjs` never double-audits HTTP calls, while `startStdioServer()` enables `enforceSecurity: runtimeOptions.enforceSecurity !== false` automatically. Meanwhile Streamable HTTP enforces a 2h idle TTL, 256-session cap, HTTP `404` on unknown/expired `Mcp-Session-Id`, max 64 OAuth DCR clients + per-minute DCR rate limits, and `< 5s` `POST /ext/self-test` & `POST /api/self-test` verification across `L1–L6`.
 - **Zero-Secret Env Handoff**: `resolveStdioSecurityPaths()` reads `AC_BRIDGE_POLICY_FILE` and `AC_BRIDGE_AUDIT_LOG` (written by `bridge/one-click-engine.mjs` into `mcp-stdio.env`, or resolved relative to `[\\/]app[\\/]native[\\/]desktop-commander$` if invoked standalone). Sensitive installer secrets (`OPENAI_ADMIN_KEY`, `CLOUDFLARED_TOKEN`, `RELAY_SECRET`, etc.) are stripped from child environments via `STRIPPED_ENV_PATTERN`.
 - **Unified Decision Gate**:
   1. `syncPolicyFromDisk()` hot-reloads `bridge-policy.json`; parse or lstat failures fail closed (`paused = true`, `computerUseEnabled = false`).
@@ -137,7 +137,7 @@ For OpenAI Admin Key storage during one-click setup, `protectAdminKeyAtRest()` a
 
 Release correctness is enforced mechanically before any archive or tag ships:
 
-- **Isolated Distribution Builds**: [`scripts/package.py`](../scripts/package.py) emits four distinct, allowlist-audited ZIP bundles—`agent-continue-5.6.0.zip` (full unpacked, excluding legacy `2.2.1.md` / `store-2.1.0-*.png` bloat), `agent-continue-5.6.0-cws-store.zip` (zero `nativeMessaging`, strict `self` CSP + `127.0.0.1:39140..39150` fallback), `agent-continue-5.6.0-firefox.zip` (Firefox 140.0+ MV3 manifest), and `agent-continue-windows-bridge.zip` (bundling `bridge/mcp-security.mjs`).
+- **Isolated Distribution Builds**: [`scripts/package.py`](../scripts/package.py) emits four distinct, allowlist-audited ZIP bundles—`agent-continue-5.9.0.zip` (full unpacked, excluding legacy bloat), `agent-continue-5.9.0-cws-store.zip` (zero `nativeMessaging`, strict `self` CSP + `127.0.0.1:39140..39150` fallback), `agent-continue-5.9.0-firefox.zip` (Firefox 140.0+ MV3 manifest), and `agent-continue-windows-bridge.zip` (bundling `bridge/mcp-security.mjs`), guarded by automated `scripts/check_version_parity.py` parity checks.
 - **Headed Chromium + Workflow Verification**: CI and local verification combine headed Playwright suites (`TEST_HEADED=1`), `npm run check`, `test_package.py`, `test_release_source.py`, and `test_windows_release_workflow.py` (which verifies `.github/workflows/release.yml` calls `prepareCompatibilityPayload()` before `npm run check` and `scripts/package.py` so tagged releases generate `SHA256SUMS` cleanly without `dist/` workspace pollution).
 
 ---

@@ -1,8 +1,8 @@
-# Multi-Assistant Connector & Browser Scheduler Hub (`v5.6.0`)
+# Multi-Assistant Connector & Browser Scheduler Hub (`v5.9.0`)
 
-Agent Continue (`v5.6.0`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot** while requiring **Node.js >= 22** on Windows Bridge and combining:
-1. An opt-in **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`) Hub** with **Standby Auto-Failover (with 120s recovery cooldown) & Dual-Active Zero-Quota Backups** (`cloudflare-worker`, `cloudflare-quick`, `tailscale-funnel`, `cloudflare-named`) in `connect.html` & `/ui`.
-2. **Runtime Optional-Host Browser Scheduler & Smart Auto-Allow Adapters (`v5.6.0`)** in the Chrome extension for existing **Google Gemini** (`https://gemini.google.com/app/...`) and **Anthropic Claude** (`https://claude.ai/chat/...`) conversations alongside `https://chatgpt.com/*` — while keeping install-time `host_permissions` strictly `["https://chatgpt.com/*"]` and Dot takeover delegation strictly isolated to `chatgpt.com/dots/*`.
+Agent Continue (`v5.9.0`) keeps **OpenAI Official Managed Tunnel** as the zero-URL default for **ChatGPT / Your Dot** while requiring **Node.js >= 22** on Windows Bridge and combining:
+1. An opt-in **Public HTTPS MCP + OAuth 2.1 (`PKCE S256`) Hub** with **`cloudflare-worker`** as the recommended Step 2 permanent onboarding default (plus **Standby Auto-Failover** with 120s recovery cooldown and dual-active backups in `connect.html` & `/ui`).
+2. **Runtime Optional-Host Browser Scheduler & Hardened Consent Adapters (`v5.9.0`)** in the extension for existing **Google Gemini** (`https://gemini.google.com/app/...`, paired Deny+Allow controls inside `<remy-confirmation-card*>` & `.gem-banner-container`) and **Anthropic Claude** (`https://claude.ai/chat/...`) alongside `https://chatgpt.com/*` — while keeping install-time `host_permissions` strictly `["https://chatgpt.com/*"]` and Dot takeover delegation strictly isolated to `chatgpt.com/dots/*`.
 
 ---
 
@@ -17,7 +17,7 @@ Agent Continue (`v5.6.0`) keeps **OpenAI Official Managed Tunnel** as the zero-U
 | **External Agent Workstations / Linux Servers** | Local Windows Bridge + `ssh_exec` / `research_ssh` or `https://.../mcp` | `~/.ssh/config` + GitHub + Bearer MCP | Agents running locally or on remote hosts can invoke your Windows tools via Bearer MCP or reach your Linux/GPU nodes through `ssh_exec` without exposing SSH to the internet. |
 
 > [!NOTE]
-> **Runtime Optional-Host Scheduler Scope (`v5.6.0`):** Install-time `host_permissions` remains strictly `["https://chatgpt.com/*"]` across all builds (`manifest.json`, `--windows-release`, `--windows-preview`, `--firefox`, `--cws-pure`). `https://gemini.google.com/*`, `https://claude.ai/*`, and loopback `http://127.0.0.1:39140/*`..`39150/*` live strictly in `optional_host_permissions`, granted only upon explicit user click and enforced fail-closed across scheduler probing, tab discovery, and content-script registration (`ac-optional-sites`). Windows Bridge requires **Node.js >= 22**.
+> **Runtime Optional-Host Scheduler Scope (`v5.9.0`):** Install-time `host_permissions` remains strictly `["https://chatgpt.com/*"]` across all builds (`manifest.json`, `--windows-release`, `--windows-preview`, `--firefox`, `--cws-pure`). `https://gemini.google.com/*`, `https://claude.ai/*`, and loopback `http://127.0.0.1:39140/*`..`39150/*` live strictly in `optional_host_permissions`, granted only upon explicit user click and enforced fail-closed across scheduler probing, tab discovery, and content-script registration (`ac-optional-sites`). Windows Bridge requires **Node.js >= 22**.
 
 ---
 
@@ -28,7 +28,7 @@ Public exposure is **disabled by default** — fresh installs stay on loopback (
 | Provider | URL Stability | Setup Requirements | Honest Tradeoff |
 | --- | --- | --- | --- |
 | **`cloudflare-worker`** *(Recommended Permanent URL)* | **Permanent** (`https://<worker>.workers.dev/mcp`, e.g. `Spartina-Technology/agent-continue-relay`) | Your Cloudflare Worker URL + shared `RELAY_SECRET` (>= 32 chars) | Zero custom domain purchase required; Free-tier Cloudflare Workers + SQLite Durable Objects (`WebSocket` Hibernation API) stays pinned across reboots via outbound `wss://<worker>/relay/connect` with auto-reconnect. Forces `Host`/`X-Forwarded-*`/`X-Agent-Continue-Relay: 1` headers so `/ui`, `/api/*`, and `/ext/*` stay isolated (`403`). Free plan is subject to Cloudflare daily request/duration quotas. |
-| **`cloudflare-quick`** *(Zero-Account Default)* | Ephemeral (`*.trycloudflare.com`) | Zero account, zero token; downloads SHA-256-verified `cloudflared v2026.12.0` automatically | **URL changes on every restart.** You must re-add the updated `https://.../mcp` URL in Gemini or Claude after a reboot or tunnel restart. |
+| **`cloudflare-quick`** *(Ephemeral Backup — Changes on Reboot)* | Ephemeral (`*.trycloudflare.com`) | Zero account, zero token; downloads SHA-256-verified `cloudflared v2026.12.0` automatically | **URL changes on every restart.** Use as automatic failover or quick testing; prefer **`cloudflare-worker`** for permanent Gemini/Claude connectors. |
 | **`cloudflare-named`** | **Permanent** custom HTTPS domain | Cloudflare Tunnel token + DNS hostname (e.g. `mcp.yourdomain.com`) | Token is saved to `%LOCALAPPDATA%\AgentContinueBridge\cloudflared-token.txt` with current-user ACL (`0o600` + `icacls`) and passed via `TUNNEL_TOKEN` env only (never CLI argv). Never saved in extension storage. |
 | **`tailscale-funnel`** | **Permanent** `https://<node>.ts.net` | Tailscale installed & signed in | Native Tailscale daemon TLS ingress with zero Cloudflare quotas. Disabling or revoking runs `tailscale funnel --https=443 off` (with reset fallback) so Funnel does not stay exposed. |
 

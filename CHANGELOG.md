@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.9.0] - 2026-12-10
+### Added, Hardened & Synchronized
+- **6-Layer (`L1–L6`) Health Model & Bounded End-to-End Self-Test (`bridge/`, `connect.*`, `popup.*`, `AgentContinueBridgeTray.ps1`)**:
+  - Added additive `layers` (`L2_device`, `L3_transport`, `L4_identity`, `L5_tools`, `L6_revocation`) across `/ext/status`, `/api/status`, and `/ext/logs` alongside client `L1_browser` checks; updated Local Bridge `/ui` and Windows Tray to require live transport readiness (`tunnelHealth.ready` or active `publicEndpoint`) before showing Green status.
+  - Added `< 5s` loopback-only `POST /ext/self-test` and `POST /api/self-test` verifying unauth `401`, live Streamable HTTP `initialize` -> `echo` (nonce) + `windows_status`, unknown `Mcp-Session-Id` `404`, optional public HTTPS OAuth discovery, revoked-token `401`, and non-destructive `423` pause gating.
+- **Protocol, Watchdog & Proxy Hardening (`bridge/streamable-http-server.mjs`, `bridge/oauth-server.mjs`, `bridge/windows-bridge-cli.mjs`, `bridge/public-endpoint.mjs`)**:
+  - Added 2h idle TTL + 256-session cap on Streamable HTTP sessions, HTTP `404` on unknown/expired non-empty `Mcp-Session-Id`, max 64 OAuth DCR clients + per-minute DCR rate limiting, cascading `/oauth/revoke`, multi-provider (`cloudflare-named`, `tailscale-funnel`, `cloudflare-quick`) boot/15m watchdog recovery, and `198.18.0.0/15` TUN Fake-IP / Cloudflare `429` / `Error 1033` guidance.
+- **Targeted Post-Reboot Recovery, Workers Default & Gemini Consent Guard (`connect.*`, `popup.*`, `content.js`, `_locales/zh_CN/messages.json`)**:
+  - Replaced blind Step 1 reinstall fallback with a targeted `/readyz` vs `/ext/status` `L2`/`L3`/`L4` recovery ladder; reframed Step 2 around channel selection (`cloudflare-worker` default with 32-char secret generator, live L4 OAuth connected count, CLI presets, and symmetric EN/ZH maintenance prompts); fixed `popup.js` false-Degraded badge for active HTTPS relays; upgraded `content.js` consent recognition (`remy-confirmation-card*`, `gem-banner` containers, paired Deny+Allow verification) and completed Simplified Chinese translations.
+- **Documentation, Troubleshooting, Agent Skill & Automated Parity (`docs/`, `skills/agent-continue-local-ops/`, `scripts/check_version_parity.py`, `.github/`)**:
+  - Synchronized `5.9.0` across runtime, installer (`Install-WindowsBridge.ps1`, `release-manager.mjs`, `windows-full-mcp.mjs` + identical `native/bootstrap/payload/` copy), docs, Draw.io architecture figures, hero SVGs, public GitHub Pages site, and automated CI parity checks (`check_version_parity.py`).
+
 ## [5.8.1] - 2026-12-10
 ### Fixed & Improved
 - **Scoped Automatic-Poll Transport Retries (`devices.js`, `setup.js`)**: Opt-in single `350ms` transport retry (`retryTransportOnce: automatic`) now runs strictly on automatic background polls and read-only setup diagnostics, keeping manual status button clicks single-attempt per host.

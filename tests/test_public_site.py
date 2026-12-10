@@ -88,6 +88,9 @@ class PublicSiteTests(unittest.TestCase):
         self.assertIn("privacy.html", links)
         self.assertIn("Agent Continue", source)
         self.assertIn("Zhentong Ye", source)
+        self.assertIn("OPEN-SOURCE BRIDGE · V5.9.0", source)
+        self.assertIn("L1–L6", source)
+        self.assertIn("18 Core + 8 Toggleable Computer Use", source)
         privacy_links = {attrs.get("href") for tag, attrs in
                          Page(self.pages["privacy.html"]).elements if tag == "a"}
         self.assertIn("index.html", privacy_links)

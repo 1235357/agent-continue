@@ -1,0 +1,30 @@
+# Agent Continue Documentation Index (`v5.9.0`)
+
+This index separates **current user & operator guides** from **historical engineering design archives**.
+
+---
+
+## 1. Active `v5.9.0` User & Operator Guides
+
+| Guide | Purpose |
+| :--- | :--- |
+| [`../README.md`](../README.md) · [`../README.zh-CN.md`](../README.zh-CN.md) | Dual-product overview (Browser Scheduler + Windows MCP Bridge), `18 Core + 8 CU = 26 Tools`, quick start, and local agent install prompt |
+| [`../LOAD-UNPACKED.md`](../LOAD-UNPACKED.md) | Installing unpacked Chrome / Edge builds and Firefox 140.0+ (`switch-manifest.mjs`) |
+| [`ASSISTANTS.md`](ASSISTANTS.md) | Connecting **ChatGPT / Your Dot**, **Google Gemini**, **Anthropic Claude**, and CLI/IDE hosts (`mcpServers`), plus Workers/Funnel tradeoffs & `198.18.0.0/15` diagnostics |
+| [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) | 6-layer (`L1`–`L6`) fault isolation, `/ext/self-test`, `401/403/404/409/423/429/1033` repair matrix, Fake-IP & VPN split-tunnel guidance |
+| [`../bridge/README.md`](../bridge/README.md) | Standalone Windows Bridge setup, Streamable HTTP + OAuth 2.1, and `windows-bridge-cli.mjs` commands |
+| [`../skills/agent-continue-local-ops/SKILL.md`](../skills/agent-continue-local-ops/SKILL.md) | Reusable Agent Skill for operating cleanly inside user-approved Windows + SSH bridge boundaries |
+| [`ENGINEERING-BLOG.md`](ENGINEERING-BLOG.md) · [`ENGINEERING-BLOG.zh-CN.md`](ENGINEERING-BLOG.zh-CN.md) | 5-stage architectural deep dive + editable [Draw.io architecture](figures/agent-continue-architecture.drawio) & [transport recovery](figures/agent-continue-transport-recovery.drawio) sources |
+| [`../PRIVACY.md`](../PRIVACY.md) · [`../SECURITY.md`](../SECURITY.md) | Data handling, `schema 7` disclosures, `mcp-security.mjs` path/shell guards, Kill Switch, and vulnerability reporting |
+| [`STORE-LISTING.en.md`](STORE-LISTING.en.md) · [`CWS-PURE-LISTING.en.md`](CWS-PURE-LISTING.en.md) | Chrome Web Store review copy & single-purpose permission justifications |
+| [`COMPOSER-PRIORITY.md`](COMPOSER-PRIORITY.md) · [`FILE_FORMATS.md`](FILE_FORMATS.md) · [`ROADMAP.md`](ROADMAP.md) | Prepared-text submission rules, offline PDF.js/DOCX limits, and current `v5.9.0` capabilities |
+
+---
+
+## 2. Architecture, Acceptance & Historical Design Archive
+
+These files document specific design milestones, incident postmortems, and Windows acceptance boundaries for contributors and reviewers:
+
+- **Security & Runtime Specs:** `WINDOWS-DIRECT-TUNNEL-SSH-ARCHITECTURE.md`, `WINDOWS-TUNNEL-SSH-SECURITY.md`, `PERFORMANCE-ENGINE-OPTIMIZATION.md`, `SCHEDULER-QUEUE-LOGIC.md`
+- **Acceptance & Packaging Verification:** `RUNTIME-ACCEPTANCE.md`, `WINDOWS-PREVIEW-START.md`, `WINDOWS-PREVIEW-PRIVACY.md`, `WINDOWS-ADMIN-CONTROL-COMPLETION-DESIGN.md`, `INSTALL-DESIGN.md`, `INSTALL-IMPLEMENTATION.md`, `DEVELOPMENT-SETUP.md`, `DEVELOPMENT-HANDOFF.md`
+- **Historical Versioned Milestones (Retained for Audit Provenance):** `DESIGN-v3.1.0-*` through `DESIGN-v5.0.0-*`, `TUNNEL-BRINGUP-CASE-STUDY.md`, `WINDOWS-RECOVERY-20261117.md`, `CONTINUATION-20261116.md`, `incidents/`, `receipts/`, `reviews/`, `plans/`

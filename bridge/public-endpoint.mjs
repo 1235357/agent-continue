@@ -81,6 +81,17 @@ export async function ensureCloudflared(options = {}) {
   }
 }
 
+function diagnoseCloudflaredFailure(rawOutput, fallbackCode) {
+  const text = String(rawOutput || '');
+  if (/\b198\.1[89]\.\d{1,3}\.\d{1,3}\b|fake[-_\s]?ip/i.test(text)) {
+    return 'cloudflared_tun_fake_ip: Cloudflare tunnel blocked by VPN/proxy TUN Fake-IP route (198.18.0.0/15). Exclude *.trycloudflare.com and *.cfargotunnel.com from TUN Fake-IP routing or switch to Cloudflare Worker Relay.';
+  }
+  if (/\b(?:429|1033)\b|error\s*1033|too\s+many\s+requests|rate\s*limit/i.test(text)) {
+    return 'cloudflared_rate_limited: Cloudflare Quick Tunnel returned HTTP 429 or Error 1033. Switch to persistent Cloudflare Worker Relay or Named Tunnel, or wait before retrying.';
+  }
+  return fallbackCode;
+}
+
 function createEmptyBackupState() {
   return {
     enabled: false,
@@ -293,16 +304,21 @@ export function createPublicEndpointManager(options = {}) {
 
     const url = await new Promise((resolve, reject) => {
       let settled = false;
+      let recentOutput = '';
+      const appendOutput = chunk => {
+        recentOutput = (recentOutput + chunk.toString('utf8')).slice(-4096);
+      };
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
         clearIfSameChild(proc);
         try { proc.kill(); } catch { /* ignore */ }
-        reject(new Error('cloudflared_quick_tunnel_timeout'));
+        reject(new Error(diagnoseCloudflaredFailure(recentOutput, 'cloudflared_quick_tunnel_timeout')));
       }, quickTunnelTimeoutMs);
       timer.unref?.();
 
       const inspect = chunk => {
+        appendOutput(chunk);
         if (settled) return;
         const found = parseQuickTunnelUrl(chunk.toString('utf8'));
         if (found) {
@@ -317,7 +333,7 @@ export function createPublicEndpointManager(options = {}) {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          reject(new Error(`cloudflared_exited:${code}`));
+          reject(new Error(diagnoseCloudflaredFailure(recentOutput, `cloudflared_exited:${code}`)));
         }
       });
     });
@@ -463,6 +479,13 @@ export function createPublicEndpointManager(options = {}) {
     });
     setChild(proc);
 
+    let recentNamedOutput = '';
+    const recordNamedOutput = chunk => {
+      recentNamedOutput = (recentNamedOutput + chunk.toString('utf8')).slice(-4096);
+    };
+    proc.stdout?.on('data', recordNamedOutput);
+    proc.stderr?.on('data', recordNamedOutput);
+
     const url = `https://${cleanHost}`;
     onStart(url, cleanHost);
 
@@ -471,7 +494,8 @@ export function createPublicEndpointManager(options = {}) {
       clearIfSameChild(proc);
       const nextCrash = crashCount + 1;
       const nextDelay = Math.min(maxBackoffMs, Math.round(backoffMs * 1.8));
-      onExit(code, backoffMs, nextDelay, nextCrash, t => setTimer(t));
+      const diagError = diagnoseCloudflaredFailure(recentNamedOutput, `cloudflared_exited:${code}`);
+      onExit(diagError, backoffMs, nextDelay, nextCrash, t => setTimer(t));
     });
   }
 

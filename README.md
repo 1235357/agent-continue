@@ -9,10 +9,12 @@
 <br/>
 
 [![GitHub Release](https://img.shields.io/github/v/release/Spartina-Technology/agent-continue?style=flat-square&logo=github&color=002FA7)](https://github.com/Spartina-Technology/agent-continue/releases/latest)
+[![Version 5.9.0](https://img.shields.io/badge/Version-v5.9.0-002FA7?style=flat-square)](https://github.com/Spartina-Technology/agent-continue/releases/tag/v5.9.0)
 [![Extension CI](https://img.shields.io/github/actions/workflow/status/Spartina-Technology/agent-continue/test.yml?branch=main&style=flat-square&logo=githubactions&label=CI&color=0a0a0a)](https://github.com/Spartina-Technology/agent-continue/actions/workflows/test.yml)
-[![Chrome Web Store](https://img.shields.io/badge/Chrome_Web_Store-Manifest_V3_Pure-002FA7?style=flat-square&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)
+[![Chrome · Edge · Firefox](https://img.shields.io/badge/Browsers-Chrome_%C2%B7_Edge_%C2%B7_Firefox-002FA7?style=flat-square&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)
+[![Channels](https://img.shields.io/badge/AI_Channels-ChatGPT_%C2%B7_Gemini_%C2%B7_Claude_%C2%B7_CLI-047857?style=flat-square)](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md)
 [![MCP 2025-11-25](https://img.shields.io/badge/MCP-2025--11--25_Streamable_HTTP-0a0a0a?style=flat-square)](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/README.md)
-[![OpenAI Tunnel](https://img.shields.io/badge/OpenAI_Tunnel-v0.0.22_Auto--Managed-002FA7?style=flat-square)](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/README.md)
+[![OpenAI Tunnel](https://img.shields.io/badge/OpenAI_Tunnel-v0.0.22_Official-002FA7?style=flat-square)](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/README.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-525252?style=flat-square)](LICENSE)
 
 <p>
@@ -21,12 +23,13 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.8.1)</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md">Engineering Blog</a> ·
-  <a href="https://1235357.github.io/agent-continue-blog.html">Interactive Web Blog</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">Draw.io Diagrams</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.9.0)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/README.md">Docs Index</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/TROUBLESHOOTING.md">L1–L6 Troubleshooting</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md">Assistants Guide</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/README.md">Windows Bridge</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md">Engineering Blog</a> ·
+  <a href="https://1235357.github.io/agent-continue-blog.html">Web Showcase</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/skills/agent-continue-local-ops/SKILL.md">Agent Skill</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/PRIVACY.md">Privacy</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/SECURITY.md">Security</a>
@@ -37,9 +40,26 @@
 ---
 
 > [!TIP]
-> **v5.8.1 — Scoped Automatic-Poll Retries, Local Console Dark-Mode Scrollbar Fix, Bauhaus Hero Parity & 晴纸 Refinement:**
-> **v5.8.1** completes automatic-poll `retryTransportOnce` coverage on device diagnostics (`devices.js`, `setup.js`) while preserving strict single-attempt manual probes, locks the light-only Local Bridge Console `color-scheme: light` against OS dark-mode scrollbars, unifies `hero-dark.svg` onto the 4-square Bauhaus emblem, refines layered card shadows, balanced headings, and the docked full-tab sidebar across the **晴纸 (Clear Paper)** surfaces, and links the engineering blog pages on the public site — building on **v5.8.0** (boot SHA sync, popover guard hardening, and 350ms startup retries), **v5.7.0** (UI unification + `reconcileTunnelProcesses()`), and **v5.6.0** (OpenAI Tunnel stdio security parity via `bridge/mcp-security.mjs` + `windows-full-mcp.mjs`, `--cws-pure` loopback fallback `39140..39150`, DPAPI Admin Key protection, and Firefox MV3 packaging).
-> Built on **v5.5.0** smart readiness auto-open (linked with [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html)), **v5.4.0** loopback port negotiation via `bridge-port.json` + [`bridge-origin.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge-origin.mjs) + keyless unpacked pairing + [`scripts/switch-manifest.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/scripts/switch-manifest.mjs) + [`LOAD-UNPACKED.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/LOAD-UNPACKED.md), **v5.3.0** Studio UI, and **v5.2.0** sanitized diagnostics.
+> **v5.9.0 — 6-Layer Diagnostic Model (`L1–L6`), Bounded Self-Test (`/ext/self-test`), Protocol Hardening & Ecosystem Synthesis:**
+> **v5.9.0** introduces an additive `L1–L6` health matrix across `/ext/status`, `/api/status`, `connect.html`, and the Windows Tray (eliminating false-green tunnel states), a `< 5s` live **Bounded Self-Test** (`echo` + `windows_status` + `401`/`404`/`423` gate checks), a targeted post-reboot recovery ladder, `cloudflare-worker` as the recommended permanent Step 2 onboarding default, unknown `Mcp-Session-Id` `404` & session/OAuth DCR caps, `198.18.0.0/15` TUN Fake-IP diagnostics, upgraded Gemini (`gem-banner` / paired-control) consent protection, [`docs/TROUBLESHOOTING.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/TROUBLESHOOTING.md), and [`skills/agent-continue-local-ops/SKILL.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/skills/agent-continue-local-ops/SKILL.md) — building cleanly on **v5.8.1** through **v5.4.0** (`bridge-port.json` `39140..39150` discovery, DPAPI at-rest key storage, OpenAI Tunnel `stdio` security parity, and Clear Paper UI).
+
+<details>
+<summary><strong>Paste to Your Local Agent to Install &amp; Verify (`v5.9.0` · Zero Secrets)</strong></summary>
+
+Paste this prompt into a local IDE / CLI coding agent (Codex CLI, Claude Code, Cursor, or Antigravity) to verify your machine without touching private browser cookies or API keys:
+
+```text
+Install and verify Agent Continue v5.9.0 Windows Bridge cleanly without modifying my VPN adapters, browser logins, or secret files:
+1. Check prerequisites: verify Node.js >= 22, PowerShell, and ssh.exe (`ssh -V`).
+2. Install or update the non-admin loopback bridge:
+   irm https://github.com/Spartina-Technology/agent-continue/releases/latest/download/install-bridge.ps1 | iex
+3. Discover the bound loopback port (`%LOCALAPPDATA%\AgentContinueBridge\bridge-port.json`, range 127.0.0.1:39140..39150) and run read-only checks:
+   - Invoke-RestMethod http://127.0.0.1:<port>/readyz
+   - node "%LOCALAPPDATA%\AgentContinueBridge\app\bridge\windows-bridge-cli.mjs" status
+4. Summarize the L2 (Daemon/Watchdog), L3 (Tunnel/Relay), L4 (Identity), L5 (18 Core + 8 Toggleable CU = 26 Tools), and L6 (Kill Switch) state without printing any secret tokens.
+```
+
+</details>
 
 ---
 
@@ -65,7 +85,7 @@
 ## Dual-Product Architecture
 
 <p align="center">
-  <img src="docs/figures/agent-continue-architecture.svg" alt="Agent Continue v5.6.0 — End-to-End Architecture & Unified Security Gate" width="100%"/>
+  <img src="docs/figures/agent-continue-architecture.svg" alt="Agent Continue v5.9.0 — End-to-End Architecture & Unified Security Gate" width="100%"/>
 </p>
 
 <p align="center">
@@ -77,18 +97,35 @@
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-transport-recovery.drawio">Recovery Draw.io XML</a>
 </p>
 
+### Official Protocol & Light-Asset Boundary
+
+Agent Continue deliberately builds strictly on **standard official protocols and lightweight open assets** — zero proprietary reverse-engineered relay binaries, zero forced admin installers, and zero signing lock-in:
+- **Browser Extension (Product A):** Pure Manifest V3 (`--cws-pure` zero `nativeMessaging`, strict `'self'` CSP, install-time access restricted to `chatgpt.com/*`, with optional user-clicked loopback `127.0.0.1:39140..39150` + optional Gemini/Claude scheduler hosts). Runs across **Chrome, Edge, and Firefox (140.0+)**.
+- **Official Transport Standards (Product B):** Pinned `openai/tunnel-client v0.0.22` (SHA-256 verified) for ChatGPT / Dot, plus standard **MCP `2025-11-25` Streamable HTTP** and **OAuth 2.1 + PKCE (`S256`)** over Cloudflare Workers (`cloudflare-worker` permanent relay), Named Tunnels, Tailscale Funnel, or local loopback for Gemini, Claude, and CLI/IDE agents.
+
+### 6-Layer Verification Architecture (`L1–L6`)
+
+| Layer | Boundary | Live Probe & Self-Test Guarantee |
+| :---: | :--- | :--- |
+| **`L1`** | **Browser & Extensions** | Checks optional loopback host permissions, browser pairing token, and `content.js` Gemini/Claude consent card detection (`connect.js` / `popup.js`). |
+| **`L2`** | **Windows Daemon & Watchdog** | Non-admin `AtLogOn` Scheduled Task + `bridge-port.json` (`127.0.0.1:39140..39150`) PID liveness check. |
+| **`L3`** | **Transport & Tunnel Plane** | Verifies live OpenAI Tunnel readiness (`tunnelHealth.ready`) or active HTTPS Workers/Funnel relay before reporting Green; surfaces `198.18.0.0/15` Fake-IP / `429` / `1033` diagnostics. |
+| **`L4`** | **Identity, Pairing & OAuth 2.1** | Counts paired browsers, DPAPI OpenAI key state, OAuth DCR clients (`<= 64` cap, rate-limited), PKCE `S256` tokens, and PIN lockout. |
+| **`L5`** | **26-Tool Streamable HTTP + Stdio** | `POST /ext/self-test` executes bounded `initialize` -> `echo` (nonce) + `windows_status` round-trip, unauth `401`, and expired/unknown `Mcp-Session-Id` `404` checks. |
+| **`L6`** | **Kill Switch & Fail-Closed Audit** | Physical Tray / `/ui` Pause verified against `423 BRIDGE_PAUSED` without bypassing an already-paused state; cascades `/api/revoke-all` & writes redacted `audit.jsonl`. |
+
 ### Choose Your Distribution
 
 | Capability | Product A · Chrome Web Store Pure | Product B · Standalone Windows Bridge | GitHub Full Edition |
 | --- | :---: | :---: | :---: |
-| **Target Package** | `agent-continue-5.6.0-cws-store.zip` / `agent-continue-5.6.0-firefox.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.6.0.zip` |
+| **Target Package** | `agent-continue-5.9.0-cws-store.zip` / `agent-continue-5.9.0-firefox.zip` | `agent-continue-windows-bridge.zip` / `install-bridge.ps1` | `agent-continue-5.9.0.zip` |
 | **ChatGPT, Your Dot & Optional Gemini/Claude Scheduler** | ✅ | — *(OS Daemon)* | ✅ |
 | **Local PDF / DOCX / Markdown / HTML Import** | ✅ | — | ✅ |
 | **`nativeMessaging` Permission** | ❌ Zero *(CWS Pure)* | ❌ Zero *(No Browser Needed)* | Optional |
 | **Default OpenAI Official Tunnel (`v0.0.22`)** | — | ✅ Auto-Installed & Watched | ✅ Supported |
-| **1-Click Env + Binary + 26-Tool MCP + Doctor** | — | ✅ Unified Single Button | ✅ Integrated Hero |
+| **6-Layer `L1–L6` + Bounded `/ext/self-test`** | — | ✅ Verified Green Only When Live | ✅ Integrated in `connect.html` |
 | **Survives PC Reboot Without Chrome Open** | — | ✅ Windows Task Scheduler | via Bridge / Startup |
-| **Personal ChatGPT Direct OAuth 2.1 (`S256`)** | — | ✅ Tailscale / Cloudflare | — |
+| **Gemini / Claude / Personal ChatGPT (`PKCE S256`)** | — | ✅ Workers / Named / Tailscale | — |
 | **Physical Kill Switch & Audit Log** | — | ✅ System Tray + `/ui` | via Bridge |
 
 ---
@@ -99,12 +136,12 @@
 
 Open **Agent Continue** in Chrome or Edge (fresh installs open [`connect.html`](https://github.com/Spartina-Technology/agent-continue/blob/main/connect.html) automatically; or click **Connect this computer** in the popup):
 
-1. **Copy & Wake Local Connector** — click **Copy Install Command** (grants optional local `http://127.0.0.1:39140..39150` permissions), then press <kbd>Win</kbd>+<kbd>R</kbd> → <kbd>Ctrl</kbd>+<kbd>V</kbd> → <kbd>Enter</kbd>. Zero Git, zero UAC admin prompt, auto-pairs back to the browser tab.
-2. **Paste Your Own OpenAI API Key** — paste your OpenAI **Admin Key** (`sk-admin-...`) to auto-create the tunnel, install `tunnel-client v0.0.22`, configure the 26-tool Windows/SSH/Computer Use MCP, register Windows Task Scheduler persistence, and run official `doctor` in one click *(a regular Project Key reveals an optional Tunnel ID field on demand; your key is never stored in extension storage)*.
-3. **Connect Your AI Assistant** — stay on **ChatGPT / Dot** (`Open ChatGPT Connector Settings` → `Developer mode` → `Create` → `Tunnel`), or switch to **Google Gemini** (`Connectors` → `+ Custom` → `Connect to an MCP server`, leave Additional settings empty, enter Operator PIN), **Anthropic Claude**, or **DeepSeek · Kimi · GLM · MiniMax** (CLI/API/agent `mcpServers` Bearer config; consumer web chats do not universally expose custom remote MCP dialogs). See [`docs/ASSISTANTS.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md).
+1. **Copy & Wake Local Connector** — click **Copy Install Command** (grants optional local `http://127.0.0.1:39140..39150` permissions), then press <kbd>Win</kbd>+<kbd>R</kbd> → <kbd>Ctrl</kbd>+<kbd>V</kbd> → <kbd>Enter</kbd>. Zero Git, zero UAC admin prompt, auto-pairs back to the browser tab with a targeted `L1–L6` recovery ladder if a layer needs attention.
+2. **Choose & Activate Your AI Channel (`Step 02`)** — pick **ChatGPT / Your Dot** (paste your OpenAI Admin Key `sk-admin-...` to install `tunnel-client v0.0.22` + `doctor`), **Google Gemini / Claude** (`cloudflare-worker` permanent HTTPS relay + OAuth 2.1 `PKCE S256` + live L4 connected client count), or **Local CLI / IDE** (copy `claude mcp add` / Cursor / VS Code config) — switching channels never triggers false `"Needs OpenAI Key"` warnings.
+3. **Connect & Run Bounded Self-Test** — complete pairing/authorization, then click **Run Bounded Self-Test (L5 & L6)** in [`connect.html`](https://github.com/Spartina-Technology/agent-continue/blob/main/connect.html) (`POST /ext/self-test`) to prove live `echo` + `windows_status`, unauth `401`, invalid session `404`, and `423` Kill Switch gating cleanly. See [`docs/ASSISTANTS.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md) and [`docs/TROUBLESHOOTING.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/TROUBLESHOOTING.md).
 
 ### 1. Install the Scheduler Extension (Chrome / Edge / Firefox)
-- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download the unified developer Load Unpacked package `agent-continue-5.6.0.zip` (or pre-built `agent-continue-5.6.0-firefox.zip` for Firefox 140.0+) from **[GitHub Releases](https://github.com/Spartina-Technology/agent-continue/releases/latest)** — GitHub Releases ships `agent-continue-5.6.0.zip`, `agent-continue-5.6.0-cws-store.zip`, `agent-continue-5.6.0-firefox.zip`, and the Windows Bridge assets (`agent-continue-windows-bridge.zip`, `install-bridge.ps1`, `SHA256SUMS`). Follow [`LOAD-UNPACKED.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/LOAD-UNPACKED.md).
+- Install directly from the **[Chrome Web Store](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)**, or download the unified developer Load Unpacked package `agent-continue-5.9.0.zip` (or pre-built `agent-continue-5.9.0-firefox.zip` for Firefox 140.0+ `about:debugging`) from **[GitHub Releases](https://github.com/Spartina-Technology/agent-continue/releases/latest)** — GitHub Releases ships `agent-continue-5.9.0.zip`, `agent-continue-5.9.0-cws-store.zip`, `agent-continue-5.9.0-firefox.zip`, and the Windows Bridge assets (`agent-continue-windows-bridge.zip`, `install-bridge.ps1`, `SHA256SUMS`). Follow [`LOAD-UNPACKED.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/LOAD-UNPACKED.md).
 - Open any ChatGPT or Your Dot tab on `chatgpt.com` (or click **Grant Gemini / Claude access** in the extension to bind existing `/app/<id>` or `/chat/<id>` conversations), enter a prompt (or import local PDF/DOCX/MD), bind the target, and start. Pause anytime with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Y</kbd>.
 
 ### 2. Zero-Git One-Command Windows + OpenSSH MCP Bridge (OpenAI Official Default)
@@ -131,15 +168,15 @@ What happens automatically in **~4 seconds**:
 
 ---
 
-## Built-In 26-Tool Windows + OpenSSH + Computer Use MCP Engine
+## Built-In 26-Tool Surface (`18 Core + 8 Toggleable Computer Use`)
 
-| Category | Tools | Highlights |
-| --- | --- | --- |
-| **PowerShell & Status** | `echo`, `windows_status`, `windows_powershell` | UTF-8 multiline-safe PowerShell execution (up to 3600s timeout), full current-user environment. |
-| **Interactive Processes** | `start_process`, `interact_with_process`, `read_process_output`, `list_processes`, `kill_process` | Long-running REPLs, builds, training scripts, and live terminal sessions across turns. |
-| **Full Filesystem** | `read_file`, `write_file`, `edit_file`, `create_directory`, `list_directory`, `move_file`, `stat_file`, `search_files` | Cross-drive file management with built-in sensitive path guard & optional workspace allowlist. |
-| **Desktop Computer Use (Consent-Gated)** | `desktop_screenshot`, `desktop_list_windows`, `desktop_focus_window`, `desktop_ui_tree`, `desktop_mouse`, `desktop_keyboard`, `desktop_clipboard`, `desktop_browser_open` | Current logged-in desktop screenshots (MCP `ImageContent`), UIA accessibility tree with password redaction, Win32 `SendInput`, clipboard, and authenticated local browser opening (`http`/`https` only). Toggleable live via `connect.html` + `bridge-policy.json`. |
-| **OpenSSH Jump-Host** | `ssh_exec`, `research_ssh` | Connects cleanly from your local Windows PC to remote Linux/GPU clusters via `~/.ssh/config` without exposing servers to the public internet. |
+| Category | Scope | Exact Tools | Highlights |
+| --- | :---: | --- | --- |
+| **PowerShell & Status** | Core (3) | `echo`, `windows_status`, `windows_powershell` | UTF-8 multiline-safe PowerShell execution (up to 3600s timeout), full current-user environment. |
+| **Interactive Processes** | Core (5) | `start_process`, `interact_with_process`, `read_process_output`, `list_processes`, `kill_process` | Long-running REPLs, builds, training scripts, and live terminal sessions across turns. |
+| **Full Filesystem** | Core (8) | `read_file`, `write_file`, `edit_file`, `create_directory`, `list_directory`, `move_file`, `stat_file`, `search_files` | Cross-drive file management with built-in sensitive path guard & optional workspace allowlist. |
+| **OpenSSH Jump-Host** | Core (2) | `ssh_exec`, `research_ssh` | Connects cleanly from your local Windows PC to remote Linux/GPU clusters via `~/.ssh/config` without exposing servers to the public internet. |
+| **Desktop Computer Use** | **Toggleable (8)** | `desktop_screenshot`, `desktop_list_windows`, `desktop_focus_window`, `desktop_ui_tree`, `desktop_mouse`, `desktop_keyboard`, `desktop_clipboard`, `desktop_browser_open` | Current logged-in desktop screenshots (MCP `ImageContent`), UIA accessibility tree with password redaction, Win32 `SendInput`, clipboard, and authenticated local browser opening (`http`/`https` only). Toggleable live in `connect.html`, `/ui`, & `bridge-policy.json`. |
 
 > [!CAUTION]
 > **Once connected and authorized, a conversation can read/write files, execute shell commands and manage processes across the selected Windows account, not just the installation folder. This is not a sandbox.**
@@ -151,8 +188,9 @@ What happens automatically in **~4 seconds**:
 
 | Topic | Document |
 | --- | --- |
+| **Documentation Index & `L1–L6` Troubleshooting** | [`docs/README.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/README.md) · [`docs/TROUBLESHOOTING.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/TROUBLESHOOTING.md) · [`skills/agent-continue-local-ops/SKILL.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/skills/agent-continue-local-ops/SKILL.md) |
 | **5-Stage Engineering Deep-Dive (EN / 中文)** | [`docs/ENGINEERING-BLOG.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md) · [`docs/ENGINEERING-BLOG.zh-CN.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.zh-CN.md) · [`1235357.github.io/agent-continue-blog.html`](https://1235357.github.io/agent-continue-blog.html) |
-| **Editable Kunling 2-Panel Diagrams (Draw.io)** | [`agent-continue-architecture.drawio`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio) · [`agent-continue-transport-recovery.drawio`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-transport-recovery.drawio) |
+| **Editable Architecture Diagrams (Draw.io)** | [`agent-continue-architecture.drawio`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio) · [`agent-continue-transport-recovery.drawio`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-transport-recovery.drawio) |
 | **Multi-Assistant Connector Hub (Gemini · Claude · CLI)** | [`docs/ASSISTANTS.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md) |
 | **Standalone Windows Bridge & OAuth 2.1** | [`bridge/README.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/README.md) |
 | **Observer Reliability & Telemetry (v3.4.3 / v3.6.5)** | [`DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/DESIGN-v3.4.3-OBSERVER-AND-TELEMETRY.md) |
@@ -224,7 +262,7 @@ Generates `agent-continue-windows-private-chatgpt.zip` containing `.codex-plugin
 | Optional `power` | Prevent system idle sleep when explicitly enabled |
 | Optional `nativeMessaging` *(GitHub Full Edition only; stripped from CWS Pure)* | Contact the separately installed local bridge for bounded status and lifecycle controls |
 
-- **Release & Version Boundaries**: Source version, GitHub Releases, package version (`5.6.0`), Chrome Web Store review, and installed browser extension versions are tracked separately. The historical v2.2.1 release remains scheduler-only with historical schema 3 diagnostics; current builds use **schema 7**.
+- **Release & Version Boundaries**: Source version, GitHub Releases, package version (`5.9.0`), Chrome Web Store review, and installed browser extension versions are tracked separately. The historical v2.2.1 release remains scheduler-only with historical schema 3 diagnostics; current builds use **schema 7**.
 - **Diagnostic Exports (`schema 7`)**: Manual JSON exports omit prompts, chat text, paths, keys, and raw exceptions, using relative millisecond timings by default (`Include exact timestamps` is opt-in only on the support page). A `timing-probe` diagnostic can retain `kind`, `status`, numeric `durationMs` / `firstMs`, and boolean `hidden`, `ok`, and `allowed` values. Exporting never uploads data automatically.
 - **Windows Telemetry & Records**: Pinned Desktop Commander dependencies disable upstream telemetry via `telemetryEnabled: false` and `DESKTOP_COMMANDER_DISABLE_TELEMETRY=1`. Review full data handling boundaries in [`PRIVACY.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/PRIVACY.md), [`VALIDATION.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/VALIDATION.md), and [`RUNTIME-ACCEPTANCE.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/RUNTIME-ACCEPTANCE.md).
 

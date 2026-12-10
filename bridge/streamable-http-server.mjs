@@ -18,7 +18,9 @@ import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing, writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, discoverOfficialProfiles, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '5.8.1';
+const BRIDGE_VERSION = '5.9.0';
+const SESSION_IDLE_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_MCP_SESSIONS = 256;
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
@@ -97,22 +99,24 @@ function isAllowedLocalUiOrigin(originHeader, boundPort) {
 function buildDotMaintenancePrompt(mcpUrl, locale = 'en') {
   if (locale === 'zh_CN' || locale === 'zh') {
     return [
-      '请立即检查并维持这台 Windows 电脑上的 Agent Continue Windows Bridge 26 工具连接（PowerShell + OpenSSH + Computer Use）：',
+      '请立即检查并维持这台 Windows 电脑上的 Agent Continue Windows Bridge 26 工具连接（18 核心工具 + 8 可开关桌面 Computer Use，含 PowerShell + OpenSSH）：',
       '1. 先调用 `windows_status` 确认主机名、当前登录 Windows 用户名及 PowerShell 可用状态。',
       '2. 调用 `windows_powershell` 执行 `$PSVersionTable.PSVersion; Get-Location` 与 `Get-Command ssh`，验证 PowerShell 全权限执行与 OpenSSH 跳板能力（后续可使用 `ssh_exec` / `research_ssh` 连接远程 Linux 服务器）。',
-      '3. 若桌面 Computer Use 已开启，可在当前登录桌面中按需调用 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open` 完成可视化协同操作。',
-      '4. 若工具调用遇到连接或 409 初始化门控异常：使用官方 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程，严禁覆盖现有 profile、改动企业/校园网 VPN 路由或 SSH 跳板配置、或绕过暂停开关；更新工具后提示用户在 ChatGPT Plugins 中点击 Refresh。',
-      '5. 在报告结果前，逐项简明汇报实际观测到的 26 工具 Windows + SSH + Computer Use 与官方隧道健康回执。',
+      '3. 若操作员已开启桌面 Computer Use，可在当前登录桌面中按需验证 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open`。',
+      '4. 若使用 Gemini / Claude 或自定义 HTTP MCP，请确认公网 HTTPS `/readyz` 与 `/.well-known/oauth-protected-resource` 的 OAuth 2.1 DCR + Operator PIN 鉴权正常；若使用 OpenAI 官方隧道，请用 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程。',
+      '5. 安全边界：严禁覆盖现有 profile、修改企业/校园网 VPN 路由或 SSH 跳板配置、绕过急停开关，或未经用户明确确认自行创建系统计划任务/后台定时任务；工具更新后请提示用户在客户端刷新连接。',
+      '6. 在报告结果前，逐项简明汇报实际观测到的 26 工具（18 核心 + 8 可开关 Computer Use）与通道健康回执。',
       mcpUrl ? `（当前接入地址：${mcpUrl}）` : '',
     ].filter(Boolean).join('\n');
   }
   return [
-    'Please verify and maintain our Agent Continue Windows Bridge MCP connection right now (26-tool Windows + SSH + Computer Use):',
+    'Please verify and maintain our Agent Continue Windows Bridge MCP connection right now (26 tools: 18 core + 8 toggleable Computer Use, with PowerShell + OpenSSH):',
     '1. Call `windows_status` to confirm hostname, current Windows username, and PowerShell availability.',
     '2. Call `windows_powershell` with `$PSVersionTable.PSVersion; Get-Location` and `Get-Command ssh` so you can use `ssh_exec` / `research_ssh` for remote Linux SSH hosts.',
     '3. When Computer Use is enabled by the operator, verify desktop automation (`desktop_list_windows`, `desktop_screenshot`, `desktop_ui_tree`, `desktop_browser_open`) inside the interactive Windows session.',
-    '4. For tunnel or HTTP 409 init-gate checks, inspect the existing profile with official `tunnel-client doctor --json`, confirm `mcp.stdio_send_initialized_notification: true` and a single client process, never alter corporate/campus VPN routes, SSH jump host settings, or override Kill Switch pauses, and remind the user to click Refresh in ChatGPT Plugins after upgrades.',
-    '5. Report back the verified 26-tool Windows + SSH + Computer Use bridge and tunnel readiness concisely.',
+    '4. For Gemini / Claude / custom HTTPS MCP clients, verify public HTTPS `/readyz` and `/.well-known/oauth-protected-resource` OAuth 2.1 DCR + Operator PIN readiness; for OpenAI official tunnel checks, inspect the existing profile with `tunnel-client doctor --json` and confirm `mcp.stdio_send_initialized_notification: true` with a single client process.',
+    '5. Safety boundaries: never overwrite profiles, alter corporate/campus VPN routes or SSH jump hosts, override Kill Switch pauses, or create OS Scheduled Tasks or background automation unless explicitly approved by the user; remind users to refresh plugins after upgrades.',
+    '6. Report back the verified 26-tool (18 core + 8 toggleable Computer Use) and transport readiness concisely.',
     mcpUrl ? `(Connected via ${mcpUrl})` : '',
   ].filter(Boolean).join('\n');
 }
@@ -269,7 +273,91 @@ export function createStreamableHttpBridge(options = {}) {
     enforceSecurity: false,
   });
   const sessions = new Map();
+  const selfTestTokens = new Map();
+  let selfTestInFlight = false;
+  let lastSelfTest = null;
+  let lastRevocationCheck = null;
+  let lastRevokeAt = null;
   let boundPort = port;
+
+  function pruneSessions(ts = now()) {
+    for (const [sid, rec] of sessions.entries()) {
+      const lastActive = rec?.lastAccessedAt ?? rec?.createdAt ?? 0;
+      if (ts - lastActive > SESSION_IDLE_TTL_MS) {
+        sessions.delete(sid);
+      }
+    }
+    while (sessions.size >= MAX_MCP_SESSIONS) {
+      let oldestKey = null;
+      let oldestTime = Infinity;
+      for (const [sid, rec] of sessions.entries()) {
+        const lastActive = rec?.lastAccessedAt ?? rec?.createdAt ?? 0;
+        if (lastActive < oldestTime) {
+          oldestTime = lastActive;
+          oldestKey = sid;
+        }
+      }
+      if (!oldestKey) break;
+      sessions.delete(oldestKey);
+    }
+  }
+
+  function verifyMcpBearer(authHeader) {
+    const oauthCheck = oauth.verifyBearerToken(authHeader);
+    if (oauthCheck?.ok) return oauthCheck;
+    if (typeof authHeader !== 'string') return { ok: false };
+    const m = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+    if (!m) return { ok: false };
+    const rec = selfTestTokens.get(m[1]);
+    if (!rec || rec.expiresAt <= now()) {
+      if (rec) selfTestTokens.delete(m[1]);
+      return { ok: false };
+    }
+    return { ok: true, principal: 'self-test', selfTest: true };
+  }
+
+  function isPublicEndpointActive(endpoint) {
+    if (!endpoint || !endpoint.enabled) return false;
+    const primaryReady = endpoint.state === 'running' && Boolean(endpoint.url || endpoint.mcpUrl);
+    const backupReady = Boolean(endpoint.backup?.enabled && endpoint.backup?.state === 'running' && (endpoint.backup?.url || endpoint.backup?.mcpUrl));
+    return primaryReady || backupReady;
+  }
+
+  function readPairedExtensionCount() {
+    try {
+      const tokensPath = extPairing?.files?.tokensPath;
+      if (tokensPath && fs.existsSync(tokensPath)) {
+        const parsed = JSON.parse(fs.readFileSync(tokensPath, 'utf8'));
+        if (Array.isArray(parsed)) {
+          return parsed.filter(
+            item => item && typeof item.tokenSha256 === 'string' && typeof item.origin === 'string',
+          ).length;
+        }
+      }
+    } catch { /* fallback below */ }
+    return extPairing.getHelloState()?.paired ? 1 : 0;
+  }
+
+  function checkPolicyIntegrity() {
+    const secState = security.getState();
+    if (secState?.policyReadFailed) {
+      return { ok: false, reason: 'policy_read_failed' };
+    }
+    try {
+      if (fs.existsSync(policyFilePath)) {
+        if (fs.lstatSync(policyFilePath).isSymbolicLink()) {
+          return { ok: false, reason: 'policy_symlink_rejected' };
+        }
+        const raw = JSON.parse(fs.readFileSync(policyFilePath, 'utf8'));
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          return { ok: false, reason: 'policy_corrupted' };
+        }
+      }
+      return { ok: true, reason: null };
+    } catch {
+      return { ok: false, reason: 'policy_unreadable' };
+    }
+  }
 
   function resolvePublicOrigin(req) {
     const nonLoopbackBase = (publicBaseUrl && !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(publicBaseUrl))
@@ -489,6 +577,7 @@ export function createStreamableHttpBridge(options = {}) {
     const rawLatestOc = typeof options.getLastOneClick === 'function' ? (options.getLastOneClick() || lastOneClick) : lastOneClick;
     const latestOc = sanitizeOneClickForPayload(rawLatestOc);
     const startupRegistration = options.getStartupRegistrationVerified?.();
+    const endpointActive = isPublicEndpointActive(endpoint);
     const liveHealth = typeof options.getTunnelHealth === 'function' ? options.getTunnelHealth() : null;
     const tunnelHealth = liveHealth || (latestOc
       ? {
@@ -502,10 +591,12 @@ export function createStreamableHttpBridge(options = {}) {
           checkedAt: null,
         }
       : {
-          ready: tunnelMode !== 'openai',
-          reachable: tunnelMode !== 'openai',
-          mcpState: tunnelMode !== 'openai' ? 'not_applicable' : 'not_observed',
-          healthy: tunnelMode !== 'openai',
+          ready: tunnelMode === 'local' || (tunnelMode !== 'openai' && endpointActive),
+          reachable: tunnelMode === 'local' || (tunnelMode !== 'openai' && endpointActive),
+          mcpState: tunnelMode === 'openai'
+            ? 'not_observed'
+            : (tunnelMode === 'local' || endpointActive ? 'not_applicable' : 'disconnected'),
+          healthy: tunnelMode === 'local' || (tunnelMode !== 'openai' && endpointActive),
           managed: false,
           restarts: 0,
           profile: tunnelMode === 'openai' ? safeProfile.alias : null,
@@ -537,6 +628,97 @@ export function createStreamableHttpBridge(options = {}) {
       };
     }
     const assistantGuides = buildAssistantGuides(origin, localOrigin, endpoint);
+    const secState = security.getState();
+    const cuEnabled = Boolean(secState.computerUseEnabled);
+    const activeToolCount = secState.paused ? 0 : (cuEnabled ? 26 : 18);
+    const policyCheck = checkPolicyIntegrity();
+    const openaiReady = (tunnelMode === 'openai' || Boolean(liveHealth?.ready)) ? Boolean(tunnelHealth?.ready) : false;
+    const anyChannelReady = openaiReady || endpointActive || tunnelMode === 'local';
+    const identitySnap = typeof oauth.getIdentitySnapshot === 'function'
+      ? oauth.getIdentitySnapshot()
+      : {
+          oauthClientCount: 0,
+          oauthClientNames: [],
+          activeOAuthTokenCount: 0,
+          pinLockedUntil: null,
+          hasStaticBearer: Boolean(oauth.getStaticBearerToken()),
+        };
+    const pairedExtensionCount = readPairedExtensionCount();
+    const openaiKeyStored = Boolean(safeProfile.hasApiKeyRef);
+    const l2FailingReason = !policyCheck.ok
+      ? policyCheck.reason
+      : (startupRegistration === false ? 'startup_registration_unverified' : null);
+    const l3Mode = endpointActive && tunnelMode !== 'openai'
+      ? (endpoint.provider || tunnelMode)
+      : tunnelMode;
+    const l3State = anyChannelReady
+      ? 'ok'
+      : (endpoint.state === 'error' || tunnelHealth?.mcpState === 'error' ? 'error' : 'warn');
+    const l4Locked = Boolean(identitySnap.pinLockedUntil && identitySnap.pinLockedUntil > now());
+    const l4State = l4Locked
+      ? 'warn'
+      : ((pairedExtensionCount > 0 || identitySnap.oauthClientCount > 0 || openaiKeyStored || identitySnap.hasStaticBearer) ? 'ok' : 'warn');
+    const l5State = secState.paused
+      ? 'warn'
+      : (lastSelfTest ? (lastSelfTest.checks?.loopbackToolRoundTrip?.ok ? 'ok' : 'error') : 'untested');
+    const l6State = secState.paused ? (lastRevokeAt ? 'revoked' : 'paused') : 'ok';
+    const layers = {
+      L2_device: {
+        state: policyCheck.ok ? (startupRegistration === false ? 'warn' : 'ok') : 'error',
+        version: options.version ?? BRIDGE_VERSION,
+        port: boundPort,
+        pid: process.pid,
+        startupRegistrationVerified: typeof startupRegistration === 'boolean' ? startupRegistration : null,
+        policyIntegrityOk: policyCheck.ok,
+        failingReason: l2FailingReason,
+      },
+      L3_transport: {
+        state: l3State,
+        anyChannelReady,
+        mode: l3Mode,
+        openaiTunnel: {
+          configured: Boolean(safeProfile.valid || safeProfile.tunnelId),
+          ready: openaiReady,
+          mcpState: String(tunnelHealth?.mcpState || 'not_observed'),
+          reason: openaiReady ? null : (safeProfile.valid ? (tunnelDetail || 'tunnel_not_ready') : 'openai_profile_incomplete'),
+        },
+        publicEndpoint: {
+          active: endpointActive,
+          provider: String(endpoint.provider || ''),
+          url: String(endpoint.url || ''),
+          state: String(endpoint.state || 'stopped'),
+          reason: endpoint.error ? String(endpoint.error) : null,
+        },
+        localLoopback: {
+          ready: boundPort > 0,
+          url: `${localOrigin}/mcp`,
+        },
+      },
+      L4_identity: {
+        state: l4State,
+        pairedExtensionCount,
+        openaiKeyStored,
+        oauthClientCount: identitySnap.oauthClientCount,
+        oauthClientNames: identitySnap.oauthClientNames,
+        activeOAuthTokenCount: identitySnap.activeOAuthTokenCount,
+        pinLockedUntil: identitySnap.pinLockedUntil,
+        hasStaticBearer: identitySnap.hasStaticBearer,
+      },
+      L5_tools: {
+        state: l5State,
+        activeToolCount,
+        coreTools: 18,
+        computerUseTools: 8,
+        computerUseEnabled: cuEnabled,
+        lastSelfTest,
+      },
+      L6_revocation: {
+        state: l6State,
+        paused: Boolean(secState.paused),
+        lastRevokeAt,
+        lastRevocationCheck,
+      },
+    };
     const payload = {
       ok: true,
       version: options.version ?? BRIDGE_VERSION,
@@ -559,8 +741,9 @@ export function createStreamableHttpBridge(options = {}) {
       assistantGuides,
       officialProfile: safeProfile,
       oneClick: latestOc,
-      security: security.getState(),
+      security: secState,
       capabilities: buildCapabilitiesPayload(),
+      layers,
       dotPrompt: buildDotMaintenancePrompt(`${origin}/mcp`, 'en'),
       dotPromptZh: buildDotMaintenancePrompt(`${origin}/mcp`, 'zh_CN'),
     };
@@ -635,6 +818,7 @@ export function createStreamableHttpBridge(options = {}) {
       oneClick: statusPayload.oneClick,
       capabilities: statusPayload.capabilities,
       security: statusPayload.security,
+      layers: statusPayload.layers,
       runtime: {
         nodeVersion: process.version,
         platform: process.platform,
@@ -903,6 +1087,339 @@ export function createStreamableHttpBridge(options = {}) {
     }
   }
 
+  async function runBoundedSelfTest(reqPayload = {}) {
+    const startedAtMs = now();
+    const testedAt = new Date(startedAtMs).toISOString();
+    const probeHost = host === '::1' ? '[::1]' : '127.0.0.1';
+    const localBase = `http://${probeHost}:${boundPort}`;
+    const mcpEndpoint = `${localBase}/mcp`;
+    const nonce = `ac_selftest_${crypto.randomBytes(6).toString('hex')}`;
+    const tempBearer = `acst_${crypto.randomBytes(24).toString('hex')}`;
+    selfTestTokens.set(tempBearer, { expiresAt: startedAtMs + 10_000 });
+    let tempSessionId = '';
+
+    const checks = {
+      unauthRejected: { ok: false, httpStatus: 0, latencyMs: 0 },
+      loopbackToolRoundTrip: { ok: false, latencyMs: 0, echoMatched: false, windowsStatusOk: false, unknownSessionStatus: 0 },
+      publicDiscovery: { ok: true, skipped: true, reason: 'public_endpoint_inactive', latencyMs: 0 },
+      revokedTokenRejected: { ok: false, httpStatus: 0, latencyMs: 0 },
+      pauseGateVerified: { ok: false, skipped: false, httpStatus: 0, mcpBlocked: false, pauseActiveBlocked: null, skippedIfAlreadyPaused: false, latencyMs: 0 },
+    };
+
+    try {
+      // 1. unauthRejected
+      const t1 = now();
+      try {
+        const res = await fetch(mcpEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+          signal: AbortSignal.timeout(2000),
+        });
+        checks.unauthRejected = {
+          ok: res.status === 401,
+          httpStatus: res.status,
+          latencyMs: Math.max(0, now() - t1),
+        };
+      } catch (err) {
+        checks.unauthRejected = {
+          ok: false,
+          httpStatus: 0,
+          latencyMs: Math.max(0, now() - t1),
+          error: sanitizeAuditString(err?.message || err || 'probe_failed', 120),
+        };
+      }
+
+      // 2. loopbackToolRoundTrip (+ unknown Mcp-Session-Id 404 check)
+      const t2 = now();
+      if (security.isPaused()) {
+        checks.loopbackToolRoundTrip = {
+          ok: false,
+          latencyMs: Math.max(0, now() - t2),
+          echoMatched: false,
+          windowsStatusOk: false,
+          unknownSessionStatus: 0,
+          error: 'bridge_paused',
+        };
+      } else {
+        try {
+          const authHeaders = {
+            Authorization: `Bearer ${tempBearer}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+          };
+          const initRes = await fetch(mcpEndpoint, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 2,
+              method: 'initialize',
+              params: {
+                protocolVersion: '2025-06-18',
+                capabilities: {},
+                clientInfo: { name: 'bridge-self-test', version: options.version ?? BRIDGE_VERSION },
+              },
+            }),
+            signal: AbortSignal.timeout(2500),
+          });
+          tempSessionId = String(initRes.headers.get('mcp-session-id') || '').trim();
+          const unknownSessionRes = await fetch(mcpEndpoint, {
+            method: 'POST',
+            headers: { ...authHeaders, 'Mcp-Session-Id': `missing_${nonce}` },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+            signal: AbortSignal.timeout(2000),
+          });
+          await fetch(mcpEndpoint, {
+            method: 'POST',
+            headers: { ...authHeaders, ...(tempSessionId ? { 'Mcp-Session-Id': tempSessionId } : {}) },
+            body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+            signal: AbortSignal.timeout(2000),
+          });
+          const echoRes = await fetch(mcpEndpoint, {
+            method: 'POST',
+            headers: { ...authHeaders, ...(tempSessionId ? { 'Mcp-Session-Id': tempSessionId } : {}) },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 4,
+              method: 'tools/call',
+              params: { name: 'echo', arguments: { message: nonce } },
+            }),
+            signal: AbortSignal.timeout(2500),
+          });
+          const echoBody = await echoRes.json().catch(() => ({}));
+          const echoText = (echoBody?.result?.content || []).map(c => c?.text || '').join('\n');
+          const echoMatched = !echoBody?.result?.isError && echoText.includes(nonce);
+
+          const wsRes = await fetch(mcpEndpoint, {
+            method: 'POST',
+            headers: { ...authHeaders, ...(tempSessionId ? { 'Mcp-Session-Id': tempSessionId } : {}) },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 5,
+              method: 'tools/call',
+              params: { name: 'windows_status', arguments: {} },
+            }),
+            signal: AbortSignal.timeout(2500),
+          });
+          const wsBody = await wsRes.json().catch(() => ({}));
+          const wsText = (wsBody?.result?.content || []).map(c => c?.text || '').join('\n');
+          const windowsStatusOk = !wsBody?.result?.isError && wsText.trim().length > 0;
+
+          checks.loopbackToolRoundTrip = {
+            ok: Boolean(tempSessionId) && unknownSessionRes.status === 404 && echoMatched && windowsStatusOk,
+            latencyMs: Math.max(0, now() - t2),
+            echoMatched,
+            windowsStatusOk,
+            unknownSessionStatus: unknownSessionRes.status,
+          };
+        } catch (err) {
+          checks.loopbackToolRoundTrip = {
+            ok: false,
+            latencyMs: Math.max(0, now() - t2),
+            echoMatched: false,
+            windowsStatusOk: false,
+            unknownSessionStatus: 0,
+            error: sanitizeAuditString(err?.message || err || 'loopback_roundtrip_failed', 120),
+          };
+        }
+      }
+
+      // 3. publicDiscovery (bounded <=3s when publicEndpoint active)
+      const endpointNow = getPublicEndpointPayload();
+      const endpointActiveNow = isPublicEndpointActive(endpointNow);
+      const wantPublicProbe = reqPayload?.probePublicDiscovery !== false;
+      const targetPublicUrl = endpointNow.state === 'running' && endpointNow.url
+        ? endpointNow.url
+        : (endpointNow.backup?.state === 'running' && endpointNow.backup?.url ? endpointNow.backup.url : '');
+      if (wantPublicProbe && endpointActiveNow && /^https?:\/\//i.test(targetPublicUrl)) {
+        const t3 = now();
+        const paths = [
+          ['readyz', '/readyz'],
+          ['oauthProtectedResource', '/.well-known/oauth-protected-resource'],
+          ['oauthAuthorizationServer', '/.well-known/oauth-authorization-server'],
+        ];
+        const endpoints = {};
+        let allPublicOk = true;
+        for (const [key, suffix] of paths) {
+          const tp = now();
+          try {
+            const pRes = await fetch(`${targetPublicUrl.replace(/\/+$/, '')}${suffix}`, {
+              method: 'GET',
+              signal: AbortSignal.timeout(3000),
+            });
+            endpoints[key] = {
+              ok: pRes.ok,
+              httpStatus: pRes.status,
+              latencyMs: Math.max(0, now() - tp),
+            };
+            if (!pRes.ok) allPublicOk = false;
+          } catch (err) {
+            allPublicOk = false;
+            endpoints[key] = {
+              ok: false,
+              httpStatus: 0,
+              latencyMs: Math.max(0, now() - tp),
+              error: sanitizeAuditString(err?.message || err || 'public_probe_failed', 120),
+            };
+          }
+        }
+        checks.publicDiscovery = {
+          ok: allPublicOk,
+          skipped: false,
+          latencyMs: Math.max(0, now() - t3),
+          endpoints,
+        };
+      } else {
+        checks.publicDiscovery = {
+          ok: true,
+          skipped: true,
+          reason: !wantPublicProbe ? 'disabled_by_request' : 'public_endpoint_inactive',
+          latencyMs: 0,
+        };
+      }
+
+      // 4. revokedTokenRejected
+      const t4 = now();
+      try {
+        const revRes = await fetch(mcpEndpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer acb_revoked_${nonce}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/list' }),
+          signal: AbortSignal.timeout(2000),
+        });
+        checks.revokedTokenRejected = {
+          ok: revRes.status === 401,
+          httpStatus: revRes.status,
+          latencyMs: Math.max(0, now() - t4),
+        };
+      } catch (err) {
+        checks.revokedTokenRejected = {
+          ok: false,
+          httpStatus: 0,
+          latencyMs: Math.max(0, now() - t4),
+          error: sanitizeAuditString(err?.message || err || 'revoked_probe_failed', 120),
+        };
+      }
+
+      // 5. pauseGateVerified
+      const t5 = now();
+      if (reqPayload?.verifyPauseGate === false) {
+        checks.pauseGateVerified = {
+          ok: true,
+          skipped: true,
+          httpStatus: null,
+          mcpBlocked: null,
+          pauseActiveBlocked: null,
+          skippedIfAlreadyPaused: security.isPaused(),
+          latencyMs: 0,
+        };
+      } else {
+        const wasPaused = security.isPaused();
+        try {
+          if (!wasPaused) security.setPaused(true);
+          const idRes = await fetch(`${localBase}/api/runtime-identity`, {
+            method: 'GET',
+            headers: { 'X-Bridge-Local-Token': localControlToken },
+            signal: AbortSignal.timeout(2000),
+          });
+          const mcpPauseRes = await fetch(mcpEndpoint, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tempBearer}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json, text/event-stream',
+            },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 7,
+              method: 'tools/call',
+              params: { name: 'windows_status', arguments: {} },
+            }),
+            signal: AbortSignal.timeout(2000),
+          });
+          const mcpPauseBody = await mcpPauseRes.json().catch(() => ({}));
+          const pauseText = (mcpPauseBody?.result?.content || []).map(c => c?.text || '').join('\n');
+          const mcpBlocked = Boolean(mcpPauseBody?.result?.isError) && /kill switch/i.test(pauseText);
+          checks.pauseGateVerified = {
+            ok: idRes.status === 423 && mcpBlocked,
+            skipped: false,
+            httpStatus: idRes.status,
+            mcpBlocked,
+            pauseActiveBlocked: idRes.status === 423 ? 423 : idRes.status,
+            skippedIfAlreadyPaused: wasPaused,
+            latencyMs: Math.max(0, now() - t5),
+          };
+        } catch (err) {
+          checks.pauseGateVerified = {
+            ok: false,
+            skipped: false,
+            httpStatus: 0,
+            mcpBlocked: false,
+            pauseActiveBlocked: null,
+            skippedIfAlreadyPaused: wasPaused,
+            latencyMs: Math.max(0, now() - t5),
+            error: sanitizeAuditString(err?.message || err || 'pause_probe_failed', 120),
+          };
+        } finally {
+          if (!wasPaused) security.setPaused(false);
+        }
+      }
+    } finally {
+      selfTestTokens.delete(tempBearer);
+      if (tempSessionId) sessions.delete(tempSessionId);
+    }
+
+    let failingLayer = null;
+    if (!checks.unauthRejected.ok || !checks.revokedTokenRejected.ok) {
+      failingLayer = 'L4_identity';
+    } else if (!checks.loopbackToolRoundTrip.ok) {
+      failingLayer = checks.loopbackToolRoundTrip.error === 'bridge_paused' ? 'L6_revocation' : 'L5_tools';
+    } else if (!checks.publicDiscovery.skipped && !checks.publicDiscovery.ok) {
+      failingLayer = 'L3_transport';
+    } else if (!checks.pauseGateVerified.skipped && !checks.pauseGateVerified.ok) {
+      failingLayer = 'L6_revocation';
+    }
+
+    const totalLatencyMs = Math.max(0, now() - startedAtMs);
+    const ok = failingLayer === null;
+    lastSelfTest = {
+      ok,
+      testedAt,
+      totalLatencyMs,
+      failingLayer,
+      checks,
+    };
+    lastRevocationCheck = {
+      checkedAt: testedAt,
+      ok: checks.revokedTokenRejected.ok && (checks.pauseGateVerified.skipped || checks.pauseGateVerified.ok),
+      revokedTokenStatus: checks.revokedTokenRejected.httpStatus,
+      pauseGateStatus: checks.pauseGateVerified.pauseActiveBlocked,
+      mcpBlocked: checks.pauseGateVerified.mcpBlocked,
+    };
+    eventLog.record({
+      level: ok ? 'info' : 'warn',
+      category: 'heal',
+      code: ok ? 'self_test_ok' : 'self_test_failed',
+      message: ok
+        ? `Bounded end-to-end self-test passed in ${totalLatencyMs}ms.`
+        : `Bounded self-test failed at ${failingLayer || 'unknown'} (${totalLatencyMs}ms).`,
+    });
+    const refreshedStatus = buildStatusPayload({ includeSecrets: false });
+    return {
+      ok,
+      testedAt,
+      totalLatencyMs,
+      failingLayer,
+      checks,
+      layers: refreshedStatus.layers,
+    };
+  }
+
   async function processSingleJsonRpc(msg, principal) {
     if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
       return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
@@ -958,7 +1475,7 @@ export function createStreamableHttpBridge(options = {}) {
   async function handleMcpPost(req, res) {
     const cors = sendCorsHeaders(req);
     const origin = resolvePublicOrigin(req);
-    const auth = oauth.verifyBearerToken(req.headers.authorization);
+    const auth = verifyMcpBearer(req.headers.authorization);
     if (!auth.ok) {
       eventLog.record({ level: 'warn', category: 'security', code: 'mcp.unauthorized', message: 'Rejected /mcp request without valid Bearer/OAuth token.' });
       return sendJson(res, 401, {
@@ -985,13 +1502,26 @@ export function createStreamableHttpBridge(options = {}) {
       return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, cors);
     }
 
+    pruneSessions();
     let sessionId = typeof req.headers['mcp-session-id'] === 'string' ? req.headers['mcp-session-id'].trim() : '';
     const isBatch = Array.isArray(parsed);
     const items = isBatch ? parsed : [parsed];
     const hasInitialize = items.some(item => item && item.method === 'initialize');
+    if (!hasInitialize && sessionId) {
+      const existingSession = sessions.get(sessionId);
+      if (!existingSession) {
+        return sendJson(res, 404, {
+          jsonrpc: '2.0',
+          id: isBatch ? null : (parsed?.id ?? null),
+          error: { code: -32001, message: 'Session not found or expired' },
+        }, cors);
+      }
+      existingSession.lastAccessedAt = now();
+    }
     if (hasInitialize) {
       sessionId = crypto.randomUUID();
-      sessions.set(sessionId, { createdAt: now(), principal: auth.principal });
+      const ts = now();
+      sessions.set(sessionId, { createdAt: ts, lastAccessedAt: ts, principal: auth.principal });
     }
 
     const replies = [];
@@ -1669,7 +2199,7 @@ export function createStreamableHttpBridge(options = {}) {
         <div class="brand">
           <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="1.5" y="1.5" width="33" height="33" rx="4" fill="#ffffff" stroke="#e2e5ea" stroke-width="1.5"/><rect x="6" y="6" width="10.5" height="10.5" rx="1" fill="#002fa7"/><rect x="19.5" y="6" width="10.5" height="10.5" rx="1" fill="#ff6b35"/><rect x="6" y="19.5" width="10.5" height="10.5" rx="1" fill="#c5e803"/><rect x="19.5" y="19.5" width="10.5" height="10.5" rx="1" fill="#ffd500"/></svg></div>
           <div>
-            <span class="eyebrow" data-i18n="eyebrow">LOCAL CONSOLE · V5.8.1</span>
+            <span class="eyebrow" data-i18n="eyebrow">LOCAL CONSOLE · V5.9.0</span>
             <h1 data-i18n="title">Agent Continue</h1>
           </div>
         </div>
@@ -1706,7 +2236,7 @@ export function createStreamableHttpBridge(options = {}) {
             <h2 data-i18n="heroTitle">Local Bridge Console &amp; Kill Switch</h2>
             <p class="hero-desc" data-i18n="heroDesc">Local operator panel on 127.0.0.1: pause all remote MCP calls immediately, manage OAuth 2.1 Operator PIN &amp; sessions, generate browser pairing codes, or run bridge doctor checks.</p>
           </div>
-          <span class="hero-tag">WINDOWS · V5.8.1</span>
+          <span class="hero-tag">WINDOWS · V5.9.0</span>
         </div>
 
         <div class="meta-strip">
@@ -1721,6 +2251,9 @@ export function createStreamableHttpBridge(options = {}) {
           <button id="oneClickBtn" class="primary" type="button" data-i18n="oneClickBtn">Health Check &amp; Heal</button>
           <button id="genPairBtn" type="button" data-i18n="genPairBtn">Pair Browser (3 min)</button>
           <button id="toggleCredBtn" class="ghost" type="button" data-i18n="editCredBtn">OpenAI Key / Tunnel</button>
+        </div>
+        <div class="cta-row" style="margin-top:8px">
+          <button id="selfTestBtn" type="button" data-i18n="selfTestBtn">Run E2E Self-Test</button>
         </div>
         <div id="pairCodeBox" class="cred-box" hidden>
           <strong data-i18n="pairCodeTitle">One-time browser pair code (expires in 3 min):</strong>
@@ -1759,7 +2292,7 @@ export function createStreamableHttpBridge(options = {}) {
         <h3 data-i18n="oauthTitle">OAuth 2.1 Operator PIN &amp; Session Guardrails</h3>
         <p class="kv"><strong data-i18n="lblMcpUrl">MCP Endpoint:</strong> <code id="mcpUrl">${escapeHtml(mcpUrl)}</code></p>
         <p class="kv"><strong data-i18n="lblPin">OAuth 2.1 Operator PIN:</strong> <code id="pinValue">••••-••••-••••</code><button id="togglePinBtn" type="button" class="ghost inline-btn" data-i18n="revealPinBtn">Reveal PIN</button></p>
-        <p class="kv"><strong data-i18n="lblScope">Scope / Sensitive Guard / Calls:</strong> <span id="accessScope">Full current-user access</span> · <span id="sensitiveGuard">Enabled</span> · <span id="callStats">0 / 0</span></p>
+        <p class="kv"><strong data-i18n="lblScope">Scope / Sensitive Guard / Calls:</strong> <span id="accessScope">Full current-user access</span> · <span id="sensitiveGuard">Enabled</span> · <span id="callStats">0 / 0</span><button id="toggleCuBtn" type="button" class="ghost inline-btn">Computer Use: On</button></p>
         <div id="clientsList" class="kv">No external OAuth clients authorized yet.</div>
         <div class="cta-row cta-row-4" style="margin-top:12px">
           <button id="copyPinBtn" class="primary" type="button" data-i18n="copyPinBtn">Copy PIN</button>
@@ -1924,7 +2457,7 @@ export function createStreamableHttpBridge(options = {}) {
 
     const I18N = {
       zh: {
-        eyebrow: '本地控制台 · V5.8.1',
+        eyebrow: '本地控制台 · V5.9.0',
         title: 'Agent Continue',
         subtitle: '本机控制台 · OAuth 2.1 PIN · 急停开关 · 遥测与审计',
         navOverview: '急停与隧道',
@@ -1986,13 +2519,15 @@ export function createStreamableHttpBridge(options = {}) {
         eventsEmpty: '当前筛选下暂无事件记录。',
         sysLogTitle: '安装与守护进程日志（install.log · daemon.log）',
         sysLogEmpty: '暂无 install.log 或 daemon.log 日志。',
-        onlinePill: '在线 · 26 工具', pausedPill: '已暂停 · 急停', needInputPill: '待填 OpenAI Key',
+        onlinePill: '在线 · 26 工具', pausedPill: '已暂停 · 急停', needInputPill: '待填 OpenAI Key', degradedPill: '降级 · 隧道未就绪',
+        selfTestBtn: '运行端到端自检', selfTestBusy: '正在执行端到端自检 (<5s)…',
+        cuEnableBtn: '桌面控制：开启 (26 工具)', cuDisableBtn: '桌面控制：关闭 (18 工具)',
         langNext: 'EN',
         themeToDark: '深色',
         themeToLight: '浅色',
       },
       en: {
-        eyebrow: 'LOCAL CONSOLE · V5.8.1',
+        eyebrow: 'LOCAL CONSOLE · V5.9.0',
         title: 'Agent Continue',
         subtitle: 'Local Bridge Console · OAuth 2.1 PIN · Kill Switch · Telemetry & Audit',
         navOverview: 'Kill Switch & Tunnel',
@@ -2054,7 +2589,9 @@ export function createStreamableHttpBridge(options = {}) {
         eventsEmpty: 'No events matching the current filter.',
         sysLogTitle: 'Install & Daemon Log Tail (install.log · daemon.log)',
         sysLogEmpty: 'No install.log or daemon.log lines recorded yet.',
-        onlinePill: 'Online · 26 Tools', pausedPill: 'Paused · Kill Switch', needInputPill: 'Needs OpenAI Key',
+        onlinePill: 'Online · 26 Tools', pausedPill: 'Paused · Kill Switch', needInputPill: 'Needs OpenAI Key', degradedPill: 'Degraded · Tunnel Down',
+        selfTestBtn: 'Run E2E Self-Test', selfTestBusy: 'Running E2E self-test (<5s)…',
+        cuEnableBtn: 'Computer Use: On (26)', cuDisableBtn: 'Computer Use: Off (18)',
         langNext: '中文',
         themeToDark: 'Dark',
         themeToLight: 'Light',
@@ -2178,17 +2715,27 @@ export function createStreamableHttpBridge(options = {}) {
       const pillText = document.getElementById('statusPillText');
       const pauseBtn = document.getElementById('togglePauseBtn');
       const prof = status.officialProfile || {};
-      const activeCount = status.capabilities?.activeTools ?? (status.security?.computerUseEnabled === false ? 18 : 26);
+      const l3 = status.layers?.L3_transport || {};
+      const pe = status.publicEndpoint || {};
+      const peRunning = Boolean(pe.enabled && (pe.state === 'running' || (pe.backup?.enabled && pe.backup?.state === 'running')));
+      const anyReady = Boolean(l3.anyChannelReady || status.tunnelHealth?.ready || peRunning || status.tunnelMode === 'local');
+      const activeCount = status.layers?.L5_tools?.activeToolCount
+        ?? status.capabilities?.activeTools
+        ?? (status.security?.computerUseEnabled === false ? 18 : 26);
 
       if (status.security.paused) {
         pill.className = 'pill paused';
         pillText.textContent = t('pausedPill');
         pauseBtn.textContent = t('resumeBtn');
-      } else if (status.tunnelMode === 'openai' && !prof.valid) {
+      } else if (status.tunnelMode === 'openai' && !prof.valid && !peRunning) {
         pill.className = 'pill warn';
         pillText.textContent = t('needInputPill');
         pauseBtn.textContent = t('pauseBtn');
         document.getElementById('credBox').hidden = false;
+      } else if (!anyReady) {
+        pill.className = 'pill warn';
+        pillText.textContent = t('degradedPill');
+        pauseBtn.textContent = t('pauseBtn');
       } else {
         pill.className = 'pill ok';
         pillText.textContent = lang === 'zh'
@@ -2204,7 +2751,23 @@ export function createStreamableHttpBridge(options = {}) {
       const profileChip = document.getElementById('profileChip');
       profileChip.textContent = prof.alias || 'default';
       profileChip.title = fullProfile;
-      document.getElementById('toolsChip').textContent = String(status.capabilities?.activeTools ?? 26);
+      document.getElementById('toolsChip').textContent = String(activeCount);
+      const persistEl = document.getElementById('persistChip');
+      if (persistEl) {
+        if (status.startupRegistrationVerified === true) {
+          persistEl.textContent = lang === 'zh' ? '计划任务 · 已验证' : 'Task · Verified';
+        } else if (status.startupRegistrationVerified === false) {
+          persistEl.textContent = lang === 'zh' ? '降级自启（待验证）' : 'Task · Fallback';
+        } else {
+          persistEl.textContent = lang === 'zh' ? '计划任务' : 'Task Scheduler';
+        }
+      }
+      const cuBtn = document.getElementById('toggleCuBtn');
+      if (cuBtn) {
+        const cuOn = status.security?.computerUseEnabled !== false;
+        cuBtn.textContent = cuOn ? t('cuEnableBtn') : t('cuDisableBtn');
+        cuBtn.setAttribute('aria-pressed', cuOn ? 'true' : 'false');
+      }
       document.getElementById('mcpUrl').textContent = status.mcpUrl;
       document.getElementById('tunnelDetail').textContent = status.tunnelDetail || '';
       document.getElementById('pinValue').textContent = pinVisible ? status.operatorPin : '••••-••••-••••';
@@ -2228,7 +2791,6 @@ export function createStreamableHttpBridge(options = {}) {
         }
       }
       if (status.oneClick) renderOneClick(status.oneClick);
-      const pe = status.publicEndpoint || {};
       const peTitleEl = document.getElementById('publicTitleHeading');
       if (peTitleEl) peTitleEl.textContent = t('publicTitle');
       const peStatusEl = document.getElementById('publicEndpointStatus');
@@ -2353,7 +2915,7 @@ export function createStreamableHttpBridge(options = {}) {
       const d = logsData || currentLogs || {};
       const s = currentStatus || {};
       const lines = [
-        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.8.1'),
+        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.9.0'),
         'Generated: ' + String(d.generatedAt || new Date().toISOString()),
         'Mode: ' + String(d.tunnelMode || s.tunnelMode || '--') + ' | Ready: ' + String(Boolean(d.tunnelHealth?.ready ?? s.tunnelHealth?.ready)),
         'Runtime: Node ' + String(d.runtime?.nodeVersion || '--') + ' · PID ' + String(d.runtime?.pid || '--') + ' · Uptime ' + String(d.runtime?.uptimeSec ?? '--') + 's',
@@ -2535,8 +3097,47 @@ export function createStreamableHttpBridge(options = {}) {
       document.getElementById('publicTokenInput').value = '';
       document.getElementById('backupTokenInput').value = '';
       await api('POST', '/api/revoke-all');
-      setFeedback(lang === 'zh' ? '已撤销全部 OAuth 会话。' : 'All OAuth tokens revoked.');
+      setFeedback(lang === 'zh'
+        ? '已撤销全部 OAuth 会话、浏览器配对、公网通道并开启急停开关。'
+        : 'Revoked all OAuth sessions, extension pairings, public relay, and engaged Kill Switch.');
       await refresh();
+    });
+    document.getElementById('toggleCuBtn').addEventListener('click', async () => {
+      try {
+        const nextEnabled = !(currentStatus?.security?.computerUseEnabled !== false);
+        await api('POST', '/api/scope', { computerUseEnabled: nextEnabled });
+        setFeedback(lang === 'zh'
+          ? ('已' + (nextEnabled ? '开启桌面 Computer Use（26 工具）' : '关闭桌面 Computer Use（18 工具）'))
+          : ('Desktop Computer Use ' + (nextEnabled ? 'enabled (26 tools).' : 'disabled (18 tools).')));
+        await refresh();
+      } catch (err) {
+        setFeedback('Scope error: ' + err.message);
+      }
+    });
+    document.getElementById('selfTestBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('selfTestBtn');
+      btn.disabled = true;
+      btn.textContent = t('selfTestBusy');
+      setFeedback(t('selfTestBusy'));
+      try {
+        const st = await api('POST', '/api/self-test', {});
+        const c = st.checks || {};
+        const pubText = c.publicDiscovery?.skipped ? 'skip' : (c.publicDiscovery?.ok ? 'OK' : 'FAIL');
+        const msg = (st.ok ? 'Self-Test PASS' : ('Self-Test FAIL (' + String(st.failingLayer || 'check') + ')'))
+          + ' · ' + String(st.totalLatencyMs ?? 0) + 'ms'
+          + ' · unauth:' + String(c.unauthRejected?.httpStatus || 0)
+          + ' · tool:' + (c.loopbackToolRoundTrip?.ok ? 'OK' : 'FAIL')
+          + ' · public:' + pubText
+          + ' · revoked:' + String(c.revokedTokenRejected?.httpStatus || 0)
+          + ' · pause:' + String(c.pauseGateVerified?.pauseActiveBlocked || (c.pauseGateVerified?.ok ? '423' : 'FAIL'));
+        setFeedback(msg);
+        await refresh();
+      } catch (err) {
+        setFeedback((lang === 'zh' ? '自检失败：' : 'Self-test error: ') + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = t('selfTestBtn');
+      }
     });
 
     function drawCapabilityCanvases() {
@@ -2793,19 +3394,43 @@ export function createStreamableHttpBridge(options = {}) {
           oauth.revokeAll({ rotateStaticBearer: true });
           sessions.clear();
           security.setPaused(true);
+          lastRevokeAt = new Date(now()).toISOString();
           if (typeof options.onPauseChanged === 'function') {
             try { await options.onPauseChanged(true); } catch { /* ignore */ }
           }
           eventLog.record({ level: 'warn', category: 'security', code: 'security_revoked', message: 'Revoked all extension and OAuth sessions via extension.' });
+          const revokedStatus = buildStatusPayload({ includeSecrets: false });
           return sendJson(res, 200, {
             ok: true,
             revoked: true,
             paused: true,
             revokedAll: true,
-            publicEndpoint: getPublicEndpointPayload(),
-            security: security.getState(),
-            capabilities: buildCapabilitiesPayload(),
+            lastRevokeAt,
+            revokedSummary: { oauth: true, extensionPairing: true, publicEndpoint: true, killSwitchPaused: true },
+            publicEndpoint: revokedStatus.publicEndpoint,
+            security: revokedStatus.security,
+            capabilities: revokedStatus.capabilities,
+            layers: revokedStatus.layers,
           }, extCors);
+        }
+        if (req.method === 'POST' && pathname === '/ext/self-test') {
+          let body = {};
+          try {
+            const raw = await readBody(req, 16384);
+            if (raw && raw.trim()) body = JSON.parse(raw);
+          } catch {
+            return sendJson(res, 400, { ok: false, error: 'invalid_json_body' }, extCors);
+          }
+          if (selfTestInFlight) {
+            return sendJson(res, 409, { ok: false, error: 'self_test_already_running' }, extCors);
+          }
+          selfTestInFlight = true;
+          try {
+            const result = await runBoundedSelfTest(body);
+            return sendJson(res, 200, result, extCors);
+          } finally {
+            selfTestInFlight = false;
+          }
         }
         return sendJson(res, 404, { ok: false, error: 'not_found' }, extCors);
       }
@@ -2927,11 +3552,62 @@ export function createStreamableHttpBridge(options = {}) {
           oauth.revokeAll({ rotateStaticBearer: true });
           sessions.clear();
           security.setPaused(true);
+          lastRevokeAt = new Date(now()).toISOString();
           if (typeof options.onPauseChanged === 'function') {
             try { await options.onPauseChanged(true); } catch { /* ignore */ }
           }
           eventLog.record({ level: 'warn', category: 'security', code: 'security_revoked', message: 'Revoked all sessions and engaged Kill Switch via local API.' });
-          return sendJson(res, 200, { ok: true, revoked: true, paused: true, publicEndpoint: getPublicEndpointPayload() });
+          const revokedStatus = buildStatusPayload({ includeSecrets: false });
+          return sendJson(res, 200, {
+            ok: true,
+            revoked: true,
+            paused: true,
+            lastRevokeAt,
+            revokedSummary: { oauth: true, extensionPairing: true, publicEndpoint: true, killSwitchPaused: true },
+            publicEndpoint: revokedStatus.publicEndpoint,
+            security: revokedStatus.security,
+            capabilities: revokedStatus.capabilities,
+            layers: revokedStatus.layers,
+          });
+        }
+        if (req.method === 'POST' && pathname === '/api/scope') {
+          let body = {};
+          try {
+            const raw = await readBody(req, 16384);
+            if (raw && raw.trim()) body = JSON.parse(raw);
+          } catch {
+            return sendJson(res, 400, { ok: false, error: 'invalid_json_body' });
+          }
+          if (typeof body?.computerUseEnabled !== 'boolean') {
+            return sendJson(res, 400, { ok: false, error: 'invalid_scope_payload' });
+          }
+          const nextSecurity = security.setPolicy({ computerUseEnabled: body.computerUseEnabled });
+          eventLog.record({
+            level: 'info',
+            category: 'security',
+            code: 'computer_use_toggled',
+            message: `Desktop Computer Use tools ${body.computerUseEnabled ? 'enabled' : 'disabled'} via local API.`,
+          });
+          return sendJson(res, 200, { ok: true, security: nextSecurity, capabilities: buildCapabilitiesPayload(), layers: buildStatusPayload({ includeSecrets: false }).layers });
+        }
+        if (req.method === 'POST' && pathname === '/api/self-test') {
+          let body = {};
+          try {
+            const raw = await readBody(req, 16384);
+            if (raw && raw.trim()) body = JSON.parse(raw);
+          } catch {
+            return sendJson(res, 400, { ok: false, error: 'invalid_json_body' });
+          }
+          if (selfTestInFlight) {
+            return sendJson(res, 409, { ok: false, error: 'self_test_already_running' });
+          }
+          selfTestInFlight = true;
+          try {
+            const result = await runBoundedSelfTest(body);
+            return sendJson(res, 200, result);
+          } finally {
+            selfTestInFlight = false;
+          }
         }
         if (req.method === 'POST' && pathname === '/api/rotate-pin') {
           const nextPin = oauth.rotatePin();
@@ -3048,7 +3724,7 @@ export function createStreamableHttpBridge(options = {}) {
       if (pathname === '/mcp') {
         if (req.method === 'POST') return await handleMcpPost(req, res);
         if (req.method === 'DELETE') {
-          const auth = oauth.verifyBearerToken(req.headers.authorization);
+          const auth = verifyMcpBearer(req.headers.authorization);
           if (!auth.ok) return sendJson(res, 401, { error: 'unauthorized' }, cors);
           const sid = typeof req.headers['mcp-session-id'] === 'string' ? req.headers['mcp-session-id'].trim() : '';
           if (sid) sessions.delete(sid);
@@ -3057,7 +3733,7 @@ export function createStreamableHttpBridge(options = {}) {
           return;
         }
         if (req.method === 'GET') {
-          const auth = oauth.verifyBearerToken(req.headers.authorization);
+          const auth = verifyMcpBearer(req.headers.authorization);
           if (!auth.ok) {
             const origin = resolvePublicOrigin(req);
             return sendJson(res, 401, { error: 'unauthorized' }, {

@@ -5,7 +5,7 @@
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
 
-        <mxCell id="hdr_title" parent="1" style="text;html=1;fontSize=19;fontStyle=1;align=left;verticalAlign=middle;fontColor=#0f172a;" value="Agent Continue v5.6.0 — Cross-Browser MV3 Scheduler, Windows Bridge &amp; Security Gate" vertex="1">
+        <mxCell id="hdr_title" parent="1" style="text;html=1;fontSize=19;fontStyle=1;align=left;verticalAlign=middle;fontColor=#0f172a;" value="Agent Continue v5.9.0 — L1–L6 Verifiable MV3 Scheduler, Windows Bridge &amp; Security Gate" vertex="1">
           <mxGeometry x="28" y="10" width="960" height="30" as="geometry" />
         </mxCell>
 
@@ -13,21 +13,21 @@
         <mxCell id="laneA" parent="1" style="fillColor=#f8fafc;strokeColor=#b3cde8;strokeWidth=1.5;rounded=1;arcSize=4;" value="" vertex="1">
           <mxGeometry x="28" y="48" width="874" height="142" as="geometry" />
         </mxCell>
-        <mxCell id="laneA_strip" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;rounded=1;" value="Browser MV3" vertex="1">
+        <mxCell id="laneA_strip" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;rounded=1;" value="L1 · MV3" vertex="1">
           <mxGeometry x="28" y="48" width="32" height="142" as="geometry" />
         </mxCell>
 
         <mxCell id="laneB" parent="1" style="fillColor=#f8fafc;strokeColor=#b3cde8;strokeWidth=1.5;rounded=1;arcSize=4;" value="" vertex="1">
           <mxGeometry x="28" y="210" width="874" height="278" as="geometry" />
         </mxCell>
-        <mxCell id="laneB_strip" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;rounded=1;" value="Windows Host" vertex="1">
+        <mxCell id="laneB_strip" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;rounded=1;" value="L2–L5 Host" vertex="1">
           <mxGeometry x="28" y="210" width="32" height="278" as="geometry" />
         </mxCell>
 
         <mxCell id="laneC" parent="1" style="fillColor=#f8fafc;strokeColor=#b3cde8;strokeWidth=1.5;rounded=1;arcSize=4;" value="" vertex="1">
           <mxGeometry x="28" y="510" width="874" height="154" as="geometry" />
         </mxCell>
-        <mxCell id="laneC_strip" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;rounded=1;" value="Cloud &amp; SSH" vertex="1">
+        <mxCell id="laneC_strip" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;rounded=1;" value="L3 / SSH" vertex="1">
           <mxGeometry x="28" y="510" width="32" height="154" as="geometry" />
         </mxCell>
 
@@ -43,10 +43,10 @@
         </mxCell>
 
         <!-- Lane B Semantic Nodes -->
-        <mxCell id="host_srv" parent="1" style="shape=process;size=12;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;Streamable HTTP + OAuth&lt;/b&gt;&lt;br&gt;&lt;i&gt;/mcp&lt;/i&gt; · &lt;i&gt;/oauth/*&lt;/i&gt; (PKCE S256)&lt;br&gt;Local &lt;i&gt;/ui&lt;/i&gt;, &lt;i&gt;/api/*&lt;/i&gt;, &lt;i&gt;/ext/*&lt;/i&gt;" vertex="1">
+        <mxCell id="host_srv" parent="1" style="shape=process;size=12;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;L3/L4 · HTTP + OAuth + Self-Test&lt;/b&gt;&lt;br&gt;&lt;i&gt;/mcp&lt;/i&gt; (404/TTL) · &lt;i&gt;/ext/self-test&lt;/i&gt;&lt;br&gt;Local &lt;i&gt;/ui&lt;/i&gt;, &lt;i&gt;/api/*&lt;/i&gt;, &lt;i&gt;/oauth/*&lt;/i&gt;" vertex="1">
           <mxGeometry x="78" y="228" width="246" height="94" as="geometry" />
         </mxCell>
-        <mxCell id="host_gate" parent="1" style="shape=hexagon;size=18;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;mcp-security.mjs&lt;/b&gt;&lt;br&gt;HTTP + Stdio Parity&lt;br&gt;Live Policy Guard" vertex="1">
+        <mxCell id="host_gate" parent="1" style="shape=hexagon;size=18;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;L6 · mcp-security.mjs&lt;/b&gt;&lt;br&gt;HTTP + Stdio Parity&lt;br&gt;Live Policy Guard" vertex="1">
           <mxGeometry x="386" y="226" width="240" height="98" as="geometry" />
         </mxCell>
         <mxCell id="host_ledger" parent="1" style="shape=cylinder3;size=14;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;DPAPI &amp;amp; Audit Ledger&lt;/b&gt;&lt;br&gt;&lt;i&gt;openai-admin-key.dpapi&lt;/i&gt;&lt;br&gt;&lt;i&gt;audit.jsonl&lt;/i&gt; + policy" vertex="1">
@@ -54,16 +54,16 @@
         </mxCell>
 
         <!-- Lane B Capability Pool fed cleanly via flexArrow -->
-        <mxCell id="pool_caps" parent="1" style="rounded=1;fillColor=none;strokeColor=#64748b;strokeWidth=1.5;dashed=1;dashPattern=6 4;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=11.5;fontStyle=1;fontColor=#334155;" value="26-Tool Capability Pool (MAX_SESSIONS=32)" vertex="1">
+        <mxCell id="pool_caps" parent="1" style="rounded=1;fillColor=none;strokeColor=#64748b;strokeWidth=1.5;dashed=1;dashPattern=6 4;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=11.5;fontStyle=1;fontColor=#334155;" value="L5 · 26 Tools (18 Core + 8 CU)" vertex="1">
           <mxGeometry x="78" y="366" width="806" height="106" as="geometry" />
         </mxCell>
-        <mxCell id="cap_shell" parent="1" style="rounded=1;arcSize=8;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.6;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;16 Shell / Proc / FS Tools&lt;/b&gt;&lt;br&gt;PowerShell · REPL · Safe File IO" vertex="1">
+        <mxCell id="cap_shell" parent="1" style="rounded=1;arcSize=8;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.6;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;Core 16: Shell / Proc / FS&lt;/b&gt;&lt;br&gt;PowerShell · REPL · Safe File IO" vertex="1">
           <mxGeometry x="96" y="402" width="240" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="cap_ssh" parent="1" style="rounded=1;arcSize=8;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=1.6;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;2 OpenSSH Jump Tools&lt;/b&gt;&lt;br&gt;&lt;i&gt;ssh_exec&lt;/i&gt; · &lt;i&gt;research_ssh&lt;/i&gt;" vertex="1">
+        <mxCell id="cap_ssh" parent="1" style="rounded=1;arcSize=8;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=1.6;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;Core 2: OpenSSH Jump&lt;/b&gt;&lt;br&gt;&lt;i&gt;ssh_exec&lt;/i&gt; · &lt;i&gt;research_ssh&lt;/i&gt;" vertex="1">
           <mxGeometry x="358" y="402" width="230" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="cap_cu" parent="1" style="rounded=1;arcSize=8;fillColor=#eef2ff;strokeColor=#4f46e5;strokeWidth=1.6;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;8 COMPUTER_USE_TOOLS&lt;/b&gt;&lt;br&gt;Win32 UIA · Screen · Consent-Gated" vertex="1">
+        <mxCell id="cap_cu" parent="1" style="rounded=1;arcSize=8;fillColor=#eef2ff;strokeColor=#4f46e5;strokeWidth=1.6;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;Toggleable 8: Computer Use&lt;/b&gt;&lt;br&gt;Win32 UIA · Screen · Consent-Gated" vertex="1">
           <mxGeometry x="610" y="402" width="256" height="54" as="geometry" />
         </mxCell>
 
@@ -107,8 +107,8 @@
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="160" y="500" />
-              <mxPoint x="358" y="500" />
-              <mxPoint x="358" y="346" />
+              <mxPoint x="347" y="500" />
+              <mxPoint x="347" y="346" />
               <mxPoint x="420" y="346" />
             </Array>
           </mxGeometry>
@@ -134,10 +134,10 @@
         </mxCell>
 
         <!-- RIGHT PANEL: UNIFIED SECURITY GATE -->
-        <mxCell id="panel" parent="1" style="rounded=1;arcSize=4;dashed=1;dashPattern=8 8;fillColor=#f8fafc;strokeColor=#64748b;strokeWidth=1.8;verticalAlign=top;fontSize=13;fontStyle=1;fontColor=#0f172a;spacingTop=8;" value="Zoom-In: mcp-security.mjs — Shared HTTP &amp; Stdio Gate" vertex="1">
+        <mxCell id="panel" parent="1" style="rounded=1;arcSize=4;dashed=1;dashPattern=8 8;fillColor=#f8fafc;strokeColor=#64748b;strokeWidth=1.8;verticalAlign=top;fontSize=13;fontStyle=1;fontColor=#0f172a;spacingTop=8;" value="Zoom-In: L5/L6 Security &amp; /ext/self-test" vertex="1">
           <mxGeometry x="920" y="48" width="492" height="616" as="geometry" />
         </mxCell>
-        <mxCell id="z_in" parent="1" style="ellipse;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;tools/list or tools/call&lt;/b&gt; (HTTP / Stdio)" vertex="1">
+        <mxCell id="z_in" parent="1" style="ellipse;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;/mcp or /ext/self-test&lt;/b&gt; (HTTP/Stdio)" vertex="1">
           <mxGeometry x="936" y="88" width="224" height="42" as="geometry" />
         </mxCell>
         <mxCell id="z_d1" parent="1" style="rhombus;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=1.8;fontSize=10.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;paused == true?&lt;/b&gt;&lt;br&gt;&lt;i&gt;bridge-policy&lt;/i&gt;" vertex="1">

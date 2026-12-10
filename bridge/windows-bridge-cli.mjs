@@ -591,11 +591,41 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     if (bootHealInFlight || bridge.security.isPaused() || process.env.AC_DISABLE_BOOT_HEAL === '1') {
       return;
     }
-    if (effectiveMode !== 'openai') {
-      return;
-    }
     bootHealInFlight = true;
     try {
+      // Check non-OpenAI public endpoints (cloudflare-worker, cloudflare-named, tailscale-funnel, cloudflare-quick) during boot & 15m watchdog.
+      const currentPe = publicEndpointManager ? publicEndpointManager.getState() : null;
+      const savedPe = currentPe?.enabled ? currentPe : (savedConfig.publicEndpoint?.enabled ? savedConfig.publicEndpoint : null);
+      if (savedPe?.enabled && currentPe?.state !== 'running') {
+        try {
+          const restored = await ensurePublicEndpointManager().enable({
+            provider: savedPe.provider || 'cloudflare-worker',
+            hostname: savedPe.hostname || '',
+            relayUrl: savedPe.relayUrl || savedPe.url || '',
+            backupProvider: savedPe.backupProvider || '',
+            backupHostname: savedPe.backupHostname || '',
+            allowDownload: true,
+          });
+          bridge.setPublicEndpoint(restored);
+          writeNonSecretConfig(boundPort);
+          eventLog.record({
+            level: 'info',
+            category: 'relay',
+            code: `${source}.public_endpoint_restored`,
+            message: `Restored ${savedPe.provider || 'public'} endpoint (${restored.mcpUrl || restored.state}).`,
+          });
+        } catch (peErr) {
+          eventLog.record({
+            level: 'warn',
+            category: 'relay',
+            code: `${source}.public_endpoint_heal_failed`,
+            message: sanitizeAuditString(peErr?.message || peErr, 180) || 'Public endpoint watchdog heal failed',
+          });
+        }
+      }
+      if (effectiveMode !== 'openai') {
+        return;
+      }
       const prof = inspectOfficialProfile({ profile: effectiveProfile });
       const loopback = await probeTunnelLoopbackHealth(
         resolveHealthUrlCandidates(effectiveProfile, prof.healthUrlFile)
@@ -725,8 +755,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
           });
           if (
             !bridge.security.isPaused()
-            && savedPe.provider === 'cloudflare-worker'
-            && !['worker_relay_auth_failed', 'worker_relay_secret_required', 'invalid_worker_relay_url', 'public_endpoint_superseded'].includes(code)
+            && !['worker_relay_auth_failed', 'worker_relay_secret_required', 'invalid_worker_relay_url', 'cloudflare_token_required', 'invalid_public_hostname', 'tailscale_not_installed', 'tailscale_not_signed_in', 'public_endpoint_superseded', 'cloudflared_not_installed'].includes(code)
           ) {
             bootRetryTimer = setTimeout(() => {
               bootRetryTimer = null;

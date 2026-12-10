@@ -176,9 +176,9 @@ def render_page(title: str, content: str) -> str:
 
 
 def render_index() -> str:
-    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE BRIDGE · V5.8.1</span>
+    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE BRIDGE · V5.9.0</span>
 <h1>Agent Continue</h1>
-<p>Autonomous background prompt scheduler for ChatGPT, Your Dot, Gemini, and Claude, paired with an optional OS-persistent 26-tool Windows + OpenSSH MCP bridge.</p>
+<p>Autonomous background prompt scheduler for ChatGPT, Your Dot, Gemini, and Claude, paired with a 6-layer verifiable (L1–L6) OS-persistent 26-tool Windows + OpenSSH MCP bridge (18 Core + 8 Toggleable Computer Use).</p>
 <div class="card">
 <h2>Developer, Showcase &amp; Support</h2>
 <p>Developer: Zhentong Ye</p>

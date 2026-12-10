@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Verify release version parity, retired doc references, and synced MCP payload SHA-256."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+STALE_VERSION_RE = re.compile(r"\b(?:2\.2\.0|4\.1\.\d+|4\.1\.x)\b")
+
+
+def read_text(rel_path: str) -> str:
+    path = ROOT / rel_path
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing expected file: {rel_path}")
+    return path.read_text(encoding="utf-8")
+
+
+def sha256_file(rel_path: str) -> str:
+    path = ROOT / rel_path
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing expected file: {rel_path}")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def check_parity(expected: str | None = None) -> list[str]:
+    """Return a list of parity errors; empty list means clean parity."""
+    errors: list[str] = []
+
+    manifest = json.loads(read_text("manifest.json"))
+    manifest_version = str(manifest.get("version", ""))
+    target = expected or manifest_version
+    if not target:
+        errors.append("manifest.json is missing a non-empty version")
+        return errors
+
+    if manifest_version != target:
+        errors.append(f"manifest.json: expected {target!r}, found {manifest_version!r}")
+
+    package = json.loads(read_text("package.json"))
+    pkg_version = str(package.get("version", ""))
+    if pkg_version != target:
+        errors.append(f"package.json: expected {target!r}, found {pkg_version!r}")
+
+    lock = json.loads(read_text("package-lock.json"))
+    lock_top = str(lock.get("version", ""))
+    lock_root = str(lock.get("packages", {}).get("", {}).get("version", ""))
+    if lock_top != target or lock_root != target:
+        errors.append(
+            f"package-lock.json: expected {target!r}, found top={lock_top!r}, root={lock_root!r}"
+        )
+
+    constant_checks = [
+        (
+            "bridge/streamable-http-server.mjs",
+            r"const\s+BRIDGE_VERSION\s*=\s*['\"]([^'\"]+)['\"]",
+            "BRIDGE_VERSION",
+        ),
+        (
+            "native/desktop-commander/windows-full-mcp.mjs",
+            r"export\s+const\s+SERVER_VERSION\s*=\s*['\"]([^'\"]+)['\"]",
+            "SERVER_VERSION",
+        ),
+        (
+            "bridge/Install-WindowsBridge.ps1",
+            r"\[string\]\$Version\s*=\s*['\"]([^'\"]+)['\"]",
+            "Install-WindowsBridge.ps1 default $Version",
+        ),
+        (
+            "bridge/Install-WindowsBridge.ps1",
+            r"Publish-BridgeImmutableRelease\b[^\n]*?-Version\s+['\"]([^'\"]+)['\"]",
+            "Install-WindowsBridge.ps1 -Version call",
+        ),
+    ]
+    for rel_path, pattern, label in constant_checks:
+        text = read_text(rel_path)
+        matches = re.findall(pattern, text)
+        if not matches:
+            errors.append(f"{rel_path}: missing {label}")
+        elif any(val != target for val in matches):
+            errors.append(f"{rel_path} ({label}): expected {target!r}, found {matches!r}")
+
+    rm_text = read_text("bridge/release-manager.mjs")
+    rm_matches = re.findall(r"(?:version\s*=\s*|version\s*\|\|\s*)['\"](\d+\.\d+\.\d+)['\"]", rm_text)
+    if not rm_matches:
+        errors.append("bridge/release-manager.mjs: missing default version constants")
+    elif any(val != target for val in rm_matches):
+        errors.append(
+            f"bridge/release-manager.mjs: expected all default versions == {target!r}, found {rm_matches!r}"
+        )
+
+    changelog = read_text("CHANGELOG.md")
+    if not re.search(rf"^## \[{re.escape(target)}\]", changelog, re.M):
+        errors.append(f"CHANGELOG.md: missing ## [{target}] section heading")
+
+    ver_re = re.escape(target)
+    doc_markers = [
+        ("README.md", f"agent-continue-{target}.zip", f"release link agent-continue-{target}.zip"),
+        ("README.md", f"Version-v{target}", f"badge Version-v{target}"),
+        ("README.zh-CN.md", f"agent-continue-{target}.zip", f"release link agent-continue-{target}.zip"),
+        ("README.zh-CN.md", f"Version-v{target}", f"badge Version-v{target}"),
+        ("LOAD-UNPACKED.md", f"agent-continue-{target}.zip", f"Chrome/Edge ZIP agent-continue-{target}.zip"),
+        ("LOAD-UNPACKED.md", f"agent-continue-{target}-firefox.zip", f"Firefox ZIP agent-continue-{target}-firefox.zip"),
+        ("docs/assets/hero-light.svg", f"V{target}", f"hero badge V{target}"),
+        ("docs/assets/hero-dark.svg", f"V{target}", f"hero badge V{target}"),
+        ("scripts/build-public-site.py", f"V{target}", f"public site eyebrow V{target}"),
+        ("docs/figures/agent-continue-architecture.drawio", f"v{target}", f"diagram title v{target}"),
+        ("docs/figures/agent-continue-transport-recovery.drawio", f"v{target}", f"diagram title v{target}"),
+    ]
+    for rel_path, substring, label in doc_markers:
+        text = read_text(rel_path)
+        if not re.search(re.escape(substring), text, re.IGNORECASE):
+            errors.append(f"{rel_path}: missing {label}")
+
+    for stale_path in ("docs/ROADMAP.md", "SECURITY.md", ".github/SUPPORT.md"):
+        text = read_text(stale_path)
+        stale_hits = sorted(set(STALE_VERSION_RE.findall(text)))
+        if stale_hits:
+            errors.append(f"{stale_path}: contains retired version references {stale_hits!r}")
+
+    src_mcp = "native/desktop-commander/windows-full-mcp.mjs"
+    payload_mcp = "native/bootstrap/payload/windows-full-mcp.mjs"
+    src_hash = sha256_file(src_mcp)
+    payload_hash = sha256_file(payload_mcp)
+    if src_hash != payload_hash:
+        errors.append(
+            f"MCP SHA-256 mismatch: {src_mcp} ({src_hash[:12]}) != {payload_mcp} ({payload_hash[:12]})"
+        )
+
+    _ = ver_re
+    return errors
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--expected",
+        default=os.environ.get("RELEASE_VERSION") or None,
+        help="Expected release version (defaults to manifest.json version).",
+    )
+    args = parser.parse_args()
+    errors = check_parity(args.expected)
+    if errors:
+        print("VERSION PARITY CHECK FAILED:", file=sys.stderr)
+        for item in errors:
+            print(f" - {item}", file=sys.stderr)
+        return 1
+    target = args.expected or json.loads(read_text("manifest.json"))["version"]
+    print(f"VERSION PARITY PASS: v{target} across extension, bridge, native MCP SHA-256, docs, and diagrams.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

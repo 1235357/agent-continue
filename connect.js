@@ -4,6 +4,8 @@ import {
   discoverBridgeOrigin,
   getDeclaredBridgeHostPattern,
   getDeclaredBridgeHostPatterns,
+  getSupportedBridgePorts,
+  originForPort,
 } from './bridge-origin.mjs';
 
 export const BRIDGE_ORIGIN = DEFAULT_BRIDGE_ORIGIN;
@@ -56,6 +58,7 @@ export function isPublicEndpointActive(pe) {
 export function isBridgeStatusReady(status) {
   if (!status || status.ok !== true || status.security?.paused === true) return false;
   if (isPublicEndpointActive(status.publicEndpoint)) return true;
+  if (status.layers?.L3_transport?.anyChannelReady === true) return true;
   if (status.tunnelHealth && typeof status.tunnelHealth === 'object') {
     return Boolean(status.tunnelHealth.ready || status.tunnelHealth.healthy)
       && (status.tunnelMode !== 'openai' || Boolean(status.officialProfile?.valid));
@@ -64,6 +67,30 @@ export function isBridgeStatusReady(status) {
     return status.oneClick.ok === true || status.oneClick.tunnelReady === true;
   }
   return Boolean(status.officialProfile?.valid && status.tunnelMode);
+}
+
+export function classifyRecoveryLadder({ readyzOk = false, statusHttp = 0, statusData = null } = {}) {
+  if (readyzOk) {
+    if (statusHttp === 401 || statusHttp === 403) return 'l4-re-pair';
+    if (statusData?.ok === true && !isBridgeStatusReady(statusData)) return 'l3-tunnel-down';
+    if (statusHttp === 0 || statusHttp >= 500) return 'l4-re-pair';
+    return 'healthy';
+  }
+  return 'offline';
+}
+
+export function buildClaudeCliMcpCommand(mcpUrl, bearerToken = '') {
+  const safeUrl = String(mcpUrl || `${BRIDGE_ORIGIN}/mcp`).trim() || `${BRIDGE_ORIGIN}/mcp`;
+  const tok = bearerToken || '<TOKEN>';
+  return `claude mcp add --transport http windows-bridge ${safeUrl} --header "Authorization: Bearer ${tok}"`;
+}
+
+export function generateWorkerSecretString() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 export function hasVerifiedStartupRegistration(status) {
@@ -105,6 +132,17 @@ export function sanitizeConnectDiagString(value, maxLen = 180) {
 const I18N = {
   zh_CN: {
     connectEyebrow: '本地接入 · 03 步',
+    layerMatrixTitle: '6 层全链路状态校验矩阵（L1–L6）',
+    layerCodeL1: 'L1 · 浏览器',
+    layerCodeL2: 'L2 · 本机进程',
+    layerCodeL3: 'L3 · 隧道通道',
+    layerCodeL4: 'L4 · 配对与 OAuth',
+    layerCodeL5: 'L5 · MCP 工具集',
+    layerCodeL6: 'L6 · 急停与吊销',
+    runSelfTestBtn: '运行有界自检 (L5 & L6)',
+    runningSelfTestToast: '正在运行 6 层有界闭环自检（401/404/echo/windows_status/423）…',
+    selfTestPassedToast: '全链路有界自检全部通过！',
+    selfTestFailedToast: '自检发现异常，请查看上方标红层级回执。',
     themeToDark: '深色',
     themeToLight: '浅色',
     pageSubtitle: '3 步从浏览器连接本地 Windows · 支持 ChatGPT、Gemini、Claude 与 CLI / Agent',
@@ -115,8 +153,19 @@ const I18N = {
     lblPersist: '启动注册',
     repairBtn: '一键修复',
     offlineTitle: '电脑上的连接器没有运行',
-    offlineDesc: '如果电脑刚重启恢复中或尚未启动后台连接器，请复制修复命令并按 Win + R → Ctrl + V → Enter 重新唤醒。',
-    repairCopyCmdBtn: '复制修复命令',
+    offlineDesc: '已扫描 39140–39150 端口均未响应。请按下方分级恢复阶梯排查，无需直接重装：',
+    offlineL4Title: 'L4 配对凭据已过期 — 仅需重新配对浏览器（无需重装）',
+    offlineL4Desc: port => `本机连接器仍在 127.0.0.1:${port} 运行中（/readyz 正常），但浏览器配对令牌已失效。点击下方按钮获取 3 分钟配对码即可直接恢复。`,
+    offlineL3Title: 'L3 隧道通道离线 — 本机连接器正常，仅修复隧道即可',
+    offlineL3Desc: port => `本机连接器在 127.0.0.1:${port} 健康运行，仅外网隧道断开。点击“仅修复隧道”立即重连，无需重装连接器。`,
+    ladderStep1: '1. 唤醒已安装的连接器或检查 Windows 计划任务（AgentContinueBridge）。',
+    ladderStep2: '2. 点击“重新扫描 39140–39150”或展开下方后台诊断日志查看 ac.log / daemon.log。',
+    ladderStep3: '3. 仅作为最后兜底：如确认组件已被卸载，再复制 Win+R 完整重装命令。',
+    ladderRePairBtn: '打开控制台并重新配对浏览器',
+    ladderHealTunnelBtn: '仅修复隧道',
+    ladderProbeBtn: '重新扫描 39140–39150',
+    ladderOpenLogsBtn: '查看诊断日志',
+    repairCopyCmdBtn: '兜底方案：复制完整重装命令',
     step1Title: '安装本机连接器',
     step1Desc: '授予本地连接权限并复制一键安装命令（免 Git、免手动装 Node、自动配置开机自启和重启自愈）。',
     copyInstallBtn: '一键复制安装命令',
@@ -126,8 +175,34 @@ const I18N = {
     kbd1Label: '打开“运行”框',
     kbd2Label: '粘贴命令',
     kbd3Label: '回车自动装好并回连本页',
-    step2Title: '填入你的 OpenAI API Key',
-    step2Desc: '连接器配对完成后，只需填入你自己的 API Key，即可全自动完成客户端安装、隧道创建、26 工具 MCP（PowerShell + SSH + Computer Use）校验与官方 Doctor 体检。',
+    step2Title: '选择并激活你的 AI 连接通道',
+    step2Desc: '按需选择 ChatGPT / Your Dot（OpenAI 官方隧道）、Google Gemini / Claude（Workers Relay + OAuth 2.1）或本机 CLI / IDE（18 核心 + 8 可切换 Computer Use = 26 工具）。',
+    chanOpenaiBtn: 'ChatGPT / Dot [OpenAI 隧道]',
+    chanRelayBtn: 'Gemini / Claude [Workers 中转 + OAuth]',
+    chanCliBtn: '本机 CLI / IDE [回环直连]',
+    step2RelayDesc: 'Gemini 与 Claude 通过固定 Cloudflare Workers 中转（或 Named Tunnel / Tailscale Funnel）+ OAuth 2.1 与 Operator PIN 接入，无需填写 OpenAI API Key。',
+    jumpToPublicRelayBtn: '前往下方配置 Workers 中转与 OAuth ↓',
+    step2CliDesc: '本机 CLI 与 IDE（Claude Code / Cursor / VS Code / OpenCode）直接通过本机回环 HTTP + Bearer 密钥连接，无需 OpenAI Key 或公网穿透。',
+    jumpToCustomMcpBtn: '前往下方复制 CLI / IDE 配置 ↓',
+    workerDeployGuideLink: '部署 Workers 中转指南 ↗',
+    generateWorkerSecretBtn: '生成 32 位随机密钥',
+    workerSecretGeneratedToast: '已生成 32 位高强度 RELAY_SECRET（仅填入表单内存，不会保存进扩展存储）。',
+    verifyPublicDiscoveryBtn: '校验公网 HTTPS 与 OAuth 发现端点',
+    verifyingDiscoveryMsg: '正在检查公网 /readyz 与 OAuth 2.1 元数据…',
+    discoveryReadyMsg: (ms) => `公网 HTTPS 与 OAuth 2.1 发现端点校验通过（${ms} ms）。`,
+    discoveryFailedMsg: (err) => `公网发现端点校验失败：${err}`,
+    oauthSummaryNone: 'L4 OAuth 已授权客户端：暂无',
+    oauthSummaryValue: (cnt, names, toks) => `L4 OAuth 已授权：${cnt} 个客户端${names ? `（${names}）` : ''} · 活跃令牌 ${toks}`,
+    copyGeminiPinBtn: '复制 Operator PIN',
+    copyClaudePinBtn: '复制 Operator PIN',
+    copyGeminiPromptBtn: '复制校验与维护提示词',
+    copyClaudePromptBtn: '复制校验与维护提示词',
+    copyClaudeCliCmdBtn: '复制 claude mcp add --transport http',
+    copyIdeJsonPresetBtn: '复制 Cursor / VS Code JSON',
+    copiedClaudeCliToast: '已复制 Claude Code HTTP MCP 添加命令。',
+    statusNeedRelay: '通道未开启',
+    statusChannelReady: '通道已就绪',
+    badgeChannelReady: '通道已就绪',
     lblApiKey: 'OpenAI API Key',
     adminKeyLink: '获取 Admin Key ↗',
     apiKeyPlaceholder: 'sk-admin-... 或 sk-proj-...',
@@ -165,7 +240,7 @@ const I18N = {
     lblPublicMcpUrl: '公网 MCP 地址：',
     copyPublicMcpUrlBtn: '复制 URL',
     publicProviderLabel: '公网穿透方式（不开启则默认仅本机回环 + OpenAI 官方隧道）',
-    optCloudflareQuick: 'Cloudflare Quick Tunnel（零配置 · trycloudflare.com 临时地址）',
+    optCloudflareQuick: 'Cloudflare Quick Tunnel（零配置 · 重启即失效的临时地址）',
     optCloudflareWorker: 'Cloudflare Workers 自建中转（推荐 · 永久固定 HTTPS 网址）',
     optCloudflareNamed: 'Cloudflare Named Tunnel（固定域名 · 填入 Token 与域名）',
     optTailscaleFunnel: 'Tailscale Funnel（固定 *.ts.net · 需已登录 Tailscale）',
@@ -342,6 +417,17 @@ const I18N = {
   },
   en: {
     connectEyebrow: 'CONNECT · 03 STEPS',
+    layerMatrixTitle: '6-Layer Verification Architecture (L1–L6)',
+    layerCodeL1: 'L1 · Browser',
+    layerCodeL2: 'L2 · Device',
+    layerCodeL3: 'L3 · Transport',
+    layerCodeL4: 'L4 · Identity',
+    layerCodeL5: 'L5 · Tools',
+    layerCodeL6: 'L6 · Safety',
+    runSelfTestBtn: 'Run Bounded Self-Test (L5 & L6)',
+    runningSelfTestToast: 'Running bounded 6-layer self-test (401/404/echo/windows_status/423)...',
+    selfTestPassedToast: 'Bounded 6-layer self-test passed!',
+    selfTestFailedToast: 'Bounded self-test found a failing layer; see receipt above.',
     themeToDark: 'Dark',
     themeToLight: 'Light',
     pageSubtitle: '3-step browser-guided Windows setup — ChatGPT, Gemini, Claude & MCP clients',
@@ -352,8 +438,19 @@ const I18N = {
     lblPersist: 'Startup Setup',
     repairBtn: 'One-Click Repair',
     offlineTitle: 'Local connector is not running',
-    offlineDesc: 'If your PC is restarting or the background connector stopped, copy the repair command and press Win + R → Ctrl + V → Enter.',
-    repairCopyCmdBtn: 'Copy Repair Command',
+    offlineDesc: 'Ports 39140–39150 did not respond. Follow the recovery ladder below before reinstalling:',
+    offlineL4Title: 'L4 Pairing Expired — Re-pair browser only (no reinstall)',
+    offlineL4Desc: port => `Local bridge is still running on 127.0.0.1:${port} (/readyz 200), but this browser pairing token expired. Pair with a 3-minute code below instead of reinstalling.`,
+    offlineL3Title: 'L3 Tunnel Down — Bridge is running; heal tunnel only',
+    offlineL3Desc: port => `Local bridge is healthy on 127.0.0.1:${port}; only the active tunnel/relay needs healing.`,
+    ladderStep1: '1. Launch installed bridge or inspect Windows Task Scheduler (AgentContinueBridge).',
+    ladderStep2: '2. Re-scan ports 39140–39150 or open Diagnostic Logs below to inspect ac.log / daemon.log.',
+    ladderStep3: '3. Final fallback only: copy the full Win+R reinstall command if the bridge was removed.',
+    ladderRePairBtn: 'Open Local Console & Re-Pair',
+    ladderHealTunnelBtn: 'Heal Tunnel Only',
+    ladderProbeBtn: 'Re-scan Ports 39140–39150',
+    ladderOpenLogsBtn: 'Inspect Logs',
+    repairCopyCmdBtn: 'Fallback: Full Reinstall Command',
     step1Title: 'Install the local connector',
     step1Desc: 'Grant local connector access and copy the 1-line setup command (zero Git, portable Node, OS auto-start & self-heal).',
     copyInstallBtn: 'Copy Install Command',
@@ -363,8 +460,34 @@ const I18N = {
     kbd1Label: 'Open Run box',
     kbd2Label: 'Paste command',
     kbd3Label: 'Auto-install & pair',
-    step2Title: 'Enter your OpenAI API key',
-    step2Desc: 'Once paired, enter your own OpenAI API key to install tunnel-client, auto-create/verify the tunnel, configure 26-tool MCP (Shell + SSH + Computer Use), and run official Doctor.',
+    step2Title: 'Choose & activate your AI channel',
+    step2Desc: 'Select ChatGPT / Your Dot (OpenAI Tunnel), Google Gemini / Claude (Workers Relay + OAuth 2.1), or Local CLI / IDE (18 core + 8 toggleable Computer Use = 26 tools).',
+    chanOpenaiBtn: 'ChatGPT / Your Dot [OpenAI Tunnel]',
+    chanRelayBtn: 'Google Gemini / Claude [Workers Relay + OAuth]',
+    chanCliBtn: 'Local CLI / IDE [Loopback HTTP]',
+    step2RelayDesc: 'Gemini and Claude connect via a permanent Cloudflare Workers Relay (or Named Tunnel / Tailscale Funnel) + OAuth 2.1 DCR & Operator PIN — no OpenAI API key required.',
+    jumpToPublicRelayBtn: 'Configure Workers Relay & OAuth Below ↓',
+    step2CliDesc: 'Local CLI & IDEs (Claude Code, Cursor, VS Code, OpenCode) connect directly over local loopback HTTP with Bearer auth — no OpenAI key or public tunnel required.',
+    jumpToCustomMcpBtn: 'Copy Loopback CLI / IDE Config Below ↓',
+    workerDeployGuideLink: 'Deploy Worker Relay Guide ↗',
+    generateWorkerSecretBtn: 'Generate 32-char Secret',
+    workerSecretGeneratedToast: 'Generated 32-char RELAY_SECRET in memory (never written to extension storage).',
+    verifyPublicDiscoveryBtn: 'Verify Public HTTPS & OAuth Discovery',
+    verifyingDiscoveryMsg: 'Checking /readyz and OAuth 2.1 discovery endpoints...',
+    discoveryReadyMsg: (ms) => `Public HTTPS & OAuth 2.1 discovery verified (${ms} ms).`,
+    discoveryFailedMsg: (err) => `Public discovery check failed: ${err}`,
+    oauthSummaryNone: 'L4 OAuth Connected: None yet',
+    oauthSummaryValue: (cnt, names, toks) => `L4 OAuth Connected: ${cnt} client${cnt === 1 ? '' : 's'}${names ? ` (${names})` : ''} · Active tokens: ${toks}`,
+    copyGeminiPinBtn: 'Copy Operator PIN',
+    copyClaudePinBtn: 'Copy Operator PIN',
+    copyGeminiPromptBtn: 'Copy Verification & Maintenance Prompt',
+    copyClaudePromptBtn: 'Copy Verification & Maintenance Prompt',
+    copyClaudeCliCmdBtn: 'Copy claude mcp add --transport http',
+    copyIdeJsonPresetBtn: 'Copy Cursor / VS Code JSON',
+    copiedClaudeCliToast: 'Copied Claude Code HTTP MCP command.',
+    statusNeedRelay: 'Relay Off',
+    statusChannelReady: 'Channel Ready',
+    badgeChannelReady: 'Ready',
     lblApiKey: 'OpenAI API Key',
     adminKeyLink: 'Get Admin Key ↗',
     apiKeyPlaceholder: 'sk-admin-... or sk-proj-...',
@@ -402,7 +525,7 @@ const I18N = {
     lblPublicMcpUrl: 'Public MCP URL:',
     copyPublicMcpUrlBtn: 'Copy URL',
     publicProviderLabel: 'Public HTTPS provider (off by default; loopback + OpenAI tunnel only)',
-    optCloudflareQuick: 'Cloudflare Quick Tunnel (Zero-config · Ephemeral trycloudflare.com URL)',
+    optCloudflareQuick: 'Cloudflare Quick Tunnel (Zero-config · Ephemeral — changes on reboot)',
     optCloudflareWorker: 'Cloudflare Workers Relay (Recommended · Permanent HTTPS URL)',
     optCloudflareNamed: 'Cloudflare Named Tunnel (Fixed hostname + Tunnel token)',
     optTailscaleFunnel: 'Tailscale Funnel (Fixed *.ts.net · Requires Tailscale login)',
@@ -580,20 +703,21 @@ const I18N = {
 };
 
 const DEFAULT_DOT_PROMPT_ZH = [
-  '请立即检查并维持这台 Windows 电脑上的 Agent Continue Windows Bridge 26 工具连接（PowerShell + OpenSSH + Computer Use）：',
+  '请立即检查并维持这台 Windows 电脑上的 Agent Continue Windows Bridge（18 个核心工具 + 8 个可切换 Computer Use = 共 26 个工具）：',
   '1. 先调用 `windows_status` 确认主机名、当前登录 Windows 用户名及 PowerShell 可用状态。',
   '2. 调用 `windows_powershell` 执行 `$PSVersionTable.PSVersion; Get-Location` 与 `Get-Command ssh`，验证 PowerShell 全权限执行与 OpenSSH 跳板能力（后续可使用 `ssh_exec` / `research_ssh` 连接远程 Linux 服务器）。',
-  '3. 若桌面 Computer Use 已开启，可在当前登录桌面中按需调用 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open` 完成可视化协同操作。',
-  '4. 若工具调用遇到连接或 409 初始化门控异常：使用官方 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程，严禁覆盖现有 profile、改动现有 VPN / SSH 跳板路由或绕过暂停开关；更新工具后提示用户在 ChatGPT Plugins 中点击 Refresh。',
-  '5. 在报告结果前，逐项简明汇报实际观测到的 26 工具 Windows + SSH + Computer Use 与官方隧道健康回执。',
+  '3. 当操作者启用桌面 Computer Use 时，仅在当前登录桌面中按需调用 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open` 完成可视化协同。',
+  '4. 若遇连接、409 初始化门控或 OAuth 异常：运行非破坏性 `tunnel-client doctor --json` 或检查公网 OAuth `.well-known` 发现端点，核对 `mcp.stdio_send_initialized_notification: true` 与单客户端归属；严禁覆盖现有 profile、更改现有 VPN / SSH 跳板路由或绕过急停开关，且定时任务维护须严格限制在用户明确授权范围内（更新后请在 ChatGPT Plugins / Connectors 点击 Refresh）。',
+  '5. 在报告结果前，逐项简明汇报实际观测到的 18 核心 + 8 Computer Use 工具与通道健康回执。',
 ].join('\n');
 
 const DEFAULT_DOT_PROMPT = [
-  'Please verify our Agent Continue Windows Bridge MCP connection right now (26-tool Windows + SSH + Computer Use):',
-  '1. Call `windows_status` to confirm hostname, current Windows username, and PowerShell availability.',
-  '2. Call `windows_powershell` with `$PSVersionTable.PSVersion; Get-Location`.',
-  '3. Verify OpenSSH availability via `windows_powershell` (`Get-Command ssh`).',
-  '4. When enabled by the user, verify Computer Use (`desktop_list_windows`, `desktop_screenshot`, `desktop_ui_tree`, `desktop_browser_open`) in the interactive Windows session.',
+  'Please verify and maintain our Agent Continue Windows Bridge MCP connection right now (18 core + 8 toggleable Computer Use = 26 tools):',
+  '1. Call `windows_status` to confirm hostname, current Windows username, and PowerShell readiness.',
+  '2. Call `windows_powershell` with `$PSVersionTable.PSVersion; Get-Location` and `Get-Command ssh` to confirm shell execution and OpenSSH jump-host access (`ssh_exec` / `research_ssh`).',
+  '3. When Computer Use is enabled by the operator, verify desktop automation (`desktop_list_windows`, `desktop_screenshot`, `desktop_ui_tree`, `desktop_browser_open`) strictly inside the active signed-in session.',
+  '4. If any call hits a transport, 409 init-gate, or OAuth error: run non-destructive `tunnel-client doctor --json` or verify `.well-known` discovery, confirm `mcp.stdio_send_initialized_notification: true` and single client ownership; never overwrite profiles, alter active VPN / SSH jump-host routes, bypass the Kill Switch, or schedule tasks outside explicit user-approved scope (click Refresh in ChatGPT Plugins / Connectors after updates).',
+  '5. Before claiming success, report observed core + Computer Use tool health and channel receipts concisely.',
 ].join('\n');
 
 function initConnectPage() {
@@ -616,7 +740,10 @@ function initConnectPage() {
   let pairingInFlight = false;
   let busy = false;
   let activeAssistant = 'chatgpt';
+  let activeStep2Channel = 'openai';
   let revealedSecrets = null;
+  let lastSelfTest = null;
+  let recoveryLadder = { mode: null, port: null, origin: null };
   let lastPublicError = '';
   let userSelectedProvider = false;
   let userSelectedBackup = false;
@@ -644,6 +771,9 @@ function initConnectPage() {
   const t = (key, ...args) => {
     const table = I18N[lang] || I18N.en;
     let val = table[key] ?? I18N.en[key] ?? key;
+    if (typeof val === 'function' && args.length) {
+      return val(...args);
+    }
     if (typeof val === 'string' && args.length) {
       val = val.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)] ?? ''));
     }
@@ -661,11 +791,16 @@ function initConnectPage() {
   function applyStaticCopy() {
     document.documentElement.lang = lang === 'zh_CN' ? 'zh-CN' : 'en';
     const textIds = [
-      'connectEyebrow', 'pageSubtitle', 'langToggle', 'lblConnector', 'lblTunnel', 'lblTools', 'lblPersist',
-      'repairBtn', 'offlineTitle', 'offlineDesc', 'repairCopyCmdBtn', 'step1Title', 'step1Desc',
+      'connectEyebrow', 'layerMatrixTitle', 'layerCodeL1', 'layerCodeL2', 'layerCodeL3', 'layerCodeL4', 'layerCodeL5', 'layerCodeL6', 'runSelfTestBtn',
+      'pageSubtitle', 'langToggle', 'lblConnector', 'lblTunnel', 'lblTools', 'lblPersist',
+      'repairBtn', 'ladderStep1', 'ladderStep2', 'ladderStep3',
+      'ladderRePairBtn', 'ladderHealTunnelBtn', 'ladderProbeBtn', 'ladderOpenLogsBtn', 'repairCopyCmdBtn',
+      'step1Title', 'step1Desc',
       'copyInstallBtn', 'detectBridgeBtn', 'cmdFallbackLink', 'zipFallbackLink', 'kbd1Label', 'kbd2Label', 'kbd3Label',
       'existingBridgeDesc', 'submitManualPairBtn', 'openLocalUiLink',
-      'step2Title', 'step2Desc', 'lblApiKey', 'adminKeyLink', 'configureBtn', 'apiKeyHint',
+      'step2Title', 'step2Desc', 'chanOpenaiBtn', 'chanRelayBtn', 'chanCliBtn',
+      'step2RelayDesc', 'jumpToPublicRelayBtn', 'step2CliDesc', 'jumpToCustomMcpBtn',
+      'lblApiKey', 'adminKeyLink', 'configureBtn', 'apiKeyHint',
       'lblTunnelId', 'tunnelsLink', 'tunnelIdHint', 'step3Title', 'step3Desc',
       'tabChatgptTitle', 'tabChatgptDesc', 'tabChatgptCmd',
       'tabGeminiTitle', 'tabGeminiDesc', 'tabGeminiCmd',
@@ -674,12 +809,15 @@ function initConnectPage() {
       'lblCurrentTunnel', 'copyTunnelIdBtn', 'openChatGptBtn', 'copyDotPromptBtn',
       'lblPublicStatus', 'lblPublicMcpUrl', 'copyPublicMcpUrlBtn', 'publicProviderLabel',
       'optCloudflareQuick', 'optCloudflareWorker', 'optCloudflareNamed', 'optTailscaleFunnel',
-      'publicEphemeralWarn', 'lblPublicWorkerUrl', 'lblPublicWorkerSecret', 'lblPublicHostname', 'lblPublicToken',
+      'publicEphemeralWarn', 'lblPublicWorkerUrl', 'workerDeployGuideLink', 'lblPublicWorkerSecret', 'generateWorkerSecretBtn',
+      'lblPublicHostname', 'lblPublicToken',
       'backupProviderLabel', 'optBackupNone', 'optBackupQuick', 'optBackupTailscale', 'optBackupNamed',
       'lblBackupHostname', 'lblBackupToken', 'lblBackupStatus', 'copyBackupMcpUrlBtn',
-      'disablePublicEndpointBtn', 'geminiChecklistTitle', 'openGeminiBtn',
-      'claudeChecklistTitle', 'openClaudeBtn', 'lblOptionalSitePerm', 'customMcpHonestTitle', 'customMcpHonestDesc',
-      'lblLocalMcpUrl', 'copyLocalMcpUrlBtn', 'secretsTitle', 'secretsHint',
+      'verifyPublicDiscoveryBtn', 'disablePublicEndpointBtn', 'geminiChecklistTitle', 'openGeminiBtn', 'copyGeminiPinBtn', 'copyGeminiPromptBtn',
+      'claudeChecklistTitle', 'openClaudeBtn', 'copyClaudePinBtn', 'copyClaudePromptBtn', 'lblOptionalSitePerm',
+      'customMcpHonestTitle', 'customMcpHonestDesc',
+      'lblLocalMcpUrl', 'copyLocalMcpUrlBtn', 'copyClaudeCliCmdBtn', 'copyIdeJsonPresetBtn',
+      'secretsTitle', 'secretsHint',
       'revealSecretsBtn', 'hideSecretsBtn', 'lblOperatorPin', 'copyOperatorPinBtn',
       'lblBearerSnippet', 'copyBearerSnippetBtn',
       'scopeTitle', 'scopeDesc', 'badgeScopeShell', 'badgeScopeSsh', 'badgeScopeHeal', 'revokeBtn',
@@ -966,13 +1104,26 @@ function initConnectPage() {
     const prof = lastStatus?.officialProfile || null;
     const cap = lastStatus?.capabilities || null;
     const sec = lastStatus?.security || null;
-    const isPaused = Boolean(cap?.paused ?? sec?.paused);
-    const cuEnabled = cap ? cap.computerUseEnabled !== false : (sec?.computerUseEnabled !== false);
+    const layers = lastStatus?.layers || null;
+    const l2 = layers?.L2_device || null;
+    const l3 = layers?.L3_transport || null;
+    const l4 = layers?.L4_identity || null;
+    const l5 = layers?.L5_tools || null;
+    const l6 = layers?.L6_revocation || null;
+    const isPaused = Boolean(cap?.paused ?? sec?.paused ?? l6?.paused);
+    const cuEnabled = cap ? cap.computerUseEnabled !== false : (sec ? sec.computerUseEnabled !== false : (l5?.computerUseEnabled !== false));
     const tunnelId = oc?.tunnelId || prof?.tunnelId || '';
     const toolsCount = isPaused
       ? 0
-      : (Number.isInteger(cap?.activeTools) ? cap.activeTools : (oc?.mcpTools || (prof?.hasFullMcp ? (cuEnabled ? 26 : 18) : 0)));
-    const tunnelOk = connected && !isPaused && isBridgeStatusReady(lastStatus);
+      : (Number.isInteger(cap?.activeTools) ? cap.activeTools : (Number.isInteger(l5?.activeToolCount) ? l5.activeToolCount : (oc?.mcpTools || (prof?.hasFullMcp ? (cuEnabled ? 26 : 18) : 0))));
+    const pe = lastStatus?.publicEndpoint || {};
+    const peRunning = Boolean(pe.enabled && String(pe.state || '') === 'running' && pe.mcpUrl) || isPublicEndpointActive(pe);
+    const openaiChannelReady = Boolean(connected && !isPaused && isBridgeStatusReady(lastStatus));
+    const relayChannelReady = Boolean(connected && !isPaused && (peRunning || l3?.publicEndpoint?.active));
+    const cliChannelReady = Boolean(connected && !isPaused && (l3?.localLoopback?.ready ?? true));
+    const tunnelOk = activeStep2Channel === 'relay'
+      ? relayChannelReady
+      : (activeStep2Channel === 'cli' ? cliChannelReady : openaiChannelReady);
 
     // Status bar
     if (unreachable) {
@@ -1001,9 +1152,15 @@ function initConnectPage() {
     if (connected && isPaused) {
       setDot('dotTunnel', 'amber');
       $('valTunnel').textContent = t('statusPaused');
-    } else if (tunnelOk) {
+    } else if (tunnelOk || Boolean(l3?.anyChannelReady && activeStep2Channel === 'openai' && peRunning)) {
       setDot('dotTunnel', 'green');
-      $('valTunnel').textContent = t('statusReady');
+      $('valTunnel').textContent = activeStep2Channel === 'openai' ? t('statusReady') : t('statusChannelReady');
+    } else if (activeStep2Channel === 'relay') {
+      setDot('dotTunnel', connected ? 'amber' : 'muted');
+      $('valTunnel').textContent = t('statusNeedRelay');
+    } else if (activeStep2Channel === 'cli') {
+      setDot('dotTunnel', connected ? 'green' : 'muted');
+      $('valTunnel').textContent = connected ? t('statusChannelReady') : t('badgePending');
     } else if (connected && oc && oc.ok === false) {
       setDot('dotTunnel', 'amber');
       $('valTunnel').textContent = oc.needsInput ? t('statusNeedKey') : t('statusDegraded');
@@ -1019,11 +1176,134 @@ function initConnectPage() {
     setDot('dotPersist', persistActive ? 'green' : 'muted');
     $('valPersist').textContent = persistActive ? t('persistActive') : t('persistUnknown');
 
-    // Offline recovery banner when previously paired
-    $('offlineNotice').hidden = !(unreachable && Boolean(extToken));
+    // 6-Layer Verification Matrix & Bounded Self-Test Receipt
+    const setLayerCell = (num, state, val, sub) => {
+      const cell = $(`layerCellL${num}`);
+      if (cell) cell.dataset.state = state;
+      if ($(`layerValL${num}`)) $(`layerValL${num}`).textContent = val;
+      if ($(`layerSubL${num}`)) $(`layerSubL${num}`).textContent = sub;
+    };
+    if (permissionMissing) {
+      setLayerCell(1, 'warn', t('statusNeedPerm'), lang === 'zh_CN' ? '需授予本机回环权限' : 'Allow localhost host permission');
+    } else if (!connected) {
+      setLayerCell(1, 'warn', effectiveHello?.bridge ? t('statusRunningNeedPair') : t('badgePending'), lang === 'zh_CN' ? '尚未配对本机连接器' : 'Pair browser extension');
+    } else {
+      setLayerCell(1, 'ok', t('statusOnline'), `Gemini:${optionalSitePerms.gemini ? '✓' : 'off'} · Claude:${optionalSitePerms.claude ? '✓' : 'off'}`);
+    }
+    setLayerCell(
+      2,
+      unreachable ? 'error' : (!connected ? 'muted' : (l2?.state || (persistActive ? 'ok' : 'warn'))),
+      connected ? `v${String(l2?.version || lastStatus?.version || '5.9.0')}` : (unreachable ? t('statusOffline') : '--'),
+      connected ? `${persistActive ? (lang === 'zh_CN' ? '自启已验证' : 'AtLogOn ✓') : (lang === 'zh_CN' ? '自启未确认' : 'AtLogOn ?')}${l2?.port ? ` · :${l2.port}` : ''}` : (lang === 'zh_CN' ? '本机后台进程未连接' : 'Bridge daemon offline')
+    );
+    const activeL3Parts = [];
+    if (l3?.openaiTunnel?.ready || (connected && prof?.valid && lastStatus?.tunnelHealth?.ready)) activeL3Parts.push('OpenAI ✓');
+    if (l3?.publicEndpoint?.active || peRunning) activeL3Parts.push(`HTTPS (${pe.provider || l3?.publicEndpoint?.provider || 'relay'}) ✓`);
+    if (l3?.localLoopback?.ready || connected) activeL3Parts.push('Loopback ✓');
+    setLayerCell(
+      3,
+      !connected ? 'muted' : (isPaused ? 'paused' : ((l3?.anyChannelReady || isBridgeStatusReady(lastStatus)) ? 'ok' : 'warn')),
+      !connected ? '--' : (isPaused ? t('statusPaused') : ((l3?.anyChannelReady || isBridgeStatusReady(lastStatus)) ? t('statusReady') : t('statusDegraded'))),
+      connected ? (activeL3Parts.join(' · ') || (lang === 'zh_CN' ? '请开启至少一条通道' : 'Enable a channel')) : 'OpenAI / Workers / Loopback'
+    );
+    const oauthCnt = Number(l4?.oauthClientCount || 0);
+    const oauthNames = Array.isArray(l4?.oauthClientNames) ? l4.oauthClientNames.slice(0, 3).join(', ') : '';
+    const activeTokCnt = Number(l4?.activeOAuthTokenCount || 0);
+    setLayerCell(
+      4,
+      !connected ? (effectiveHello?.bridge ? 'warn' : 'muted') : (l4?.pinLockedUntil ? 'warn' : (l4?.state || 'ok')),
+      !connected ? t('badgePending') : `${lang === 'zh_CN' ? '配对' : 'Paired'} ${l4?.pairedExtensionCount ?? 1} · OAuth ${oauthCnt}`,
+      !connected
+        ? t('statusRunningNeedPair')
+        : (l4?.pinLockedUntil
+            ? (lang === 'zh_CN' ? 'PIN 冷却锁定中' : 'PIN locked temporarily')
+            : (oauthCnt > 0 ? `${oauthNames || 'OAuth'} (${activeTokCnt})` : (l4?.openaiKeyStored || prof?.hasApiKeyRef ? 'OpenAI Key · PIN ready' : 'Bearer / PIN ready')))
+    );
+    const activeSelfTest = lastSelfTest || l5?.lastSelfTest || null;
+    const coreCnt = Number(l5?.coreTools ?? 18);
+    const cuCnt = cuEnabled ? Number(l5?.computerUseTools ?? 8) : 0;
+    setLayerCell(
+      5,
+      !connected ? 'muted' : (isPaused ? 'paused' : (activeSelfTest ? (activeSelfTest.ok ? 'ok' : 'error') : (toolsCount >= 18 ? 'ok' : 'warn'))),
+      connected ? (cuEnabled ? `${coreCnt}+${cuCnt} (${toolsCount})` : `${coreCnt} Core`) : '26 Tools',
+      activeSelfTest
+        ? (activeSelfTest.ok
+            ? `Self-Test ✓ ${activeSelfTest.checks?.loopbackToolRoundTrip?.latencyMs ?? activeSelfTest.totalLatencyMs ?? '--'}ms`
+            : `Self-Test FAIL (${activeSelfTest.failingLayer || 'L5'})`)
+        : (cuEnabled ? '18 Core + 8 Computer Use' : '18 Core (CU paused)')
+    );
+    const revCheck = activeSelfTest || l6?.lastRevocationCheck || null;
+    setLayerCell(
+      6,
+      !connected ? 'muted' : (isPaused ? 'paused' : 'ok'),
+      !connected ? '--' : (isPaused ? t('statusPaused') : (lang === 'zh_CN' ? '守卫就绪' : 'Active Guard')),
+      connected ? (revCheck?.checks?.pauseGateVerified?.ok ? '401/423 Gate ✓' : 'Kill Switch · Revoke') : (lang === 'zh_CN' ? '急停与吊销门控' : 'Kill Switch & Revoke')
+    );
+    if ($('runSelfTestBtn')) $('runSelfTestBtn').disabled = !connected || busy;
+    if ($('selfTestResult')) {
+      if (connected && activeSelfTest && activeSelfTest.checks) {
+        $('selfTestResult').hidden = false;
+        const latencyLabel = Number.isFinite(activeSelfTest.totalLatencyMs) ? `${activeSelfTest.totalLatencyMs} ms` : '-- ms';
+        $('selfTestSummaryText').textContent = `${activeSelfTest.testedAt ? new Date(activeSelfTest.testedAt).toLocaleTimeString([], { hour12: false }) : 'Now'} · ${latencyLabel}${activeSelfTest.failingLayer ? ` · ${activeSelfTest.failingLayer}` : ''}`;
+        $('selfTestStatusPill').textContent = activeSelfTest.ok ? 'PASS' : 'FAIL';
+        $('selfTestStatusPill').className = `scope-pill ${activeSelfTest.ok ? 'active' : 'paused'}`;
+        const checksWrap = $('selfTestChecks');
+        checksWrap.replaceChildren();
+        const chkEntries = [
+          ['401 unauth', activeSelfTest.checks.unauthRejected],
+          ['echo+windows_status', activeSelfTest.checks.loopbackToolRoundTrip],
+          ['HTTPS discovery', activeSelfTest.checks.publicDiscovery],
+          ['401 revoked', activeSelfTest.checks.revokedTokenRejected],
+          ['423 pause gate', activeSelfTest.checks.pauseGateVerified],
+        ];
+        for (const [label, item] of chkEntries) {
+          if (!item) continue;
+          const span = document.createElement('span');
+          const skipped = Boolean(item.skipped);
+          const ok = Boolean(item.ok);
+          span.className = `self-test-pill ${skipped ? '' : (ok ? 'ok' : 'fail')}`;
+          const msPart = Number.isFinite(item.latencyMs) ? ` ${item.latencyMs}ms` : '';
+          span.textContent = skipped ? `${label}: skip` : `${label}: ${ok ? 'ok' : 'fail'}${msPart}`;
+          checksWrap.append(span);
+        }
+      } else {
+        $('selfTestResult').hidden = true;
+      }
+    }
+
+    // Targeted Post-Reboot Recovery Ladder banner
+    const ladderMode = recoveryLadder.mode;
+    const showOfflineBanner = Boolean(
+      (unreachable && Boolean(extToken))
+      || (ladderMode && ladderMode !== 'healthy' && !connected)
+      || (ladderMode === 'l3-tunnel-down' && connected && !isBridgeStatusReady(lastStatus))
+    );
+    $('offlineNotice').hidden = !showOfflineBanner;
+    if (showOfflineBanner) {
+      const ladderPort = recoveryLadder.port || activeBridgePort || 39140;
+      if (ladderMode === 'l4-re-pair') {
+        $('offlineTitle').textContent = t('offlineL4Title');
+        $('offlineDesc').textContent = t('offlineL4Desc', ladderPort);
+        if ($('offlineLadderSteps')) $('offlineLadderSteps').hidden = true;
+        if ($('ladderRePairBtn')) $('ladderRePairBtn').hidden = false;
+        if ($('ladderHealTunnelBtn')) $('ladderHealTunnelBtn').hidden = true;
+      } else if (ladderMode === 'l3-tunnel-down') {
+        $('offlineTitle').textContent = t('offlineL3Title');
+        $('offlineDesc').textContent = t('offlineL3Desc', ladderPort);
+        if ($('offlineLadderSteps')) $('offlineLadderSteps').hidden = true;
+        if ($('ladderRePairBtn')) $('ladderRePairBtn').hidden = true;
+        if ($('ladderHealTunnelBtn')) $('ladderHealTunnelBtn').hidden = false;
+      } else {
+        $('offlineTitle').textContent = t('offlineTitle');
+        $('offlineDesc').textContent = t('offlineDesc');
+        if ($('offlineLadderSteps')) $('offlineLadderSteps').hidden = false;
+        if ($('ladderRePairBtn')) $('ladderRePairBtn').hidden = true;
+        if ($('ladderHealTunnelBtn')) $('ladderHealTunnelBtn').hidden = true;
+      }
+    }
 
     // Step 1
-    const showRepairBox = Boolean(!unreachable && !connected && effectiveHello?.bridge && !extToken);
+    const showRepairBox = Boolean((!unreachable && !connected && effectiveHello?.bridge && !extToken) || (!connected && ladderMode === 'l4-re-pair'));
     if ($('existingBridgeRepairBox')) $('existingBridgeRepairBox').hidden = !showRepairBox;
     if ($('step1WaitHint') && $('cmdPreviewWrap')?.hidden !== false) {
       if (permissionMissing && !connected) {
@@ -1050,10 +1330,22 @@ function initConnectPage() {
       $('diagRelaySummary').textContent = t('diagNoRelay');
     }
 
-    // Step 2
+    // Step 2 Channel Switcher & Non-False-Warning Badge
+    for (const [btnId, ch] of [['chanOpenaiBtn', 'openai'], ['chanRelayBtn', 'relay'], ['chanCliBtn', 'cli']]) {
+      const btn = $(btnId);
+      if (!btn) continue;
+      const act = activeStep2Channel === ch;
+      btn.classList.toggle('active', act);
+      btn.setAttribute('aria-pressed', act ? 'true' : 'false');
+    }
+    if ($('step2OpenaiBox')) $('step2OpenaiBox').hidden = activeStep2Channel !== 'openai';
+    if ($('step2RelayBox')) $('step2RelayBox').hidden = activeStep2Channel !== 'relay';
+    if ($('step2CliBox')) $('step2CliBox').hidden = activeStep2Channel !== 'cli';
     $('cardStep2').classList.toggle('is-done', tunnelOk);
     $('badgeStep2').className = `step-badge ${tunnelOk ? 'done' : (connected ? 'warn' : 'pending')}`;
-    $('badgeStep2').textContent = tunnelOk ? t('badgeDone') : t('badgeNeedConfig');
+    $('badgeStep2').textContent = tunnelOk
+      ? (activeStep2Channel === 'openai' ? t('badgeDone') : t('badgeChannelReady'))
+      : t('badgeNeedConfig');
     $('configureBtn').disabled = !connected || busy;
     $('repairBtn').disabled = !connected || busy;
 
@@ -1076,6 +1368,13 @@ function initConnectPage() {
     if ($('guideGemini')) $('guideGemini').hidden = activeAssistant !== 'gemini';
     if ($('guideClaude')) $('guideClaude').hidden = activeAssistant !== 'claude';
     if ($('guideCustomMcp')) $('guideCustomMcp').hidden = activeAssistant !== 'custom-mcp';
+    const oauthSummaryText = oauthCnt > 0
+      ? t('oauthSummaryValue', oauthCnt, oauthNames, activeTokCnt)
+      : t('oauthSummaryNone');
+    if ($('geminiOauthSummary')) $('geminiOauthSummary').textContent = oauthSummaryText;
+    if ($('claudeOauthSummary')) $('claudeOauthSummary').textContent = oauthSummaryText;
+    if ($('copyGeminiPinBtn')) $('copyGeminiPinBtn').disabled = !connected || busy;
+    if ($('copyClaudePinBtn')) $('copyClaudePinBtn').disabled = !connected || busy;
     const showOptionalBar = activeAssistant === 'gemini' || activeAssistant === 'claude';
     if ($('optionalSitesBar')) $('optionalSitesBar').hidden = !showOptionalBar;
     if (showOptionalBar && $('optionalSiteStatusPill') && $('enableOptionalSitesConnect')) {
@@ -1087,17 +1386,15 @@ function initConnectPage() {
       $('enableOptionalSitesConnect').textContent = t(activeAssistant === 'gemini' ? 'enableGeminiSiteBtn' : 'enableClaudeSiteBtn');
     }
 
-    const pe = lastStatus?.publicEndpoint || {};
     const bk = pe.backup || {};
     const peState = String(pe.state || (pe.enabled ? 'starting' : 'stopped'));
-    const peRunning = Boolean(pe.enabled && peState === 'running' && pe.mcpUrl);
     if (pe.provider && $('publicProviderSelect') && !userSelectedProvider && pe.enabled) {
       $('publicProviderSelect').value = pe.provider;
     }
     if ($('backupProviderSelect') && !userSelectedBackup && pe.enabled) {
       $('backupProviderSelect').value = bk.enabled ? (bk.provider || '') : '';
     }
-    const activeProvider = $('publicProviderSelect')?.value || 'cloudflare-quick';
+    const activeProvider = $('publicProviderSelect')?.value || 'cloudflare-worker';
     const selectedBackup = $('backupProviderSelect')?.value || '';
     if ($('publicEphemeralWarn')) $('publicEphemeralWarn').hidden = activeProvider !== 'cloudflare-quick';
     if ($('publicWorkerFields')) $('publicWorkerFields').hidden = activeProvider !== 'cloudflare-worker';
@@ -1154,6 +1451,7 @@ function initConnectPage() {
       $('enablePublicEndpointBtn').disabled = !connected || busy;
       $('enablePublicEndpointBtn').textContent = pe.enabled ? t('restartPublicEndpointBtn') : t('enablePublicEndpointBtn');
     }
+    if ($('verifyPublicDiscoveryBtn')) $('verifyPublicDiscoveryBtn').disabled = !connected || busy || !peRunning;
     if ($('disablePublicEndpointBtn')) $('disablePublicEndpointBtn').disabled = !connected || busy || !pe.enabled;
     const errText = lastPublicError || pe.error || '';
     if ($('publicEndpointError')) {
@@ -1378,7 +1676,7 @@ function initConnectPage() {
   function buildDiagSummaryMarkdown() {
     const d = lastLogsData;
     const lines = [
-      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.8.1'})`,
+      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.9.0'})`,
       `- Generated: ${new Date().toISOString()}`,
       `- Mode: ${d?.tunnelMode || lastStatus?.tunnelMode || 'offline'} | Ready: ${Boolean(d?.tunnelHealth?.ready ?? lastStatus?.tunnelHealth?.ready)}`,
       d?.runtime ? `- Runtime: Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid} · Uptime ${d.runtime.uptimeSec}s` : '- Runtime: Daemon unreachable from browser',
@@ -1433,7 +1731,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: true,
-          version: d.version || '5.8.1',
+          version: d.version || '5.9.0',
           generatedAt: d.generatedAt || new Date().toISOString(),
           tunnelMode: d.tunnelMode || null,
           tunnelDetail: d.tunnelDetail || null,
@@ -1456,7 +1754,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: false,
-          version: '5.8.1',
+          version: '5.9.0',
           hostPermission: permitted,
           lastHello: lastHello ? { bridge: Boolean(lastHello.bridge), version: lastHello.version || null, paired: Boolean(lastHello.paired), pairingOpen: Boolean(lastHello.pairingOpen) } : null,
           probeTimeline: probeLog,
@@ -1518,6 +1816,58 @@ function initConnectPage() {
     }
   }
 
+  async function probeRecoveryLadder({ explicit = false } = {}) {
+    const ports = getSupportedBridgePorts(chrome?.runtime?.getManifest?.());
+    let helloData = null;
+    const probeHits = await Promise.all(ports.map(async p => {
+      const origin = originForPort(p);
+      try {
+        const res = await fetch(`${origin}/readyz`, { signal: AbortSignal.timeout(450) });
+        if (res.ok) return { port: p, origin };
+      } catch { /* try next port */ }
+      return null;
+    }));
+    const firstHit = probeHits.find(Boolean) || null;
+    const readyPort = firstHit?.port || null;
+    const readyOrigin = firstHit?.origin || null;
+    if (!readyPort) {
+      recoveryLadder = { mode: 'offline', port: null, origin: null };
+      lastStatus = null;
+      if (explicit) {
+        void recordProbeEvent('warn', 'ladder.offline', 'All loopback ports 39140-39150 offline on /readyz.');
+      }
+      return recoveryLadder;
+    }
+    activeBridgeOrigin = readyOrigin;
+    activeBridgePort = readyPort;
+    let statusHttp = 0;
+    let statusData = null;
+    if (extToken) {
+      try {
+        const statusRes = await fetchBridge('/ext/status', { token: extToken });
+        statusHttp = statusRes.status;
+        statusData = statusRes.data;
+      } catch { statusHttp = 0; }
+    } else {
+      try {
+        const helloRes = await fetch(`${readyOrigin}/ext/hello`, { signal: AbortSignal.timeout(500) });
+        if (helloRes.ok) helloData = await helloRes.json().catch(() => null);
+      } catch { /* ignore */ }
+      statusHttp = 401;
+    }
+    const mode = classifyRecoveryLadder({ readyzOk: true, statusHttp, statusData });
+    recoveryLadder = { mode, port: readyPort, origin: readyOrigin };
+    if (mode === 'l4-re-pair') {
+      extToken = '';
+      lastStatus = null;
+      lastHello = helloData || { bridge: true, port: readyPort, paired: false };
+      await chrome.storage.local.remove(['acExtToken', 'acBridgeHealth', 'acPairCode', 'acPairCreatedAt']).catch(() => undefined);
+    } else if (mode === 'l3-tunnel-down' && statusData?.ok) {
+      lastStatus = statusData;
+    }
+    return recoveryLadder;
+  }
+
   async function refreshBridgeState() {
     const permitted = await hasHostPermission();
     if (!permitted) {
@@ -1538,6 +1888,17 @@ function initConnectPage() {
           lastReachableState = false;
           void recordProbeEvent('warn', 'bridge.unreachable', `Loopback probe failed on ${activeBridgeOrigin}/ext/hello (HTTP ${helloRes.status || 0}).`);
         }
+        if (extToken) {
+          const ladder = await probeRecoveryLadder();
+          if (ladder.mode === 'l4-re-pair') {
+            renderState({ hello: lastHello, unreachable: false });
+            return;
+          }
+          if (ladder.mode === 'l3-tunnel-down') {
+            renderState({ hello: lastHello || { bridge: true }, unreachable: false });
+            return;
+          }
+        }
         renderState({ unreachable: true });
         return;
       }
@@ -1553,8 +1914,18 @@ function initConnectPage() {
       if (extToken) {
         const statusRes = await fetchBridge('/ext/status', { token: extToken });
         if (statusRes.ok && statusRes.data?.ok) {
-          lastStatus = statusRes.data;
-          await persistBridgeHealthFromStatus(statusRes.data);
+          lastStatus = {
+            ...(lastStatus?.layers && !statusRes.data.layers ? { layers: lastStatus.layers } : {}),
+            ...statusRes.data,
+          };
+          const configuredChannelDown = Boolean(
+            (lastStatus.officialProfile?.valid || lastStatus.publicEndpoint?.enabled || lastStatus.layers?.L3_transport?.openaiTunnel?.configured)
+            && !isBridgeStatusReady(lastStatus)
+          );
+          recoveryLadder = isBridgeStatusReady(lastStatus)
+            ? { mode: null, port: activeBridgePort, origin: activeBridgeOrigin }
+            : (configuredChannelDown ? { mode: 'l3-tunnel-down', port: activeBridgePort, origin: activeBridgeOrigin } : recoveryLadder);
+          await persistBridgeHealthFromStatus(lastStatus);
           const pe = statusRes.data.publicEndpoint;
           if (pe?.enabled && pe.state === 'starting') {
             startPolling();
@@ -1569,6 +1940,7 @@ function initConnectPage() {
           lastStatus = null;
           revealedSecrets = null;
           lastLogsData = null;
+          recoveryLadder = { mode: 'l4-re-pair', port: activeBridgePort || 39140, origin: activeBridgeOrigin };
           await chrome.storage.local.remove(['acExtToken', 'acBridgeHealth', 'acPairCode', 'acPairCreatedAt']).catch(() => undefined);
           renderState({ hello: helloRes.data, unreachable: false });
           return;
@@ -1768,6 +2140,7 @@ function initConnectPage() {
         ...(lastStatus || { ok: true }),
         ...(res.data.security ? { security: res.data.security } : {}),
         ...(res.data.capabilities ? { capabilities: res.data.capabilities } : {}),
+        ...(res.data.layers ? { layers: res.data.layers } : {}),
       };
       showToast(successMsg);
       await refreshBridgeState();
@@ -1794,7 +2167,7 @@ function initConnectPage() {
 
   async function enablePublicEndpoint() {
     if (!extToken || busy) return;
-    const provider = $('publicProviderSelect')?.value || 'cloudflare-quick';
+    const provider = $('publicProviderSelect')?.value || 'cloudflare-worker';
     const hostname = $('publicHostnameInput')?.value?.trim() || '';
     const tokenVal = $('publicTokenInput')?.value?.trim() || '';
     const workerUrl = $('publicWorkerUrlInput')?.value?.trim() || '';
@@ -1854,7 +2227,10 @@ function initConnectPage() {
         showToast(msg, true);
         return;
       }
-      lastStatus = res.data;
+      lastStatus = {
+        ...(lastStatus?.layers && !res.data.layers ? { layers: lastStatus.layers } : {}),
+        ...res.data,
+      };
       userSelectedProvider = false;
       userSelectedBackup = false;
       const pe = res.data.publicEndpoint || {};
@@ -1894,7 +2270,10 @@ function initConnectPage() {
         showToast(res.data?.error || `HTTP ${res.status}`, true);
         return;
       }
-      lastStatus = res.data;
+      lastStatus = {
+        ...(lastStatus?.layers && !res.data.layers ? { layers: lastStatus.layers } : {}),
+        ...res.data,
+      };
       userSelectedProvider = false;
       userSelectedBackup = false;
       revealedSecrets = null;
@@ -1935,11 +2314,149 @@ function initConnectPage() {
     }
   }
 
+  async function runBoundedSelfTest() {
+    if (!extToken || busy) return;
+    busy = true;
+    renderState();
+    showToast(t('runningSelfTestToast'));
+    try {
+      const res = await fetchBridge('/ext/self-test', {
+        method: 'POST',
+        token: extToken,
+        body: {
+          probePublicDiscovery: isPublicEndpointActive(lastStatus?.publicEndpoint),
+          verifyPauseGate: true,
+        },
+      });
+      if (!res.data || typeof res.data !== 'object') {
+        showToast(`HTTP ${res.status}`, true);
+        return;
+      }
+      lastSelfTest = res.data;
+      if (res.data.layers && lastStatus) {
+        lastStatus = { ...lastStatus, layers: res.data.layers };
+      }
+      void recordProbeEvent(res.data.ok ? 'info' : 'warn', 'self_test', `Self-test ${res.data.ok ? 'passed' : 'failed'} (${res.data.totalLatencyMs ?? '--'}ms).`);
+      showToast(res.data.ok ? t('selfTestPassedToast') : t('selfTestFailedToast'), !res.data.ok);
+    } catch (err) {
+      showToast(String(err?.message || err), true);
+    } finally {
+      busy = false;
+      renderState();
+    }
+  }
+
+  async function verifyPublicDiscovery() {
+    if (!extToken || busy) return;
+    busy = true;
+    renderState();
+    if ($('publicDiscoveryStatus')) {
+      $('publicDiscoveryStatus').hidden = false;
+      $('publicDiscoveryStatus').textContent = t('verifyingDiscoveryMsg');
+    }
+    try {
+      const res = await fetchBridge('/ext/self-test', {
+        method: 'POST',
+        token: extToken,
+        body: { probePublicDiscovery: true, verifyPauseGate: false },
+      });
+      const disc = res.data?.checks?.publicDiscovery;
+      if (res.data?.layers && lastStatus) {
+        lastStatus = { ...lastStatus, layers: res.data.layers };
+      }
+      if (disc?.ok) {
+        const msg = t('discoveryReadyMsg', disc.latencyMs ?? res.data?.totalLatencyMs ?? '--');
+        if ($('publicDiscoveryStatus')) $('publicDiscoveryStatus').textContent = msg;
+        showToast(msg);
+      } else {
+        const msg = t('discoveryFailedMsg', disc?.error || res.data?.error || `HTTP ${res.status}`);
+        if ($('publicDiscoveryStatus')) $('publicDiscoveryStatus').textContent = msg;
+        showToast(msg, true);
+      }
+    } catch (err) {
+      const msg = t('discoveryFailedMsg', String(err?.message || err));
+      if ($('publicDiscoveryStatus')) $('publicDiscoveryStatus').textContent = msg;
+      showToast(msg, true);
+    } finally {
+      busy = false;
+      renderState();
+    }
+  }
+
+  async function copyInlineOperatorPin() {
+    if (!extToken || busy) return;
+    if (!revealedSecrets?.operatorPin) {
+      await revealOperatorSecrets();
+    }
+    if (!revealedSecrets?.operatorPin) return;
+    await navigator.clipboard.writeText(revealedSecrets.operatorPin).catch(() => undefined);
+    showToast(t('copiedPin'));
+  }
+
+  async function copyDotHandoffPrompt() {
+    const prompt = (lang === 'zh_CN' ? (lastStatus?.dotPromptZh || lastStatus?.dotPrompt) : lastStatus?.dotPrompt)
+      || (lang === 'zh_CN' ? DEFAULT_DOT_PROMPT_ZH : DEFAULT_DOT_PROMPT);
+    await navigator.clipboard.writeText(prompt).catch(() => undefined);
+    showToast(t('copiedPrompt'));
+  }
+
+  async function copyCustomCliPreset(kind) {
+    if (extToken && !revealedSecrets?.staticBearerToken && !busy) {
+      await revealOperatorSecrets();
+    }
+    const mcpUrl = lastStatus?.localMcpUrl || `${activeBridgeOrigin}/mcp`;
+    const token = revealedSecrets?.staticBearerToken || '';
+    const text = kind === 'claude-cli'
+      ? buildClaudeCliMcpCommand(mcpUrl, token)
+      : buildBearerMcpSnippet(mcpUrl, token);
+    await navigator.clipboard.writeText(text).catch(() => undefined);
+    showToast(kind === 'claude-cli' ? t('copiedClaudeCliToast') : t('copiedSnippet'));
+  }
+
+  for (const [btnId, ch] of [['chanOpenaiBtn', 'openai'], ['chanRelayBtn', 'relay'], ['chanCliBtn', 'cli']]) {
+    $(btnId)?.addEventListener('click', () => {
+      activeStep2Channel = ch;
+      if (ch === 'relay' && activeAssistant === 'chatgpt') activeAssistant = 'gemini';
+      else if (ch === 'cli') activeAssistant = 'custom-mcp';
+      else if (ch === 'openai' && activeAssistant !== 'chatgpt') activeAssistant = 'chatgpt';
+      renderState();
+    });
+  }
+  $('jumpToPublicRelayBtn')?.addEventListener('click', () => {
+    activeAssistant = activeAssistant === 'claude' ? 'claude' : 'gemini';
+    renderState();
+    $('publicEndpointCard')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  });
+  $('jumpToCustomMcpBtn')?.addEventListener('click', () => {
+    activeAssistant = 'custom-mcp';
+    renderState();
+    $('guideCustomMcp')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  });
+  $('runSelfTestBtn')?.addEventListener('click', () => { void runBoundedSelfTest(); });
+  $('verifyPublicDiscoveryBtn')?.addEventListener('click', () => { void verifyPublicDiscovery(); });
+  $('generateWorkerSecretBtn')?.addEventListener('click', () => {
+    const secret = generateWorkerSecretString();
+    if ($('publicWorkerSecretInput')) {
+      $('publicWorkerSecretInput').value = secret;
+      $('publicWorkerSecretInput').focus();
+    }
+    showToast(t('workerSecretGeneratedToast'));
+  });
+  $('copyGeminiPinBtn')?.addEventListener('click', () => { void copyInlineOperatorPin(); });
+  $('copyClaudePinBtn')?.addEventListener('click', () => { void copyInlineOperatorPin(); });
+  $('copyGeminiPromptBtn')?.addEventListener('click', () => { void copyDotHandoffPrompt(); });
+  $('copyClaudePromptBtn')?.addEventListener('click', () => { void copyDotHandoffPrompt(); });
+  $('copyClaudeCliCmdBtn')?.addEventListener('click', () => { void copyCustomCliPreset('claude-cli'); });
+  $('copyIdeJsonPresetBtn')?.addEventListener('click', () => { void copyCustomCliPreset('ide-json'); });
+
   for (const btnId of ['tabChatgpt', 'tabGemini', 'tabClaude', 'tabCustomMcp']) {
     $(btnId)?.addEventListener('click', () => {
       const next = $(btnId)?.dataset?.assistant;
       if (!next) return;
       activeAssistant = next;
+      if (next === 'gemini' || next === 'claude') activeStep2Channel = 'relay';
+      else if (next === 'custom-mcp') activeStep2Channel = 'cli';
+      else if (next === 'chatgpt') activeStep2Channel = 'openai';
       renderState();
     });
   }
@@ -2079,6 +2596,25 @@ function initConnectPage() {
   $('detectBridgeBtn')?.addEventListener('click', () => { void detectExistingBridge(); });
   $('submitManualPairBtn')?.addEventListener('click', () => { void submitManualPair(); });
   $('repairCopyCmdBtn').addEventListener('click', () => { void copyPairInstallCommand(); });
+  $('ladderProbeBtn')?.addEventListener('click', async () => {
+    await probeRecoveryLadder({ explicit: true });
+    renderState({ unreachable: recoveryLadder.mode === 'offline' });
+    if (recoveryLadder.mode === 'l4-re-pair') showToast(t('detectNeedPairToast'));
+    else if (recoveryLadder.mode === 'offline') showToast(t('detectOfflineToast'), true);
+    else showToast(t('detectOnlineToast'));
+  });
+  $('ladderRePairBtn')?.addEventListener('click', () => {
+    if ($('existingBridgeRepairBox')) $('existingBridgeRepairBox').hidden = false;
+    $('manualPairCodeInput')?.focus();
+    $('existingBridgeRepairBox')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  });
+  $('ladderHealTunnelBtn')?.addEventListener('click', () => { void runConfigure(true); });
+  $('ladderOpenLogsBtn')?.addEventListener('click', () => {
+    if ($('diagDrawer')) {
+      $('diagDrawer').open = true;
+      $('diagDrawer').scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
+  });
   $('configureBtn').addEventListener('click', () => { void runConfigure(false); });
   $('repairBtn').addEventListener('click', () => { void runConfigure(true); });
   $('diagDrawer')?.addEventListener('toggle', () => {
@@ -2133,12 +2669,7 @@ function initConnectPage() {
       await chrome.tabs.create({ url: CHATGPT_CONNECTORS_URL });
     }
   });
-  $('copyDotPromptBtn').addEventListener('click', async () => {
-    const prompt = (lang === 'zh_CN' ? (lastStatus?.dotPromptZh || lastStatus?.dotPrompt) : lastStatus?.dotPrompt)
-      || (lang === 'zh_CN' ? DEFAULT_DOT_PROMPT_ZH : DEFAULT_DOT_PROMPT);
-    await navigator.clipboard.writeText(prompt).catch(() => undefined);
-    showToast(t('copiedPrompt'));
-  });
+  $('copyDotPromptBtn').addEventListener('click', () => { void copyDotHandoffPrompt(); });
 
   if (typeof chrome !== 'undefined') {
     chrome.permissions?.onAdded?.addListener?.(() => { void refreshOptionalSitePermissions(); });

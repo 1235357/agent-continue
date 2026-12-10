@@ -4,10 +4,10 @@
 
 | Component | Version | Security Support |
 | --- | --- | --- |
-| Chrome Web Store Pure Extension (`--cws-pure`) | `4.1.x` / `4.0.x` | Supported |
-| Standalone Windows Companion Bridge (`bridge/`) | `4.1.x` / `4.0.x` | Supported |
-| GitHub Full Extension & Native Bootstrap | `4.1.x` | Supported |
-| Legacy Scheduler-Only Release | `2.2.1` | Maintenance reference only |
+| Chrome Web Store Pure Extension (`--cws-pure`) | `5.9.x` / `5.8.x` | Supported |
+| Standalone Windows Companion Bridge (`bridge/`) | `5.9.x` / `5.8.x` | Supported |
+| GitHub Full Extension & Native Bootstrap | `5.9.x` | Supported |
+| Legacy Scheduler-Only Reference | `2.2.1` | Historical reference only |
 
 ## Security Model & Guardrails
 

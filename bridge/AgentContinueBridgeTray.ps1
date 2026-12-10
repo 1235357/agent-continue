@@ -137,6 +137,17 @@ function Update-TrayState {
     return
   }
   $pauseItem.Enabled = $true
+  $l3Ready = $false
+  if ($st.layers -and $st.layers.L3_transport -and $st.layers.L3_transport.anyChannelReady -eq $true) {
+    $l3Ready = $true
+  } elseif ($st.tunnelHealth -and $st.tunnelHealth.ready -eq $true) {
+    $l3Ready = $true
+  } elseif ($st.publicEndpoint -and $st.publicEndpoint.state -eq 'running') {
+    $l3Ready = $true
+  } elseif ($st.tunnelMode -eq 'local') {
+    $l3Ready = $true
+  }
+  $toolCount = if ($st.capabilities -and $null -ne $st.capabilities.activeTools) { $st.capabilities.activeTools } else { 26 }
   if ($st.security.paused -eq $true) {
     $tray.Icon = $iconAmber
     $tray.Text = 'Agent Continue Bridge: Paused'
@@ -147,9 +158,18 @@ function Update-TrayState {
       $script:lastTrayStateKey = $nextKey
       Write-TrayLog "State transitioned to paused (mode=$($st.tunnelMode))" 'WARN'
     }
+  } elseif (-not $l3Ready) {
+    $tray.Icon = $iconAmber
+    $tray.Text = "Agent Continue Bridge: Degraded / Tunnel Down ($($st.tunnelMode))"
+    $statusItem.Text = "Status: Degraded / Tunnel Down · $toolCount Tools | $($st.tunnelMode)"
+    $pauseItem.Text = 'Pause Remote Access (Kill Switch)'
+    $nextKey = "degraded:$($st.tunnelMode)"
+    if ($script:lastTrayStateKey -ne $nextKey) {
+      $script:lastTrayStateKey = $nextKey
+      Write-TrayLog "State transitioned to degraded (mode=$($st.tunnelMode))" 'WARN'
+    }
   } else {
     $tray.Icon = $iconGreen
-    $toolCount = if ($st.capabilities -and $null -ne $st.capabilities.activeTools) { $st.capabilities.activeTools } else { 26 }
     $tray.Text = "Agent Continue Bridge: Online ($($st.tunnelMode))"
     $statusItem.Text = "Status: Online · $toolCount Tools | $($st.tunnelMode)"
     $pauseItem.Text = 'Pause Remote Access (Kill Switch)'

@@ -1945,5 +1945,38 @@ try {
       pass('Maintenance prompt fill button respects !canEdit() while task is running.');
     } finally { await busyMaint.context.close(); }
   }
+  {
+    const workersFull = await createPage({ full: true, enabled: false, uiLanguage: 'en', grantBridge: true });
+    const { page } = workersFull;
+    try {
+      await page.route('http://127.0.0.1:39140/ext/logs*', route => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          version: '5.9.0',
+          tunnelMode: 'cloudflare-worker',
+          tunnelHealth: { ready: false, healthy: false },
+          publicEndpoint: { enabled: true, state: 'running', provider: 'cloudflare-worker', url: 'https://relay.example.workers.dev', mcpUrl: 'https://relay.example.workers.dev/mcp' },
+          layers: { L3_transport: { anyChannelReady: true } },
+          doctor: { ok: true, passed: 2, failed: 0 },
+          fleet: { totalProfiles: 0, healthyProfiles: 0 },
+          capabilities: { activeTools: 26, paused: false },
+          security: { paused: false },
+          summary: { eventTotal: 0, warnCount: 0, errorCount: 0, auditTotal: 0 },
+          events: [],
+          audit: [],
+        }),
+      }));
+      await page.evaluate(async () => {
+        await chrome.storage.local.set({ acExtToken: 'tok_workers_ok', acBridgeHealth: { state: 'ok', checkedAt: Date.now() } });
+      });
+      await page.locator('#tab-logs').click();
+      await page.waitForFunction(() => document.querySelector('#bridgeLogsBody')?.hidden === false, null, { timeout: 5000 });
+      assert.equal(await page.locator('#bridgeLogBadge').textContent(), 'Healthy', 'Active Workers endpoint must report Healthy, not Degraded');
+      assert.ok((await page.locator('#connectStatusDot').getAttribute('class')).includes('ok'));
+      pass('Popup keeps bridge state Healthy (never false Degraded) when Cloudflare Workers or L3_transport.anyChannelReady is active.');
+    } finally { await workersFull.context.close(); }
+  }
   console.log(`\n${checks.length}/${checks.length} UI v2 scenarios passed.`);
 } finally { await browser.close(); }

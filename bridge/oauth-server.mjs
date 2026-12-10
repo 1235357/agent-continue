@@ -180,6 +180,9 @@ export function createOAuth21Server(options = {}) {
   const now = options.now ?? (() => Date.now());
   const staticAllowedHosts = Array.isArray(options.allowedRedirectHosts) ? options.allowedRedirectHosts : [];
   const onRejectedRedirect = typeof options.onRejectedRedirect === 'function' ? options.onRejectedRedirect : null;
+  const maxDcrClients = Number.isInteger(options.maxDcrClients) && options.maxDcrClients > 0 ? options.maxDcrClients : 64;
+  const dcrRateLimitPerMinute = Number.isInteger(options.dcrRateLimitPerMinute) && options.dcrRateLimitPerMinute > 0 ? options.dcrRateLimitPerMinute : 30;
+  const dcrRegisterTimestamps = [];
   const stateFile = path.join(dataDir, 'oauth-state.json');
   const pinFile = path.join(dataDir, 'operator-pin.txt');
   const bearerFile = path.join(dataDir, 'bearer-token.txt');
@@ -283,8 +286,24 @@ export function createOAuth21Server(options = {}) {
 
   function handleRegister(body) {
     pruneExpired();
+    const ts = now();
+    while (dcrRegisterTimestamps.length && ts - dcrRegisterTimestamps[0] >= 60_000) {
+      dcrRegisterTimestamps.shift();
+    }
+    if (dcrRegisterTimestamps.length >= dcrRateLimitPerMinute) {
+      return {
+        status: 429,
+        body: { error: 'too_many_requests', error_description: 'Too many dynamic client registration requests; try again later.' },
+      };
+    }
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return { status: 400, body: { error: 'invalid_client_metadata', error_description: 'JSON object required.' } };
+    }
+    if (Object.keys(state.clients).length >= maxDcrClients) {
+      return {
+        status: 429,
+        body: { error: 'client_limit_exceeded', error_description: `Maximum ${maxDcrClients} registered OAuth clients reached. Revoke unused sessions in Bridge UI.` },
+      };
     }
     const allowedHosts = loadExtraRedirectHosts(dataDir, staticAllowedHosts);
     const rawRedirects = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
@@ -325,6 +344,7 @@ export function createOAuth21Server(options = {}) {
       client_id_issued_at: issuedAt,
     };
     state.clients[clientId] = record;
+    dcrRegisterTimestamps.push(ts);
     persistState();
     return { status: 201, body: record };
   }
@@ -670,17 +690,20 @@ export function createOAuth21Server(options = {}) {
 
   function issueTokens(clientId, scope) {
     const ts = now();
+    const familyId = generateToken(12);
     const accessToken = 'ac_at_' + generateToken(32);
     const refreshToken = 'ac_rt_' + generateToken(36);
     state.accessTokens[accessToken] = {
       clientId,
       scope,
+      familyId,
       issuedAt: ts,
       expiresAt: ts + ACCESS_TOKEN_TTL_MS,
     };
     state.refreshTokens[refreshToken] = {
       clientId,
       scope,
+      familyId,
       issuedAt: ts,
       expiresAt: ts + REFRESH_TOKEN_TTL_MS,
     };
@@ -768,8 +791,31 @@ export function createOAuth21Server(options = {}) {
   function handleRevoke(params) {
     const token = params.get('token') || '';
     let changed = false;
-    if (hasOwnKey(state.accessTokens, token)) { delete state.accessTokens[token]; changed = true; }
-    if (hasOwnKey(state.refreshTokens, token)) { delete state.refreshTokens[token]; changed = true; }
+    let familyId = null;
+    if (hasOwnKey(state.accessTokens, token)) {
+      familyId = state.accessTokens[token]?.familyId || null;
+      delete state.accessTokens[token];
+      changed = true;
+    }
+    if (hasOwnKey(state.refreshTokens, token)) {
+      familyId = familyId || state.refreshTokens[token]?.familyId || null;
+      delete state.refreshTokens[token];
+      changed = true;
+    }
+    if (familyId) {
+      for (const [k, rec] of Object.entries(state.accessTokens)) {
+        if (rec?.familyId === familyId) {
+          delete state.accessTokens[k];
+          changed = true;
+        }
+      }
+      for (const [k, rec] of Object.entries(state.refreshTokens)) {
+        if (rec?.familyId === familyId) {
+          delete state.refreshTokens[k];
+          changed = true;
+        }
+      }
+    }
     if (changed) persistState();
     return { status: 200, body: { revoked: true } };
   }
@@ -825,6 +871,18 @@ export function createOAuth21Server(options = {}) {
     }));
   }
 
+  function getIdentitySnapshot() {
+    const clients = listClients();
+    const ts = now();
+    return {
+      oauthClientCount: clients.length,
+      oauthClientNames: clients.map(c => c.clientName).filter(Boolean),
+      activeOAuthTokenCount: clients.reduce((sum, c) => sum + (c.activeTokens || 0), 0),
+      pinLockedUntil: pinFailures.lockedUntil > ts ? pinFailures.lockedUntil : null,
+      hasStaticBearer: Boolean(staticBearerToken),
+    };
+  }
+
   return {
     getProtectedResourceMetadata,
     getAuthorizationServerMetadata,
@@ -837,6 +895,7 @@ export function createOAuth21Server(options = {}) {
     revokeAll,
     rotatePin,
     listClients,
+    getIdentitySnapshot,
     getOperatorPin: () => operatorPin,
     getStaticBearerToken: () => staticBearerToken,
     files: { stateFile, pinFile, bearerFile },

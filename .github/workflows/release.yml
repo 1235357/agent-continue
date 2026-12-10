@@ -111,7 +111,12 @@ jobs:
       - name: Run release syntax, bridge, and packaging checks
         run: |
           npm run check
+          python3 scripts/check_version_parity.py
           python3 -m unittest discover -s tests -p test_package.py
+          python3 -m unittest tests.test_engineering_diagrams -v
+          node --test tests/public-documentation-tests.mjs
+          xvfb-run -a env TEST_HEADED=1 node --test tests/connect-page-tests.mjs
+          node --test tests/gemini-consent-tests.mjs
 
       - name: Package all 4 release archives
         env:

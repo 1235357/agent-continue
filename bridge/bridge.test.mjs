@@ -2377,3 +2377,394 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api/scope, and /ui non-false-green guards', async () => {
+  const dataDir = makeTempDir('ac-p8-layers-data-');
+  const profileDir = makeTempDir('ac-p8-layers-prof-');
+  const extOrigin = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const bridge = createStreamableHttpBridge({
+    dataDir,
+    profileDir,
+    port: 0,
+    tunnelMode: 'cloudflare-worker',
+    tunnelDetail: 'Worker relay disconnected',
+    getStartupRegistrationVerified: () => true,
+  });
+
+  try {
+    const started = await bridge.start();
+    const base = `http://127.0.0.1:${started.port}`;
+    const localHeaders = {
+      Origin: base,
+      'X-Bridge-Local-Token': started.localControlToken,
+    };
+
+    // Pair extension for /ext/status & /ext/logs checks
+    const { pairCode } = await (await fetch(`${base}/api/open-pairing`, {
+      method: 'POST',
+      headers: localHeaders,
+    })).json();
+    const pairRes = await (await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: extOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode }),
+    })).json();
+    assert.equal(pairRes.ok, true);
+    const extHeaders = {
+      Origin: extOrigin,
+      'X-Agent-Continue-Ext-Token': pairRes.token,
+    };
+
+    const apiStatus = await (await fetch(`${base}/api/status`, { headers: localHeaders })).json();
+    const extStatus = await (await fetch(`${base}/ext/status`, { headers: extHeaders })).json();
+    const extLogs = await (await fetch(`${base}/ext/logs?limit=25`, { headers: extHeaders })).json();
+
+    assert.equal(apiStatus.version, '5.9.0');
+    assert.equal(extStatus.version, '5.9.0');
+    assert.ok(apiStatus.layers && extStatus.layers && extLogs.layers);
+
+    // L2..L6 canonical schema checks
+    assert.equal(extStatus.layers.L2_device.state, 'ok');
+    assert.equal(extStatus.layers.L2_device.version, '5.9.0');
+    assert.equal(extStatus.layers.L2_device.port, started.port);
+    assert.equal(extStatus.layers.L2_device.startupRegistrationVerified, true);
+    assert.equal(extStatus.layers.L2_device.policyIntegrityOk, true);
+
+    assert.equal(extStatus.layers.L3_transport.anyChannelReady, false);
+    assert.equal(extStatus.layers.L3_transport.state, 'warn');
+    assert.equal(extStatus.layers.L3_transport.publicEndpoint.active, false);
+    assert.equal(extStatus.layers.L3_transport.localLoopback.ready, true);
+
+    assert.equal(extStatus.layers.L4_identity.pairedExtensionCount, 1);
+    assert.equal(extStatus.layers.L4_identity.hasStaticBearer, true);
+
+    assert.equal(extStatus.layers.L5_tools.state, 'untested');
+    assert.equal(extStatus.layers.L5_tools.activeToolCount, 26);
+    assert.equal(extStatus.layers.L5_tools.coreTools, 18);
+    assert.equal(extStatus.layers.L5_tools.computerUseTools, 8);
+    assert.equal(extStatus.layers.L5_tools.computerUseEnabled, true);
+
+    assert.equal(extStatus.layers.L6_revocation.state, 'ok');
+    assert.equal(extStatus.layers.L6_revocation.paused, false);
+
+    // Secret redaction over /ext/*
+    assert.equal(extStatus.operatorPin, undefined);
+    assert.equal(extStatus.staticBearerToken, undefined);
+    assert.equal(extStatus.clients, undefined);
+    assert.ok(!JSON.stringify(extStatus).includes(apiStatus.operatorPin));
+    assert.ok(!JSON.stringify(extStatus).includes(apiStatus.staticBearerToken));
+    assert.ok(!JSON.stringify(extLogs).includes(apiStatus.operatorPin));
+    assert.ok(!JSON.stringify(extLogs).includes(apiStatus.staticBearerToken));
+
+    // POST /api/scope toggles Computer Use (26 <-> 18 tools)
+    const scopeOff = await (await fetch(`${base}/api/scope`, {
+      method: 'POST',
+      headers: { ...localHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ computerUseEnabled: false }),
+    })).json();
+    assert.equal(scopeOff.ok, true);
+    assert.equal(scopeOff.layers.L5_tools.activeToolCount, 18);
+    assert.equal(scopeOff.layers.L5_tools.computerUseEnabled, false);
+
+    const scopeOn = await (await fetch(`${base}/api/scope`, {
+      method: 'POST',
+      headers: { ...localHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ computerUseEnabled: true }),
+    })).json();
+    assert.equal(scopeOn.layers.L5_tools.activeToolCount, 26);
+
+    // /ui non-false-green guard and V5.9.0 markup
+    const uiHtml = await (await fetch(`${base}/ui`, { headers: { Origin: base } })).text();
+    assert.ok(uiHtml.includes('V5.9.0'));
+    assert.ok(uiHtml.includes('id="selfTestBtn"'));
+    assert.ok(uiHtml.includes('id="toggleCuBtn"'));
+    assert.ok(uiHtml.includes('l3.anyChannelReady'));
+    assert.ok(uiHtml.includes('degradedPill'));
+    assert.ok(!uiHtml.includes('.innerHTML'));
+
+    // Public endpoint running flips L3_transport.anyChannelReady -> true
+    bridge.setPublicEndpoint({
+      enabled: true,
+      provider: 'cloudflare-worker',
+      state: 'running',
+      url: 'https://relay.example.workers.dev',
+    });
+    const activeStatus = await (await fetch(`${base}/ext/status`, { headers: extHeaders })).json();
+    assert.equal(activeStatus.layers.L3_transport.state, 'ok');
+    assert.equal(activeStatus.layers.L3_transport.anyChannelReady, true);
+    assert.equal(activeStatus.layers.L3_transport.publicEndpoint.active, true);
+  } finally {
+    await bridge.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 8: bounded /api/self-test and /ext/self-test verify 401, live MCP echo+windows_status, session 404, 423 pause restoration, and public discovery', async () => {
+  const dataDir = makeTempDir('ac-p8-selftest-data-');
+  const profileDir = makeTempDir('ac-p8-selftest-prof-');
+  const extOrigin = 'chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+  // Local mock server representing active public relay discovery endpoints
+  const mockRelay = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, path: req.url }));
+  });
+  await new Promise(resolve => mockRelay.listen(0, '127.0.0.1', resolve));
+  const relayPort = mockRelay.address().port;
+
+  const bridge = createStreamableHttpBridge({
+    dataDir,
+    profileDir,
+    port: 0,
+    tunnelMode: 'cloudflare-worker',
+  });
+
+  try {
+    const started = await bridge.start();
+    const base = `http://127.0.0.1:${started.port}`;
+    const localHeaders = {
+      Origin: base,
+      'X-Bridge-Local-Token': started.localControlToken,
+      'Content-Type': 'application/json',
+    };
+
+    const { pairCode } = await (await fetch(`${base}/api/open-pairing`, {
+      method: 'POST',
+      headers: { Origin: base, 'X-Bridge-Local-Token': started.localControlToken },
+    })).json();
+    const pairRes = await (await fetch(`${base}/ext/pair`, {
+      method: 'POST',
+      headers: { Origin: extOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairCode }),
+    })).json();
+    const extHeaders = {
+      Origin: extOrigin,
+      'X-Agent-Continue-Ext-Token': pairRes.token,
+      'Content-Type': 'application/json',
+    };
+
+    // Proxy headers must be rejected cleanly on /ext/self-test
+    const proxiedRes = await fetch(`${base}/ext/self-test`, {
+      method: 'POST',
+      headers: { ...extHeaders, 'X-Forwarded-For': '203.0.113.5' },
+      body: '{}',
+    });
+    assert.equal(proxiedRes.status, 403);
+
+    // 1. /api/self-test with inactive publicEndpoint skips publicDiscovery cleanly
+    const stLocal = await (await fetch(`${base}/api/self-test`, {
+      method: 'POST',
+      headers: localHeaders,
+      body: '{}',
+    })).json();
+    assert.equal(stLocal.ok, true, JSON.stringify(stLocal));
+    assert.equal(stLocal.failingLayer, null);
+    assert.ok(stLocal.totalLatencyMs < 5000);
+    assert.deepEqual(stLocal.checks.unauthRejected.httpStatus, 401);
+    assert.equal(stLocal.checks.loopbackToolRoundTrip.ok, true);
+    assert.equal(stLocal.checks.loopbackToolRoundTrip.echoMatched, true);
+    assert.equal(stLocal.checks.loopbackToolRoundTrip.windowsStatusOk, true);
+    assert.equal(stLocal.checks.loopbackToolRoundTrip.unknownSessionStatus, 404);
+    assert.equal(stLocal.checks.publicDiscovery.skipped, true);
+    assert.equal(stLocal.checks.revokedTokenRejected.httpStatus, 401);
+    assert.equal(stLocal.checks.pauseGateVerified.ok, true);
+    assert.equal(stLocal.checks.pauseGateVerified.pauseActiveBlocked, 423);
+    assert.equal(stLocal.checks.pauseGateVerified.mcpBlocked, true);
+    assert.equal(stLocal.checks.pauseGateVerified.skippedIfAlreadyPaused, false);
+
+    // Bridge must NOT remain paused after self-test
+    const idAfter = await fetch(`${base}/api/runtime-identity`, {
+      headers: { 'X-Bridge-Local-Token': started.localControlToken },
+    });
+    assert.equal(idAfter.status, 200);
+
+    // Audit log records principal: 'self-test' and never leaks temporary bearer token
+    const logsAfter = await (await fetch(`${base}/api/logs?limit=40`, {
+      headers: { 'X-Bridge-Local-Token': started.localControlToken },
+    })).json();
+    assert.ok(logsAfter.audit.some(e => e.principal === 'self-test' && e.tool === 'echo' && e.outcome === 'ok'));
+    assert.ok(logsAfter.audit.some(e => e.principal === 'self-test' && e.tool === 'windows_status'));
+    assert.ok(!JSON.stringify(logsAfter).includes('acst_'));
+    assert.equal(logsAfter.layers.L5_tools.state, 'ok');
+    assert.equal(logsAfter.layers.L5_tools.lastSelfTest.ok, true);
+    assert.equal(logsAfter.layers.L6_revocation.lastRevocationCheck.ok, true);
+
+    // 2. /ext/self-test with active publicEndpoint probes discovery URLs
+    bridge.setPublicEndpoint({
+      enabled: true,
+      provider: 'cloudflare-worker',
+      state: 'running',
+      url: `http://127.0.0.1:${relayPort}`,
+    });
+    const stPublic = await (await fetch(`${base}/ext/self-test`, {
+      method: 'POST',
+      headers: extHeaders,
+      body: '{}',
+    })).json();
+    assert.equal(stPublic.ok, true, JSON.stringify(stPublic));
+    assert.equal(stPublic.checks.publicDiscovery.skipped, false);
+    assert.equal(stPublic.checks.publicDiscovery.ok, true);
+    assert.equal(stPublic.checks.publicDiscovery.endpoints.readyz.httpStatus, 200);
+    assert.equal(stPublic.checks.publicDiscovery.endpoints.oauthProtectedResource.httpStatus, 200);
+    assert.equal(stPublic.checks.publicDiscovery.endpoints.oauthAuthorizationServer.httpStatus, 200);
+
+    // 3. When Kill Switch is ALREADY paused, self-test fails at L6_revocation and leaves bridge paused
+    await fetch(`${base}/api/pause`, {
+      method: 'POST',
+      headers: { Origin: base, 'X-Bridge-Local-Token': started.localControlToken },
+    });
+    const stPaused = await (await fetch(`${base}/api/self-test`, {
+      method: 'POST',
+      headers: localHeaders,
+      body: '{}',
+    })).json();
+    assert.equal(stPaused.ok, false);
+    assert.equal(stPaused.failingLayer, 'L6_revocation');
+    assert.equal(stPaused.checks.pauseGateVerified.ok, true);
+    assert.equal(stPaused.checks.pauseGateVerified.skippedIfAlreadyPaused, true);
+    assert.equal((await fetch(`${base}/api/runtime-identity`, {
+      headers: { 'X-Bridge-Local-Token': started.localControlToken },
+    })).status, 423);
+  } finally {
+    await new Promise(resolve => mockRelay.close(resolve));
+    await bridge.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 8: unknown Mcp-Session-Id returns 404, OAuth /oauth/revoke cascades linked tokens, and DCR enforces 429 rate limit', async () => {
+  const dataDir = makeTempDir('ac-p8-oauth-sec-');
+  const profileDir = makeTempDir('ac-p8-oauth-prof-');
+  const bridge = createStreamableHttpBridge({
+    dataDir,
+    profileDir,
+    port: 0,
+    tunnelMode: 'local',
+  });
+
+  try {
+    const started = await bridge.start();
+    const base = `http://127.0.0.1:${started.port}`;
+    const staticBearer = bridge.oauth.getStaticBearerToken();
+
+    // Unknown Mcp-Session-Id -> 404; omitted Mcp-Session-Id -> 200
+    const unknownSid = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${staticBearer}`,
+        'Content-Type': 'application/json',
+        'Mcp-Session-Id': 'nonexistent-session-id',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    assert.equal(unknownSid.status, 404);
+
+    const statelessRes = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${staticBearer}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+    });
+    assert.equal(statelessRes.status, 200);
+
+    // OAuth 2.1 DCR -> PKCE token -> revoking refresh token invalidates linked access token
+    const regRes = await (await fetch(`${base}/oauth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Phase8VerifyClient',
+        redirect_uris: ['https://gemini.google.com/callback'],
+        token_endpoint_auth_method: 'none',
+      }),
+    })).json();
+    assert.ok(regRes.client_id);
+
+    const verifier = 'phase8_pkce_verifier_secret_value_0123456789abcdef';
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const authQuery = new URLSearchParams({
+      response_type: 'code',
+      client_id: regRes.client_id,
+      redirect_uri: 'https://gemini.google.com/callback',
+      state: 's1',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      scope: 'mcp:tools',
+    }).toString();
+    const authorizeHtml = await (await fetch(`${base}/oauth/authorize?${authQuery}`)).text();
+    const nonceMatch = /name="nonce"\s+value="([^"]+)"/.exec(authorizeHtml);
+    assert.ok(nonceMatch && nonceMatch[1], 'Expected CSRF nonce on /oauth/authorize form');
+    const authRes = await fetch(`${base}/oauth/authorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        nonce: nonceMatch[1],
+        decision: 'approve',
+        pin: bridge.oauth.getOperatorPin(),
+      }).toString(),
+      redirect: 'manual',
+    });
+    const loc = new URL(authRes.headers.get('location'));
+    const code = loc.searchParams.get('code');
+    assert.ok(code);
+
+    const tok = await (await fetch(`${base}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: regRes.client_id,
+        code,
+        redirect_uri: 'https://gemini.google.com/callback',
+        code_verifier: verifier,
+      }).toString(),
+    })).json();
+    assert.ok(tok.access_token && tok.refresh_token);
+
+    assert.equal((await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok.access_token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+    })).status, 200);
+
+    // Revoke refresh_token -> linked family access_token must immediately fail with 401
+    const revokeRes = await fetch(`${base}/oauth/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: tok.refresh_token }).toString(),
+    });
+    assert.equal(revokeRes.status, 200);
+
+    assert.equal((await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tok.access_token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/list' }),
+    })).status, 401);
+
+    // Burst /oauth/register past per-minute limit -> 429
+    let hit429 = false;
+    for (let i = 0; i < 35; i += 1) {
+      const r = await fetch(`${base}/oauth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_name: `BurstClient-${i}`,
+          redirect_uris: ['https://gemini.google.com/callback'],
+          token_endpoint_auth_method: 'none',
+        }),
+      });
+      if (r.status === 429) {
+        hit429 = true;
+        break;
+      }
+    }
+    assert.equal(hit429, true, 'Expected DCR rate limit 429 after burst registrations');
+  } finally {
+    await bridge.stop();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(profileDir, { recursive: true, force: true });
+  }
+});
