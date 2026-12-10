@@ -471,7 +471,9 @@ async function main() {
     },
     onRunOneClick: async (reqOpts = {}) => {
       const targetProfile = String(reqOpts.profile || effectiveProfile).trim() || DEFAULT_OPENAI_PROFILE;
-      const startupCheck = targetProfile === effectiveProfile ? ++startupCheckStarted : 0;
+      const startupCheck = ++startupCheckStarted;
+      const sharesActiveProfile = targetProfile === effectiveProfile;
+      if (!sharesActiveProfile) recordStartupCheck(startupCheck, null);
       const result = await runOneClickSetupAndHeal({
         dataDir: opts.dataDir,
         port: boundPort,
@@ -501,9 +503,12 @@ async function main() {
             });
           }
         },
+      }).finally(() => {
+        // Every profile can rewrite the same registration, including after a watchdog probe.
+        if (!sharesActiveProfile) recordStartupCheck(++startupCheckStarted, null);
       });
       if (result?.doctor) bootDoctor = result.doctor;
-      if (startupCheck) recordStartupCheck(startupCheck, result);
+      if (sharesActiveProfile) recordStartupCheck(startupCheck, result);
       lastOneClick = result;
       return result;
     },

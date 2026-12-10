@@ -84,20 +84,21 @@ test('Windows startup registration requires exact readback after installer succe
     assert.equal(result.ok, expected);
     assert.equal(result.action, expected ? 'registered' : 'unverified');
   }
-  for (const [status, records, taskObserved, verifyOnly, expected] of [
-    [1, [], false, false, 'unverified'],
-    [0, [], true, true, 'unverified'],
-    [0, [], false, false, 'unverified'],
-    [0, [interactive], true, true, 'verified'],
-    [0, [{...task, state:'Disabled'}, shortcut], true, false, 'verified'],
-    [0, [shortcut], false, false, 'verified'],
+  for (const [status, records, taskObserved, shortcutObserved, verifyOnly, expected] of [
+    [1, [], false, false, false, 'unverified'],
+    [0, [], true, true, true, 'unverified'],
+    [0, [], false, true, false, 'unverified'],
+    [0, [interactive], true, true, true, 'verified'],
+    [0, [{...task, state:'Disabled'}, shortcut], true, true, false, 'verified'],
+    [0, [shortcut], false, true, false, 'verified'],
+    [0, [task], true, false, false, 'verified'],
   ]) {
     let calls = 0;
     const result = ensureWindowsPersistenceTask({
       platform:'win32', dataDir:dir, profile:'test-profile', verifyOnly,
       spawnSync() {
         calls++;
-        return {status, stdout:JSON.stringify({records, taskObserved, shortcutObserved:true})};
+        return {status, stdout:JSON.stringify({records, taskObserved, shortcutObserved})};
       },
     });
     assert.equal(result.action, expected);
