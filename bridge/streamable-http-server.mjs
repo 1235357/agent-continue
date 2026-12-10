@@ -161,7 +161,8 @@ export function createStreamableHttpBridge(options = {}) {
   const port = Number.isInteger(options.port) ? options.port : 39140;
   const now = options.now ?? (() => Date.now());
   let publicBaseUrl = typeof options.publicBaseUrl === 'string' && options.publicBaseUrl ? options.publicBaseUrl.replace(/\/+$/, '') : '';
-  let tunnelMode = typeof options.tunnelMode === 'string' ? options.tunnelMode : 'openai';
+  const startupMode = typeof options.tunnelMode === 'string' ? options.tunnelMode : 'openai';
+  let tunnelMode = startupMode;
   let tunnelDetail = typeof options.tunnelDetail === 'string' ? options.tunnelDetail : '';
   let publicEndpointState = options.initialPublicEndpoint && typeof options.initialPublicEndpoint === 'object'
     ? {
@@ -291,7 +292,7 @@ export function createStreamableHttpBridge(options = {}) {
 
   function hasValidLocalToken(req) {
     const provided = req.headers['x-bridge-local-token'];
-    if (typeof provided !== 'string' || provided.length !== localControlToken.length) return false;
+    if (typeof provided !== 'string' || provided.length !== localControlToken.length || !/^[a-f0-9]+$/.test(provided)) return false;
     return crypto.timingSafeEqual(Buffer.from(provided, 'utf8'), Buffer.from(localControlToken, 'utf8'));
   }
 
@@ -2871,6 +2872,17 @@ export function createStreamableHttpBridge(options = {}) {
         }
         if (!hasValidLocalToken(req)) {
           return sendJson(res, 403, { error: 'missing_local_control_token' });
+        }
+        if (req.method === 'GET' && pathname === '/api/runtime-identity') {
+          if (security.isPaused()) return sendJson(res, 423, { error: 'bridge_paused' });
+          return sendJson(res, 200, {
+            ok: true,
+            dataDir: path.resolve(dataDir),
+            mode: startupMode,
+            profile: openaiProfile,
+            pid: process.pid,
+            port: boundPort,
+          });
         }
         if (req.method === 'GET' && pathname === '/api/status') {
           return sendJson(res, 200, buildStatusPayload({ includeSecrets: true }));

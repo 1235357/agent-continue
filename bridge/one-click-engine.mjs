@@ -1692,10 +1692,12 @@ export function ensureWindowsPersistenceTask(options = {}) {
     "  $taskObserved = $true",
     "} catch { $taskObserved = ($_.FullyQualifiedErrorId -eq 'CmdletizationQuery_NotFound,Get-ScheduledTask' -and $_.CategoryInfo.Category -eq 'ObjectNotFound') };",
     "try { $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'AgentContinue Bridge Daemon.lnk';",
-    "if (Test-Path -LiteralPath $lnk) {",
+    "  $item = Get-Item -LiteralPath $lnk -Force -ErrorAction Stop;",
+    "  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid_shortcut_observation' };",
     "  $wsh = New-Object -ComObject WScript.Shell; $sc = $wsh.CreateShortcut($lnk);",
-    "  $records += @{kind='shortcut';state='StartupShortcut';exe=$sc.TargetPath;args=$sc.Arguments;dir=$sc.WorkingDirectory}",
-    "}; $shortcutObserved = $true } catch {};",
+    "  $records += @{kind='shortcut';state='StartupShortcut';exe=$sc.TargetPath;args=$sc.Arguments;dir=$sc.WorkingDirectory};",
+    "  $shortcutObserved = $true",
+    "} catch { $shortcutObserved = ($_.FullyQualifiedErrorId -eq 'PathNotFound,Microsoft.PowerShell.Commands.GetItemCommand' -and $_.CategoryInfo.Category -eq 'ObjectNotFound') };",
     "ConvertTo-Json -Compress -Depth 6 -InputObject @{records=@($records);ownerSid=$ownerSid;taskObserved=$taskObserved;shortcutObserved=$shortcutObserved;pwsh=$pwsh}",
   ].join(' ');
 
@@ -1728,22 +1730,30 @@ export function ensureWindowsPersistenceTask(options = {}) {
     const [node, args, dir] = match.slice(1).map((value) => value.replace(/''/g, "'"));
     return isExe(node, 'node.exe') && samePath(dir, dataDir) ? splitArgs(args) : [];
   }
-  function matchingRecord(record, pwsh) {
+  function installationFlags(record, pwsh) {
     const [entry, verb, ...argv] = readBridgeArgs(record, pwsh);
-    if (!samePath(entry, win.join(dataDir, 'app', 'bridge', 'windows-bridge-cli.mjs')) || verb !== 'start') return false;
+    if (!samePath(entry, win.join(dataDir, 'app', 'bridge', 'windows-bridge-cli.mjs')) || verb !== 'start') return null;
     const flags = new Map();
     for (let i = 0; i < argv.length; i++) {
       const flag = argv[i] === '--profile' ? '--openai-profile' : argv[i];
-      if (flag === '--workspace-only') continue;
-      if (!['--mode', '--port', '--openai-profile', '--data-dir', '--public-url', '--cloudflare-token', '--workspace'].includes(flag)) return false;
+      if (flag === '--workspace-only') {
+        flags.set(flag, true);
+        continue;
+      }
+      if (!['--mode', '--port', '--openai-profile', '--data-dir', '--public-url', '--cloudflare-token', '--workspace'].includes(flag)) return null;
       const value = argv[++i];
-      if (!value || value.startsWith('--') || (flags.has(flag) && flag !== '--workspace')) return false;
+      if (!value || value.startsWith('--') || (flags.has(flag) && flag !== '--workspace')) return null;
       flags.set(flag, value);
     }
-    return flags.get('--mode') === (mode === 'auto' ? 'openai' : mode)
-      && flags.get('--port') === String(port)
-      && flags.get('--openai-profile') === profile
-      && samePath(flags.get('--data-dir'), dataDir);
+    const registeredPort = flags.get('--port');
+    if (flags.get('--mode') !== (mode === 'auto' ? 'openai' : mode)
+      || !samePath(flags.get('--data-dir'), dataDir)
+      || !/^[1-9]\d{0,4}$/.test(registeredPort) || Number(registeredPort) > 65535
+      || !flags.get('--openai-profile')?.trim()) return null;
+    return flags;
+  }
+  function matchesRequestedSettings(flags) {
+    return flags.get('--port') === String(port) && flags.get('--openai-profile') === profile;
   }
   function matchesInstallerTask(record, { ownerSid, pwsh }) {
     if (record.taskPath !== '\\' || typeof record.taskName !== 'string' || record.taskName.toLowerCase() !== taskName.toLowerCase()
@@ -1772,20 +1782,29 @@ export function ensureWindowsPersistenceTask(options = {}) {
       || snapshot.records.some((record) => record?.kind !== 'task' && record?.kind !== 'shortcut')) return { observed: false };
     const tasks = snapshot.records.filter((record) => record?.kind === 'task');
     const shortcuts = snapshot.records.filter((record) => record?.kind === 'shortcut');
-    const task = tasks.length === 1 && matchesInstallerTask(tasks[0], snapshot) ? tasks[0] : null;
+    const task = tasks.length === 1 && ['Disabled', 'Ready', 'Running', 'Queued'].includes(tasks[0].state)
+      && matchesInstallerTask(tasks[0], snapshot) ? tasks[0] : null;
+    const shortcut = shortcuts.length === 1 && shortcuts[0].state === 'StartupShortcut' ? shortcuts[0] : null;
+    const taskFlags = task && installationFlags(task, snapshot.pwsh);
+    const shortcutFlags = shortcut && installationFlags(shortcut, snapshot.pwsh);
     const observed = snapshot.taskObserved === true && snapshot.shortcutObserved === true;
-    // Do not pass an observed task conflict to the installer's -Force path.
-    const canRepair = observed && shortcuts.length <= 1 && (tasks.length === 0 || Boolean(task));
-    if (task && snapshot.taskObserved === true && ['Running', 'Ready'].includes(task.state)
-      && matchingRecord(task, snapshot.pwsh)) {
-      return { observed, canRepair, matched: { mechanism: 'windows-task-scheduler', state: task.state } };
+    const conflict = (tasks.length > 0 && !taskFlags) || (shortcuts.length > 0 && !shortcutFlags);
+    const settingsAgree = (!taskFlags || matchesRequestedSettings(taskFlags))
+      && (!shortcutFlags || matchesRequestedSettings(shortcutFlags));
+    const duplicate = Boolean(task && task.state !== 'Disabled' && shortcut);
+    const disabledTask = task?.state === 'Disabled';
+    // The automatic installer invocation does not round-trip these launch options.
+    const protectedOptions = [taskFlags, shortcutFlags].some((flags) => flags
+      && ['--workspace-only', '--workspace', '--public-url', '--cloudflare-token'].some((flag) => flags.has(flag)));
+    const clear = observed && !conflict && !duplicate && settingsAgree;
+    const canRepair = clear && !protectedOptions && !disabledTask;
+    if (clear && task && ['Running', 'Ready'].includes(task.state)) {
+      return { canRepair, protectedOptions, matched: { mechanism: 'windows-task-scheduler', state: task.state } };
     }
-    const shortcut = shortcuts.length === 1 ? shortcuts[0] : null;
-    if (shortcut?.state === 'StartupShortcut' && snapshot.shortcutObserved === true
-      && matchingRecord(shortcut, snapshot.pwsh)) {
-      return { observed, canRepair, matched: { mechanism: 'startup-shortcut', state: shortcut.state } };
+    if (clear && shortcut) {
+      return { canRepair, protectedOptions, disabledTask, matched: { mechanism: 'startup-shortcut', state: shortcut.state } };
     }
-    return { observed, canRepair };
+    return { observed, canRepair, conflict, duplicate, settingsAgree, protectedOptions, disabledTask };
   }
 
   const current = readRegistration();
@@ -1793,11 +1812,16 @@ export function ensureWindowsPersistenceTask(options = {}) {
     return { ok: true, action: 'verified', ...current.matched, detail: 'Windows startup registration matched this installation.' };
   }
   if (!current.canRepair || options.verifyOnly) {
+    let detail = 'No matching Windows startup registration could be verified.';
+    if (current.conflict) detail = 'A Windows startup registration conflicts with this installation.';
+    else if (current.duplicate) detail = 'Both a Windows startup task and Startup shortcut are enabled.';
+    else if (current.protectedOptions) detail = 'Automatic repair cannot preserve all existing Windows startup launch options.';
+    else if (current.settingsAgree === false) detail = 'Existing Windows startup settings differ; automatic repair requires an exact match.';
+    else if (current.disabledTask) detail = 'The matching Windows startup task is disabled.';
+    else if (current.observed === false) detail = 'Windows startup registrations could not both be read.';
     return {
       ok: false, action: 'unverified', mechanism: 'none', state: 'Unverified',
-      detail: current.observed
-        ? 'No matching Windows startup registration could be verified. No change attempted.'
-        : 'Windows startup registration could not be read. No change attempted.',
+      detail: detail + ' No change attempted.',
     };
   }
 
@@ -1819,6 +1843,7 @@ export function ensureWindowsPersistenceTask(options = {}) {
     '-OpenAIProfile', profile,
     '-InstallDir', dataDir,
     '-NoStart',
+    '-NoTray',
   ], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
 
   if (reg.status !== 0) {
