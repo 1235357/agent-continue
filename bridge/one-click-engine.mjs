@@ -1617,6 +1617,36 @@ export function verifyMcp18ToolsHandshake(options = {}) {
   };
 }
 
+export function createStartupRegistrationObserver() {
+  let verified = null;
+  let started = 0;
+  let published = 0;
+  let changesInFlight = 0;
+
+  return {
+    read: () => changesInFlight > 0 ? false : verified,
+    async observe(run, { changesProfile = false } = {}) {
+      const sequence = ++started;
+      if (changesProfile) changesInFlight++;
+      let result;
+      try {
+        result = await run();
+        return result;
+      } finally {
+        if (changesProfile) {
+          // Ignore any probe begun before the shared registration stopped changing.
+          verified = false;
+          published = ++started;
+          changesInFlight--;
+        } else if (sequence > published && typeof result?.persistenceRegistrationVerified === 'boolean') {
+          published = sequence;
+          verified = result.persistenceRegistrationVerified;
+        }
+      }
+    },
+  };
+}
+
 export function ensureWindowsPersistenceTask(options = {}) {
   const platform = options.platform ?? process.platform;
   const runSpawnSync = options.spawnSync ?? spawnSync;
@@ -1632,43 +1662,166 @@ export function ensureWindowsPersistenceTask(options = {}) {
   const installerScript = path.join(dataDir, 'app', 'bridge', 'Install-WindowsBridge.ps1');
   const repoInstaller = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'Install-WindowsBridge.ps1');
   const scriptToUse = fs.existsSync(repoInstaller) ? repoInstaller : installerScript;
+  const taskName = 'AgentContinue Bridge Daemon';
 
   const checkCmd = [
-    "$t = Get-ScheduledTask -TaskName 'AgentContinue Bridge Daemon' -ErrorAction SilentlyContinue;",
-    "if ($t) {",
-    "  $a = ($t.Actions | ForEach-Object { $_.Arguments }) -join ' ';",
-    "  Write-Output ('TASK|' + $t.State.ToString() + '|' + $a)",
-    "} else {",
-    "  $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'AgentContinue Bridge Daemon.lnk';",
-    "  if (Test-Path -LiteralPath $lnk) {",
-    "    $wsh = New-Object -ComObject WScript.Shell;",
-    "    $sc = $wsh.CreateShortcut($lnk);",
-    "    Write-Output ('SHORTCUT|StartupShortcut|' + [string]$sc.Arguments)",
-    "  } else { Write-Output 'NONE|Missing|' }",
-    "}",
+    "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $records = @();",
+    "$taskObserved = $false; $shortcutObserved = $false; $pwsh = (Get-Command pwsh.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source;",
+    "$identity = [Security.Principal.WindowsIdentity]::GetCurrent(); try { $ownerSid = $identity.User.Value } finally { $identity.Dispose() };",
+    "function Resolve-BridgeSid([string]$value) {",
+    "  if ([string]::IsNullOrWhiteSpace($value)) { return $null };",
+    "  try {",
+    "    if ($value -match '^S-\\d+(?:-\\d+)+$') { return [Security.Principal.SecurityIdentifier]::new($value).Value };",
+    "    return [Security.Principal.NTAccount]::new($value).Translate([Security.Principal.SecurityIdentifier]).Value",
+    "  } catch { return $null }",
+    "};",
+    "try {",
+    "  $t = Get-ScheduledTask -TaskName 'AgentContinue Bridge Daemon' -TaskPath '\\' -ErrorAction Stop;",
+    "  if (-not $t -or @($t).Count -ne 1) { throw 'invalid_task_observation' };",
+    "  $triggers = @(foreach ($trigger in $t.Triggers) {",
+    "    $kind = $trigger.CimClass.CimClassName; $userSid = $null;",
+    "    if ($kind -eq 'MSFT_TaskLogonTrigger') { $userSid = Resolve-BridgeSid $trigger.UserId };",
+    "    @{kind=$kind;enabled=$trigger.Enabled;userSid=$userSid}",
+    "  });",
+    "  $a = $null; if (@($t.Actions).Count -eq 1) { $a = $t.Actions[0] };",
+    "  $p = $t.Principal;",
+    "  $records += @{kind='task';taskName=$t.TaskName;taskPath=$t.TaskPath;state=[string]$t.State;",
+    "    principalSid=(Resolve-BridgeSid $p.UserId);hasGroupPrincipal=[bool]$p.GroupId;",
+    "    logonType=[string]$p.LogonType;runLevel=[string]$p.RunLevel;triggers=$triggers;",
+    "    exe=$a.Execute;args=$a.Arguments;dir=$a.WorkingDirectory};",
+    "  $taskObserved = $true",
+    "} catch { $taskObserved = ($_.FullyQualifiedErrorId -eq 'CmdletizationQuery_NotFound,Get-ScheduledTask' -and $_.CategoryInfo.Category -eq 'ObjectNotFound') };",
+    "try { $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'AgentContinue Bridge Daemon.lnk';",
+    "  $item = Get-Item -LiteralPath $lnk -Force -ErrorAction Stop;",
+    "  if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid_shortcut_observation' };",
+    "  $wsh = New-Object -ComObject WScript.Shell; $sc = $wsh.CreateShortcut($lnk);",
+    "  $records += @{kind='shortcut';state='StartupShortcut';exe=$sc.TargetPath;args=$sc.Arguments;dir=$sc.WorkingDirectory};",
+    "  $shortcutObserved = $true",
+    "} catch { $shortcutObserved = ($_.FullyQualifiedErrorId -eq 'PathNotFound,Microsoft.PowerShell.Commands.GetItemCommand' -and $_.CategoryInfo.Category -eq 'ObjectNotFound') };",
+    "ConvertTo-Json -Compress -Depth 6 -InputObject @{records=@($records);ownerSid=$ownerSid;taskObserved=$taskObserved;shortcutObserved=$shortcutObserved;pwsh=$pwsh}",
   ].join(' ');
-  const cur = runSpawnSync('powershell.exe', ['-NoProfile', '-Command', checkCmd], {
-    encoding: 'utf8', windowsHide: true, timeout: 8000,
-  });
-  const [curKind = 'NONE', curState = 'Unknown', curArgs = ''] = (cur.stdout || '').trim().split('|');
-  const hasExpectedMode = curArgs.includes(`--mode ${mode}`) && curArgs.includes(`--port ${port}`);
 
-  if (curKind === 'TASK' && (curState === 'Running' || curState === 'Ready') && hasExpectedMode && !options.forceReinstallPersistence) {
-    return {
-      ok: true,
-      action: 'verified',
-      mechanism: 'windows-task-scheduler',
-      state: curState,
-      detail: `Windows Scheduled Task 'AgentContinue Bridge Daemon' active (${curState}, mode: ${mode}).`,
-    };
+  const win = path.win32;
+  const system32 = win.join(options.env?.SystemRoot || process.env.SystemRoot || 'C:\\Windows', 'System32');
+  const wscript = win.join(system32, 'wscript.exe');
+  const powershell = win.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const samePath = (value, expected) => typeof value === 'string' && win.isAbsolute(value)
+    && win.resolve(value).toLowerCase() === win.resolve(expected).toLowerCase();
+  const isExe = (value, name) => typeof value === 'string' && win.isAbsolute(value)
+    && win.basename(value).toLowerCase() === name;
+  const splitArgs = (args) => {
+    if (!/^(?:"[^"]*"|[^\s"]+)(?:\s+(?:"[^"]*"|[^\s"]+))*$/.test(args)) return [];
+    return [...args.matchAll(/"([^"]*)"|([^\s"]+)/g)].map((m) => m[1] ?? m[2]);
+  };
+  function readBridgeArgs(record, pwsh) {
+    if (!samePath(record.dir, dataDir) || typeof record.args !== 'string') return [];
+    if (samePath(record.exe, wscript)) {
+      const [batch, logo, vbs, node, ...rest] = splitArgs(record.args);
+      if (batch !== '//B' || logo !== '//NoLogo' || !isExe(node, 'node.exe')
+        || !samePath(vbs, win.join(dataDir, 'app', 'bridge', 'Run-HiddenBridge.vbs'))) return [];
+      return rest;
+    }
+    if (record.kind !== 'task' || (!samePath(record.exe, powershell)
+      && !(isExe(pwsh, 'pwsh.exe') && samePath(record.exe, pwsh)))) return [];
+    // The installer stores a fixed Start-Process wrapper with PowerShell single-quoted literals.
+    const wrapper = /^-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& \{ \$p = Start-Process -FilePath '((?:[^']|'')*)' -ArgumentList '((?:[^']|'')*)' -WorkingDirectory '((?:[^']|'')*)' -WindowStyle Hidden -PassThru; if \(\$p\) \{ \$p\.WaitForExit\(\); exit \$p\.ExitCode \} \}"$/;
+    const match = record.args.match(wrapper);
+    if (!match) return [];
+    const [node, args, dir] = match.slice(1).map((value) => value.replace(/''/g, "'"));
+    return isExe(node, 'node.exe') && samePath(dir, dataDir) ? splitArgs(args) : [];
   }
-  if (curKind === 'SHORTCUT' && hasExpectedMode && !options.forceReinstallPersistence) {
+  function installationFlags(record, pwsh) {
+    const [entry, verb, ...argv] = readBridgeArgs(record, pwsh);
+    if (!samePath(entry, win.join(dataDir, 'app', 'bridge', 'windows-bridge-cli.mjs')) || verb !== 'start') return null;
+    const flags = new Map();
+    for (let i = 0; i < argv.length; i++) {
+      const flag = argv[i] === '--profile' ? '--openai-profile' : argv[i];
+      if (flag === '--workspace-only') {
+        flags.set(flag, true);
+        continue;
+      }
+      if (!['--mode', '--port', '--openai-profile', '--data-dir', '--public-url', '--cloudflare-token', '--workspace'].includes(flag)) return null;
+      const value = argv[++i];
+      if (!value || value.startsWith('--') || (flags.has(flag) && flag !== '--workspace')) return null;
+      flags.set(flag, value);
+    }
+    const registeredPort = flags.get('--port');
+    if (flags.get('--mode') !== (mode === 'auto' ? 'openai' : mode)
+      || !samePath(flags.get('--data-dir'), dataDir)
+      || !/^[1-9]\d{0,4}$/.test(registeredPort) || Number(registeredPort) > 65535
+      || !flags.get('--openai-profile')?.trim()) return null;
+    return flags;
+  }
+  function matchesRequestedSettings(flags) {
+    return flags.get('--port') === String(port) && flags.get('--openai-profile') === profile;
+  }
+  function matchesInstallerTask(record, { ownerSid, pwsh }) {
+    if (record.taskPath !== '\\' || typeof record.taskName !== 'string' || record.taskName.toLowerCase() !== taskName.toLowerCase()
+      || record.principalSid !== ownerSid || record.hasGroupPrincipal !== false
+      || !['Interactive', '3'].includes(record.logonType) || !['Limited', '0'].includes(record.runLevel)
+      || !Array.isArray(record.triggers) || !record.triggers.every((trigger) => trigger?.enabled === true)) return false;
+    const ownedLogon = record.triggers.filter((trigger) =>
+      trigger.kind === 'MSFT_TaskLogonTrigger' && trigger.userSid === ownerSid);
+    if (ownedLogon.length !== 1) return false;
+    // The per-user PowerShell action has only AtLogOn. The WScript task adds AtStartup.
+    if (samePath(record.exe, wscript)) {
+      return record.triggers.length === 2 && record.triggers.some((trigger) => trigger.kind === 'MSFT_TaskBootTrigger');
+    }
+    return record.triggers.length === 1 && (samePath(record.exe, powershell)
+      || (isExe(pwsh, 'pwsh.exe') && samePath(record.exe, pwsh)));
+  }
+  function readRegistration() {
+    const query = runSpawnSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', checkCmd], {
+      encoding: 'utf8', windowsHide: true, timeout: 8000,
+    });
+    if (query.error || query.status !== 0 || typeof query.stdout !== 'string') return { observed: false };
+    let snapshot;
+    try { snapshot = JSON.parse(query.stdout); } catch { return { observed: false }; }
+    if (!Array.isArray(snapshot?.records) || typeof snapshot.ownerSid !== 'string'
+      || !/^S-1-\d+(?:-\d+)+$/.test(snapshot.ownerSid)
+      || snapshot.records.some((record) => record?.kind !== 'task' && record?.kind !== 'shortcut')) return { observed: false };
+    const tasks = snapshot.records.filter((record) => record?.kind === 'task');
+    const shortcuts = snapshot.records.filter((record) => record?.kind === 'shortcut');
+    const task = tasks.length === 1 && ['Disabled', 'Ready', 'Running', 'Queued'].includes(tasks[0].state)
+      && matchesInstallerTask(tasks[0], snapshot) ? tasks[0] : null;
+    const shortcut = shortcuts.length === 1 && shortcuts[0].state === 'StartupShortcut' ? shortcuts[0] : null;
+    const taskFlags = task && installationFlags(task, snapshot.pwsh);
+    const shortcutFlags = shortcut && installationFlags(shortcut, snapshot.pwsh);
+    const observed = snapshot.taskObserved === true && snapshot.shortcutObserved === true;
+    const conflict = (tasks.length > 0 && !taskFlags) || (shortcuts.length > 0 && !shortcutFlags);
+    const settingsAgree = (!taskFlags || matchesRequestedSettings(taskFlags))
+      && (!shortcutFlags || matchesRequestedSettings(shortcutFlags));
+    const duplicate = Boolean(task && task.state !== 'Disabled' && shortcut);
+    const disabledTask = task?.state === 'Disabled';
+    // The automatic installer invocation does not round-trip these launch options.
+    const protectedOptions = [taskFlags, shortcutFlags].some((flags) => flags
+      && ['--workspace-only', '--workspace', '--public-url', '--cloudflare-token'].some((flag) => flags.has(flag)));
+    const clear = observed && !conflict && !duplicate && settingsAgree;
+    const canRepair = clear && !protectedOptions && !disabledTask;
+    if (clear && task && ['Running', 'Ready'].includes(task.state)) {
+      return { canRepair, protectedOptions, matched: { mechanism: 'windows-task-scheduler', state: task.state } };
+    }
+    if (clear && shortcut) {
+      return { canRepair, protectedOptions, disabledTask, matched: { mechanism: 'startup-shortcut', state: shortcut.state } };
+    }
+    return { observed, canRepair, conflict, duplicate, settingsAgree, protectedOptions, disabledTask };
+  }
+
+  const current = readRegistration();
+  if (current.matched && (options.verifyOnly || !options.forceReinstallPersistence)) {
+    return { ok: true, action: 'verified', ...current.matched, detail: 'Windows startup registration matched this installation.' };
+  }
+  if (!current.canRepair || options.verifyOnly) {
+    let detail = 'No matching Windows startup registration could be verified.';
+    if (current.conflict) detail = 'A Windows startup registration conflicts with this installation.';
+    else if (current.duplicate) detail = 'Both a Windows startup task and Startup shortcut are enabled.';
+    else if (current.protectedOptions) detail = 'Automatic repair cannot preserve all existing Windows startup launch options.';
+    else if (current.settingsAgree === false) detail = 'Existing Windows startup settings differ; automatic repair requires an exact match.';
+    else if (current.disabledTask) detail = 'The matching Windows startup task is disabled.';
+    else if (current.observed === false) detail = 'Windows startup registrations could not both be read.';
     return {
-      ok: true,
-      action: 'verified',
-      mechanism: 'startup-shortcut',
-      state: curState,
-      detail: `Current-User Startup Shortcut active (${curState}, mode: ${mode}).`,
+      ok: false, action: 'unverified', mechanism: 'none', state: 'Unverified',
+      detail: detail + ' No change attempted.',
     };
   }
 
@@ -1677,7 +1830,7 @@ export function ensureWindowsPersistenceTask(options = {}) {
       ok: false,
       action: 'missing-installer',
       mechanism: 'none',
-      state: curState,
+      state: 'Unverified',
       detail: 'Install-WindowsBridge.ps1 not found to register startup persistence.',
     };
   }
@@ -1690,6 +1843,7 @@ export function ensureWindowsPersistenceTask(options = {}) {
     '-OpenAIProfile', profile,
     '-InstallDir', dataDir,
     '-NoStart',
+    '-NoTray',
   ], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
 
   if (reg.status !== 0) {
@@ -1697,31 +1851,22 @@ export function ensureWindowsPersistenceTask(options = {}) {
       ok: false,
       action: 'failed',
       mechanism: 'none',
-      state: curState,
+      state: 'Unverified',
       detail: `Startup persistence update failed: ${(reg.stderr || reg.stdout || '').trim().slice(0, 180)}`,
     };
   }
 
-  const after = runSpawnSync('powershell.exe', ['-NoProfile', '-Command', checkCmd], {
-    encoding: 'utf8', windowsHide: true, timeout: 8000,
-  });
-  const [afterKind = 'TASK', afterState = 'Registered'] = (after.stdout || '').trim().split('|');
-  if (afterKind === 'SHORTCUT') {
+  const { matched: registered } = readRegistration();
+  if (!registered) {
     return {
-      ok: true,
-      action: 'registered',
-      mechanism: 'startup-shortcut',
-      state: afterState,
-      detail: `Registered Current-User Startup Shortcut persistence (mode: ${mode}).`,
+      ok: false, action: 'unverified', mechanism: 'none', state: 'Unverified',
+      detail: 'Installer exited successfully, but no matching Windows startup registration was read back.',
     };
   }
 
   return {
-    ok: true,
-    action: 'registered',
-    mechanism: 'windows-task-scheduler',
-    state: afterState === 'Missing' ? 'Registered' : afterState,
-    detail: `Registered OS-level persistent Scheduled Task (AtLogon + RestartOnFailure, mode: ${mode}).`,
+    ok: true, action: 'registered', ...registered,
+    detail: 'Registered and read back matching Windows startup configuration.',
   };
 }
 
@@ -1972,9 +2117,10 @@ export async function runOneClickSetupAndHeal(options = {}) {
   });
 
   // Step 5: OS-level persistent service (Scheduled Task)
-  const persistRes = options.skipPersistence || options.bootVerifyOnly
-    ? { ok: true, action: options.bootVerifyOnly ? 'verified' : 'skipped', mechanism: 'test', state: envInfo.scheduledTaskState || 'Verified', detail: options.bootVerifyOnly ? `Scheduled Task state: ${envInfo.scheduledTaskState || 'Checked'}` : 'Persistence check skipped.' }
-    : ensureWindowsPersistenceTask({ ...options, dataDir, port, profile, mode });
+  const persistRes = options.skipPersistence && !options.bootVerifyOnly
+    ? { ok: true, action: 'skipped', mechanism: 'none', state: 'Skipped', detail: 'Persistence check skipped.' }
+    : ensureWindowsPersistenceTask({ ...options, dataDir, port, profile, mode, verifyOnly: options.bootVerifyOnly });
+  const persistenceRegistrationVerified = persistRes.ok && ['windows-task-scheduler', 'startup-shortcut'].includes(persistRes.mechanism);
   steps.push({
     id: 'persistence',
     title: 'OS-Level Reboot Persistence Service',
@@ -2065,6 +2211,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
       tunnelReady: health.ready,
       mcpHealth: health.mcpState,
       persistenceState: persistRes.state,
+      persistenceRegistrationVerified,
       doctor: doctorRes,
       steps,
       summary: sanitizeAuditString(actionMsg, 200),
@@ -2111,13 +2258,14 @@ export async function runOneClickSetupAndHeal(options = {}) {
     reachable: health.reachable,
     mcpHealth: health.mcpState,
     persistenceState: persistRes.state,
+    persistenceRegistrationVerified,
     doctor: doctorRes,
     steps: sanitizedSteps,
     summary: sanitizeAuditString(allGreen
-      ? `All green in ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))}s: OpenAI Official Tunnel + ${mcpCheck.tools}-tool Windows MCP + Official Doctor (${doctorRes.passed} PASS) + OS Reboot Persistence ready.`
+      ? `Connector checks passed. Windows startup registration: ${persistenceRegistrationVerified ? 'verified' : 'not verified'}. A restart was not tested.`
       : 'One-click pipeline finished with items needing attention — see step details below.', 220),
     summaryZh: sanitizeAuditString(allGreen
-      ? `全部就绪（耗时 ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))} 秒）：OpenAI 官方隧道 + ${mcpCheck.tools} 工具 Windows MCP + 官方 Doctor（${doctorRes.passed} 项通过）+ 系统级开机常驻已全面打通。`
+      ? `连接器检查通过。Windows 启动注册：${persistenceRegistrationVerified ? '已核对' : '未确认'}。尚未验证重启恢复。`
       : '一键自检已完成，存在需要关注的项目，请查看下方分步结果。', 220),
   };
 }

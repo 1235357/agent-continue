@@ -8,6 +8,7 @@ import { detectAvailableTransports, startTunnelSupervisor } from './tunnel-super
 import { writePairCodeFile } from './extension-pairing.mjs';
 import {
   DEFAULT_OPENAI_PROFILE,
+  createStartupRegistrationObserver,
   inspectOfficialProfile,
   probeTunnelLoopbackHealth,
   readBridgePausedFailClosed,
@@ -301,6 +302,7 @@ async function main() {
   const initialPaused = Boolean(opts.paused) || readBridgePausedFailClosed(opts.dataDir);
   let supervisor = null;
   let lastOneClick = null;
+  const startupRegistration = createStartupRegistrationObserver();
   let bootDoctor = null;
   let publicEndpointManager = null;
   let publicEndpointInitialized = false;
@@ -463,7 +465,7 @@ async function main() {
     },
     onRunOneClick: async (reqOpts = {}) => {
       const targetProfile = String(reqOpts.profile || effectiveProfile).trim() || DEFAULT_OPENAI_PROFILE;
-      const result = await runOneClickSetupAndHeal({
+      const result = await startupRegistration.observe(() => runOneClickSetupAndHeal({
         dataDir: opts.dataDir,
         port: boundPort,
         mode: effectiveMode,
@@ -492,12 +494,13 @@ async function main() {
             });
           }
         },
-      });
+      }), { changesProfile: targetProfile !== effectiveProfile });
       if (result?.doctor) bootDoctor = result.doctor;
       lastOneClick = result;
       return result;
     },
     getLastOneClick: () => lastOneClick,
+    getStartupRegistrationVerified: startupRegistration.read,
     getPublicEndpointState: () => publicEndpointManager?.getState?.() || null,
     onPublicEndpoint: async reqOpts => {
       bootRestoreToken += 1;
@@ -563,7 +566,7 @@ async function main() {
       const loopback = await probeTunnelLoopbackHealth(
         resolveHealthUrlCandidates(effectiveProfile, prof.healthUrlFile)
       );
-      const verifyRes = await runOneClickSetupAndHeal({
+      const verifyRes = await startupRegistration.observe(() => runOneClickSetupAndHeal({
         dataDir: opts.dataDir,
         port: boundPort,
         mode: effectiveMode,
@@ -572,7 +575,7 @@ async function main() {
         skipPersistence: true,
         allowDownload: false,
         isPaused: () => bridge.security.isPaused(),
-      });
+      }));
       if (verifyRes?.doctor) bootDoctor = verifyRes.doctor;
       if (bridge.security.isPaused()) return;
 
@@ -589,7 +592,7 @@ async function main() {
       }
 
       if (prof.valid && prof.hasApiKeyRef && !verifyRes?.needsInput) {
-        const repairRes = await runOneClickSetupAndHeal({
+        const repairRes = await startupRegistration.observe(() => runOneClickSetupAndHeal({
           dataDir: opts.dataDir,
           port: boundPort,
           mode: effectiveMode,
@@ -604,7 +607,7 @@ async function main() {
               await supervisor.restart({ tunnelClientPath, targetProfile: healAlias });
             }
           },
-        });
+        }));
         if (repairRes?.doctor) bootDoctor = repairRes.doctor;
         lastOneClick = repairRes;
         eventLog.record({

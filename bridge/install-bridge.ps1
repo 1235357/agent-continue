@@ -33,6 +33,7 @@
   }
   $primaryLog = Join-Path $InstallDir 'install.log'
   $tempLog = Join-Path ([IO.Path]::GetTempPath()) 'agent-continue-install.log'
+  $bootstrapLog = [Collections.Generic.List[string]]::new()
 
   function Write-StepLog {
     param(
@@ -40,15 +41,46 @@
       [string]$Level = 'INFO'
     )
     $line = "$([DateTimeOffset]::Now.ToString('yyyy-MM-ddTHH:mm:ss.fffK')) [$Level] $Message"
-    try {
-      if (-not (Test-Path -LiteralPath $InstallDir)) {
-        New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-      }
-      [System.IO.File]::AppendAllText($primaryLog, $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
-    } catch { }
+    $bootstrapLog.Add($line)
     try {
       [System.IO.File]::AppendAllText($tempLog, $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
     } catch { }
+  }
+
+  function Stage-BridgeGuardedBundle([string]$ZipFile, [string]$SumsFile, [string]$Stage) {
+    $zipName = [IO.Path]::GetFileName($ZipFile)
+    $expectedLine = Get-Content -LiteralPath $SumsFile | Where-Object { $_ -match ("(^|\s)\*?" + [Regex]::Escape($zipName) + '$') } | Select-Object -First 1
+    if (-not $expectedLine) { throw "Checksum entry for $zipName not found in SHA256SUMS." }
+    $expectedHash = ($expectedLine.Trim() -split '\s+')[0].ToLowerInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+      $stream = [IO.File]::OpenRead($ZipFile)
+      try {
+        $actualHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+      } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+    if ($actualHash -cne $expectedHash) {
+      throw "SHA-256 verification failed for $zipName (expected $expectedHash, got $actualHash)."
+    }
+    Write-Host "SHA-256 verified ($($actualHash.Substring(0, 12))...)."
+    Write-StepLog "SHA-256 verified: $actualHash"
+
+    # Keep the archive outside the installed tree. The marker is a compatibility gate, not a signature.
+    $bundleDir = Join-Path $stage 'payload'
+    New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($ZipFile, $bundleDir)
+    Write-StepLog "Staged verified $zipName in $bundleDir"
+
+    $installer = Join-Path $bundleDir 'bridge\Install-WindowsBridge.ps1'
+    if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+      throw 'Extracted archive is missing bridge\Install-WindowsBridge.ps1.'
+    }
+    $capability = Get-Content -LiteralPath $installer -TotalCount 1 -ErrorAction Stop
+    if ($capability -cne '# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v2') {
+      throw 'BRIDGE_BUNDLE_PRECOPY_GUARD_REQUIRED: The verified bundle does not declare the pre-copy runtime guard. Use a guard-capable release with this bootstrap; the staged installer was not invoked.'
+    }
+    return $installer
   }
 
   Write-StepLog "=== Agent Continue Bridge bootstrap starting (PS $($PSVersionTable.PSVersion), Arch=$($env:PROCESSOR_ARCHITECTURE)) ==="
@@ -84,32 +116,7 @@
     Write-StepLog "Fetching $base/$zipName"
     Invoke-WebRequest -Uri "$base/$zipName" -OutFile $zipFile -UseBasicParsing -TimeoutSec 90
 
-    $expectedLine = Get-Content -LiteralPath $sumsFile | Where-Object { $_ -match ("(^|\s)\*?" + [Regex]::Escape($zipName) + '$') } | Select-Object -First 1
-    if (-not $expectedLine) {
-      throw "Checksum entry for $zipName not found in SHA256SUMS."
-    }
-    $expectedHash = ($expectedLine.Trim() -split '\s+')[0].ToLowerInvariant()
-    $actualHash = (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actualHash -cne $expectedHash) {
-      throw "SHA-256 verification failed for $zipName (expected $expectedHash, got $actualHash)."
-    }
-    Write-Host "SHA-256 verified ($($actualHash.Substring(0, 12))...)."
-    Write-StepLog "SHA-256 verified: $actualHash"
-
-    $bundleDir = Join-Path $InstallDir 'bundle'
-    if (Test-Path -LiteralPath $bundleDir) {
-      Remove-Item -LiteralPath $bundleDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [System.IO.Compression.ZipFile]::ExtractToDirectory($zipFile, $bundleDir)
-    Write-StepLog "Extracted $zipName into $bundleDir"
-
-    $installer = Join-Path $bundleDir 'bridge\Install-WindowsBridge.ps1'
-    if (-not (Test-Path -LiteralPath $installer)) {
-      $foundEntries = @(Get-ChildItem -LiteralPath $bundleDir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { $_.FullName.Substring($bundleDir.Length).TrimStart('\') })
-      throw ("Extracted archive is missing bridge\Install-WindowsBridge.ps1. Found: " + ($foundEntries -join ', '))
-    }
+    $installer = Stage-BridgeGuardedBundle -ZipFile $zipFile -SumsFile $sumsFile -Stage $stage
 
     $passParams = @{
       Mode          = $Mode
@@ -135,6 +142,9 @@
     Write-StepLog "Invoking Install-WindowsBridge.ps1 (PairMode=$($effectivePairCode.Length -ge 16))"
     & $installer @passParams
     Write-StepLog 'Bootstrap completed successfully.'
+    try {
+      [IO.File]::AppendAllLines($primaryLog, $bootstrapLog, [Text.UTF8Encoding]::new($false))
+    } catch { }
     if ($effectivePairCode) {
       Write-Host ''
       Write-Host 'Done -- return to your browser, Agent Continue will finish setup automatically.' -ForegroundColor Green
@@ -151,9 +161,12 @@
       Write-StepLog "STACK: $stackText" 'ERROR'
     }
     Write-Host ''
-    Write-Host "Installation failed: $errMsg" -ForegroundColor Red
-    Write-Host 'Install logs saved to:' -ForegroundColor Yellow
-    Write-Host "  $primaryLog" -ForegroundColor Yellow
+    if ($errMsg -match '^BRIDGE_UPGRADE_(RESTART_REQUIRED|IDENTITY_UNVERIFIED|TASK_ACTIVE|RUNTIME_CHANGED):') {
+      Write-Host "Upgrade deferred: $errMsg" -ForegroundColor Yellow
+    } else {
+      Write-Host "Installation failed: $errMsg" -ForegroundColor Red
+    }
+    Write-Host 'Bootstrap diagnostics:' -ForegroundColor Yellow
     Write-Host "  $tempLog" -ForegroundColor Yellow
     if ([Environment]::UserInteractive -and $env:AC_NONINTERACTIVE -ne '1') {
       try { Read-Host 'Review the error and log paths above, then press Enter to close' | Out-Null } catch { }

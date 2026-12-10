@@ -16,8 +16,10 @@ import { createSecurityGuard } from './mcp-security.mjs';
 import { parseQuickTunnelUrl, parseTailscaleDnsName, startTunnelSupervisor } from './tunnel-supervisor.mjs';
 import {
   compareSemver,
+  createStartupRegistrationObserver,
   configureOrUpgradeOfficialProfile,
   discoverOfficialProfiles,
+  ensureWindowsPersistenceTask,
   inspectOfficialProfile,
   inspectRunningTunnelProcesses,
   parseOfficialProfileText,
@@ -37,6 +39,717 @@ function makeTempDir(prefix = 'ac-bridge-test-') {
 function sha256Base64Url(input) {
   return crypto.createHash('sha256').update(input, 'utf8').digest('base64url');
 }
+
+test('cross-profile setup suppresses racing startup observations until fresh readback', async () => {
+  const startup = createStartupRegistrationObserver();
+  const verified = {persistenceRegistrationVerified:true};
+  await startup.observe(async () => verified);
+  assert.equal(startup.read(), true);
+
+  let finishSetup;
+  const setup = startup.observe(() => new Promise(resolve => { finishSetup = resolve; }), {changesProfile:true});
+  assert.equal(startup.read(), false);
+  await startup.observe(async () => verified);
+  assert.equal(startup.read(), false, 'watchdog must not show a competing startup registration');
+
+  let finishOldProbe;
+  const oldProbe = startup.observe(() => new Promise(resolve => { finishOldProbe = resolve; }));
+  finishSetup(verified);
+  await setup;
+  finishOldProbe(verified);
+  await oldProbe;
+  assert.equal(startup.read(), false, 'an in-flight probe may predate the last registration change');
+
+  await startup.observe(async () => verified);
+  assert.equal(startup.read(), true);
+  await assert.rejects(startup.observe(async () => { throw new Error('fixture'); }, {changesProfile:true}), /fixture/);
+  assert.equal(startup.read(), false);
+  await startup.observe(async () => verified);
+  assert.equal(startup.read(), true, 'a failed profile change must release the observation hold');
+});
+
+test('startup probe failures before readback do not replace observed registration', async () => {
+  const startup = createStartupRegistrationObserver();
+  await startup.observe(async () => ({persistenceRegistrationVerified:true}));
+  let finishReadback;
+  const readback = startup.observe(() => new Promise(resolve => { finishReadback = resolve; }));
+  await assert.rejects(startup.observe(async () => { throw new Error('unrelated failure'); }), /unrelated failure/);
+  const failure = {ok:false, persistenceRegistrationVerified:false};
+  assert.equal(startup.read(), true);
+  finishReadback(failure);
+  await readback;
+  assert.equal(startup.read(), false, 'the explicit failed readback is still the latest evidence');
+});
+
+test('Windows startup registration requires exact readback after installer success', () => {
+  const dir = "C:\\O'Lee --port 8\\fixture";
+  const node = 'C:\\Program Files\\nodejs\\node.exe';
+  const args = `"${dir}\\app\\bridge\\windows-bridge-cli.mjs" start --mode openai --port 39140 --data-dir "${dir}" --openai-profile "test-profile"`;
+  const vbs = `//B //NoLogo "${dir}\\app\\bridge\\Run-HiddenBridge.vbs" "${node}" ${args}`;
+  const quoted = (s) => s.replace(/'/g, "''");
+  const ownerSid = 'S-1-5-21-101-102-103-1001';
+  const foreignSid = 'S-1-5-21-101-102-103-1002';
+  const logon = {kind:'MSFT_TaskLogonTrigger', enabled:true, userSid:ownerSid};
+  const boot = {kind:'MSFT_TaskBootTrigger', enabled:true, userSid:null};
+  const task = {
+    kind:'task', state:'Ready', exe:'C:\\Windows\\System32\\wscript.exe', args:vbs, dir,
+    taskName:'AgentContinue Bridge Daemon', taskPath:'\\', principalSid:ownerSid,
+    hasGroupPrincipal:false, logonType:'Interactive', runLevel:'Limited', triggers:[logon, boot],
+  };
+  const shortcut = {kind:'shortcut', state:'StartupShortcut', exe:task.exe, args:vbs, dir};
+  const interactive = {
+    ...task,
+    triggers:[logon],
+    exe: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    args: `-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& { $p = Start-Process -FilePath '${quoted(node)}' -ArgumentList '${quoted(args)}' -WorkingDirectory '${quoted(dir)}' -WindowStyle Hidden -PassThru; if ($p) { $p.WaitForExit(); exit $p.ExitCode } }"`,
+  };
+  const invalidTasks = [
+    ['foreign principal', {...interactive, principalSid:foreignSid}],
+    ['unresolved principal', {...interactive, principalSid:null}],
+    ['unresolved group scope', {...interactive, hasGroupPrincipal:null}],
+    ['group principal', {...interactive, hasGroupPrincipal:true}],
+    ['foreign task namespace', {...interactive, taskPath:'\\Other\\'}],
+    ['wrong task name', {...interactive, taskName:'AgentContinue Bridge Daemon copy'}],
+    ['unreadable task name', {...interactive, taskName:42}],
+    ['foreign logon trigger', {...interactive, triggers:[{...logon, userSid:foreignSid}]}],
+    ['unresolved logon trigger', {...interactive, triggers:[{...logon, userSid:null}]}],
+    ['disabled logon trigger', {...interactive, triggers:[{...logon, enabled:false}]}],
+    ['interactive boot-only', {...interactive, triggers:[boot]}],
+    ['interactive with extra boot trigger', {...interactive, triggers:[logon, boot]}],
+    ['WScript boot-only', {...task, triggers:[boot]}],
+    ['WScript logon-only', {...task, triggers:[logon]}],
+    ['wrong logon type', {...interactive, logonType:'S4U'}],
+    ['wrong run level', {...interactive, runLevel:'Highest'}],
+  ];
+  const snapshot = (records, extra = {}) => JSON.stringify({records, ownerSid, taskObserved:true, shortcutObserved:true, ...extra});
+  for (const [records, status, expected, label] of [
+    ...invalidTasks.map(([label, record]) => [[record], 0, false, label]),
+    [null, 0, false],
+    [[], 0, false],
+    [[{...task, state:'Disabled'}], 0, false],
+    [[task], 1, false],
+    [[{...task, args:vbs.replace('39140', '391400')}], 0, false],
+    [[{...task, args:vbs.replace('test-profile', 'other-profile')}], 0, false],
+    [[{...task, args:vbs + ' --profile override'}], 0, false],
+    [[{...task, args:vbs.replace('windows-bridge-cli.mjs', 'different.mjs')}], 0, false],
+    [[{...task, dir:'C:\\Other'}], 0, false],
+    [[{...task, exe:'C:\\Other\\other.exe'}], 0, false],
+    [[{...task, exe:'C:\\Other\\wscript.exe'}], 0, false],
+    [[task], 0, true],
+    [[shortcut], 0, true],
+    [[interactive], 0, true],
+  ]) {
+    let calls = 0;
+    const result = ensureWindowsPersistenceTask({
+      platform: 'win32',
+      dataDir: dir,
+      env: {SystemRoot:'C:\\Windows'},
+      profile: 'test-profile',
+      spawnSync() {
+        calls++;
+        if (calls === 1) return { status: 0, stdout: snapshot([]) };
+        if (calls === 2) return { status: 0, stdout: '' };
+        return { status, stdout: records === null ? '' : snapshot(records) };
+      },
+    });
+    assert.equal(calls, 3);
+    assert.equal(result.ok, expected, label);
+    assert.equal(result.action, expected ? 'registered' : 'unverified');
+  }
+  for (const [status, records, taskObserved, shortcutObserved, verifyOnly, expected] of [
+    [1, [], false, false, false, 'unverified'],
+    [0, [], true, true, true, 'unverified'],
+    [0, [], false, true, false, 'unverified'],
+    [0, [interactive], true, true, true, 'verified'],
+    [0, [{...task, state:'Disabled'}, shortcut], true, true, false, 'verified'],
+    [0, [{...interactive, principalSid:foreignSid}, shortcut], true, true, false, 'unverified'],
+    [0, [shortcut], false, true, false, 'unverified'],
+    [0, [task], true, false, false, 'unverified'],
+  ]) {
+    let calls = 0;
+    const result = ensureWindowsPersistenceTask({
+      platform:'win32', dataDir:dir, env:{SystemRoot:'C:\\Windows'}, profile:'test-profile', verifyOnly,
+      spawnSync() {
+        calls++;
+        return {status, stdout:snapshot(records, {taskObserved, shortcutObserved})};
+      },
+    });
+    assert.equal(result.action, expected);
+    assert.equal(calls, 1, 'verification or lookup failure must not invoke the installer');
+  }
+  for (const [records, extra] of [
+    [[interactive], {ownerSid:null}],
+    [[{...interactive, principalSid:foreignSid}], {}],
+    [[{...interactive, principalSid:null}], {}],
+    [[{...interactive, taskPath:null}], {}],
+    [[interactive, interactive], {}],
+    [[shortcut, shortcut], {}],
+    [[null], {}],
+    [[{...interactive, principalSid:foreignSid}, shortcut], {}],
+  ]) {
+    let calls = 0;
+    const result = ensureWindowsPersistenceTask({
+      platform:'win32', dataDir:dir, env:{SystemRoot:'C:\\Windows'}, profile:'test-profile', forceReinstallPersistence:true,
+      spawnSync() {
+        assert.equal(++calls, 1, 'must not run the installer with foreign or unknown task ownership');
+        return {status:0, stdout:snapshot(records, extra)};
+      },
+    });
+    assert.equal(result.action, 'unverified');
+  }
+  const cases = [
+    ['different working directory', [{...task, dir:'C:\\Other'}]],
+    ['different data directory', [{...task, args:vbs.replace('--data-dir "' + dir, '--data-dir "C:\\Other')}]],
+    ['different bridge entry', [{...interactive, args:interactive.args.replace('windows-bridge-cli.mjs', 'different.mjs')}]],
+    ['different launcher', [{...task, args:vbs.replace('Run-HiddenBridge.vbs', 'different.vbs')}]],
+    ['different mode', [{...task, args:vbs.replace('--mode openai', '--mode local')}]],
+    ['unrelated shortcut alone', [{...shortcut, dir:'C:\\Other'}]],
+    ['unrelated shortcut companion', [task, {...shortcut, args:vbs.replace('Run-HiddenBridge.vbs', 'different.vbs')}]],
+    ['unrelated task companion', [{...task, args:vbs.replace('windows-bridge-cli.mjs', 'different.mjs')}, shortcut]],
+  ];
+  for (const [label, records] of cases) {
+    for (const forceReinstallPersistence of [false, true]) {
+      let calls = 0;
+      const result = ensureWindowsPersistenceTask({
+        platform:'win32', dataDir:dir, env:{SystemRoot:'C:\\Windows'}, profile:'test-profile', forceReinstallPersistence,
+        spawnSync() {
+          assert.equal(++calls, 1, label + ': must not invoke the installer');
+          return {status:0, stdout:snapshot(records)};
+        },
+      });
+      assert.equal(result.action, 'unverified', label);
+      assert.match(result.detail, /conflict|different installation/, label);
+    }
+  }
+  for (const [label, records] of [
+    ['port drift', [{...task, args:vbs.replace('--port 39140', '--port 39141')}]],
+    ['profile drift', [{...shortcut, args:vbs.replace('"test-profile"', '"previous-profile"')}]],
+    ['scoped task', [{...task, args:vbs + ' --workspace-only'}]],
+    ['scoped shortcut', [{...shortcut, args:vbs + ' --workspace "C:\\First" --workspace "C:\\Second"'}]],
+    ['disabled task', [{...task, state:'Disabled'}]],
+    ['dual enabled registrations', [task, shortcut]],
+    ['queued task and shortcut', [{...task, state:'Queued'}, shortcut]],
+  ]) {
+    let calls = 0;
+    const result = ensureWindowsPersistenceTask({
+      platform:'win32', dataDir:dir, env:{SystemRoot:'C:\\Windows'}, profile:'test-profile', forceReinstallPersistence:true,
+      spawnSync() {
+        assert.equal(++calls, 1, label + ': must not invoke the installer');
+        return {status:0, stdout:snapshot(records)};
+      },
+    });
+    assert.equal(result.action, 'unverified', label);
+  }
+  for (const [records, expected] of [
+    [[task, shortcut], 'unverified'],
+    [[{...task, state:'Disabled'}, shortcut], 'verified'],
+    [[{...task, args:vbs + ' --workspace-only --workspace "C:\\Scope"'}], 'verified'],
+  ]) {
+    const result = ensureWindowsPersistenceTask({
+      platform:'win32', dataDir:dir, env:{SystemRoot:'C:\\Windows'}, profile:'test-profile', verifyOnly:true,
+      spawnSync:() => ({status:0, stdout:snapshot(records)}),
+    });
+    assert.equal(result.action, expected);
+  }
+});
+
+test('Windows installer daemon reuse never attributes pre-existing readiness to a new launch', {skip:process.platform !== 'win32'}, () => {
+  const installer = fileURLToPath(new URL('./Install-WindowsBridge.ps1', import.meta.url)).replaceAll("'", "''");
+  const source = [
+    "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
+    "$ast=[Management.Automation.Language.Parser]::ParseFile('" + installer + "',[ref]$null,[ref]$errors);",
+    'if ($errors) { throw ($errors | Out-String) }',
+    "foreach($name in 'Start-BridgeDaemonWithVerifiedIdentity','Test-BridgeSameDaemonObservation') {",
+    "  $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true);",
+    "  if (-not $fn) { throw ('Missing daemon guard function: ' + $name) }; . ([scriptblock]::Create($fn.Extent.Text))",
+    '};',
+    "$InstallDir='C:\\SyntheticFixture'; $Port=39140; $nodeExe='C:\\Fixture\\node.exe'; $argLine='synthetic action'; $NoPersist=$false;",
+    "function Assert-BridgeStartupPreflight { $script:taskRead=$true; @{Task=[pscustomobject]@{State='Disabled'};Shortcut=$true} };",
+    "function Start-ScheduledTask { throw 'disabled task was started' };",
+    "function Stop-ScheduledTask { throw 'disabled task was stopped' };",
+    'function Start-Sleep { param($Milliseconds) };',
+    'function Start-Process { param($FilePath,$ArgumentList,$WorkingDirectory,$WindowStyle,[switch]$PassThru)',
+    "  if ($FilePath -cne $nodeExe -or -not $PassThru) { throw 'launch did not capture Node identity' };",
+    '  $script:launches++; [pscustomobject]@{Id=9001;HasExited=$false}',
+    '};',
+    'function Get-BridgeDaemonObservation { param($DataDir,$RequestedPort,$ExpectedPid)',
+    '  if (-not $ExpectedPid) {',
+    "    if ($script:scenario -eq 'reuse' -or ($script:scenario -eq 'appeared' -and $script:taskRead)) { return @{State='Authenticated';Pid=8001;Port=39140;StartedAt=101;Data=@{ok=$true}} };",
+    "    if ($script:scenario -eq 'pidRecycled') { return @{State='Authenticated';Pid=8001;Port=39140;StartedAt=if($script:taskRead){102}else{101};Data=@{ok=$true}} };",
+    "    if ($script:scenario -eq 'occupied') { return @{State='Unverified'} };",
+    "    return @{State='Absent'}",
+    '  };',
+    "  if ($ExpectedPid -ne 9001) { throw 'incorrect expected daemon PID' };",
+    "  if ($script:scenario -eq 'stale') { return @{State='Authenticated';Pid=8001;Port=39140;Data=@{ok=$true}} };",
+    "  @{State='Authenticated';Pid=9001;Port=39141;Data=@{ok=$true}}",
+    '};',
+    "$results=@(foreach ($case in 'reuse','occupied','fresh','stale','appeared','pidRecycled') {",
+    "  $script:scenario=$case; $script:launches=0; $script:taskRead=$false; $origin='';",
+    "  try { $result=Start-BridgeDaemonWithVerifiedIdentity; $origin=$result.Origin } catch { $origin='refused' };",
+    '  @{scenario=$case;launches=$script:launches;origin=$origin}',
+    '}); ConvertTo-Json -Compress -InputObject $results',
+  ].join('\n');
+  const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
+    {encoding:'utf8', windowsHide:true, timeout:8000});
+  assert.deepEqual(JSON.parse(stdout), [
+    {scenario:'reuse', launches:0, origin:'reused'},
+    {scenario:'occupied', launches:0, origin:'refused'},
+    {scenario:'fresh', launches:1, origin:'launched'},
+    {scenario:'stale', launches:1, origin:'refused'},
+    {scenario:'appeared', launches:0, origin:'refused'},
+    {scenario:'pidRecycled', launches:0, origin:'refused'},
+  ]);
+});
+
+test('Bridge runtime identity is secret-free and uses the existing local authentication gate without a listener', async () => {
+  const dir = makeTempDir();
+  try {
+    const bridge = createStreamableHttpBridge({dataDir:dir, port:39140, tunnelMode:'openai', openaiProfile:'fixture-profile'});
+    const handler = bridge.server.listeners('request')[0];
+    async function request({address = '127.0.0.1', headers = {}, url = '/api/runtime-identity', method = 'GET'} = {}) {
+      const out = {};
+      await handler(
+        {method, url, headers:{host:'127.0.0.1:39140', ...headers}, socket:{remoteAddress:address}},
+        {writeHead(status, responseHeaders) { Object.assign(out, {status, headers:responseHeaders}); }, end(payload) { out.body = JSON.parse(payload); }},
+      );
+      return out;
+    }
+    const local = {'x-bridge-local-token':bridge.localControlToken};
+    assert.equal((await request()).status, 403);
+    assert.equal((await request({headers:{'x-bridge-local-token':'9'.repeat(48)}})).status, 403);
+    assert.equal((await request({headers:{'x-bridge-local-token':'\u00e9'.repeat(48)}})).status, 403);
+    assert.equal((await request({headers:{authorization:'Bearer fixture-only'}})).status, 403);
+    assert.equal((await request({address:'192.0.2.20', headers:local})).status, 403);
+    assert.equal((await request({headers:{...local, 'x-forwarded-for':'127.0.0.1'}})).status, 403);
+    assert.equal((await request({headers:{...local, origin:'https://example.invalid'}})).status, 403);
+    assert.equal((await request({headers:local, method:'POST'})).status, 404);
+    bridge.setTunnelInfo({mode:'standby'});
+    const allowed = await request({headers:local});
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.headers['Cache-Control'], 'no-store');
+    assert.deepEqual(allowed.body, {ok:true, dataDir:path.resolve(dir), mode:'openai', profile:'fixture-profile', pid:process.pid, port:39140});
+    assert.equal((await request({url:'/api/revoke-all', method:'POST'})).status, 403);
+    assert.equal((await request({url:'/api/revoke-all', method:'POST', headers:local})).status, 200);
+    const paused = await request({headers:local});
+    assert.equal(paused.status, 423);
+    assert.deepEqual(paused.body, {error:'bridge_paused'});
+    assert.equal((await request({url:'/api/status', headers:local})).status, 200, 'the existing operator route remains available while paused');
+  } finally {
+    fs.rmSync(dir, {recursive:true, force:true});
+  }
+});
+
+test('Windows installer daemon observation authenticates only the installation-owned listener', {skip:process.platform !== 'win32'}, () => {
+  const installer = fileURLToPath(new URL('./Install-WindowsBridge.ps1', import.meta.url)).replaceAll("'", "''");
+  const source = [
+    "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
+    "$ast=[Management.Automation.Language.Parser]::ParseFile('" + installer + "',[ref]$null,[ref]$errors);",
+    'if ($errors) { throw ($errors | Out-String) }',
+    "$fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-BridgeDaemonObservation'},$true);",
+    "if (-not $fn) { throw 'Missing daemon observation function' }; . ([scriptblock]::Create($fn.Extent.Text))",
+    "$fixtureDir='C:\\SyntheticFixture'; $nodeExe='C:\\Fixture\\node.exe'; $effectiveMode='openai'; $OpenAIProfile='fixture-profile';",
+    'function Read-BridgeRuntimeFile { param($Path);',
+    "  if ($Path -eq (Join-Path $fixtureDir 'bridge-port.json')) {",
+    "    if ($script:scenario -in 'absent','noReceipt','unrelated','unknownOwner','allOccupied') { return $null };",
+    '    return \'{"port":39143,"pid":8001,"updatedAt":"2026-01-01T00:00:30Z"}\'',
+    '  };',
+    "  if ($Path -ne (Join-Path $fixtureDir 'local-control-token.txt')) { throw 'unexpected evidence path' };",
+    '  $script:tokenReads++;',
+    "  if ($script:scenario -ne 'noToken') { return 'synthetic-value' }",
+    '};',
+    'function Get-NetTCPConnection {',
+    "  if ($script:scenario -eq 'unknownListeners') { throw 'synthetic read error' };",
+    "  if ($script:scenario -in 'absent','staleReceipt') { return };",
+    "  if ($script:scenario -in 'unrelated','unknownOwner','allOccupied') {",
+    "    $last=if ($script:scenario -eq 'allOccupied') {39150} else {39140};",
+    "    foreach ($p in 39140..$last) { [pscustomobject]@{State='Listen';LocalPort=$p;LocalAddress='127.0.0.1';OwningProcess=8002} }; return",
+    '  };',
+    "  if ($script:scenario -eq 'fresh') { [pscustomobject]@{State='Listen';LocalPort=39140;LocalAddress='127.0.0.1';OwningProcess=8002} };",
+    "  $listenerPid=if ($script:scenario -eq 'foreignListener') {8002} else {8001};",
+    "  [pscustomobject]@{State='Listen';LocalPort=39143;LocalAddress='127.0.0.1';OwningProcess=$listenerPid}",
+    '};',
+    'function Get-Process { param($Id);',
+    "  if ($script:scenario -eq 'staleReceipt') { return };",
+    "  if ($Id -eq 8002) {",
+    "    $foreignPath=if ($script:scenario -eq 'unknownOwner') {$null} else {'C:\\Fixture\\other.exe'};",
+    "    return [pscustomobject]@{Id=8002;Path=$foreignPath;HasExited=$false}",
+    '  };',
+    "  $start=if ($script:scenario -eq 'reusedPid') {'2026-01-01T00:01:00Z'} else {'2026-01-01T00:00:00Z'};",
+    '  [pscustomobject]@{Id=8001;Path=$nodeExe;StartTime=[datetime]$start;HasExited=$false}',
+    '};',
+    'function Invoke-RestMethod { param($Uri,$Headers,[switch]$UseBasicParsing,$TimeoutSec,$MaximumRedirection);',
+    '  $script:authCalls++;',
+    "  if ($Uri -cne 'http://127.0.0.1:39143/api/runtime-identity' -or $MaximumRedirection -ne 0 -or $Headers['X-Bridge-Local-Token'] -cne 'synthetic-value') { throw 'unsafe auth attempt' };",
+    "  if ($script:scenario -eq 'authDenied') { throw 'synthetic denied' };",
+    "  if ($script:scenario -eq 'legacy404') {",
+    "    $error404=[InvalidOperationException]::new('synthetic 404');",
+    "    Add-Member -InputObject $error404 -NotePropertyName Response -NotePropertyValue @{StatusCode=404}; throw $error404",
+    '  };',
+    "  $identity=@{ok=$true;port=39143;pid=8001;mode='openai';profile='fixture-profile';dataDir=$fixtureDir};",
+    "  switch ($script:scenario) { 'wrongMode' {$identity.mode='local'} 'wrongProfile' {$identity.profile='different'} 'wrongInstall' {$identity.dataDir='C:\\Other'} 'wrongIdentityPid' {$identity.pid=8002} };",
+    '  $identity',
+    '};',
+    "$results=@(foreach ($case in 'same','fresh','wrongMode','wrongProfile','wrongInstall','wrongIdentityPid','noToken','authDenied','legacy404','foreignListener','noReceipt','reusedPid','wrongPid','absent','staleReceipt','unrelated','unknownOwner','allOccupied','unknownListeners') {",
+    '  $script:scenario=$case; $script:tokenReads=0; $script:authCalls=0;',
+    "  $expectedPid=if ($case -eq 'fresh') {8001} elseif ($case -eq 'wrongPid') {8002} else {0};",
+    '  $result=Get-BridgeDaemonObservation -DataDir $fixtureDir -RequestedPort 39140 -ExpectedPid $expectedPid;',
+    '  @{scenario=$case;state=$result.State;tokenReads=$script:tokenReads;authCalls=$script:authCalls}',
+    '}); ConvertTo-Json -Compress -InputObject $results',
+  ].join('\n');
+  const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
+    {encoding:'utf8', windowsHide:true, timeout:8000});
+  for (const {scenario, state, tokenReads, authCalls} of JSON.parse(stdout)) {
+    const authenticated = ['same', 'fresh'].includes(scenario);
+    const absent = ['absent', 'staleReceipt', 'unrelated'].includes(scenario);
+    const reachedAuth = authenticated || ['wrongMode', 'wrongProfile', 'wrongInstall', 'wrongIdentityPid', 'authDenied', 'legacy404'].includes(scenario);
+    assert.equal(state, authenticated ? 'Authenticated' : absent ? 'Absent' : scenario === 'legacy404' ? 'LegacyIdentityUnavailable' : 'Unverified', scenario);
+    assert.equal(tokenReads, reachedAuth || scenario === 'noToken' ? 1 : 0, scenario);
+    assert.equal(authCalls, reachedAuth ? 1 : 0, scenario);
+  }
+});
+
+test('Windows Bridge upgrade defers legacy 404 before replacing the installed payload', {skip:process.platform !== 'win32'}, () => {
+  const outer = fs.readFileSync(new URL('./install-bridge.ps1', import.meta.url), 'utf8');
+  assert.match(outer, /\$bundleDir = Join-Path \$stage 'payload'/);
+  assert.doesNotMatch(outer, /Join-Path \$InstallDir 'bundle'/);
+  const installer = fileURLToPath(new URL('./Install-WindowsBridge.ps1', import.meta.url)).replaceAll("'", "''");
+  const dir = makeTempDir('ac-bridge-upgrade-test-');
+  const installed = path.join(dir, 'installed-payload.txt');
+  const staged = path.join(dir, 'staged-payload.txt');
+  fs.writeFileSync(installed, 'installed');
+  fs.writeFileSync(staged, 'replacement');
+  try {
+    const source = [
+      "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
+      "$ast=[Management.Automation.Language.Parser]::ParseFile('" + installer + "',[ref]$null,[ref]$errors);",
+      'if ($errors) { throw ($errors | Out-String) };',
+      "$calls=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Assert-BridgePayloadUpdateAllowed'},$true));",
+      "$unpack=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Expand-Archive'},$true);",
+      "$copy=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Copy-Item'},$true);",
+      "$log=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Write-BridgeInstallLog'},$true);",
+      "$plan=$ast.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-BridgeStartupActionArguments'},$true);",
+      "if ($calls.Count -ne 4 -or -not $plan -or $plan.Extent.StartOffset -ge $calls[0].Extent.StartOffset -or $calls[0].Extent.StartOffset -ge $log.Extent.StartOffset -or $calls[1].Extent.StartOffset -ge $unpack.Extent.StartOffset -or $calls[-1].Extent.StartOffset -ge $copy.Extent.StartOffset) { throw 'Pre-copy ownership plan or gates are missing or out of order' };",
+      "foreach($name in 'Assert-BridgePayloadUpdateAllowed','Test-BridgeSameDaemonObservation','Assert-BridgeStartupPreflight','Assert-BridgeOwnedTask','Get-BridgeOwnedStartupShortcut','Resolve-BridgeStartupSid') {",
+      "  $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true);",
+      "  if (-not $fn) { throw ('Missing pre-copy function: ' + $name) }; . ([scriptblock]::Create($fn.Extent.Text))",
+      '};',
+      "$InstallDir='" + dir.replaceAll("'", "''") + "'; $Port=39140; $NoStart=$true; $NoPersist=$true;",
+      "$ownerSid='S-1-5-21-101-102-103-1001'; $taskName='AgentContinue Bridge Daemon'; $daemonShortcut='C:\\FixtureStartup\\AgentContinue Bridge Daemon.lnk';",
+      "$psRunner='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'; $wscriptExe='C:\\Windows\\System32\\wscript.exe';",
+      "function Get-BridgeDaemonObservation { param($DataDir,$RequestedPort);",
+      "  if ($script:fixtureState -in 'ForeignReadyWarm','StableWarm' -or ($script:fixtureState -eq 'RaceStarts' -and $script:taskRead)) { return @{State='Authenticated';Pid=9001;Port=39140;StartedAt=123} };",
+      "  if ($script:fixtureState -eq 'RaceReplaced') { return @{State='Authenticated';Pid=9001;Port=39140;StartedAt=if($script:taskRead){124}else{123}} };",
+      "  @{State=if($script:fixtureState -in 'LegacyIdentityUnavailable','Unverified') {$script:fixtureState} else {'Absent'}}",
+      '};',
+      "function Get-BridgeRootStartupTask {",
+      "  $script:taskRead=$true;",
+      "  if ($script:fixtureState -eq 'TaskLookupDenied') { throw 'mock lookup denied' };",
+      "  if ($script:fixtureState -in 'Absent','NoNodeCold','NoNodeShortcut','StableWarm') { return };",
+      "  $state=if($script:fixtureState -in 'Running','Queued','UnknownTask') {$script:fixtureState} else {'Ready'};",
+      "  $sid=if($script:fixtureState -in 'ForeignReady','ForeignReadyWarm') {'S-1-5-18'} else {$ownerSid};",
+      "  $action=if($script:fixtureState -eq 'ForeignActionReady') {'another installation action'} else {'expected PowerShell action'};",
+      "  [pscustomobject]@{TaskName=$taskName;TaskPath='\\';State=$state;",
+      "    Principal=[pscustomobject]@{UserId=$sid;GroupId='';LogonType='Interactive';RunLevel='Limited'};",
+      "    Triggers=@([pscustomobject]@{Enabled=$true;UserId=$ownerSid;CimClass=@{CimClassName='MSFT_TaskLogonTrigger'}});",
+      "    Actions=@([pscustomobject]@{Execute=$psRunner;Arguments=$action;WorkingDirectory=$InstallDir})}",
+      '};',
+      "function Read-BridgeStartupShortcut { param($Path); if($script:fixtureState -eq 'NoNodeShortcut') { [pscustomobject]@{TargetPath=$wscriptExe;Arguments='expected shortcut';WorkingDirectory=$InstallDir} } };",
+      "function Stop-Process { throw 'unexpected process mutation' };",
+      "function Start-Process { throw 'unexpected new launch' };",
+      "$results=@(foreach ($script:fixtureState in 'LegacyIdentityUnavailable','Unverified','Running','Queued','UnknownTask','TaskLookupDenied','ForeignReady','ForeignReadyWarm','ForeignActionReady','NoNodeReady','NoNodeShortcut','RaceStarts','RaceReplaced','Ready','Absent','NoNodeCold','StableWarm') {",
+      "  $script:taskRead=$false; $message=$null; [IO.File]::WriteAllText(\"" + installed + "\", 'installed');",
+      "  $nodeExe=if($script:fixtureState -like 'NoNode*') {$null} else {'C:\\Fixture\\node.exe'};",
+      "  $hiddenPsCmd=if($nodeExe) {'expected PowerShell action'}; $daemonArgs=if($nodeExe) {'expected shortcut'};",
+      '  try { & ([scriptblock]::Create($calls[0].Extent.Text)); & ([scriptblock]::Create($calls[-1].Extent.Text)); Copy-Item -LiteralPath "' + staged + '" -Destination "' + installed + '" -Force }',
+      '  catch { $message=$_.Exception.Message };',
+      '  @{state=$script:fixtureState;message=$message;payload=[IO.File]::ReadAllText("' + installed + '")}',
+      '}); ConvertTo-Json -Compress -InputObject $results',
+    ].join('\n');
+    const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
+      {encoding:'utf8', windowsHide:true, timeout:8000});
+    const results = Object.fromEntries(JSON.parse(stdout).map(result => [result.state, result]));
+    const {LegacyIdentityUnavailable:legacy, Unverified:unknown, Running:running, Queued:queued, UnknownTask:unknownTask, TaskLookupDenied:taskDenied} = results;
+    assert.equal(legacy.payload, 'installed');
+    assert.match(legacy.message, /BRIDGE_UPGRADE_RESTART_REQUIRED.*rerun/i);
+    assert.equal(unknown.payload, 'installed');
+    assert.match(unknown.message, /BRIDGE_UPGRADE_IDENTITY_UNVERIFIED/);
+    for (const result of [running, queued, unknownTask, taskDenied]) {
+      assert.equal(result.payload, 'installed', result.state);
+      assert.match(result.message, ['Running', 'Queued'].includes(result.state)
+        ? /BRIDGE_UPGRADE_TASK_ACTIVE/ : /BRIDGE_UPGRADE_IDENTITY_UNVERIFIED/, result.state);
+    }
+    for (const state of ['ForeignReady', 'ForeignReadyWarm', 'ForeignActionReady', 'NoNodeReady', 'NoNodeShortcut']) {
+      assert.equal(results[state].payload, 'installed', state);
+      assert.match(results[state].message, /BRIDGE_UPGRADE_IDENTITY_UNVERIFIED/, state);
+    }
+    for (const state of ['RaceStarts', 'RaceReplaced']) {
+      assert.equal(results[state].payload, 'installed', state);
+      assert.match(results[state].message, /BRIDGE_UPGRADE_RUNTIME_CHANGED/, state);
+    }
+    for (const state of ['Ready', 'Absent', 'NoNodeCold', 'StableWarm']) {
+      assert.deepEqual(results[state], {state, message:null, payload:'replacement'});
+    }
+  } finally {
+    fs.rmSync(dir, {recursive:true, force:true});
+  }
+});
+
+test('Windows Bridge bootstrap refuses a checksum-valid pinned bundle without the pre-copy capability', {skip:process.platform !== 'win32'}, () => {
+  const bootstrap = fileURLToPath(new URL('./install-bridge.ps1', import.meta.url));
+  const outer = fs.readFileSync(bootstrap, 'utf8');
+  const inner = fs.readFileSync(new URL('./Install-WindowsBridge.ps1', import.meta.url), 'utf8');
+  const marker = '# AgentContinue-BridgeBundle-Capability: runtime-identity-precopy-v2';
+  assert.equal(inner.split(/\r?\n/)[0], marker);
+  assert.match(outer, /\$installer = Stage-BridgeGuardedBundle[^\r\n]+\s[\s\S]*& \$installer @passParams/);
+  const dir = makeTempDir('ac-bridge-capability-test-');
+  const q = value => "'" + value.replaceAll("'", "''") + "'";
+  try {
+    const source = [
+      "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
+      '$testRoot=' + q(dir) + ';',
+      '$ast=[Management.Automation.Language.Parser]::ParseFile(' + q(bootstrap) + ',[ref]$null,[ref]$errors);',
+      'if ($errors) { throw ($errors | Out-String) };',
+      "$fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Stage-BridgeGuardedBundle'},$true);",
+      "if (-not $fn) { throw 'Missing guarded bundle staging' }; . ([scriptblock]::Create($fn.Extent.Text));",
+      "function Write-Host {};",
+      "function Write-StepLog { param($Message); if($Message -like 'SHA-256 verified:*') { $script:hashVerified=$true } };",
+      "Add-Type -AssemblyName System.IO.Compression.FileSystem;",
+      "$results=@(foreach ($case in 'old-pin','older-guard','guarded-cold','wrong-checksum') {",
+      "  $stage=Join-Path $testRoot $case; $bundleSource=Join-Path $stage 'source'; $bridgeSource=Join-Path $bundleSource 'bridge';",
+      '  $null=New-Item -ItemType Directory -Path $bridgeSource;',
+      "  $first=if($case -eq 'old-pin') {'# Legacy bundle'} elseif($case -eq 'older-guard') {" + q(marker.replace('v2','v1')) + '} else {' + q(marker) + '};',
+      "  $fixtureInstaller=Join-Path $bridgeSource 'Install-WindowsBridge.ps1';",
+      "  [IO.File]::WriteAllLines($fixtureInstaller,@($first,\"Write-Output 'fixture installer invoked'\"));",
+      "  $zip=Join-Path $stage 'agent-continue-windows-bridge.zip'; [IO.Compression.ZipFile]::CreateFromDirectory($bundleSource,$zip);",
+      "  $sha=[Security.Cryptography.SHA256]::Create();",
+      "  try {$hash=[BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($zip))).Replace('-','').ToLowerInvariant()} finally {$sha.Dispose()};",
+      "  if($case -eq 'wrong-checksum') { $hash=($(if($hash[0] -eq '0') {'1'} else {'0'})) + $hash.Substring(1) };",
+      "  $sums=Join-Path $stage 'SHA256SUMS'; [IO.File]::WriteAllText($sums,$hash + '  agent-continue-windows-bridge.zip');",
+      "  $script:hashVerified=$false; $invoked=$false; $message=$null;",
+      '  try { $target=Stage-BridgeGuardedBundle -ZipFile $zip -SumsFile $sums -Stage $stage; $invoked=((& $target) -eq \'fixture installer invoked\') }',
+      '  catch { $message=$_.Exception.Message };',
+      '  @{scenario=$case;hashVerified=$script:hashVerified;invoked=$invoked;message=$message}',
+      '}); ConvertTo-Json -Compress -InputObject $results',
+    ].join('\n');
+    const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
+      {encoding:'utf8', windowsHide:true, timeout:8000});
+    const [legacy, olderGuard, cold, corrupt] = JSON.parse(stdout);
+    for (const denied of [legacy, olderGuard]) {
+      assert.equal(denied.hashVerified, true);
+      assert.equal(denied.invoked, false);
+      assert.match(denied.message, /BRIDGE_BUNDLE_PRECOPY_GUARD_REQUIRED/);
+    }
+    assert.deepEqual(cold, {scenario:'guarded-cold', hashVerified:true, invoked:true, message:null});
+    assert.equal(corrupt.hashVerified, false);
+    assert.equal(corrupt.invoked, false);
+    assert.match(corrupt.message, /SHA-256 verification failed/);
+  } finally {
+    fs.rmSync(dir, {recursive:true, force:true});
+  }
+});
+
+test('Windows installer portable Node SHA-256 works under PS5.1 without Get-FileHash', {skip:process.platform !== 'win32'}, () => {
+  const installer = fileURLToPath(new URL('./Install-WindowsBridge.ps1', import.meta.url)).replaceAll("'", "''");
+  const fixture = fileURLToPath(new URL('./Run-HiddenBridge.vbs', import.meta.url));
+  const expected = crypto.createHash('sha256').update(fs.readFileSync(fixture)).digest('hex');
+  const source = [
+    "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
+    "$ast=[Management.Automation.Language.Parser]::ParseFile('" + installer + "',[ref]$null,[ref]$errors);",
+    'if ($errors) { throw ($errors | Out-String) };',
+    "$fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-BridgeSha256'},$true);",
+    "if (-not $fn) { throw 'Missing portable Node SHA-256 helper' }; . ([scriptblock]::Create($fn.Extent.Text));",
+    "function Get-FileHash { throw 'Get-FileHash is unavailable in this fixture' };",
+    "Get-BridgeSha256 '" + fixture.replaceAll("'", "''") + "'",
+  ].join('\n');
+  const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
+    {encoding:'utf8', windowsHide:true, timeout:8000});
+  assert.equal(stdout.trim(), expected);
+});
+
+test('Windows installer startup preflight preserves mismatched tasks and shortcuts', {skip:process.platform !== 'win32'}, () => {
+  const installer = fileURLToPath(new URL('./Install-WindowsBridge.ps1', import.meta.url)).replaceAll("'", "''");
+  const source = [
+    "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
+    "$ast=[Management.Automation.Language.Parser]::ParseFile('" + installer + "',[ref]$null,[ref]$errors);",
+    "if ($errors) { throw ($errors | Out-String) };",
+    "foreach ($name in 'Resolve-BridgeStartupSid','Assert-BridgeOwnedTask','Get-BridgeOwnedStartupShortcut','Assert-BridgeStartupPreflight','Assert-BridgeStartupTaskPresent','Select-BridgeInstallerStartup','Assert-BridgeStartupShortcutPresent') {",
+    "  $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true);",
+    "  if (-not $fn) { throw ('Missing startup preflight function: ' + $name) }; . ([scriptblock]::Create($fn.Extent.Text))",
+    '};',
+    "$taskName='AgentContinue Bridge Daemon'; $InstallDir=\"C:\\O'Lee fixture\";",
+    "$daemonShortcut='C:\\FixtureStartup\\AgentContinue Bridge Daemon.lnk';",
+    "$wscriptExe='C:\\Windows\\System32\\wscript.exe'; $psRunner='C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';",
+    '$daemonArgs=\'//B //NoLogo "C:\\O\'\'Lee fixture\\app\\bridge\\Run-HiddenBridge.vbs" --workspace-only --workspace "C:\\Scope"\';',
+    '$hiddenPsCmd=\'-Command "& { Start-Process \'\'C:\\O\'\'\'\'Lee fixture\\app\\bridge\\windows-bridge-cli.mjs\'\' }"\';',
+    "$ownerSid='S-1-5-21-101-102-103-1001';",
+    'function Get-BridgeRootStartupTask { $script:fixtureTask };',
+    'function Read-BridgeStartupShortcut { param($Path) $script:fixtureShortcut };',
+    "function Register-ScheduledTask { throw 'preflight attempted to register' };",
+    "function Stop-ScheduledTask { throw 'preflight attempted to stop' };",
+    "function Unregister-ScheduledTask { throw 'preflight attempted to unregister' };",
+    "function Remove-Item { throw 'preflight attempted to remove' };",
+    "$results=@(foreach($scenario in 'absent','ownedTask','ownedShortcut','disabledWithShortcut','disabledWithoutShortcut','dualVerification','wrongOwner','wrongTrigger','wrongTaskPath','wrongDirectory','wrongEntry','lostScope','wrongShortcut','unknownTask') {",
+    '  $script:fixtureTask=$null; $script:fixtureShortcut=$null;',
+    "  if($scenario -notin 'absent','ownedShortcut','wrongShortcut') {",
+    "    $script:fixtureTask=[pscustomobject]@{TaskName=$taskName;TaskPath='\\';State='Ready';",
+    "      Principal=[pscustomobject]@{UserId=$ownerSid;GroupId='';LogonType='Interactive';RunLevel='Limited'};",
+    "      Triggers=@([pscustomobject]@{Enabled=$true;UserId=$ownerSid;CimClass=@{CimClassName='MSFT_TaskLogonTrigger'}});",
+    '      Actions=@([pscustomobject]@{Execute=$psRunner;Arguments=$hiddenPsCmd;WorkingDirectory=$InstallDir})};',
+    '  }',
+    "  if($scenario -in 'ownedShortcut','disabledWithShortcut','dualVerification','lostScope','wrongShortcut') {",
+    '    $script:fixtureShortcut=[pscustomobject]@{TargetPath=$wscriptExe;Arguments=$daemonArgs;WorkingDirectory=$InstallDir};',
+    '  }',
+    '  switch ($scenario) {',
+    "    'disabledWithShortcut' { $fixtureTask.State='Disabled' }",
+    "    'disabledWithoutShortcut' { $fixtureTask.State='Disabled' }",
+    "    'wrongOwner' { $fixtureTask.Principal.UserId='S-1-5-18' }",
+    "    'wrongTrigger' { $fixtureTask.Triggers[0].UserId='S-1-5-18' }",
+    "    'wrongTaskPath' { $fixtureTask.TaskPath='\\Other\\' }",
+    "    'wrongDirectory' { $fixtureTask.Actions[0].WorkingDirectory='C:\\Other' }",
+    "    'wrongEntry' { $fixtureTask.Actions[0].Arguments=$hiddenPsCmd.Replace('windows-bridge-cli.mjs','other.mjs') }",
+    "    'lostScope' { $fixtureShortcut.Arguments=$daemonArgs.Split(@(' --workspace-only'),[StringSplitOptions]::None)[0] }",
+    "    'wrongShortcut' { $fixtureShortcut.Arguments=$daemonArgs.Replace('Run-HiddenBridge.vbs','other.vbs') }",
+    "    'unknownTask' { $fixtureTask.Principal.UserId=$null }",
+    '  }',
+    "  try { if($scenario -eq 'dualVerification') { Assert-BridgeStartupTaskPresent } else {",
+    "      $choice = Select-BridgeInstallerStartup (Assert-BridgeStartupPreflight);",
+    "      if($scenario -eq 'disabledWithShortcut') { if($choice -ne 'shortcut') { throw 'did not select shortcut' }; Assert-BridgeStartupShortcutPresent -AllowDisabledTask }",
+    '    }; @{scenario=$scenario;allowed=$true} }',
+    '  catch { @{scenario=$scenario;allowed=$false;reason=$_.Exception.Message} }',
+    '}); ConvertTo-Json -Compress -InputObject $results',
+  ].join('\n');
+  const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const stdout = execFileSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
+    {encoding:'utf8', windowsHide:true, timeout:8000});
+  for (const {scenario, allowed, reason} of JSON.parse(stdout)) {
+    const expected = ['absent', 'ownedTask', 'ownedShortcut', 'disabledWithShortcut'].includes(scenario);
+    assert.equal(allowed, expected, scenario + ': ' + (reason || ''));
+    if (!expected) assert.match(reason, scenario === 'dualVerification' ? /not verified/ : /preserved/);
+  }
+});
+
+test('Windows installer shortcut fallback requires exact root task absence without unregistering', {skip:process.platform !== 'win32'}, () => {
+  const scriptPath = fileURLToPath(new URL('./Install-WindowsBridge.ps1', import.meta.url));
+  const script = [
+    "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue';",
+    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);",
+    "$ast = [Management.Automation.Language.Parser]::ParseFile('" + scriptPath.replaceAll("'", "''") + "', [ref]$null, [ref]$errors);",
+    'if ($errors) { throw ($errors | Out-String) };',
+    "$registrations = @($ast.FindAll({param($n) $n -is [Management.Automation.Language.TryStatementAst] -and $n.Body.Extent.Text -match '\\bRegister-ScheduledTask\\s'}, $true));",
+    "if ($registrations.Count -ne 2) { throw 'Expected two scheduler registration branches' };",
+    'foreach ($registration in $registrations) {',
+    "  $command = $registration.Body.Find({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Register-ScheduledTask'}, $true);",
+    "  if ($command.Extent.Text -notmatch ('(?<!\\S)-TaskPath ' + [regex]::Escape(\"'\\'\"))) { throw 'Registration does not target the exact root namespace' }",
+    "  if ($command.Extent.Text -match '(?<!\\S)-Force\\b') { throw 'Registration must never force a replacement' }",
+    "  if ($registration.CatchClauses.Count -ne 1 -or $registration.CatchClauses[0].Body.Extent.Text -notmatch '^\\{\\s*Invoke-BridgeStartupShortcutFallback\\s*\\}$') { throw 'Scheduler registration must use only the guarded fallback' }",
+    '};',
+    "$taskMutators = @($ast.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in 'Start-ScheduledTask','Stop-ScheduledTask','Unregister-ScheduledTask'}, $true));",
+    "if (-not $taskMutators -or @($taskMutators | Where-Object { $_.Extent.Text -notmatch ('(?<!\\S)-TaskPath ' + [regex]::Escape(\"'\\'\")) }).Count) { throw 'Task mutation must use the exact root namespace' };",
+    "foreach ($name in 'Get-BridgeRootStartupTask','Invoke-BridgeStartupShortcutFallback','Assert-BridgeStartupShortcutPresent') {",
+    "  $helper = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name}, $true);",
+    "  if (-not $helper) { throw ('Missing guarded bridge shortcut fallback function: ' + $name) };",
+    '  . ([scriptblock]::Create($helper.Extent.Text))',
+    '};',
+    "$taskName = 'AgentContinue Bridge Daemon';",
+    'function New-BridgeStartupShortcut { $script:shortcutWrites++ };',
+    "function Get-BridgeOwnedStartupShortcut { param($Path,$ExpectedArguments); if ($script:scenario -eq 'wrongReadback') { throw 'shortcut readback mismatched' }; return ($script:shortcutWrites -gt 0 -and $script:scenario -ne 'missingReadback') };",
+    'function Write-Host { $script:verifiedReports++ };',
+    'function Write-BridgeInstallLog { param($Message, $Level) };',
+    "function Register-ScheduledTask { throw 'unexpected registration' };",
+    "function Unregister-ScheduledTask { $script:unregisters++; throw 'unexpected unregister' };",
+    'function Get-ScheduledTask { [CmdletBinding()] param($TaskName,$TaskPath)',
+    "  if ($TaskName -cne 'AgentContinue Bridge Daemon' -or $TaskPath -cne '\\') { throw 'wrong task lookup target' }",
+    "  switch ($script:scenario) {",
+    "    'denied' { Write-Error 'synthetic denial' -ErrorId CmdletizationQuery_NotFound -Category PermissionDenied }",
+    "    'otherError' { Write-Error 'synthetic miss' -ErrorId Other -Category ObjectNotFound }",
+    "    'present' { [pscustomobject]@{TaskName=$TaskName;TaskPath=$TaskPath} }",
+    "    'wrongPath' { [pscustomobject]@{TaskName=$TaskName;TaskPath='\\Other\\'} }",
+    "    {$_ -in 'missing','missingReadback','wrongReadback','taskAppeared'} {",
+    "      if ($script:scenario -eq 'taskAppeared' -and $script:shortcutWrites -gt 0) { [pscustomobject]@{TaskName=$TaskName;TaskPath=$TaskPath} }",
+    "      else { Write-Error 'synthetic miss' -ErrorId CmdletizationQuery_NotFound -Category ObjectNotFound }",
+    '    }',
+    '  }',
+    '}',
+    "$results = @(foreach ($script:scenario in 'missing','present','denied','otherError','empty','wrongPath','missingReadback','wrongReadback','taskAppeared') {",
+    "  $script:shortcutWrites = 0; $script:unregisters = 0; $script:verifiedReports=0; $message = '';",
+    '  try { Invoke-BridgeStartupShortcutFallback } catch { $message = $_.Exception.Message }',
+    '  @{scenario=$script:scenario;shortcutWrites=$script:shortcutWrites;unregisters=$script:unregisters;verifiedReports=$script:verifiedReports;message=$message}',
+    '});',
+    'ConvertTo-Json -Compress -InputObject $results',
+  ].join('\n');
+  const ps = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const stdout = execFileSync(ps,
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from("$errors = $null;\n" + script, 'utf16le').toString('base64')],
+    {encoding:'utf8', windowsHide:true, timeout:8000});
+  for (const {scenario, shortcutWrites, unregisters, verifiedReports, message} of JSON.parse(stdout)) {
+    assert.equal(unregisters, 0, scenario);
+    assert.equal(shortcutWrites, ['missing', 'missingReadback', 'wrongReadback', 'taskAppeared'].includes(scenario) ? 1 : 0, scenario);
+    assert.equal(verifiedReports, scenario === 'missing' ? 1 : 0, scenario);
+    if (scenario === 'missing') assert.equal(message, '');
+    else assert.match(message, /startup shortcut.*not creat|shortcut.*not.*verif|shortcut readback mismatched/i, scenario);
+  }
+});
+
+test('Windows startup probe queries the exact root task and resolves Windows identities', {skip:process.platform !== 'win32'}, () => {
+  const dir = 'C:\\SyntheticFixture';
+  const task = [
+    '$fixtureIdentity = [Security.Principal.WindowsIdentity]::GetCurrent();',
+    'try { $fixtureSid = $fixtureIdentity.User.Value } finally { $fixtureIdentity.Dispose() };',
+    '[pscustomobject]@{TaskName=$TaskName;TaskPath=$TaskPath;State="Ready";',
+    '  Principal=[pscustomobject]@{UserId=$fixturePrincipal;GroupId=$null;LogonType=3;RunLevel=0};',
+    '  Triggers=@([pscustomobject]@{Enabled=$true;CimClass=@{CimClassName="MSFT_TaskLogonTrigger"};UserId=$fixtureSid},',
+    '    [pscustomobject]@{Enabled=$true;CimClass=@{CimClassName="MSFT_TaskBootTrigger"}});',
+    '  Actions=@([pscustomobject]@{Execute=(Join-Path $env:SystemRoot "System32\\wscript.exe");WorkingDirectory="C:\\SyntheticFixture";',
+    '    Arguments=\'//B //NoLogo "C:\\SyntheticFixture\\app\\bridge\\Run-HiddenBridge.vbs" "C:\\SyntheticNode\\node.exe" "C:\\SyntheticFixture\\app\\bridge\\windows-bridge-cli.mjs" start --mode openai --port 39140 --data-dir "C:\\SyntheticFixture" --openai-profile "fixture"\'})}',
+  ];
+  const currentAccount = '$fixturePrincipal = $fixtureSid;';
+  const alternateAccount = '$fixturePrincipal = [Security.Principal.SecurityIdentifier]::new("S-1-5-32-544").Translate([Security.Principal.NTAccount]).Value;';
+  const taskWithPrincipal = (principal) => [...task.slice(0, 2), principal, ...task.slice(2)].join(' ');
+  for (const [label, response, observed, expected, principal] of [
+    ['exact absence', "Write-Error 'synthetic miss' -ErrorId CmdletizationQuery_NotFound -Category ObjectNotFound", true, 'unverified'],
+    ['wrong category', "Write-Error 'synthetic denial' -ErrorId CmdletizationQuery_NotFound -Category PermissionDenied", false, 'unverified'],
+    ['wrong ID', "Write-Error 'synthetic miss' -ErrorId Other -Category ObjectNotFound", false, 'unverified'],
+    ['empty response without explicit absence', 'return', false, 'unverified'],
+    ['current SID', taskWithPrincipal(currentAccount), true, 'verified', 'current'],
+    ['foreign name resolved to SID', taskWithPrincipal(alternateAccount), true, 'unverified', 'S-1-5-32-544'],
+  ]) {
+    let calls = 0;
+    const result = ensureWindowsPersistenceTask({
+      platform:'win32', dataDir:dir, profile:'fixture', verifyOnly:true,
+      spawnSync(executable, argv, options) {
+        assert.equal(++calls, 1);
+        assert.equal(argv.at(-2), '-Command');
+        // Shadow the only task lookup and shortcut check; no live registration is read.
+        const mocks = [
+          "$ProgressPreference = 'SilentlyContinue';",
+          "function Get-ScheduledTask { [CmdletBinding()] param([string]$TaskName,[string]$TaskPath)",
+          "if ($TaskName -cne 'AgentContinue Bridge Daemon' -or $TaskPath -cne '\\') { throw 'wrong task target' };",
+          response + ' };',
+          'function Microsoft.PowerShell.Commands.GetItemCommand { [CmdletBinding()] param($LiteralPath,[switch]$Force);',
+          "Write-Error 'synthetic missing shortcut' -ErrorId PathNotFound -Category ObjectNotFound };",
+          'Set-Alias -Name Get-Item -Value Microsoft.PowerShell.Commands.GetItemCommand;',
+        ].join(' ');
+        const stdout = execFileSync(executable,
+          ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(mocks + ' ' + argv.at(-1), 'utf16le').toString('base64')],
+          options);
+        const snapshot = JSON.parse(stdout);
+        assert.equal(snapshot.taskObserved, observed, label);
+        assert.equal(snapshot.shortcutObserved, true, label);
+        if (principal) {
+          assert.equal(snapshot.records[0]?.principalSid, principal === 'current' ? snapshot.ownerSid : principal, label);
+        }
+        return {status:0, stdout};
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.action, expected, label);
+  }
+});
 
 test('OAuth 2.1 + PKCE S256 full flow, token refresh, reboot persistence, and revocation', async () => {
   const dir = makeTempDir();
@@ -1176,13 +1889,60 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
 
     const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const pairSecret = 'TestPairSecret_AbCdEfGh0123456789';
-    const psCmd = `try{[Net.ServicePointManager]::SecurityProtocol=3072;$env:AC_PAIR='${pairSecret}';$env:AC_TEST_BASE_URL='http://127.0.0.1:${port}';$env:AC_INSTALL_NO_START='1';$env:AC_INSTALL_NO_PERSIST='1';$env:AC_NONINTERACTIVE='1';irm http://127.0.0.1:${port}/install-bridge.ps1|iex}catch{$_;exit 1}`;
-    await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-EncodedCommand', Buffer.from(psCmd, 'utf16le').toString('base64')], {
-      env: { ...process.env, LOCALAPPDATA: localAppData, TEMP: tmpEnvDir, TMP: tmpEnvDir },
-      encoding: 'utf8',
-      timeout: 30_000,
-      windowsHide: true,
-    });
+    const psCmd = [String.raw`
+      function Get-NetTCPConnection { [CmdletBinding()] param() }
+      function Microsoft.PowerShell.Commands.GetItemCommand {
+        [CmdletBinding()] param([string]$LiteralPath, [switch]$Force)
+        if ([IO.Path]::GetFileName($LiteralPath) -ieq 'AgentContinue Bridge Daemon.lnk') {
+          Write-Error 'fixture shortcut absent' -ErrorId PathNotFound -Category ObjectNotFound
+          return
+        }
+        Microsoft.PowerShell.Management\Get-Item @PSBoundParameters
+      }
+      Set-Alias -Name Get-Item -Value Microsoft.PowerShell.Commands.GetItemCommand
+      function Get-ScheduledTask {
+        [CmdletBinding()] param([string]$TaskName, [string]$TaskPath)
+        if ($TaskName -cne 'AgentContinue Bridge Daemon' -or $TaskPath -ne '\') { throw 'unexpected fixture task lookup' }
+        if ($env:AC_FIXTURE_BRIDGE_TASK_STATE -eq 'Running') {
+          return [pscustomobject]@{
+            TaskName=$TaskName;TaskPath=$TaskPath;State='Running';
+            Principal=[pscustomobject]@{UserId=$ownerSid;GroupId='';LogonType='Interactive';RunLevel='Limited'};
+            Triggers=@([pscustomobject]@{Enabled=$true;UserId=$ownerSid;CimClass=@{CimClassName='MSFT_TaskLogonTrigger'}});
+            Actions=@([pscustomobject]@{Execute=$psRunner;Arguments=$hiddenPsCmd;WorkingDirectory=$InstallDir})
+          }
+        }
+        Write-Error 'fixture task absent' -ErrorId CmdletizationQuery_NotFound -Category ObjectNotFound
+      }
+      $env:AC_INSTALL_NO_START='1'; $env:AC_INSTALL_NO_PERSIST='1'; $env:AC_NONINTERACTIVE='1';
+      [Net.ServicePointManager]::SecurityProtocol=3072;
+    `, `try { irm http://127.0.0.1:${port}/install-bridge.ps1 | iex } catch { $_.Exception.Message; exit 1 }`].join('\n');
+    const pathKey = Object.keys(process.env).find(key => key.toLowerCase() === 'path') || 'PATH';
+    async function runBootstrap(appData, taskState = 'Absent') {
+      try {
+        await execFileAsync(psExe, ['-NoP', '-EP', 'Bypass', '-EncodedCommand', Buffer.from(psCmd, 'utf16le').toString('base64')], {
+          env: {
+            ...process.env, LOCALAPPDATA: appData, TEMP: tmpEnvDir, TMP: tmpEnvDir, AC_PAIR: pairSecret,
+            AC_TEST_BASE_URL: `http://127.0.0.1:${port}`, AC_FIXTURE_BRIDGE_TASK_STATE: taskState,
+            [pathKey]: path.dirname(process.execPath) + path.delimiter + (process.env[pathKey] || ''),
+          },
+          encoding: 'utf8',
+          timeout: 30_000,
+          windowsHide: true,
+        });
+        return { exitCode: 0, result: 'completed' };
+      } catch (error) {
+        // execFile's raw error can contain the encoded command and captured output.
+        const output = String(error.stdout || '') + String(error.stderr || '');
+        const result = [
+          ['task-active', /BRIDGE_UPGRADE_TASK_ACTIVE/],
+          ['identity-unverified', /BRIDGE_UPGRADE_IDENTITY_UNVERIFIED/],
+          ['bundle-capability', /BRIDGE_BUNDLE_PRECOPY_GUARD_REQUIRED/],
+          ['checksum', /SHA-256 verification failed/],
+        ].find(([, pattern]) => pattern.test(output))?.[0] || 'unexpected-bootstrap-failure';
+        return { exitCode: Number.isInteger(error.code) ? error.code : null, result };
+      }
+    }
+    assert.deepEqual(await runBootstrap(localAppData), { exitCode: 0, result: 'completed' });
 
     const installedRoot = path.join(localAppData, 'AgentContinueBridge');
     for (const rel of [
@@ -1201,6 +1961,18 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
     assert.ok(logText.includes('Agent Continue Bridge bootstrap starting'), 'install.log missing start header');
     assert.ok(logText.includes('Bootstrap completed successfully.'), 'install.log missing completion line');
     assert.ok(!logText.includes(pairSecret), 'install.log must NEVER expose raw AC_PAIR secret');
+
+    const activeInstallRoot = path.join(tmpRoot, 'active-task-appdata');
+    fs.mkdirSync(activeInstallRoot);
+    assert.deepEqual(await runBootstrap(activeInstallRoot, 'Running'), { exitCode: 1, result: 'task-active' });
+    assert.equal(fs.existsSync(path.join(activeInstallRoot, 'AgentContinueBridge')), false);
+
+    const wrongHash = (zipHash[0] === '0' ? '1' : '0') + zipHash.slice(1);
+    fs.writeFileSync(path.join(serveDir, 'SHA256SUMS'), `${wrongHash}  agent-continue-windows-bridge.zip\n`, 'utf8');
+    const badInstallRoot = path.join(tmpRoot, 'bad-checksum-appdata');
+    fs.mkdirSync(badInstallRoot);
+    assert.deepEqual(await runBootstrap(badInstallRoot), { exitCode: 1, result: 'checksum' });
+    assert.equal(fs.existsSync(path.join(badInstallRoot, 'AgentContinueBridge', 'bundle')), false);
 
     // Verify Win+R pre-download failure catch pattern (''+$_|tee ~\ac.log) captures error without exposing AC_PAIR
     const fakeHome = makeTempDir('ac-winr-home-');
