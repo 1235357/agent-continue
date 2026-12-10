@@ -87,14 +87,43 @@ test('Windows startup registration requires exact readback after installer succe
   const args = `"${dir}\\app\\bridge\\windows-bridge-cli.mjs" start --mode openai --port 39140 --data-dir "${dir}" --openai-profile "test-profile"`;
   const vbs = `//B //NoLogo "${dir}\\app\\bridge\\Run-HiddenBridge.vbs" "${node}" ${args}`;
   const quoted = (s) => s.replace(/'/g, "''");
-  const task = {kind:'task', state:'Ready', exe:'C:\\Windows\\System32\\wscript.exe', args:vbs, dir};
-  const shortcut = {...task, kind:'shortcut', state:'StartupShortcut'};
+  const ownerSid = 'S-1-5-21-101-102-103-1001';
+  const foreignSid = 'S-1-5-21-101-102-103-1002';
+  const logon = {kind:'MSFT_TaskLogonTrigger', enabled:true, userSid:ownerSid};
+  const boot = {kind:'MSFT_TaskBootTrigger', enabled:true, userSid:null};
+  const task = {
+    kind:'task', state:'Ready', exe:'C:\\Windows\\System32\\wscript.exe', args:vbs, dir,
+    taskName:'AgentContinue Bridge Daemon', taskPath:'\\', principalSid:ownerSid,
+    hasGroupPrincipal:false, logonType:'Interactive', runLevel:'Limited', triggers:[logon, boot],
+  };
+  const shortcut = {kind:'shortcut', state:'StartupShortcut', exe:task.exe, args:vbs, dir};
   const interactive = {
     ...task,
+    triggers:[logon],
     exe: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     args: `-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& { $p = Start-Process -FilePath '${quoted(node)}' -ArgumentList '${quoted(args)}' -WorkingDirectory '${quoted(dir)}' -WindowStyle Hidden -PassThru; if ($p) { $p.WaitForExit(); exit $p.ExitCode } }"`,
   };
-  for (const [records, status, expected] of [
+  const invalidTasks = [
+    ['foreign principal', {...interactive, principalSid:foreignSid}],
+    ['unresolved principal', {...interactive, principalSid:null}],
+    ['unresolved group scope', {...interactive, hasGroupPrincipal:null}],
+    ['group principal', {...interactive, hasGroupPrincipal:true}],
+    ['foreign task namespace', {...interactive, taskPath:'\\Other\\'}],
+    ['wrong task name', {...interactive, taskName:'AgentContinue Bridge Daemon copy'}],
+    ['unreadable task name', {...interactive, taskName:42}],
+    ['foreign logon trigger', {...interactive, triggers:[{...logon, userSid:foreignSid}]}],
+    ['unresolved logon trigger', {...interactive, triggers:[{...logon, userSid:null}]}],
+    ['disabled logon trigger', {...interactive, triggers:[{...logon, enabled:false}]}],
+    ['interactive boot-only', {...interactive, triggers:[boot]}],
+    ['interactive with extra boot trigger', {...interactive, triggers:[logon, boot]}],
+    ['WScript boot-only', {...task, triggers:[boot]}],
+    ['WScript logon-only', {...task, triggers:[logon]}],
+    ['wrong logon type', {...interactive, logonType:'S4U'}],
+    ['wrong run level', {...interactive, runLevel:'Highest'}],
+  ];
+  const snapshot = (records, extra = {}) => JSON.stringify({records, ownerSid, taskObserved:true, shortcutObserved:true, ...extra});
+  for (const [records, status, expected, label] of [
+    ...invalidTasks.map(([label, record]) => [[record], 0, false, label]),
     [null, 0, false],
     [[], 0, false],
     [[{...task, state:'Disabled'}], 0, false],
@@ -114,16 +143,17 @@ test('Windows startup registration requires exact readback after installer succe
     const result = ensureWindowsPersistenceTask({
       platform: 'win32',
       dataDir: dir,
+      env: {SystemRoot:'C:\\Windows'},
       profile: 'test-profile',
       spawnSync() {
         calls++;
-        if (calls === 1) return { status: 0, stdout: JSON.stringify({records:[], taskObserved:true, shortcutObserved:true}) };
+        if (calls === 1) return { status: 0, stdout: snapshot([]) };
         if (calls === 2) return { status: 0, stdout: '' };
-        return { status, stdout: records === null ? '' : JSON.stringify({records, taskObserved:true, shortcutObserved:true}) };
+        return { status, stdout: records === null ? '' : snapshot(records) };
       },
     });
     assert.equal(calls, 3);
-    assert.equal(result.ok, expected);
+    assert.equal(result.ok, expected, label);
     assert.equal(result.action, expected ? 'registered' : 'unverified');
   }
   for (const [status, records, taskObserved, shortcutObserved, verifyOnly, expected] of [
@@ -132,19 +162,93 @@ test('Windows startup registration requires exact readback after installer succe
     [0, [], false, true, false, 'unverified'],
     [0, [interactive], true, true, true, 'verified'],
     [0, [{...task, state:'Disabled'}, shortcut], true, true, false, 'verified'],
+    [0, [{...interactive, principalSid:foreignSid}, shortcut], true, true, false, 'verified'],
     [0, [shortcut], false, true, false, 'verified'],
     [0, [task], true, false, false, 'verified'],
   ]) {
     let calls = 0;
     const result = ensureWindowsPersistenceTask({
-      platform:'win32', dataDir:dir, profile:'test-profile', verifyOnly,
+      platform:'win32', dataDir:dir, env:{SystemRoot:'C:\\Windows'}, profile:'test-profile', verifyOnly,
       spawnSync() {
         calls++;
-        return {status, stdout:JSON.stringify({records, taskObserved, shortcutObserved})};
+        return {status, stdout:snapshot(records, {taskObserved, shortcutObserved})};
       },
     });
     assert.equal(result.action, expected);
     assert.equal(calls, 1, 'verification or lookup failure must not invoke the installer');
+  }
+  for (const [records, extra] of [
+    [[interactive], {ownerSid:null}],
+    [[{...interactive, principalSid:foreignSid}], {}],
+    [[{...interactive, principalSid:null}], {}],
+    [[{...interactive, taskPath:null}], {}],
+    [[interactive, interactive], {}],
+    [[shortcut, shortcut], {}],
+    [[null], {}],
+    [[{...interactive, principalSid:foreignSid}, shortcut], {}],
+  ]) {
+    let calls = 0;
+    const result = ensureWindowsPersistenceTask({
+      platform:'win32', dataDir:dir, env:{SystemRoot:'C:\\Windows'}, profile:'test-profile', forceReinstallPersistence:true,
+      spawnSync() {
+        assert.equal(++calls, 1, 'must not run the installer with foreign or unknown task ownership');
+        return {status:0, stdout:snapshot(records, extra)};
+      },
+    });
+    assert.equal(result.action, 'unverified');
+  }
+});
+
+test('Windows startup probe queries the exact root task and resolves Windows identities', {skip:process.platform !== 'win32'}, () => {
+  const dir = 'C:\\SyntheticFixture';
+  const task = [
+    '$fixtureIdentity = [Security.Principal.WindowsIdentity]::GetCurrent();',
+    'try { $fixtureSid = $fixtureIdentity.User.Value } finally { $fixtureIdentity.Dispose() };',
+    '[pscustomobject]@{TaskName=$TaskName;TaskPath=$TaskPath;State="Ready";',
+    '  Principal=[pscustomobject]@{UserId=$fixturePrincipal;GroupId=$null;LogonType=3;RunLevel=0};',
+    '  Triggers=@([pscustomobject]@{Enabled=$true;CimClass=@{CimClassName="MSFT_TaskLogonTrigger"};UserId=$fixtureSid},',
+    '    [pscustomobject]@{Enabled=$true;CimClass=@{CimClassName="MSFT_TaskBootTrigger"}});',
+    '  Actions=@([pscustomobject]@{Execute=(Join-Path $env:SystemRoot "System32\\wscript.exe");WorkingDirectory="C:\\SyntheticFixture";',
+    '    Arguments=\'//B //NoLogo "C:\\SyntheticFixture\\app\\bridge\\Run-HiddenBridge.vbs" "C:\\SyntheticNode\\node.exe" "C:\\SyntheticFixture\\app\\bridge\\windows-bridge-cli.mjs" start --mode openai --port 39140 --data-dir "C:\\SyntheticFixture" --openai-profile "fixture"\'})}',
+  ];
+  const currentAccount = '$fixturePrincipal = $fixtureSid;';
+  const alternateAccount = '$fixturePrincipal = [Security.Principal.SecurityIdentifier]::new("S-1-5-32-544").Translate([Security.Principal.NTAccount]).Value;';
+  const taskWithPrincipal = (principal) => [...task.slice(0, 2), principal, ...task.slice(2)].join(' ');
+  for (const [label, response, observed, expected, principal] of [
+    ['exact absence', "Write-Error 'synthetic miss' -ErrorId CmdletizationQuery_NotFound -Category ObjectNotFound", true, 'unverified'],
+    ['wrong category', "Write-Error 'synthetic denial' -ErrorId CmdletizationQuery_NotFound -Category PermissionDenied", false, 'unverified'],
+    ['wrong ID', "Write-Error 'synthetic miss' -ErrorId Other -Category ObjectNotFound", false, 'unverified'],
+    ['empty response without explicit absence', 'return', false, 'unverified'],
+    ['current SID', taskWithPrincipal(currentAccount), true, 'verified', 'current'],
+    ['foreign name resolved to SID', taskWithPrincipal(alternateAccount), true, 'unverified', 'S-1-5-32-544'],
+  ]) {
+    let calls = 0;
+    const result = ensureWindowsPersistenceTask({
+      platform:'win32', dataDir:dir, profile:'fixture', verifyOnly:true,
+      spawnSync(executable, argv, options) {
+        assert.equal(++calls, 1);
+        assert.equal(argv.at(-2), '-Command');
+        // Shadow the only task lookup and shortcut check; no live registration is read.
+        const mocks = [
+          "$ProgressPreference = 'SilentlyContinue';",
+          "function Get-ScheduledTask { [CmdletBinding()] param([string]$TaskName,[string]$TaskPath)",
+          "if ($TaskName -cne 'AgentContinue Bridge Daemon' -or $TaskPath -cne '\\') { throw 'wrong task target' };",
+          response + ' };',
+          'function Test-Path { param($LiteralPath); $false };',
+        ].join(' ');
+        const stdout = execFileSync(executable,
+          ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(mocks + ' ' + argv.at(-1), 'utf16le').toString('base64')],
+          options);
+        const snapshot = JSON.parse(stdout);
+        assert.equal(snapshot.taskObserved, observed, label);
+        if (principal) {
+          assert.equal(snapshot.records[0]?.principalSid, principal === 'current' ? snapshot.ownerSid : principal, label);
+        }
+        return {status:0, stdout};
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.action, expected, label);
   }
 });
 
