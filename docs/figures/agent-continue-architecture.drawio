@@ -1,0 +1,137 @@
+<mxfile host="Electron" agent="agent-continue">
+  <diagram id="agent-continue-architecture" name="Agent Continue Two-Panel Architecture">
+    <mxGraphModel dx="1200" dy="720" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="720" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" parent="1" style="text;html=1;fontSize=18;align=left;verticalAlign=middle;" value="&lt;b&gt;Agent Continue v5.6.0 — End-to-End Architecture &amp;amp; Unified Security Gate&lt;/b&gt;" vertex="1">
+          <mxGeometry height="32" width="840" x="36" y="10" as="geometry" />
+        </mxCell>
+        <mxCell id="laneA" parent="1" style="fillColor=none;strokeColor=#b3cde8;strokeWidth=1.5;html=1;" value="" vertex="1">
+          <mxGeometry height="148" width="834" x="36" y="52" as="geometry" />
+        </mxCell>
+        <mxCell id="laneA_label" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;html=1;whiteSpace=wrap;" value="Browser MV3" vertex="1">
+          <mxGeometry height="148" width="32" x="36" y="52" as="geometry" />
+        </mxCell>
+        <mxCell id="laneB" parent="1" style="fillColor=none;strokeColor=#b3cde8;strokeWidth=1.5;html=1;" value="" vertex="1">
+          <mxGeometry height="282" width="834" x="36" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="laneB_label" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;html=1;whiteSpace=wrap;" value="Windows Host" vertex="1">
+          <mxGeometry height="282" width="32" x="36" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="laneC" parent="1" style="fillColor=none;strokeColor=#b3cde8;strokeWidth=1.5;html=1;" value="" vertex="1">
+          <mxGeometry height="176" width="834" x="36" y="502" as="geometry" />
+        </mxCell>
+        <mxCell id="laneC_label" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;html=1;whiteSpace=wrap;" value="Cloud &amp;amp; SSH" vertex="1">
+          <mxGeometry height="176" width="32" x="36" y="502" as="geometry" />
+        </mxCell>
+        <mxCell id="ext" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;html=1;whiteSpace=wrap;fontSize=12;" value="&lt;b&gt;Agent Continue MV3 Extension&lt;/b&gt; (Chrome · Edge · Firefox)&lt;br&gt;ChatGPT · Your Dot · Gemini · Claude background prompt scheduler&lt;br&gt;Atomic DOM &lt;i&gt;editorCommit()&lt;/i&gt; + &lt;i&gt;highRiskActionOptionPattern&lt;/i&gt; guard&lt;br&gt;&lt;i&gt;discoverBridgeOrigin() probes 127.0.0.1:39140..39150&lt;/i&gt;" vertex="1">
+          <mxGeometry height="112" width="440" x="92" y="70" as="geometry" />
+        </mxCell>
+        <mxCell id="bridge" parent="1" style="rounded=1;arcSize=10;fillColor=#edf5ff;strokeColor=#6c8ebf;html=1;whiteSpace=wrap;fontSize=12;" value="&lt;b&gt;Local Windows Bridge &amp;amp; Watchdog&lt;/b&gt; (Node &amp;ge; 22)&lt;br&gt;&lt;i&gt;AtLogOn&lt;/i&gt; Task Scheduler (&lt;i&gt;RestartInterval=1m&lt;/i&gt;) + Tray Kill Switch&lt;br&gt;DPAPI &lt;i&gt;ProtectedData&lt;/i&gt; secrets + &lt;i&gt;/ui&lt;/i&gt;, &lt;i&gt;/ext/*&lt;/i&gt; &amp;amp; &lt;i&gt;/api/*&lt;/i&gt;" vertex="1">
+          <mxGeometry height="96" width="440" x="92" y="236" as="geometry" />
+        </mxCell>
+        <mxCell id="mcp" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;html=1;whiteSpace=wrap;fontSize=12;" value="&lt;b&gt;26-Tool Windows + OpenSSH + Computer Use MCP&lt;/b&gt;&lt;br&gt;PowerShell · Filesystem · Interactive Processes · 8 Win32 UIA tools&lt;br&gt;&lt;i&gt;Identical mcp-security.mjs policy on HTTP &amp;amp; OpenAI Tunnel stdio&lt;/i&gt;" vertex="1">
+          <mxGeometry height="96" width="440" x="92" y="384" as="geometry" />
+        </mxCell>
+        <mxCell id="cloud" parent="1" style="rounded=1;arcSize=10;fillColor=#fff2cc;strokeColor=#d6b656;html=1;whiteSpace=wrap;fontSize=12;" value="&lt;b&gt;Cloud AI Clients &amp;amp; Private Linux / GPU Clusters&lt;/b&gt;&lt;br&gt;OpenAI Tunnel &lt;i&gt;v0.0.22&lt;/i&gt; (stdio) · Cloudflare DO Relay (OAuth 2.1)&lt;br&gt;OpenSSH &lt;i&gt;-J&lt;/i&gt; Jump-Host (&lt;i&gt;ssh_exec · research_ssh&lt;/i&gt; via &lt;i&gt;~/.ssh/config&lt;/i&gt;)&lt;br&gt;&lt;i&gt;Remote clusters stay behind private SSH routes&lt;/i&gt;" vertex="1">
+          <mxGeometry height="118" width="440" x="92" y="532" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="ext" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=classic;strokeColor=#333333;strokeWidth=3;html=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="bridge" value="&lt;b&gt;① /ext/* loopback 39140..39150&lt;/b&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="bridge" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=classic;strokeColor=#333333;strokeWidth=3;html=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="mcp" value="&lt;b&gt;② policy + mcp-stdio.env&lt;/b&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="mcp" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=classic;strokeColor=#333333;strokeWidth=3;html=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.65;entryX=1;entryY=0.5;" target="cloud" value="&lt;b&gt;③ Tunnel / OAuth / SSH -J&lt;/b&gt;&lt;br&gt;(remote AI calls &amp;amp; GPU execution)">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="98" y="75" as="offset" />
+            <Array as="points">
+              <mxPoint x="742" y="446" />
+              <mxPoint x="742" y="591" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="bridge" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=classic;strokeColor=#b85450;strokeWidth=3;dashed=1;dashPattern=8 4;html=1;fontSize=11;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=1;entryY=0.35;" target="mcp" value="&lt;b&gt;④ Kill Switch / Policy Reject&lt;/b&gt;&lt;br&gt;(paused=true → fail-closed)">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="668" y="284" />
+              <mxPoint x="668" y="418" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="panel" parent="1" style="rounded=1;arcSize=4;dashed=1;dashPattern=8 8;fillColor=#ffffff;strokeColor=#666666;html=1;verticalAlign=top;fontSize=13;fontStyle=1;whiteSpace=wrap;spacingTop=8;" value="mcp-security.mjs — Unified Tool Security Gate (HTTP + Stdio)" vertex="1">
+          <mxGeometry height="628" width="516" x="888" y="52" as="geometry" />
+        </mxCell>
+        <mxCell id="p_start" parent="1" style="rounded=1;arcSize=20;fillColor=#e3fae3;strokeColor=#54c45e;html=1;whiteSpace=wrap;fontSize=11;" value="&lt;b&gt;tools/list&lt;/b&gt; or &lt;b&gt;tools/call&lt;/b&gt; (HTTP / Stdio)" vertex="1">
+          <mxGeometry height="38" width="280" x="954" y="92" as="geometry" />
+        </mxCell>
+        <mxCell id="p_d1" parent="1" style="rhombus;fillColor=#dae8fc;strokeColor=#6c8ebf;html=1;whiteSpace=wrap;fontSize=10;" value="&lt;b&gt;Kill Switch Gate&lt;/b&gt;&lt;br&gt;&lt;b&gt;paused == true&lt;/b&gt; or corrupt JSON?&lt;br&gt;&lt;i&gt;syncPolicyFromDisk()&lt;/i&gt;" vertex="1">
+          <mxGeometry height="108" width="364" x="912" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="p_d2" parent="1" style="rhombus;fillColor=#dae8fc;strokeColor=#6c8ebf;html=1;whiteSpace=wrap;fontSize=10;" value="&lt;b&gt;Computer Use Consent&lt;/b&gt;&lt;br&gt;&lt;b&gt;COMPUTER_USE_TOOLS&lt;/b&gt; &amp;amp; disabled?&lt;br&gt;&lt;i&gt;filters tools/list &amp;amp; blocks calls&lt;/i&gt;" vertex="1">
+          <mxGeometry height="108" width="364" x="912" y="294" as="geometry" />
+        </mxCell>
+        <mxCell id="p_d3" parent="1" style="rhombus;fillColor=#dae8fc;strokeColor=#6c8ebf;html=1;whiteSpace=wrap;fontSize=10;" value="&lt;b&gt;Path &amp;amp; Shell Guard&lt;/b&gt;&lt;br&gt;&lt;b&gt;.ssh&lt;/b&gt; keys · Chrome DBs · workspace?&lt;br&gt;&lt;i&gt;realpath + symlink check&lt;/i&gt;" vertex="1">
+          <mxGeometry height="108" width="364" x="912" y="432" as="geometry" />
+        </mxCell>
+        <mxCell id="p_ok" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;html=1;whiteSpace=wrap;fontSize=11;" value="&lt;b&gt;Execute &amp;amp; Audit&lt;/b&gt;&lt;br&gt;Run 26-tool MCP (&lt;i&gt;ok / error&lt;/i&gt;)&lt;br&gt;Append redacted &lt;b&gt;audit.jsonl&lt;/b&gt;" vertex="1">
+          <mxGeometry height="74" width="230" x="908" y="582" as="geometry" />
+        </mxCell>
+        <mxCell id="p_block" parent="1" style="rounded=1;arcSize=10;fillColor=#ffffff;strokeColor=#b85450;dashed=1;dashPattern=8 4;html=1;whiteSpace=wrap;fontSize=11;" value="&lt;b&gt;Fail-Closed Block&lt;/b&gt;&lt;br&gt;Log &lt;i&gt;blocked&lt;/i&gt; + sanitized error&lt;br&gt;Zero secrets or paths leaked" vertex="1">
+          <mxGeometry height="74" width="224" x="1160" y="582" as="geometry" />
+        </mxCell>
+        <mxCell id="pe1" edge="1" parent="1" source="p_start" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;strokeColor=#666666;strokeWidth=1.8;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="p_d1" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="pe2" edge="1" parent="1" source="p_d1" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;strokeColor=#666666;strokeWidth=1.8;html=1;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="p_d2" value="no — unpaused">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="pe3" edge="1" parent="1" source="p_d2" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;strokeColor=#666666;strokeWidth=1.8;html=1;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="p_d3" value="no — permitted">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="pe4" edge="1" parent="1" source="p_d3" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;strokeColor=#666666;strokeWidth=1.8;html=1;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="p_ok" value="pass">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1094" y="560" />
+              <mxPoint x="1023" y="560" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="pe_b1" edge="1" parent="1" source="p_d1" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;strokeColor=#b85450;strokeWidth=1.8;dashed=1;dashPattern=8 4;html=1;fontSize=10;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.72;entryY=0;" target="p_block" value="yes: paused">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="0" y="-120" as="offset" />
+            <Array as="points">
+              <mxPoint x="1352" y="210" />
+              <mxPoint x="1352" y="544" />
+              <mxPoint x="1321" y="544" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="pe_b2" edge="1" parent="1" source="p_d2" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;strokeColor=#b85450;strokeWidth=1.8;dashed=1;dashPattern=8 4;html=1;fontSize=10;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.5;entryY=0;" target="p_block" value="yes: CU off">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="0" y="-56" as="offset" />
+            <Array as="points">
+              <mxPoint x="1324" y="348" />
+              <mxPoint x="1324" y="556" />
+              <mxPoint x="1272" y="556" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="pe_b3" edge="1" parent="1" source="p_d3" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;strokeColor=#b85450;strokeWidth=1.8;dashed=1;dashPattern=8 4;html=1;fontSize=10;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.28;entryY=0;" target="p_block" value="yes: unsafe">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="0" y="-10" as="offset" />
+            <Array as="points">
+              <mxPoint x="1298" y="486" />
+              <mxPoint x="1298" y="568" />
+              <mxPoint x="1223" y="568" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="legend" parent="1" style="text;html=1;fontSize=11;align=left;verticalAlign=middle;" value="&lt;font color=&quot;#333333&quot;&gt;&lt;b&gt;━━&lt;/b&gt;&lt;/font&gt;&amp;nbsp;primary execution &amp;amp; audit path&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#b85450&quot;&gt;&lt;b&gt;┅┅&lt;/b&gt;&lt;/font&gt;&amp;nbsp;Kill Switch / policy fail-closed block&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#d6b656&quot;&gt;&lt;b&gt;■&lt;/b&gt;&lt;/font&gt;&amp;nbsp;remote cloud &amp;amp; OpenSSH boundary" vertex="1">
+          <mxGeometry height="26" width="1368" x="36" y="688" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
