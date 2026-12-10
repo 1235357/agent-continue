@@ -279,8 +279,12 @@ class WindowsReleaseWorkflowTests(unittest.TestCase):
         for text in ('"$archive"', '"$cws_pure"', '"$firefox"', '"$bridge_zip"', '"$bridge_installer"', '"$sums"',
                      "--draft", "--verify-tag"):
             self.assertIn(text, command)
-        self.assertIn("Existing release or draft must be reconciled", create)
-        self.assertIn("if ! existing=", create)
+        guard = "bash scripts/check-release-tag-unused.sh"
+        self.assertIn(guard, create)
+        self.assertLess(create.index(guard), create.index('gh release create "$RELEASE_TAG"'))
+        preflight = step(job(self.source, "release"), "Reject an existing release before building")
+        self.assertIn(guard, preflight)
+        self.assertIn("GITHUB_TOKEN:", preflight)
 
     def test_notes_separate_extension_install_from_optional_bridge(self):
         self.assertIn("No Node.js or build tools are required to install the browser extension", self.source)

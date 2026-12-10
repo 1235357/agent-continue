@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 CHECK = Path(__file__).resolve().parents[1] / "scripts/check_release_source.py"
+GUARD = "bash scripts/check-release-tag-unused.sh"
 
 
 class ReleaseSourceTests(unittest.TestCase):
@@ -78,8 +79,12 @@ class ReleaseSourceTests(unittest.TestCase):
 
     def test_release_workflow_never_updates_existing_release_assets(self):
         workflow = (CHECK.parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        guard = (CHECK.parent / "check-release-tag-unused.sh").read_text(encoding="utf-8")
         self.assertIn('gh release create "$RELEASE_TAG"', workflow)
-        self.assertIn("Existing release or draft must be reconciled", workflow)
+        self.assertIn("Existing release or draft must be reconciled", guard)
+        self.assertEqual(workflow.count(GUARD), 2)
+        self.assertLess(workflow.index(GUARD), workflow.index("Set up Node.js"))
+        self.assertLess(workflow.rindex(GUARD), workflow.index("gh release create"))
         for command in ("gh release upload", "gh release edit", "--clobber"):
             self.assertNotIn(command, workflow)
 
@@ -106,7 +111,7 @@ class ReleaseSourceTests(unittest.TestCase):
             self.assertIn(f"python3 scripts/package.py {flag}", workflow)
         self.assertLess(workflow.index("npm run check"), workflow.index("python3 scripts/package.py --dev-unpacked"))
 
-    def test_create_step_only_stages_a_draft_for_an_unused_tag(self):
+    def test_workflow_checks_before_build_and_rechecks_at_draft_creation(self):
         if os.name == "nt":
             bash = Path(shutil.which("git")).resolve().parents[1] / "bin/bash.exe"
         else:
@@ -114,41 +119,55 @@ class ReleaseSourceTests(unittest.TestCase):
         if not bash or not Path(bash).is_file():
             self.skipTest("Bash is not installed")
         workflow = (CHECK.parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        preflight = workflow.split("      - name: Reject an existing release before building", 1)[1]
+        preflight = preflight.split("        run: ", 1)[1].splitlines()[0]
         run_block = workflow.split("      - name: Create the GitHub Release", 1)[1].split("        run: |\n", 1)[1]
         command = "\n".join(line[10:] for line in run_block.splitlines() if line.strip())
         fake_cli = """
 gh() {
   printf '%s\\n' "$*" >> "$GH_CALLS"
   case "$1 $2" in
-    'api --paginate') printf '%s\\n' "$KNOWN_TAGS"; return "$LOOKUP_EXIT";;
+    'api --paginate')
+      if [[ "$STAGE" == 'preflight' ]]; then
+        printf '%s\\n' "$EARLY_TAGS"; return "$EARLY_EXIT"
+      fi
+      printf '%s\\n' "$LATE_TAGS"; return "$LATE_EXIT";;
     'release create') return "$CREATE_EXIT";;
     *) return 99;;
   esac
 }
+export -f gh
+export STAGE=preflight
 """
         cases = (
-            ("published", "v1.1.0", 0, 0, False, 1),
-            ("draft", "v1.1.0", 0, 0, False, 1),
-            ("lookup unavailable", "", 1, 0, False, 1),
-            ("new tag", "v1.1.01\nv0.1.0", 0, 0, True, 0),
-            ("create or upload failed", "", 0, 17, True, 17),
+            ("existing published release", "v1.1.0", 0, "", 0, 0, True, 1, 1),
+            ("draft on a later page", "v1.1.1\nv1.1.0", 0, "", 0, 0, True, 1, 1),
+            ("unauthenticated", "", 0, "", 0, 0, False, 0, 1),
+            ("first lookup returns partial results then fails", "v1.1.1", 1, "", 0, 0, True, 1, 1),
+            ("draft created during build", "", 0, "v1.1.0", 0, 0, True, 2, 1),
+            ("second lookup fails", "", 0, "", 1, 0, True, 2, 1),
+            ("new tag", "", 0, "v1.1.01\nv0.1.0", 0, 0, True, 3, 0),
+            ("create or upload failed", "", 0, "", 0, 17, True, 3, 17),
         )
-        for label, tags, lookup, create_exit, attempted, expected_exit in cases:
+        for label, early, early_exit, late, late_exit, create_exit, token, api_calls, expected_exit in cases:
             with self.subTest(label=label):
                 calls = self.repo / "gh-calls"
                 calls.unlink(missing_ok=True)
                 env = {**os.environ, "GH_CALLS": calls.as_posix(), "GH_REPO": "fixture/agent-continue",
-                       "KNOWN_TAGS": tags, "LOOKUP_EXIT": str(lookup),
+                       "GH_TOKEN": "", "GITHUB_TOKEN": "fixture-token" if token else "",
+                       "EARLY_TAGS": early, "EARLY_EXIT": str(early_exit),
+                       "LATE_TAGS": late, "LATE_EXIT": str(late_exit),
                        "CREATE_EXIT": str(create_exit), "RELEASE_TAG": "v1.1.0",
                        "RELEASE_VERSION": "1.1.0", "RUNNER_TEMP": self.repo.as_posix()}
-                result = subprocess.run([str(bash), "--noprofile", "--norc", "-e", "-c", fake_cli + command],
-                                        cwd=self.repo, env=env, text=True, capture_output=True)
+                pipeline = fake_cli + preflight + "\nexport STAGE=create\n" + command
+                result = subprocess.run([str(bash), "--noprofile", "--norc", "-e", "-c", pipeline],
+                                        cwd=CHECK.parents[1], env=env, text=True, capture_output=True)
                 self.assertEqual(result.returncode, expected_exit, result.stderr)
-                issued = calls.read_text(encoding="utf-8").splitlines()
-                self.assertTrue(issued[0].startswith("api --paginate"))
-                self.assertEqual(len(issued), 2 if attempted else 1)
-                if attempted:
-                    args = shlex.split(issued[1])
+                issued = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+                self.assertEqual(len(issued), api_calls)
+                self.assertTrue(all(call.startswith("api --paginate") for call in issued[:2]))
+                if api_calls == 3:
+                    args = shlex.split(issued[2])
                     self.assertEqual(args[:3], ["release", "create", "v1.1.0"])
                     self.assertEqual(args.count("--draft"), 1)
                     self.assertIn("--verify-tag", args)

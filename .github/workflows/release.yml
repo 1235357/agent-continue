@@ -32,6 +32,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Reject an existing release before building
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash scripts/check-release-tag-unused.sh
+
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
@@ -182,16 +189,8 @@ jobs:
           bridge_installer="dist/install-bridge.ps1"
           sums="dist/SHA256SUMS"
           notes="${RUNNER_TEMP}/agent-continue-release-notes.md"
-          # A tag-specific lookup only returns published releases. Use the
-          # authenticated list so an existing draft also blocks publication.
-          if ! existing="$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" --jq '.[].tag_name')"; then
-            printf '%s\n' 'Could not verify that this release tag is unused; no release was created.' >&2
-            exit 1
-          fi
-          if grep -Fqx -- "$RELEASE_TAG" <<< "$existing"; then
-            printf '%s\n' 'Existing release or draft must be reconciled without replacing its assets.' >&2
-            exit 1
-          fi
+          # Recheck in case an operator staged the same tag during the build.
+          bash scripts/check-release-tag-unused.sh
           # Exact draft assets need live acceptance before a separate publish action.
           gh release create "$RELEASE_TAG" "$archive" "$cws_pure" "$firefox" \
             "$bridge_zip" "$bridge_installer" "$sums" \
