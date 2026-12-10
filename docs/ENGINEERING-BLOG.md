@@ -19,6 +19,26 @@ This post follows the **read-the-diagram-first, 5-stage progression** behind v5.
 3. **`③ Tunnel / OAuth / SSH -J`**: Allowed calls execute Windows PowerShell, bounded process sessions, filesystem mutations, Win32 UI Automation (`COMPUTER_USE_TOOLS`), or OpenSSH jump-host commands (`ssh_exec`, `research_ssh` reading `~/.ssh/config`) to reach private Linux/GPU clusters without exposing remote SSH ports to the public internet.
 4. **`④ Kill Switch / Policy Reject` + Right Security Panel**: Whenever `paused === true`, the policy file is corrupt/unreadable (fail-closed), Computer Use is toggled off, or a tool targets blocked secrets (`.ssh` private keys, Chrome/Edge `Login Data`/`Cookies`, `.aws/credentials`, bridge secrets) or out-of-workspace paths, the shared decision tree in `mcp-security.mjs` stops execution before spawn and appends a redacted `blocked` record to `audit.jsonl`.
 
+### System Functional Decomposition (Diagram Nodes 1–6)
+
+| # | Component | Code Boundary (File & Symbol) | I/O & Wire Contract | Failure Mode Prevented |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **MV3 Background Scheduler** | `background.js`, `adapter.js`, `editor-commit.js` (`editorCommit`, `highRiskActionOptionPattern`) | Chrome `scripting` MAIN-world 3-phase `prepare -> observe -> commit` keyed by UUID `receiptBoundaryToken` (`Map <= 64`) | Duplicate submissions, React/ProseMirror composer overwrites, and destructive auto-clicks |
+| **2** | **Dynamic Loopback Discovery** | `bridge-origin.mjs` (`discoverBridgeOrigin`), `connect.js`, `bridge/windows-bridge-cli.mjs` (`readLiveBridgePort`) | Probes `http://127.0.0.1:39140..39150/ext/status` with `X-Agent-Continue-Ext-Token`; validates live PID in `bridge-port.json` | Port-39140 collision lockout in `--cws-pure` and token exposure in `chrome.storage` |
+| **3** | **HTTP / OAuth Control Plane** | `bridge/streamable-http-server.mjs`, `bridge/oauth-server.mjs`, `bridge/extension-pairing.mjs` | Local-only `/ui`, `/api/*`, `/ext/*` (`isStrictlyLocalRequest`); `/mcp` + `/oauth/*` PKCE `S256` with 10-try PIN lockout | Exposed operator UI through reverse proxies or unauthenticated redirect hijacks |
+| **4** | **Unified MCP Security Gate** | `bridge/mcp-security.mjs` (`createSecurityGuard`, `evaluateToolCall`), `windows-full-mcp.mjs` (`startStdioServer`) | Hot-reloads `bridge-policy.json`; filters 8 `COMPUTER_USE_TOOLS` in `tools/list`; enforces `SENSITIVE_PATH_PATTERNS` on HTTP & `stdio` | Standalone OpenAI Tunnel `stdio` bypassing Kill Switch, CU toggle, or secret-path guards |
+| **5** | **DPAPI Secret & Audit Store** | `bridge/one-click-engine.mjs` (`protectAdminKeyAtRest`), `bridge/bridge-events.mjs` | Encrypts key via DPAPI `ProtectedData::Protect(..., CurrentUser)` -> `secrets/openai-admin-key.dpapi`; writes redacted `audit.jsonl` | Plaintext OpenAI Admin Key persistence and bearer/pair secrets leaking into logs |
+| **6** | **26-Tool Host & SSH Runtime** | `native/desktop-commander/windows-full-mcp.mjs` (`createWindowsFullMcpRuntime`) | 18 core/filesystem/shell/process/OpenSSH tools + 8 consent-gated Win32 UIA tools (`MAX_SESSIONS=32`, `STRIPPED_ENV_PATTERN`) | Unbounded child shells, leaked bridge tokens in child env, or public SSH exposure |
+
+```json
+// Shared HTTP + OpenAI Tunnel stdio policy contract (bridge-policy.json & mcp-stdio.env)
+{
+  "policy": { "paused": false, "computerUseEnabled": true },
+  "stdioEnvFile": "AC_BRIDGE_POLICY_FILE=.../bridge-policy.json\nAC_BRIDGE_AUDIT_LOG=.../audit.jsonl",
+  "auditEntry": { "toolName": "ssh_exec", "principal": "openai-tunnel-stdio", "status": "ok", "durationMs": 42 }
+}
+```
+
 ---
 
 ## Why Naive Browser Automation & Raw Tunnels Fail
@@ -81,6 +101,17 @@ Meanwhile, `onInstalled` (`reason === 'update'`) in [`background.js`](../backgro
 2. **`② DPAPI + mcp-stdio.env + Watchdog`**: On boot or restart, the host watchdog decrypts the stored OpenAI Admin Key with Windows DPAPI (`ProtectedData`), populates `mcp-stdio.env`, sets `mcp.stdio_send_initialized_notification: true` (preventing MCP HTTP `409` initialization failures), and monitors tunnel health.
 3. **`③ 39140..39150 Bind & Standby`**: The Bridge binds cleanly within `39140..39150`, publishes `bridge-port.json`, and keeps the backup Quick Tunnel in synchronized `standby` ready for instant promotion.
 4. **`④ Primary Outage -> Failover` + Right Recovery Panel**: When the primary Named Tunnel or Worker Relay drops while `paused == false`, `triggerAutoFailoverIfReady()` promotes the backup `cloudflared` Quick Tunnel. When the primary recovers, `standDownAutoFailoverIfActive()` in [`bridge/public-endpoint.mjs`](../bridge/public-endpoint.mjs) waits `failoverStandDownDelayMs` (`120000` ms / **120 seconds**) before calling `performStandDownAutoFailover()`—giving in-flight MCP calls and DNS caches time to drain smoothly instead of severing active clients. If `paused === true`, `stopManagedOnlyForPause()` tears down managed tunnels immediately and stays fail-closed.
+
+### Transport & Self-Heal Decomposition (Diagram Nodes 1–6)
+
+| # | Subsystem | Implementation Module | State / Timing Invariant | Recovery Boundary |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **Multi-Client AI Ingress** | `bridge/streamable-http-server.mjs`, `bridge/oauth-server.mjs` | Negotiates MCP `2024-11-05`..`2025-11-25` & OAuth 2.1 PKCE `S256` (`24h` access / `30d` refresh) | Rejects unallowlisted `redirect_uri` hosts and locks PIN auth after 10 failures (`10m`) |
+| **2** | **OpenAI Tunnel Supervisor** | `bridge/tunnel-supervisor.mjs`, `bridge/one-click-engine.mjs` | SHA-256 verifies `tunnel-client v0.0.22`; forces `stdio_send_initialized_notification: true` | Unprotects `openai-admin-key.dpapi` on Windows; kills orphan duplicate tunnel processes |
+| **3** | **DO WebSocket Relay Client** | `bridge/worker-relay-client.mjs` | Outbound WSS `/relay/connect` with `256 KiB` chunks (`MAX_RELAY_BODY_BYTES = 8 MiB`) | Propagates `req_cancel` on client abort and enforces `403` proxy isolation headers |
+| **4** | **Backup Quick Tunnel & Cooldown** | `bridge/public-endpoint.mjs` (`createPublicEndpointManager`) | Promotes backup Quick Tunnel on outage; enforces `failoverStandDownDelayMs = 120000` | Prevents active MCP tool-call teardown during primary tunnel recovery propagation |
+| **5** | **Zero-UAC Reboot Watchdog** | `bridge/Install-WindowsBridge.ps1` | Non-admin `AtLogOn Interactive` task (`RestartInterval=1m`, `RestartCount=999`, hidden `pwsh`) | Eliminates `.vbs` wrapper blocks; silent `.lnk` fallback only on Task Scheduler denial |
+| **6** | **OS & Bridge-Aware Update Gate** | `background.js` (`probeLocalBridgeState`), `bridge/windows-bridge-cli.mjs` | Reads `bridge-port.json` across `39140..39150`; checks `paused` fail-closed before UI open | Stops opening `connect.html` on macOS/Linux, pure-scheduler installs, or paused bridges |
 
 On the Cloudflare Workers Free-Plan transport path, [`bridge/worker-relay-client.mjs`](../bridge/worker-relay-client.mjs) pairs WebSocket hibernation with deterministic chunked framing (`MAX_RELAY_CHUNK_BYTES = 256 * 1024`, `MAX_RELAY_BODY_BYTES = 8 * 1024 * 1024`) so large MCP responses traverse edge hibernation safely without hitting frame size limits.
 

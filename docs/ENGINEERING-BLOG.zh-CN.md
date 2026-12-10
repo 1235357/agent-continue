@@ -19,6 +19,26 @@
 3. **`③ Tunnel / OAuth / SSH -J`**：放行后的工具按最小权限执行 PowerShell、持久化交互进程、文件读写、Win32 UI 自动化（8 个 `COMPUTER_USE_TOOLS`），或通过 OpenSSH `-J` 跳板机（`ssh_exec` / `research_ssh` 读取 `~/.ssh/config`）连接内网 Linux/GPU 节点，远程科研服务器无需暴露公网。
 4. **`④ 急停拦截 / 策略拒绝` + 右侧统一决策树**：一旦 `paused === true`、策略文件损坏无法读取（默认 Fail-Closed）、桌面控制未授权、或参数触及敏感凭据路径（`.ssh` 私钥、Chrome/Edge `Login Data`/`Cookies`、`.aws/credentials`、守护桥密钥日志）及工作区边界，核心校验会在拉起子进程前直接拦截，并向 `audit.jsonl` 写入脱敏 `blocked` 审计日志。
 
+### 系统功能拆解（对应架构图节点 1–6）
+
+| # | 子系统模块 | 源码位置与核心符号 | 输入输出 / 协议契约 | 阻断的失效模式 |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **MV3 后台调度器** | `background.js`、`adapter.js`、`editor-commit.js`（`editorCommit`、`highRiskActionOptionPattern`） | Chrome `scripting` 主世界 `prepare -> observe -> commit` 事务，UUID `receiptBoundaryToken` 去重表（上限 64） | 异步重发、ProseMirror 覆盖及高危确认框误点击 |
+| **2** | **动态回环端口发现** | `bridge-origin.mjs`（`discoverBridgeOrigin`）、`connect.js`、`bridge/windows-bridge-cli.mjs` | 探测 `http://127.0.0.1:39140..39150/ext/status`，校验 `bridge-port.json` 存活 PID 与配对令牌 | 39140 端口占用导致 `--cws-pure` 失联或扩展存储泄密 |
+| **3** | **本机控制面与 OAuth 网关** | `bridge/streamable-http-server.mjs`、`bridge/oauth-server.mjs`、`bridge/extension-pairing.mjs` | 本机独占 `/ui`、`/api/*`、`/ext/*`（`isStrictlyLocalRequest`）；公网 `/mcp` + PKCE `S256`（10 次 PIN 锁定） | 隧道泄露本机控制台或恶意重定向回调劫持 |
+| **4** | **统一 MCP 安全门禁** | `bridge/mcp-security.mjs`（`createSecurityGuard`、`evaluateToolCall`）、`windows-full-mcp.mjs`（`startStdioServer`） | 实时读取 `bridge-policy.json`；在 `tools/list` 过滤 8 个桌面工具；HTTP 与 `stdio` 同享敏感路径拦截 | OpenAI Tunnel `stdio` 子进程绕过急停或读取 `.ssh`/浏览器凭据 |
+| **5** | **DPAPI 密钥与脱敏审计** | `bridge/one-click-engine.mjs`（`protectAdminKeyAtRest`）、`bridge/bridge-events.mjs` | 通过 Windows DPAPI `ProtectedData::Protect(..., CurrentUser)` 加密写入 `secrets/openai-admin-key.dpapi`；写入 `audit.jsonl` | 明文残留 OpenAI Admin Key 或日志泄露访问令牌 |
+| **6** | **26 工具宿主与 SSH 执行层** | `native/desktop-commander/windows-full-mcp.mjs`（`createWindowsFullMcpRuntime`） | 18 个核心/文件/进程/OpenSSH 工具 + 8 个桌面授权工具（`MAX_SESSIONS=32`、`STRIPPED_ENV_PATTERN`） | 失控子进程、环境密钥泄漏或内网主机暴露公网 |
+
+```json
+// HTTP 与 OpenAI Tunnel stdio 共享策略与审计契约（bridge-policy.json & mcp-stdio.env）
+{
+  "policy": { "paused": false, "computerUseEnabled": true },
+  "stdioEnvFile": "AC_BRIDGE_POLICY_FILE=.../bridge-policy.json\nAC_BRIDGE_AUDIT_LOG=.../audit.jsonl",
+  "auditEntry": { "toolName": "ssh_exec", "principal": "openai-tunnel-stdio", "status": "ok", "durationMs": 42 }
+}
+```
+
 ---
 
 ## 为什么“简单脚本 + 裸连隧道”必然失败
@@ -72,6 +92,17 @@ Agent Continue v5.6.0 的五个核心演进阶段逐一堵住了这些缺口。
 2. **`② DPAPI + mcp-stdio.env + 看门狗`**：系统登录或守护拉起阶段，由 Windows DPAPI `ProtectedData` 解密 `openai-admin-key.dpapi`，生成含环境变量路径的 `mcp-stdio.env`，并在官方配置写入 `mcp.stdio_send_initialized_notification: true` 以根除 MCP HTTP 409 初始化拒绝错误。
 3. **`③ 39140..39150 绑定与冷备待命`**：守护桥完成本机端口绑定并更新 `bridge-port.json`，让备用 Quick Tunnel 维持同步 `standby`。
 4. **`④ 主隧道中断 → 自动故障转移` + 右侧恢复决策树**：当 `paused == false` 且主 Named Tunnel 或 Relay 中断时，`triggerAutoFailoverIfReady()` 自动拉起备用 Quick Tunnel；主链路恢复后，[`bridge/public-endpoint.mjs`](../bridge/public-endpoint.mjs) 的 `standDownAutoFailoverIfActive()` 会等待 `failoverStandDownDelayMs`（默认 `120000` 毫秒即 **120 秒**冷却窗口），确认稳定后再调用 `performStandDownAutoFailover()` 退回 `standby`，保障在途请求平稳收尾。若期间用户触发急停（`paused === true`），`stopManagedOnlyForPause()` 会立即终止受管隧道并保持 Fail-Closed。
+
+### 传输与自愈模块拆解（对应节点 1–6）
+
+| # | 子系统模块 | 源码位置 | 状态 / 时间不变量 | 容灾保护边界 |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **多客户端协议接入** | `bridge/streamable-http-server.mjs`、`bridge/oauth-server.mjs` | 协商 MCP `2024-11-05`..`2025-11-25` 与 OAuth 2.1 PKCE `S256`（访问 `24h` / 刷新 `30d`） | 拦截非法 `redirect_uri`，PIN 连续错误 10 次锁定 `10` 分钟 |
+| **2** | **OpenAI 隧道看门狗** | `bridge/tunnel-supervisor.mjs`、`bridge/one-click-engine.mjs` | SHA-256 校验 `tunnel-client v0.0.22`；启用 `stdio_send_initialized_notification` | 登录解密 DPAPI 密钥并清退重复的僵尸隧道客户端 |
+| **3** | **DO WebSocket 中继客户端** | `bridge/worker-relay-client.mjs` | 外连 WSS `/relay/connect`，`256 KiB` 分片（请求体上限 `8 MiB`） | 客户端断开同步发 `req_cancel`，强制携带 `403` 代理隔离头 |
+| **4** | **备用隧道与 120s 冷却降级** | `bridge/public-endpoint.mjs`（`createPublicEndpointManager`） | 断网拉起 Quick Tunnel；恢复后保持 `failoverStandDownDelayMs = 120000` | 防止主链路刚恢复时瞬间销毁备用隧道而误杀在途调用 |
+| **5** | **免 UAC 重启自愈任务** | `bridge/Install-WindowsBridge.ps1` | 非管理员 `AtLogOn Interactive`（`RestartInterval=1m`、`RestartCount=999`、隐藏 `pwsh`） | 取消旧 `.vbs` 包装脚本阻塞；仅策略禁用时静默回退 `.lnk` |
+| **6** | **系统与暂停感知更新门控** | `background.js`（`probeLocalBridgeState`）、`bridge/windows-bridge-cli.mjs` | 读取 `39140..39150` live `bridge-port.json` 与 `paused` Fail-Closed 状态 | 避免在 macOS/Linux、纯调度用户或已暂停状态下误弹引导页 |
 
 在 Cloudflare Workers 免费额度限制下，[`bridge/worker-relay-client.mjs`](../bridge/worker-relay-client.mjs) 结合 WebSocket Hibernation 与 `MAX_RELAY_CHUNK_BYTES = 256 * 1024` 分片（单响应上限 `MAX_RELAY_BODY_BYTES = 8 * 1024 * 1024`），在大体积文件或终端输出回传时稳定穿透休眠重启边界。
 

@@ -1,4 +1,4 @@
-"""Deterministic SVG compiler, diagram hygiene, and blog/README alignment tests."""
+"""Deterministic v2 Kunling SVG compiler, sanitization, and blog/README alignment tests."""
 from pathlib import Path
 import re
 import sys
@@ -28,6 +28,8 @@ SANITIZED_DOCS = (
     ROOT / "README.zh-CN.md",
 )
 
+EXTRA_SECRET_RE = re.compile(r"\bsk-admin-[A-Za-z0-9_-]{8,}|\u2197")
+
 
 class EngineeringDiagramsTests(unittest.TestCase):
     def test_compiled_svgs_match_drawio_sources_deterministically(self):
@@ -36,16 +38,29 @@ class EngineeringDiagramsTests(unittest.TestCase):
             svg_path = ROOT / "docs" / "figures" / f"{stem}.svg"
             self.assertTrue(drawio_path.is_file(), f"Missing {drawio_path}")
             self.assertTrue(svg_path.is_file(), f"Missing {svg_path}")
-            rendered = render_drawio_svg.render_drawio_to_svg(drawio_path)
+            warnings: list[str] = []
+            rendered = render_drawio_svg.render_drawio_to_svg(
+                drawio_path,
+                embed_font=False,
+                overflow_warnings=warnings,
+            )
+            errors = render_drawio_svg.validate_svg_and_drawio(drawio_path, rendered, warnings)
+            self.assertEqual(errors, [], f"v2 check failed for {stem}: {errors}")
             committed = svg_path.read_text(encoding="utf-8")
-            self.assertEqual(committed, rendered, f"{svg_path.name} is stale; run python scripts/render_drawio_svg.py")
+            self.assertEqual(committed, rendered, f"{svg_path.name} is stale; run python scripts/render_drawio_svg.py --check")
             self.assertIn('viewBox="0 0 1440 720"', committed)
 
     def test_diagrams_and_blogs_are_free_of_private_leaks(self):
         for path in SANITIZED_DOCS:
             text = path.read_text(encoding="utf-8")
-            for desc, pat in render_drawio_svg.FORBIDDEN_PATTERNS:
-                self.assertIsNone(pat.search(text), f"{path.name} contains {desc}")
+            self.assertIsNone(
+                render_drawio_svg.FORBIDDEN_LEAK_RE.search(text),
+                f"{path.name} triggered FORBIDDEN_LEAK_RE",
+            )
+            self.assertIsNone(
+                EXTRA_SECRET_RE.search(text),
+                f"{path.name} contains raw sk-admin- key or U+2197 glyph",
+            )
 
     def test_readmes_embed_compiled_architecture_svg_and_blog_links(self):
         for name, blog_name in (("README.md", "ENGINEERING-BLOG.md"), ("README.zh-CN.md", "ENGINEERING-BLOG.zh-CN.md")):
@@ -56,7 +71,7 @@ class EngineeringDiagramsTests(unittest.TestCase):
             self.assertIn(f"docs/{blog_name}", text)
             self.assertIn("https://1235357.github.io/agent-continue-blog.html", text)
 
-    def test_engineering_blogs_cover_five_stages_and_walkthroughs(self):
+    def test_engineering_blogs_cover_five_stages_and_decomposition(self):
         for rel in ("docs/ENGINEERING-BLOG.md", "docs/ENGINEERING-BLOG.zh-CN.md"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertIn("figures/agent-continue-architecture.svg", text)
@@ -67,6 +82,7 @@ class EngineeringDiagramsTests(unittest.TestCase):
                 self.assertIn(marker, text, f"{rel} missing diagram walkthrough arrow {marker}")
             stages = re.findall(r"^## (?:Stage|阶段)\s*(?:[1-5]|[一二三四五])", text, re.M)
             self.assertEqual(len(stages), 5, f"{rel} should contain all 5 progressive stages")
+            self.assertRegex(text, r"System Functional Decomposition|系统功能拆解")
 
 
 if __name__ == "__main__":
