@@ -1638,9 +1638,9 @@ export function createStartupRegistrationObserver() {
           verified = false;
           published = ++started;
           changesInFlight--;
-        } else if (sequence > published) {
+        } else if (sequence > published && typeof result?.persistenceRegistrationVerified === 'boolean') {
           published = sequence;
-          verified = result?.persistenceRegistrationVerified === true;
+          verified = result.persistenceRegistrationVerified;
         }
       }
     },

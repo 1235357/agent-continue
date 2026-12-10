@@ -68,6 +68,19 @@ test('cross-profile setup suppresses racing startup observations until fresh rea
   assert.equal(startup.read(), true, 'a failed profile change must release the observation hold');
 });
 
+test('startup probe failures before readback do not replace observed registration', async () => {
+  const startup = createStartupRegistrationObserver();
+  await startup.observe(async () => ({persistenceRegistrationVerified:true}));
+  let finishReadback;
+  const readback = startup.observe(() => new Promise(resolve => { finishReadback = resolve; }));
+  await assert.rejects(startup.observe(async () => { throw new Error('unrelated failure'); }), /unrelated failure/);
+  const failure = {ok:false, persistenceRegistrationVerified:false};
+  assert.equal(startup.read(), true);
+  finishReadback(failure);
+  await readback;
+  assert.equal(startup.read(), false, 'the explicit failed readback is still the latest evidence');
+});
+
 test('Windows startup registration requires exact readback after installer success', () => {
   const dir = "C:\\O'Lee --port 8\\fixture";
   const node = 'C:\\Program Files\\nodejs\\node.exe';
