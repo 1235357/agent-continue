@@ -24,6 +24,9 @@ test('startup chip requires explicit readback, not valid profile or legacy setup
   assert.equal(hasVerifiedStartupRegistration(status), false);
   status.oneClick.persistenceRegistrationVerified = true;
   assert.equal(hasVerifiedStartupRegistration(status), true);
+  assert.equal(hasVerifiedStartupRegistration({ ...status, startupRegistrationVerified: false }), false);
+  assert.equal(hasVerifiedStartupRegistration({ ...status, startupRegistrationVerified: null }), false);
+  assert.equal(hasVerifiedStartupRegistration({ ...status, startupRegistrationVerified: true }), true);
   assert.equal(hasVerifiedStartupRegistration({ ...status, ok: false }), false);
 });
 

@@ -67,7 +67,9 @@ export function isBridgeStatusReady(status) {
 }
 
 export function hasVerifiedStartupRegistration(status) {
-  return status?.ok === true && status.oneClick?.persistenceRegistrationVerified === true;
+  if (status?.ok !== true) return false;
+  if (Object.hasOwn(status, 'startupRegistrationVerified')) return status.startupRegistrationVerified === true;
+  return status.oneClick?.persistenceRegistrationVerified === true;
 }
 
 export function buildBearerMcpSnippet(mcpUrl, bearerToken = '') {

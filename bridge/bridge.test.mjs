@@ -63,6 +63,7 @@ test('Windows startup registration requires exact readback after installer succe
     [[{...task, args:vbs.replace('windows-bridge-cli.mjs', 'different.mjs')}], 0, false],
     [[{...task, dir:'C:\\Other'}], 0, false],
     [[{...task, exe:'C:\\Other\\other.exe'}], 0, false],
+    [[{...task, exe:'C:\\Other\\wscript.exe'}], 0, false],
     [[task], 0, true],
     [[shortcut], 0, true],
     [[interactive], 0, true],
@@ -74,25 +75,30 @@ test('Windows startup registration requires exact readback after installer succe
       profile: 'test-profile',
       spawnSync() {
         calls++;
-        if (calls === 1) return { status: 0, stdout: '[]' };
+        if (calls === 1) return { status: 0, stdout: JSON.stringify({records:[], taskObserved:true, shortcutObserved:true}) };
         if (calls === 2) return { status: 0, stdout: '' };
-        return { status, stdout: records === null ? '' : JSON.stringify(records) };
+        return { status, stdout: records === null ? '' : JSON.stringify({records, taskObserved:true, shortcutObserved:true}) };
       },
     });
     assert.equal(calls, 3);
     assert.equal(result.ok, expected);
     assert.equal(result.action, expected ? 'registered' : 'unverified');
   }
-  for (const [status, records, verifyOnly, expected] of [
-    [1, [], false, 'unverified'],
-    [0, [], true, 'unverified'],
-    [0, [interactive], true, 'verified'],
-    [0, [{...task, state:'Disabled'}, shortcut], false, 'verified'],
+  for (const [status, records, taskObserved, verifyOnly, expected] of [
+    [1, [], false, false, 'unverified'],
+    [0, [], true, true, 'unverified'],
+    [0, [], false, false, 'unverified'],
+    [0, [interactive], true, true, 'verified'],
+    [0, [{...task, state:'Disabled'}, shortcut], true, false, 'verified'],
+    [0, [shortcut], false, false, 'verified'],
   ]) {
     let calls = 0;
     const result = ensureWindowsPersistenceTask({
       platform:'win32', dataDir:dir, profile:'test-profile', verifyOnly,
-      spawnSync() { calls++; return {status, stdout:JSON.stringify(records)}; },
+      spawnSync() {
+        calls++;
+        return {status, stdout:JSON.stringify({records, taskObserved, shortcutObserved:true})};
+      },
     });
     assert.equal(result.action, expected);
     assert.equal(calls, 1, 'verification or lookup failure must not invoke the installer');

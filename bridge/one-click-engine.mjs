@@ -1635,20 +1635,25 @@ export function ensureWindowsPersistenceTask(options = {}) {
 
   const checkCmd = [
     "$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $records = @();",
-    "foreach ($t in (Get-ScheduledTask -TaskName 'AgentContinue Bridge Daemon*' | Where-Object TaskName -eq 'AgentContinue Bridge Daemon')) {",
+    "$taskObserved = $false; $shortcutObserved = $false; $pwsh = (Get-Command pwsh.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source;",
+    "try { foreach ($t in (Get-ScheduledTask -TaskName 'AgentContinue Bridge Daemon*' | Where-Object TaskName -eq 'AgentContinue Bridge Daemon')) {",
     "  $triggers = @($t.Triggers | Where-Object { $_.Enabled -and $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger','MSFT_TaskBootTrigger' });",
     "  if ($t.State -in 'Running','Ready' -and $triggers.Count -gt 0 -and @($t.Actions).Count -eq 1) {",
     "    $a = $t.Actions[0]; $records += @{kind='task';state=[string]$t.State;exe=$a.Execute;args=$a.Arguments;dir=$a.WorkingDirectory}",
     "  }",
-    "};",
+    "}; $taskObserved = $true } catch {};",
     "$lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'AgentContinue Bridge Daemon.lnk';",
-    "if (Test-Path -LiteralPath $lnk) {",
+    "try { if (Test-Path -LiteralPath $lnk) {",
     "  $wsh = New-Object -ComObject WScript.Shell; $sc = $wsh.CreateShortcut($lnk);",
     "  $records += @{kind='shortcut';state='StartupShortcut';exe=$sc.TargetPath;args=$sc.Arguments;dir=$sc.WorkingDirectory}",
-    "}; ConvertTo-Json -Compress -InputObject @($records)",
+    "}; $shortcutObserved = $true } catch {};",
+    "ConvertTo-Json -Compress -InputObject @{records=@($records);taskObserved=$taskObserved;shortcutObserved=$shortcutObserved;pwsh=$pwsh}",
   ].join(' ');
 
   const win = path.win32;
+  const system32 = win.join(options.env?.SystemRoot || process.env.SystemRoot || 'C:\\Windows', 'System32');
+  const wscript = win.join(system32, 'wscript.exe');
+  const powershell = win.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const samePath = (value, expected) => typeof value === 'string' && win.isAbsolute(value)
     && win.resolve(value).toLowerCase() === win.resolve(expected).toLowerCase();
   const isExe = (value, name) => typeof value === 'string' && win.isAbsolute(value)
@@ -1657,15 +1662,16 @@ export function ensureWindowsPersistenceTask(options = {}) {
     if (!/^(?:"[^"]*"|[^\s"]+)(?:\s+(?:"[^"]*"|[^\s"]+))*$/.test(args)) return [];
     return [...args.matchAll(/"([^"]*)"|([^\s"]+)/g)].map((m) => m[1] ?? m[2]);
   };
-  function readBridgeArgs(record) {
+  function readBridgeArgs(record, pwsh) {
     if (!samePath(record.dir, dataDir) || typeof record.args !== 'string') return [];
-    if (isExe(record.exe, 'wscript.exe')) {
+    if (samePath(record.exe, wscript)) {
       const [batch, logo, vbs, node, ...rest] = splitArgs(record.args);
       if (batch !== '//B' || logo !== '//NoLogo' || !isExe(node, 'node.exe')
         || !samePath(vbs, win.join(dataDir, 'app', 'bridge', 'Run-HiddenBridge.vbs'))) return [];
       return rest;
     }
-    if (record.kind !== 'task' || (!isExe(record.exe, 'powershell.exe') && !isExe(record.exe, 'pwsh.exe'))) return [];
+    if (record.kind !== 'task' || (!samePath(record.exe, powershell)
+      && !(isExe(pwsh, 'pwsh.exe') && samePath(record.exe, pwsh)))) return [];
     // The installer stores a fixed Start-Process wrapper with PowerShell single-quoted literals.
     const wrapper = /^-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "& \{ \$p = Start-Process -FilePath '((?:[^']|'')*)' -ArgumentList '((?:[^']|'')*)' -WorkingDirectory '((?:[^']|'')*)' -WindowStyle Hidden -PassThru; if \(\$p\) \{ \$p\.WaitForExit\(\); exit \$p\.ExitCode \} \}"$/;
     const match = record.args.match(wrapper);
@@ -1673,8 +1679,8 @@ export function ensureWindowsPersistenceTask(options = {}) {
     const [node, args, dir] = match.slice(1).map((value) => value.replace(/''/g, "'"));
     return isExe(node, 'node.exe') && samePath(dir, dataDir) ? splitArgs(args) : [];
   }
-  function matchingRecord(record) {
-    const [entry, verb, ...argv] = readBridgeArgs(record);
+  function matchingRecord(record, pwsh) {
+    const [entry, verb, ...argv] = readBridgeArgs(record, pwsh);
     if (!samePath(entry, win.join(dataDir, 'app', 'bridge', 'windows-bridge-cli.mjs')) || verb !== 'start') return false;
     const flags = new Map();
     for (let i = 0; i < argv.length; i++) {
@@ -1695,16 +1701,19 @@ export function ensureWindowsPersistenceTask(options = {}) {
       encoding: 'utf8', windowsHide: true, timeout: 8000,
     });
     if (query.status !== 0) return { observed: false };
-    let records;
-    try { records = JSON.parse(query.stdout); } catch { return { observed: false }; }
-    if (!Array.isArray(records)) return { observed: false };
-    for (const record of records) {
+    let snapshot;
+    try { snapshot = JSON.parse(query.stdout); } catch { return { observed: false }; }
+    if (!Array.isArray(snapshot?.records)) return { observed: false };
+    for (const record of snapshot.records) {
       const mechanism = record?.kind === 'task' && ['Running', 'Ready'].includes(record.state)
         ? 'windows-task-scheduler'
         : record?.kind === 'shortcut' && record.state === 'StartupShortcut' ? 'startup-shortcut' : null;
-      if (mechanism && matchingRecord(record)) return { observed: true, matched: { mechanism, state: record.state } };
+      const sourceObserved = record?.kind === 'task' ? snapshot.taskObserved : snapshot.shortcutObserved;
+      if (sourceObserved === true && mechanism && matchingRecord(record, snapshot.pwsh)) {
+        return { observed: true, matched: { mechanism, state: record.state } };
+      }
     }
-    return { observed: true };
+    return { observed: snapshot.taskObserved === true && snapshot.shortcutObserved === true };
   }
 
   const current = readRegistration();

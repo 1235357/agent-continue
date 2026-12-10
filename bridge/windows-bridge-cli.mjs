@@ -301,6 +301,14 @@ async function main() {
   const initialPaused = Boolean(opts.paused) || readBridgePausedFailClosed(opts.dataDir);
   let supervisor = null;
   let lastOneClick = null;
+  let startupRegistrationVerified = null;
+  let startupCheckStarted = 0;
+  let startupCheckPublished = 0;
+  function recordStartupCheck(sequence, result) {
+    if (sequence < startupCheckPublished) return;
+    startupCheckPublished = sequence;
+    startupRegistrationVerified = result?.persistenceRegistrationVerified === true;
+  }
   let bootDoctor = null;
   let publicEndpointManager = null;
   let publicEndpointInitialized = false;
@@ -463,6 +471,7 @@ async function main() {
     },
     onRunOneClick: async (reqOpts = {}) => {
       const targetProfile = String(reqOpts.profile || effectiveProfile).trim() || DEFAULT_OPENAI_PROFILE;
+      const startupCheck = targetProfile === effectiveProfile ? ++startupCheckStarted : 0;
       const result = await runOneClickSetupAndHeal({
         dataDir: opts.dataDir,
         port: boundPort,
@@ -494,10 +503,12 @@ async function main() {
         },
       });
       if (result?.doctor) bootDoctor = result.doctor;
+      if (startupCheck) recordStartupCheck(startupCheck, result);
       lastOneClick = result;
       return result;
     },
     getLastOneClick: () => lastOneClick,
+    getStartupRegistrationVerified: () => startupRegistrationVerified,
     getPublicEndpointState: () => publicEndpointManager?.getState?.() || null,
     onPublicEndpoint: async reqOpts => {
       bootRestoreToken += 1;
@@ -563,6 +574,7 @@ async function main() {
       const loopback = await probeTunnelLoopbackHealth(
         resolveHealthUrlCandidates(effectiveProfile, prof.healthUrlFile)
       );
+      const startupCheck = ++startupCheckStarted;
       const verifyRes = await runOneClickSetupAndHeal({
         dataDir: opts.dataDir,
         port: boundPort,
@@ -574,6 +586,7 @@ async function main() {
         isPaused: () => bridge.security.isPaused(),
       });
       if (verifyRes?.doctor) bootDoctor = verifyRes.doctor;
+      recordStartupCheck(startupCheck, verifyRes);
       if (bridge.security.isPaused()) return;
 
       if (verifyRes?.ok && loopback?.ready) {
@@ -589,6 +602,7 @@ async function main() {
       }
 
       if (prof.valid && prof.hasApiKeyRef && !verifyRes?.needsInput) {
+        const repairStartupCheck = ++startupCheckStarted;
         const repairRes = await runOneClickSetupAndHeal({
           dataDir: opts.dataDir,
           port: boundPort,
@@ -606,6 +620,7 @@ async function main() {
           },
         });
         if (repairRes?.doctor) bootDoctor = repairRes.doctor;
+        recordStartupCheck(repairStartupCheck, repairRes);
         lastOneClick = repairRes;
         eventLog.record({
           level: repairRes?.ok ? 'info' : 'warn',

@@ -42,12 +42,14 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
   let clock = 1_700_000_000_000;
   let runnerCalls = [];
   let holdRunner = null;
+  let startupRegistration = null;
 
   const bridge = createStreamableHttpBridge({
     dataDir,
     profileDir,
     port: 0,
     now: () => clock,
+    getStartupRegistrationVerified: () => startupRegistration,
     onRunOneClick: async opts => {
       runnerCalls.push(opts);
       if (holdRunner) await holdRunner;
@@ -58,6 +60,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
         mcpTools: 26,
         tunnelReady: true,
         persistenceState: 'Running',
+        persistenceRegistrationVerified: true,
         doctor: { ok: true, passed: 12, failed: 0, skipped: 3 },
         steps: [{ id: 'env', title: 'Environment Check', titleZh: '本机环境检查', status: 'pass', detail: 'OK' }],
         summary: 'Mocked all green',
@@ -183,6 +186,13 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(ocRes.status, 200);
     assert.equal((await ocRes.json()).ok, true);
     assert.equal(runnerCalls.at(-1).apiKey, 'sk-admin-unit');
+
+    startupRegistration = false;
+    const afterStartupDrift = await (await fetch(`${base}/ext/status`, {
+      headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token },
+    })).json();
+    assert.equal(afterStartupDrift.oneClick?.persistenceRegistrationVerified, true);
+    assert.equal(afterStartupDrift.startupRegistrationVerified, false);
 
     const repairRes = await fetch(`${base}/ext/repair`, {
       method: 'POST',

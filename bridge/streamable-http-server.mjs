@@ -467,6 +467,7 @@ export function createStreamableHttpBridge(options = {}) {
     };
     const rawLatestOc = typeof options.getLastOneClick === 'function' ? (options.getLastOneClick() || lastOneClick) : lastOneClick;
     const latestOc = sanitizeOneClickForPayload(rawLatestOc);
+    const startupRegistration = options.getStartupRegistrationVerified?.();
     const liveHealth = typeof options.getTunnelHealth === 'function' ? options.getTunnelHealth() : null;
     const tunnelHealth = liveHealth || (latestOc
       ? {
@@ -525,6 +526,7 @@ export function createStreamableHttpBridge(options = {}) {
       tunnelMode,
       tunnelDetail: sanitizeAuditString(tunnelDetail, 240),
       tunnelHealth,
+      startupRegistrationVerified: typeof startupRegistration === 'boolean' ? startupRegistration : null,
       fleet,
       publicEndpoint: endpoint,
       assistants: {
