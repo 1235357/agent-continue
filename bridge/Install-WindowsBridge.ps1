@@ -80,8 +80,8 @@ function Assert-BridgeOwnedTask($Task) {
     (Resolve-BridgeStartupSid $_.UserId) -ceq $ownerSid
   })
   $boot = @($triggers | Where-Object { $_.Enabled -eq $true -and $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' })
-  $interactive = $action.Execute -ieq $psRunner -and $action.Arguments -ceq $hiddenPsCmd -and $triggers.Count -eq 1
-  $systemLauncher = $action.Execute -ieq $wscriptExe -and $action.Arguments -ceq $daemonArgs -and
+  $interactive = $action.Execute -ieq $psRunner -and ($action.Arguments -ceq $hiddenPsCmd -or ($launcherHiddenPsCmd -and $action.Arguments -ceq $launcherHiddenPsCmd)) -and $triggers.Count -eq 1
+  $systemLauncher = $action.Execute -ieq $wscriptExe -and ($action.Arguments -ceq $daemonArgs -or ($launcherDaemonArgs -and $action.Arguments -ceq $launcherDaemonArgs)) -and
     $triggers.Count -eq 2 -and $boot.Count -eq 1
   if ($action.WorkingDirectory -ine $InstallDir -or $logon.Count -ne 1 -or -not ($interactive -or $systemLauncher)) {
     throw $mismatch
@@ -102,9 +102,10 @@ function Read-BridgeStartupShortcut([string]$Path) {
   catch { throw 'The current-user Startup shortcut could not be decoded; it was preserved.' }
 }
 
-function Get-BridgeOwnedStartupShortcut([string]$Path, [string]$ExpectedArguments) {
+function Get-BridgeOwnedStartupShortcut([string]$Path, [string]$ExpectedArguments, [string]$AlternateArguments = '') {
   $shortcut = Read-BridgeStartupShortcut $Path
-  if ($shortcut -and (-not $ExpectedArguments -or $shortcut.TargetPath -ine $wscriptExe -or $shortcut.Arguments -cne $ExpectedArguments -or
+  $argsMatch = $ExpectedArguments -and ($shortcut.Arguments -ceq $ExpectedArguments -or ($AlternateArguments -and $shortcut.Arguments -ceq $AlternateArguments))
+  if ($shortcut -and (-not $argsMatch -or $shortcut.TargetPath -ine $wscriptExe -or
       $shortcut.WorkingDirectory -ine $InstallDir)) {
     throw 'The current-user Startup shortcut does not match the intended Bridge registration; it was preserved.'
   }
@@ -114,7 +115,7 @@ function Get-BridgeOwnedStartupShortcut([string]$Path, [string]$ExpectedArgument
 function Assert-BridgeStartupPreflight {
   $task = Get-BridgeRootStartupTask
   if ($task) { Assert-BridgeOwnedTask $task }
-  $shortcut = Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs
+  $shortcut = Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs $launcherDaemonArgs
   return @{Task=$task; Shortcut=$shortcut}
 }
 
@@ -138,7 +139,7 @@ function Select-BridgeInstallerStartup($Current) {
 
 function Assert-BridgeStartupShortcutPresent {
   param([switch]$AllowDisabledTask)
-  if (-not (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs)) {
+  if (-not (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs $launcherDaemonArgs)) {
     throw 'The current-user Startup shortcut could not be verified after save or selection.'
   }
   $task = Get-BridgeRootStartupTask
@@ -266,15 +267,22 @@ $appDir = Join-Path $InstallDir 'app'
 $bridgeDst = Join-Path $appDir 'bridge'
 $mcpDst = Join-Path $appDir 'native\desktop-commander'
 $cliEntry = Join-Path $bridgeDst 'windows-bridge-cli.mjs'
-$cliArgs = @("`"$cliEntry`"", 'start', '--mode', $effectiveMode, '--port', "$Port", '--data-dir', "`"$InstallDir`"")
-if ($PublicUrl) { $cliArgs += @('--public-url', "`"$PublicUrl`"") }
-if ($CloudflareToken) { $cliArgs += @('--cloudflare-token', "`"$CloudflareToken`"") }
-if ($OpenAIProfile) { $cliArgs += @('--openai-profile', "`"$OpenAIProfile`"") }
-if ($WorkspaceOnly) { $cliArgs += '--workspace-only' }
-foreach ($ws in $Workspace) {
-  if ($ws) { $cliArgs += @('--workspace', "`"$ws`"") }
+$launcherDir = Join-Path $InstallDir 'launcher'
+$launcherCliEntry = Join-Path $launcherDir 'bridge-launcher.mjs'
+$launcherVbs = Join-Path $launcherDir 'Launch-BridgeHidden.vbs'
+function Build-BridgeCliArgLine([string]$EntryPath) {
+  $items = @("`"$EntryPath`"", 'start', '--mode', $effectiveMode, '--port', "$Port", '--data-dir', "`"$InstallDir`"")
+  if ($PublicUrl) { $items += @('--public-url', "`"$PublicUrl`"") }
+  if ($CloudflareToken) { $items += @('--cloudflare-token', "`"$CloudflareToken`"") }
+  if ($OpenAIProfile) { $items += @('--openai-profile', "`"$OpenAIProfile`"") }
+  if ($WorkspaceOnly) { $items += '--workspace-only' }
+  foreach ($ws in $Workspace) {
+    if ($ws) { $items += @('--workspace', "`"$ws`"") }
+  }
+  return ($items -join ' ')
 }
-$argLine = $cliArgs -join ' '
+$argLine = Build-BridgeCliArgLine $cliEntry
+$launcherArgLine = Build-BridgeCliArgLine $launcherCliEntry
 $hiddenLauncher = Join-Path $bridgeDst 'Run-HiddenBridge.vbs'
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -288,13 +296,16 @@ $psRunner = (Get-Command pwsh.exe -ErrorAction SilentlyContinue | Select-Object 
 if (-not $psRunner) { $psRunner = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
 
 function Get-BridgeStartupActionArguments([string]$NodePath) {
-  if (-not $NodePath) { return @{Daemon=$null; Interactive=$null} }
+  if (-not $NodePath) { return @{Daemon=$null; Interactive=$null; LauncherDaemon=$null; LauncherInteractive=$null} }
   $escNode = $NodePath.Replace("'", "''")
   $escArgs = $argLine.Replace("'", "''")
+  $escLauncherArgs = $launcherArgLine.Replace("'", "''")
   $escDir = $InstallDir.Replace("'", "''")
   $hiddenPsCmd = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"& { `$p = Start-Process -FilePath '$escNode' -ArgumentList '$escArgs' -WorkingDirectory '$escDir' -WindowStyle Hidden -PassThru; if (`$p) { `$p.WaitForExit(); exit `$p.ExitCode } }`""
+  $launcherHiddenPsCmd = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"& { `$p = Start-Process -FilePath '$escNode' -ArgumentList '$escLauncherArgs' -WorkingDirectory '$escDir' -WindowStyle Hidden -PassThru; if (`$p) { `$p.WaitForExit(); exit `$p.ExitCode } }`""
   $daemonArgs = '//B //NoLogo "{0}" "{1}" {2}' -f $hiddenLauncher,$NodePath,$argLine
-  return @{Daemon=$daemonArgs; Interactive=$hiddenPsCmd}
+  $launcherDaemonArgs = '//B //NoLogo "{0}" "{1}" {2}' -f $launcherVbs,$NodePath,$launcherArgLine
+  return @{Daemon=$daemonArgs; Interactive=$hiddenPsCmd; LauncherDaemon=$launcherDaemonArgs; LauncherInteractive=$launcherHiddenPsCmd}
 }
 
 # 1. Environment auto-check (Node.js >= 22; prefer zero-UAC portable Node LTS ZIP, fallback to winget)
@@ -310,7 +321,7 @@ function Test-NodeBinaryVersion {
 function Get-BridgeSha256([string]$Path) {
   $sha = [Security.Cryptography.SHA256]::Create()
   try {
-    $stream = [IO.File]::OpenRead($Path)
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
     try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
     finally { $stream.Dispose() }
   } finally { $sha.Dispose() }
@@ -339,6 +350,8 @@ if ($Uninstall -and -not $nodeExe) {
 $startupActions = Get-BridgeStartupActionArguments $nodeExe
 $daemonArgs = $startupActions.Daemon
 $hiddenPsCmd = $startupActions.Interactive
+$launcherDaemonArgs = $startupActions.LauncherDaemon
+$launcherHiddenPsCmd = $startupActions.LauncherInteractive
 if (-not $Uninstall) { Assert-BridgePayloadUpdateAllowed }
 
 if (-not $nodeExe) {
@@ -414,6 +427,8 @@ if (-not $nodeExe) {
 $startupActions = Get-BridgeStartupActionArguments $nodeExe
 $daemonArgs = $startupActions.Daemon
 $hiddenPsCmd = $startupActions.Interactive
+$launcherDaemonArgs = $startupActions.LauncherDaemon
+$launcherHiddenPsCmd = $startupActions.LauncherInteractive
 
 if ($Uninstall) {
   $prior = Assert-BridgeStartupPreflight
@@ -422,7 +437,7 @@ if ($Uninstall) {
     $prior = Assert-BridgeStartupPreflight
     if ($prior.Task -and $prior.Task.State -ne 'Disabled') { Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction Stop }
   }
-  if (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs) {
+  if (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs $launcherDaemonArgs) {
     Remove-Item -LiteralPath $daemonShortcut -Force -ErrorAction Stop
   }
   Write-Host "Removed only verified daemon startup registrations. User data in $InstallDir, other shortcuts and standalone processes were left untouched."
@@ -433,35 +448,581 @@ if (-not $NoPersist) {
 }
 
 Assert-BridgePayloadUpdateAllowed
+
+function Move-BridgeFileAtomic {
+  param(
+    [Parameter(Mandatory = $true)][string]$SourcePath,
+    [Parameter(Mandatory = $true)][string]$DestinationPath,
+    [int]$MaxRetries = 10
+  )
+  if (-not ('AgentContinue.NativeFileOps' -as [type])) {
+    Add-Type -Namespace 'AgentContinue' -Name 'NativeFileOps' -MemberDefinition @'
+      [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+      public static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, uint dwFlags);
+      [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+      public static extern uint GetLongPathNameW(string lpszShortPath, System.Text.StringBuilder lpszLongPath, uint cchBuffer);
+'@
+  }
+  if (Test-Path -LiteralPath $DestinationPath) {
+    $dstItem = Get-Item -LiteralPath $DestinationPath -Force -ErrorAction Stop
+    if ($dstItem -isnot [IO.FileInfo] -or ($dstItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Atomic target is not a regular file: $DestinationPath"
+    }
+  }
+  $flags = [uint32](0x1 -bor 0x8)
+  for ($attempt = 0; $attempt -le $MaxRetries; $attempt++) {
+    if ([AgentContinue.NativeFileOps]::MoveFileExW($SourcePath, $DestinationPath, $flags)) {
+      return
+    }
+    $winErr = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    $retryable = ($winErr -in 5, 32, 33)
+    if (-not $retryable -or $attempt -eq $MaxRetries) {
+      throw "MoveFileExW failed for $DestinationPath (Win32 error $winErr)."
+    }
+    Start-Sleep -Milliseconds (20 + ($attempt * 20))
+  }
+}
+
+function Assert-BridgeNonReparseDirectoryIfExists {
+  param(
+    [Parameter(Mandatory = $true)][string]$DirPath,
+    [Parameter(Mandatory = $true)][string]$ErrorCode
+  )
+  if (Test-Path -LiteralPath $DirPath) {
+    $item = Get-Item -LiteralPath $DirPath -Force -ErrorAction Stop
+    if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "${ErrorCode}: Directory '$DirPath' is not a regular directory or is a reparse point."
+    }
+  }
+}
+
+function Get-BridgeCanonicalDataDir {
+  param([Parameter(Mandatory = $true)][string]$TargetInstallDir)
+  if (-not ('AgentContinue.NativeFileOps' -as [type])) {
+    Add-Type -Namespace 'AgentContinue' -Name 'NativeFileOps' -MemberDefinition @'
+      [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+      public static extern bool MoveFileExW(string lpExistingFileName, string lpNewFileName, uint dwFlags);
+      [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+      public static extern uint GetLongPathNameW(string lpszShortPath, System.Text.StringBuilder lpszLongPath, uint cchBuffer);
+'@
+  }
+  $resolved = [IO.Path]::GetFullPath($TargetInstallDir)
+  $current = $resolved
+  $suffix = [Collections.Generic.List[string]]::new()
+  for ($depth = 0; $depth -lt 32; $depth++) {
+    if (Test-Path -LiteralPath $current) {
+      $sb = New-Object Text.StringBuilder 32768
+      $len = [AgentContinue.NativeFileOps]::GetLongPathNameW($current, $sb, [uint32]$sb.Capacity)
+      if ($len -gt 0 -and $len -lt $sb.Capacity) {
+        $longBase = $sb.ToString()
+        $resolved = $longBase
+        for ($i = $suffix.Count - 1; $i -ge 0; $i--) {
+          $resolved = Join-Path $resolved $suffix[$i]
+        }
+      }
+      break
+    }
+    $parent = [IO.Path]::GetDirectoryName($current)
+    if (-not $parent -or $parent -eq $current) { break }
+    $suffix.Add([IO.Path]::GetFileName($current))
+    $current = $parent
+  }
+  $root = [IO.Path]::GetPathRoot($resolved)
+  if ($resolved -ine $root) { $resolved = $resolved.TrimEnd([char]'\') }
+  return $resolved.ToLowerInvariant()
+}
+
+function Get-BridgeInstanceFencePipeName {
+  param(
+    [Parameter(Mandatory = $true)][string]$TargetInstallDir,
+    [string]$Scope = 'install'
+  )
+  $canonical = Get-BridgeCanonicalDataDir -TargetInstallDir $TargetInstallDir
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonical))).Replace('-', '').ToLowerInvariant()
+  } finally { $sha.Dispose() }
+  return "AgentContinueBridge.$Scope.$($digest.Substring(0, 24))"
+}
+
+function Enter-BridgeInstallFence {
+  param([Parameter(Mandatory = $true)][string]$TargetInstallDir)
+  Assert-BridgeNonReparseDirectoryIfExists -DirPath $TargetInstallDir -ErrorCode 'BRIDGE_INSTALL_DIR_INVALID'
+  New-Item -ItemType Directory -Path $TargetInstallDir -Force | Out-Null
+  $pipeName = Get-BridgeInstanceFencePipeName -TargetInstallDir $TargetInstallDir -Scope 'install'
+  $pipeStream = $null
+  $lockStream = $null
+  try {
+    $pipeStream = New-Object IO.Pipes.NamedPipeServerStream(
+      $pipeName,
+      [IO.Pipes.PipeDirection]::InOut,
+      1,
+      [IO.Pipes.PipeTransmissionMode]::Byte,
+      [IO.Pipes.PipeOptions]::None
+    )
+  } catch {
+    throw 'BRIDGE_UPGRADE_IN_PROGRESS: Another Bridge installer or release switch is already running.'
+  }
+  $lockPath = Join-Path $TargetInstallDir 'install.lock'
+  try {
+    if (Test-Path -LiteralPath $lockPath) {
+      $lockItem = Get-Item -LiteralPath $lockPath -Force -ErrorAction Stop
+      if ($lockItem -isnot [IO.FileInfo] -or ($lockItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'BRIDGE_INSTALL_LOCK_INVALID: install.lock is not a regular file or is a reparse point.'
+      }
+    }
+    $lockStream = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  } catch {
+    if ($pipeStream) { $pipeStream.Dispose() }
+    if ($_.Exception.Message -match '^BRIDGE_INSTALL_LOCK_INVALID:') { throw }
+    throw 'BRIDGE_UPGRADE_IN_PROGRESS: Another Bridge installer or release switch is already running.'
+  }
+  return @{ PipeStream = $pipeStream; LockStream = $lockStream; PipeName = $pipeName }
+}
+
+function Exit-BridgeInstallFence {
+  param($Fence)
+  if (-not $Fence) { return }
+  if ($Fence.LockStream) { try { $Fence.LockStream.Dispose() } catch { } }
+  if ($Fence.PipeStream) { try { $Fence.PipeStream.Dispose() } catch { } }
+}
+
+function Write-BridgeFileAtomic {
+  param(
+    [Parameter(Mandatory = $true)][string]$DestinationPath,
+    [Parameter(Mandatory = $true)][byte[]]$Bytes
+  )
+  $parent = Split-Path -Parent $DestinationPath
+  if ($parent) {
+    Assert-BridgeNonReparseDirectoryIfExists -DirPath $parent -ErrorCode 'BRIDGE_ATOMIC_PARENT_INVALID'
+    if (-not (Test-Path -LiteralPath $parent)) {
+      New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+  }
+  $tmpPath = "$DestinationPath.tmp.$PID.$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+  try {
+    $fs = [IO.File]::Open($tmpPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try {
+      $fs.Write($Bytes, 0, $Bytes.Length)
+      $fs.Flush($true)
+    } finally {
+      $fs.Dispose()
+    }
+    Move-BridgeFileAtomic -SourcePath $tmpPath -DestinationPath $DestinationPath
+  } catch {
+    if (Test-Path -LiteralPath $tmpPath) { Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue }
+    throw
+  }
+}
+
+function Read-BridgeReleasePointer {
+  param(
+    [Parameter(Mandatory = $true)][string]$TargetInstallDir,
+    [string]$Filename = 'current-release.json'
+  )
+  $pointerPath = Join-Path $TargetInstallDir $Filename
+  if (-not (Test-Path -LiteralPath $pointerPath)) {
+    return @{ Exists = $false; Valid = $false; Pointer = $null; Error = 'not_found' }
+  }
+  try {
+    $item = Get-Item -LiteralPath $pointerPath -Force -ErrorAction Stop
+    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -le 0 -or $item.Length -gt 8192) {
+      return @{ Exists = $true; Valid = $false; Pointer = $null; Error = 'pointer_invalid_file' }
+    }
+    $stream = [IO.File]::Open($pointerPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+      $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8, $true)
+      try { $raw = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+    $parsed = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+    $verOk = (($parsed.schemaVersion -is [int]) -or ($parsed.schemaVersion -is [long])) -and ($parsed.schemaVersion -eq 1)
+    if (-not $parsed -or -not $verOk -or
+        [string]$parsed.releaseId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z' -or
+        [string]$parsed.relativeRoot -cne ('releases/' + $parsed.releaseId) -or
+        [string]$parsed.manifestSha256 -cnotmatch '^[a-f0-9]{64}\z' -or
+        -not ([string]$parsed.version).Trim()) {
+      return @{ Exists = $true; Valid = $false; Pointer = $null; Error = 'pointer_invalid_fields' }
+    }
+    return @{ Exists = $true; Valid = $true; Pointer = $parsed; Error = $null }
+  } catch {
+    return @{ Exists = $true; Valid = $false; Pointer = $null; Error = 'pointer_corrupt' }
+  }
+}
+
+function Test-BridgeImmutableRelease {
+  param(
+    [Parameter(Mandatory = $true)][string]$TargetInstallDir,
+    [Parameter(Mandatory = $true)][string]$ReleaseId,
+    [string]$ExpectedManifestSha256 = '',
+    [string[]]$RequiredRelativeFiles = @()
+  )
+  if ($ReleaseId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z') {
+    return @{ Ok = $false; Error = 'invalid_release_id' }
+  }
+  $releasesRoot = Join-Path $TargetInstallDir 'releases'
+  if (-not (Test-Path -LiteralPath $releasesRoot)) { return @{ Ok = $false; Error = 'releases_root_missing' } }
+  $rootItem = Get-Item -LiteralPath $releasesRoot -Force -ErrorAction SilentlyContinue
+  if ($rootItem -isnot [IO.DirectoryInfo] -or ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    return @{ Ok = $false; Error = 'releases_root_invalid' }
+  }
+  $fullRoot = [IO.Path]::GetFullPath($releasesRoot).TrimEnd('\') + '\'
+  $releaseDir = [IO.Path]::GetFullPath((Join-Path $releasesRoot $ReleaseId))
+  if (-not $releaseDir.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    return @{ Ok = $false; Error = 'release_dir_escape' }
+  }
+  $relItem = Get-Item -LiteralPath $releaseDir -Force -ErrorAction SilentlyContinue
+  if ($relItem -isnot [IO.DirectoryInfo] -or ($relItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    return @{ Ok = $false; Error = 'release_dir_missing' }
+  }
+  $manifestPath = Join-Path $releaseDir 'release-manifest.json'
+  if (-not (Test-Path -LiteralPath $manifestPath)) { return @{ Ok = $false; Error = 'manifest_missing' } }
+  $mItem = Get-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue
+  if ($mItem -isnot [IO.FileInfo] -or ($mItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $mItem.Length -le 0 -or $mItem.Length -gt 65536) {
+    return @{ Ok = $false; Error = 'manifest_invalid_file' }
+  }
+  try {
+    $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
+    if ($manifestBytes.Length -le 0 -or $manifestBytes.Length -gt 65536) {
+      return @{ Ok = $false; Error = 'manifest_invalid_file' }
+    }
+    $shaM = [Security.Cryptography.SHA256]::Create()
+    try {
+      $actualManifestSha = [BitConverter]::ToString($shaM.ComputeHash($manifestBytes)).Replace('-', '').ToLowerInvariant()
+    } finally { $shaM.Dispose() }
+    if ($ExpectedManifestSha256 -and ($actualManifestSha -cne $ExpectedManifestSha256.ToLowerInvariant())) {
+      return @{ Ok = $false; Error = 'manifest_hash_mismatch' }
+    }
+    $manifest = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($manifestBytes)) -ErrorAction Stop
+  } catch {
+    return @{ Ok = $false; Error = 'manifest_corrupt' }
+  }
+  $mVerOk = (($manifest.schemaVersion -is [int]) -or ($manifest.schemaVersion -is [long])) -and ($manifest.schemaVersion -eq 1)
+  if (-not $manifest -or -not $mVerOk -or [string]$manifest.releaseId -cne $ReleaseId -or -not $manifest.files) {
+    return @{ Ok = $false; Error = 'manifest_invalid' }
+  }
+  $fileProps = @($manifest.files.PSObject.Properties)
+  if ($fileProps.Count -eq 0) { return @{ Ok = $false; Error = 'manifest_empty' } }
+  $checked = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+  foreach ($req in $RequiredRelativeFiles) { [void]$checked.Add($req) }
+  foreach ($prop in $fileProps) { [void]$checked.Add($prop.Name) }
+  $fullRelPrefix = $releaseDir.TrimEnd('\') + '\'
+  foreach ($rel in $checked) {
+    if ($rel -match '^/|\\|:|\.\.' ) { return @{ Ok = $false; Error = 'manifest_bad_path' } }
+    $hashProp = $manifest.files.PSObject.Properties[$rel]
+    $expectedHash = if ($hashProp) { [string]$hashProp.Value } else { '' }
+    if (-not $expectedHash -or $expectedHash -cnotmatch '^[a-f0-9]{64}\z') {
+      return @{ Ok = $false; Error = 'manifest_missing_hash' }
+    }
+    $fullFile = [IO.Path]::GetFullPath((Join-Path $releaseDir ($rel -replace '/', '\')))
+    if (-not $fullFile.StartsWith($fullRelPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+      return @{ Ok = $false; Error = 'release_file_escape' }
+    }
+    $walkDir = Split-Path -Parent $fullFile
+    while ($walkDir -and $walkDir.Length -gt $releaseDir.Length) {
+      $dItem = Get-Item -LiteralPath $walkDir -Force -ErrorAction SilentlyContinue
+      if ($dItem -isnot [IO.DirectoryInfo] -or ($dItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        return @{ Ok = $false; Error = 'release_subdir_invalid' }
+      }
+      $walkDir = Split-Path -Parent $walkDir
+    }
+    $fItem = Get-Item -LiteralPath $fullFile -Force -ErrorAction SilentlyContinue
+    if ($fItem -isnot [IO.FileInfo] -or ($fItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      return @{ Ok = $false; Error = 'release_file_missing' }
+    }
+    if ((Get-BridgeSha256 $fullFile) -cne $expectedHash) {
+      return @{ Ok = $false; Error = 'release_file_hash_mismatch' }
+    }
+  }
+  return @{ Ok = $true; ReleaseId = $ReleaseId; ReleaseDir = $releaseDir; Manifest = $manifest; ManifestSha256 = $actualManifestSha }
+}
+
+function Publish-BridgeImmutableRelease {
+  param(
+    [Parameter(Mandatory = $true)][string]$TargetInstallDir,
+    [Parameter(Mandatory = $true)][string]$SourceBridgeDir,
+    [Parameter(Mandatory = $true)][string]$SourceMcpPath,
+    [Parameter(Mandatory = $true)][string[]]$BridgeFiles,
+    [string]$Version = '5.6.0',
+    [string]$ReleaseId = '',
+    [string]$BundleSha256 = '',
+    [scriptblock]$PreflightCheck = $null
+  )
+  $fence = Enter-BridgeInstallFence -TargetInstallDir $TargetInstallDir
+  $stagingDir = $null
+
+  try {
+    $releasesRoot = Join-Path $TargetInstallDir 'releases'
+    Assert-BridgeNonReparseDirectoryIfExists -DirPath $releasesRoot -ErrorCode 'BRIDGE_RELEASES_ROOT_INVALID'
+    New-Item -ItemType Directory -Path $releasesRoot -Force | Out-Null
+    $stagingParent = Join-Path $releasesRoot '.staging'
+    Assert-BridgeNonReparseDirectoryIfExists -DirPath $stagingParent -ErrorCode 'BRIDGE_STAGING_ROOT_INVALID'
+    New-Item -ItemType Directory -Path $stagingParent -Force | Out-Null
+    $stagingDir = Join-Path $stagingParent ("stage-$PID-" + [Guid]::NewGuid().ToString('N').Substring(0, 12))
+    New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
+
+    $stageBridge = Join-Path $stagingDir 'bridge'
+    $stageMcpDir = Join-Path $stagingDir 'native\desktop-commander'
+    New-Item -ItemType Directory -Path $stageBridge -Force | Out-Null
+    New-Item -ItemType Directory -Path $stageMcpDir -Force | Out-Null
+
+    $filesMap = [ordered]@{}
+    $requiredRel = [Collections.Generic.List[string]]::new()
+    $sortedBridgeFiles = [string[]]@($BridgeFiles)
+    [Array]::Sort($sortedBridgeFiles, [StringComparer]::Ordinal)
+    foreach ($file in $sortedBridgeFiles) {
+      $srcPath = Join-Path $SourceBridgeDir $file
+      if (-not (Test-Path -LiteralPath $srcPath -PathType Leaf)) {
+        throw "Required Windows Bridge runtime file missing from bundle: $srcPath"
+      }
+      $dstPath = Join-Path $stageBridge $file
+      [IO.File]::Copy($srcPath, $dstPath, $true)
+      $relKey = "bridge/$file"
+      $filesMap[$relKey] = Get-BridgeSha256 $dstPath
+      $requiredRel.Add($relKey)
+    }
+    if (-not (Test-Path -LiteralPath $SourceMcpPath -PathType Leaf)) {
+      throw "Required Windows MCP runtime missing: $SourceMcpPath"
+    }
+    $stageMcpPath = Join-Path $stageMcpDir 'windows-full-mcp.mjs'
+    [IO.File]::Copy($SourceMcpPath, $stageMcpPath, $true)
+    $mcpRel = 'native/desktop-commander/windows-full-mcp.mjs'
+    $filesMap[$mcpRel] = Get-BridgeSha256 $stageMcpPath
+    $requiredRel.Add($mcpRel)
+
+    $effectiveReleaseId = $ReleaseId
+    if (-not $effectiveReleaseId) {
+      $digestHex = ''
+      if ($BundleSha256 -and $BundleSha256.Trim().ToLowerInvariant() -cmatch '^[a-f0-9]{64}\z') {
+        $digestHex = $BundleSha256.Trim().ToLowerInvariant()
+      } else {
+        $sortedKeys = [string[]]@($filesMap.Keys)
+        [Array]::Sort($sortedKeys, [StringComparer]::Ordinal)
+        $canonicalLines = ($sortedKeys | ForEach-Object { "${_}:$($filesMap[$_])" }) -join "`n"
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+          $digestHex = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($canonicalLines))).Replace('-', '').ToLowerInvariant()
+        } finally { $sha.Dispose() }
+      }
+      $cleanVer = ($Version.Trim() -replace '[^A-Za-z0-9._-]', '-')
+      if ($cleanVer.Length -gt 32) { $cleanVer = $cleanVer.Substring(0, 32) }
+      if (-not $cleanVer) { $cleanVer = '0.0.0' }
+      $effectiveReleaseId = "$cleanVer-$($digestHex.Substring(0, 12))"
+    }
+    if ($effectiveReleaseId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z') {
+      throw "BRIDGE_STAGE_INVALID_RELEASE_ID: $effectiveReleaseId"
+    }
+
+    $manifestObj = [ordered]@{
+      schemaVersion = 1
+      releaseId     = $effectiveReleaseId
+      version       = $Version
+      capability    = 'immutable-release-v1'
+      bundleSha256  = if ($BundleSha256 -and $BundleSha256.Trim().ToLowerInvariant() -cmatch '^[a-f0-9]{64}\z') { $BundleSha256.Trim().ToLowerInvariant() } else { '' }
+      createdAt     = [DateTimeOffset]::UtcNow.ToString('o')
+      files         = $filesMap
+    }
+    $manifestJson = ($manifestObj | ConvertTo-Json -Depth 5) + "`n"
+    $manifestBytes = [Text.UTF8Encoding]::new($false).GetBytes($manifestJson)
+    $stageManifestPath = Join-Path $stagingDir 'release-manifest.json'
+    [IO.File]::WriteAllBytes($stageManifestPath, $manifestBytes)
+
+    $finalDir = Join-Path $releasesRoot $effectiveReleaseId
+    $reused = $false
+    if (Test-Path -LiteralPath $finalDir) {
+      $existingCheck = Test-BridgeImmutableRelease -TargetInstallDir $TargetInstallDir -ReleaseId $effectiveReleaseId -RequiredRelativeFiles $requiredRel.ToArray()
+      if (-not $existingCheck.Ok) {
+        throw "BRIDGE_RELEASE_INTEGRITY_MISMATCH: Existing release '$effectiveReleaseId' failed verification ($($existingCheck.Error))."
+      }
+      foreach ($rel in $requiredRel) {
+        $existingProp = $existingCheck.Manifest.files.PSObject.Properties[$rel]
+        $existingVal = if ($existingProp) { [string]$existingProp.Value } else { '' }
+        if ($existingVal -cne [string]$filesMap[$rel]) {
+          throw "BRIDGE_RELEASE_INTEGRITY_MISMATCH: Existing release '$effectiveReleaseId' differs on $rel."
+        }
+      }
+      $reused = $true
+      $verified = $existingCheck
+    } else {
+      [IO.Directory]::Move($stagingDir, $finalDir)
+      $verified = Test-BridgeImmutableRelease -TargetInstallDir $TargetInstallDir -ReleaseId $effectiveReleaseId -RequiredRelativeFiles $requiredRel.ToArray()
+      if (-not $verified.Ok) {
+        throw "BRIDGE_RELEASE_VERIFY_FAILED: $($verified.Error)"
+      }
+    }
+
+    $targetLauncherDir = Join-Path $TargetInstallDir 'launcher'
+    Assert-BridgeNonReparseDirectoryIfExists -DirPath $targetLauncherDir -ErrorCode 'BRIDGE_LAUNCHER_DIR_INVALID'
+    $shimPairs = @(
+      @('bridge-launcher.mjs', 'bridge-launcher.mjs'),
+      @('mcp-stdio-launcher.mjs', 'windows-full-mcp.mjs'),
+      @('Run-HiddenBridge.vbs', 'Launch-BridgeHidden.vbs'),
+      @('Launch-BridgeTray.ps1', 'Launch-BridgeTray.ps1')
+    )
+    foreach ($pair in $shimPairs) {
+      $shimSrc = Join-Path $SourceBridgeDir $pair[0]
+      if (Test-Path -LiteralPath $shimSrc -PathType Leaf) {
+        $shimBytes = [IO.File]::ReadAllBytes($shimSrc)
+        $shimDst = Join-Path $targetLauncherDir $pair[1]
+        $sameBytes = $false
+        if (Test-Path -LiteralPath $shimDst -PathType Leaf) {
+          try {
+            $sameBytes = (Get-BridgeSha256 $shimDst) -ceq (Get-BridgeSha256 $shimSrc)
+          } catch { $sameBytes = $false }
+        }
+        if (-not $sameBytes) {
+          Write-BridgeFileAtomic -DestinationPath $shimDst -Bytes $shimBytes
+        }
+      }
+    }
+
+    $priorRead = Read-BridgeReleasePointer -TargetInstallDir $TargetInstallDir -Filename 'current-release.json'
+    if ($priorRead.Exists -and -not $priorRead.Valid) {
+      throw "BRIDGE_POINTER_CORRUPT: Existing current-release.json is invalid ($($priorRead.Error))."
+    }
+    $priorPointer = if ($priorRead.Valid) { $priorRead.Pointer } else { $null }
+    $priorPrevRead = Read-BridgeReleasePointer -TargetInstallDir $TargetInstallDir -Filename 'previous-release.json'
+    $priorPreviousPointer = if ($priorPrevRead.Valid) { $priorPrevRead.Pointer } else { $null }
+    $currentPath = Join-Path $TargetInstallDir 'current-release.json'
+    $previousPath = Join-Path $TargetInstallDir 'previous-release.json'
+    $previousUpdated = [bool]($priorPointer -and ([string]$priorPointer.releaseId -cne $effectiveReleaseId))
+    if ($previousUpdated) {
+      $prevBytes = [Text.UTF8Encoding]::new($false).GetBytes((($priorPointer | ConvertTo-Json -Depth 5) + "`n"))
+      Write-BridgeFileAtomic -DestinationPath $previousPath -Bytes $prevBytes
+    }
+
+    $nextPointer = [ordered]@{
+      schemaVersion  = 1
+      releaseId      = $effectiveReleaseId
+      version        = $Version
+      capability     = 'immutable-release-v1'
+      bundleSha256   = if ($BundleSha256 -and $BundleSha256.Trim().ToLowerInvariant() -cmatch '^[a-f0-9]{64}\z') { $BundleSha256.Trim().ToLowerInvariant() } else { '' }
+      relativeRoot   = "releases/$effectiveReleaseId"
+      manifestSha256 = $verified.ManifestSha256
+      minNodeMajor   = 22
+      activatedAt    = [DateTimeOffset]::UtcNow.ToString('o')
+    }
+    $nextBytes = [Text.UTF8Encoding]::new($false).GetBytes((($nextPointer | ConvertTo-Json -Depth 5) + "`n"))
+    Write-BridgeFileAtomic -DestinationPath $currentPath -Bytes $nextBytes
+
+    $preflightError = $null
+    try {
+      $postCheck = Test-BridgeImmutableRelease -TargetInstallDir $TargetInstallDir -ReleaseId $effectiveReleaseId -ExpectedManifestSha256 $verified.ManifestSha256 -RequiredRelativeFiles $requiredRel.ToArray()
+      if (-not $postCheck.Ok) {
+        throw "post_activation_integrity_failed:$($postCheck.Error)"
+      }
+      if ($null -ne $PreflightCheck) {
+        $cbRes = & $PreflightCheck @{
+          InstallDir   = $TargetInstallDir
+          ReleaseId    = $effectiveReleaseId
+          ReleaseDir   = $verified.ReleaseDir
+          Pointer      = $nextPointer
+          PriorPointer = $priorPointer
+        }
+        if ($cbRes -eq $false) {
+          throw 'preflight_callback_returned_false'
+        }
+      }
+    } catch {
+      $preflightError = $_.Exception.Message
+    }
+
+    if ($preflightError) {
+      if ($priorPointer) {
+        $restoreBytes = [Text.UTF8Encoding]::new($false).GetBytes((($priorPointer | ConvertTo-Json -Depth 5) + "`n"))
+        Write-BridgeFileAtomic -DestinationPath $currentPath -Bytes $restoreBytes
+      } elseif (Test-Path -LiteralPath $currentPath) {
+        Remove-Item -LiteralPath $currentPath -Force -ErrorAction SilentlyContinue
+      }
+      if ($previousUpdated) {
+        if ($priorPreviousPointer) {
+          $restorePrevBytes = [Text.UTF8Encoding]::new($false).GetBytes((($priorPreviousPointer | ConvertTo-Json -Depth 5) + "`n"))
+          Write-BridgeFileAtomic -DestinationPath $previousPath -Bytes $restorePrevBytes
+        } elseif (Test-Path -LiteralPath $previousPath) {
+          Remove-Item -LiteralPath $previousPath -Force -ErrorAction SilentlyContinue
+        }
+      }
+      $rolledTarget = if ($priorPointer) { [string]$priorPointer.releaseId } else { 'none' }
+      throw "BRIDGE_RELEASE_PREFLIGHT_FAILED: $preflightError (rolled back current-release.json to $rolledTarget)."
+    }
+
+    return @{
+      Ok                = $true
+      Reused            = $reused
+      ReleaseId         = $effectiveReleaseId
+      ReleaseDir        = $verified.ReleaseDir
+      PreviousReleaseId = if ($priorPointer) { [string]$priorPointer.releaseId } else { $null }
+      Pointer           = $nextPointer
+    }
+  } finally {
+    if ($stagingDir -and (Test-Path -LiteralPath $stagingDir)) {
+      Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Exit-BridgeInstallFence $fence
+  }
+}
+
+function Restore-BridgePreviousRelease {
+  param(
+    [Parameter(Mandatory = $true)][string]$TargetInstallDir,
+    [string[]]$RequiredRelativeFiles = @()
+  )
+  $fence = Enter-BridgeInstallFence -TargetInstallDir $TargetInstallDir
+  try {
+    $prevRead = Read-BridgeReleasePointer -TargetInstallDir $TargetInstallDir -Filename 'previous-release.json'
+    if (-not $prevRead.Exists -or -not $prevRead.Valid) {
+      throw "BRIDGE_ROLLBACK_UNAVAILABLE: previous-release.json is missing or invalid ($($prevRead.Error))."
+    }
+    $targetId = [string]$prevRead.Pointer.releaseId
+    $verified = Test-BridgeImmutableRelease -TargetInstallDir $TargetInstallDir -ReleaseId $targetId -ExpectedManifestSha256 ([string]$prevRead.Pointer.manifestSha256) -RequiredRelativeFiles $RequiredRelativeFiles
+    if (-not $verified.Ok) {
+      throw "BRIDGE_ROLLBACK_UNVERIFIED: Previous release '$targetId' failed integrity verification ($($verified.Error))."
+    }
+    $curRead = Read-BridgeReleasePointer -TargetInstallDir $TargetInstallDir -Filename 'current-release.json'
+    $displaced = if ($curRead.Valid -and ([string]$curRead.Pointer.releaseId -cne $targetId)) { $curRead.Pointer } else { $null }
+    $currentPath = Join-Path $TargetInstallDir 'current-release.json'
+    $previousPath = Join-Path $TargetInstallDir 'previous-release.json'
+    $restored = [ordered]@{
+      schemaVersion  = 1
+      releaseId      = $targetId
+      version        = [string]$prevRead.Pointer.version
+      capability     = [string]$prevRead.Pointer.capability
+      bundleSha256   = [string]$prevRead.Pointer.bundleSha256
+      relativeRoot   = "releases/$targetId"
+      manifestSha256 = $verified.ManifestSha256
+      minNodeMajor   = 22
+      activatedAt    = [DateTimeOffset]::UtcNow.ToString('o')
+    }
+    Write-BridgeFileAtomic -DestinationPath $currentPath -Bytes ([Text.UTF8Encoding]::new($false).GetBytes((($restored | ConvertTo-Json -Depth 5) + "`n")))
+    if ($displaced) {
+      Write-BridgeFileAtomic -DestinationPath $previousPath -Bytes ([Text.UTF8Encoding]::new($false).GetBytes((($displaced | ConvertTo-Json -Depth 5) + "`n")))
+    }
+    return @{ Ok = $true; ActiveReleaseId = $targetId; DisplacedReleaseId = if ($displaced) { [string]$displaced.releaseId } else { $null } }
+  } finally {
+    Exit-BridgeInstallFence $fence
+  }
+}
+
 Write-BridgeInstallLog "Resolved Node.js executable: $nodeExe"
-New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
-New-Item -ItemType Directory -Path $mcpDst -Force | Out-Null
 
 $bridgeFiles = @(
   'bridge-events.mjs',
+  'bridge-launcher.mjs',
   'extension-pairing.mjs',
   'mcp-security.mjs',
+  'mcp-stdio-launcher.mjs',
   'oauth-server.mjs',
   'one-click-engine.mjs',
   'public-endpoint.mjs',
+  'release-manager.mjs',
   'streamable-http-server.mjs',
   'tunnel-supervisor.mjs',
   'worker-relay-client.mjs',
   'windows-bridge-cli.mjs',
   'AgentContinueBridgeTray.ps1',
   'Install-WindowsBridge.ps1',
+  'Launch-BridgeTray.ps1',
   'Run-HiddenBridge.vbs'
 )
-foreach ($file in $bridgeFiles) {
-  $srcPath = Join-Path $scriptRoot $file
-  if (-not (Test-Path -LiteralPath $srcPath)) {
-    throw "Required Windows Bridge runtime file missing from bundle: $srcPath"
-  }
-  $dstPath = Join-Path $bridgeDst $file
-  if (-not [IO.Path]::GetFullPath($srcPath).Equals([IO.Path]::GetFullPath($dstPath), [StringComparison]::OrdinalIgnoreCase)) {
-    Copy-Item -LiteralPath $srcPath -Destination $dstPath -Force
-  }
-}
 $mcpSrc = Join-Path $repoRoot 'native\desktop-commander\windows-full-mcp.mjs'
 if (-not (Test-Path -LiteralPath $mcpSrc)) {
   $mcpSrc = Join-Path $appDir 'native\desktop-commander\windows-full-mcp.mjs'
@@ -469,11 +1030,30 @@ if (-not (Test-Path -LiteralPath $mcpSrc)) {
 if (-not (Test-Path -LiteralPath $mcpSrc)) {
   throw "Required Windows MCP runtime missing: $mcpSrc"
 }
-$mcpDstPath = Join-Path $mcpDst 'windows-full-mcp.mjs'
-if (-not [IO.Path]::GetFullPath($mcpSrc).Equals([IO.Path]::GetFullPath($mcpDstPath), [StringComparison]::OrdinalIgnoreCase)) {
-  Copy-Item -LiteralPath $mcpSrc -Destination $mcpDstPath -Force
+
+$publishedRelease = Publish-BridgeImmutableRelease -TargetInstallDir $InstallDir -SourceBridgeDir $scriptRoot -SourceMcpPath $mcpSrc -BridgeFiles $bridgeFiles
+Write-BridgeInstallLog "Published immutable release $($publishedRelease.ReleaseId) (reused=$($publishedRelease.Reused), prev=$($publishedRelease.PreviousReleaseId)) and updated current-release.json atomically."
+
+# Sync legacy app\ compatibility tree only when no live daemon is running so active code is never mutated in place.
+$preMirrorObs = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
+if ($preMirrorObs.State -eq 'Absent') {
+  New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
+  New-Item -ItemType Directory -Path $mcpDst -Force | Out-Null
+  foreach ($file in $bridgeFiles) {
+    $srcPath = Join-Path $scriptRoot $file
+    $dstPath = Join-Path $bridgeDst $file
+    if (-not [IO.Path]::GetFullPath($srcPath).Equals([IO.Path]::GetFullPath($dstPath), [StringComparison]::OrdinalIgnoreCase)) {
+      Copy-Item -LiteralPath $srcPath -Destination $dstPath -Force
+    }
+  }
+  $mcpDstPath = Join-Path $mcpDst 'windows-full-mcp.mjs'
+  if (-not [IO.Path]::GetFullPath($mcpSrc).Equals([IO.Path]::GetFullPath($mcpDstPath), [StringComparison]::OrdinalIgnoreCase)) {
+    Copy-Item -LiteralPath $mcpSrc -Destination $mcpDstPath -Force
+  }
+  Write-BridgeInstallLog "Synced $($bridgeFiles.Count) bridge files and windows-full-mcp.mjs into $appDir"
+} else {
+  Write-BridgeInstallLog "Skipped in-place legacy app\ overwrite while authenticated Bridge daemon (PID=$($preMirrorObs.Pid)) is running; immutable release $($publishedRelease.ReleaseId) is active for next launch."
 }
-Write-BridgeInstallLog "Synced $($bridgeFiles.Count) bridge files and windows-full-mcp.mjs into $appDir"
 
 $effectivePair = if ($PairCode) { $PairCode.Trim() } elseif ($env:AC_PAIR) { $env:AC_PAIR.Trim() } else { '' }
 if ($effectivePair.Length -ge 16) {
@@ -498,11 +1078,14 @@ if ($effectivePair.Length -ge 16) {
 $env:AC_PAIR = $null
 
 function New-BridgeStartupShortcut {
-  if (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs) { return }
+  if (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs $launcherDaemonArgs) { return }
+  $useLauncher = $launcherDaemonArgs -and $launcherCliEntry -and $launcherVbs -and
+    (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf) -and
+    (Test-Path -LiteralPath $launcherVbs -PathType Leaf)
   $wsh = New-Object -ComObject WScript.Shell
   $sc = $wsh.CreateShortcut($daemonShortcut)
   $sc.TargetPath = $wscriptExe
-  $sc.Arguments = $daemonArgs
+  $sc.Arguments = if ($useLauncher) { $launcherDaemonArgs } else { $daemonArgs }
   $sc.WorkingDirectory = $InstallDir
   $sc.WindowStyle = 7
   $sc.Save()
@@ -526,16 +1109,21 @@ function Invoke-BridgeStartupShortcutFallback {
 function Register-BridgeTrayShortcut {
   param([int]$LivePort)
   if ($NoTray) { return $null }
-  $trayScript = Join-Path $bridgeDst 'AgentContinueBridgeTray.ps1'
   $trayEngine = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $trayArgs = '//B //NoLogo "{0}" "{1}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{2}" -Port {3} -DataDir "{4}"' -f $hiddenLauncher,$trayEngine,$trayScript,$LivePort,$InstallDir
+  $legacyTrayScript = Join-Path $bridgeDst 'AgentContinueBridgeTray.ps1'
+  $legacyTrayArgs = '//B //NoLogo "{0}" "{1}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{2}" -Port {3} -DataDir "{4}"' -f $hiddenLauncher,$trayEngine,$legacyTrayScript,$LivePort,$InstallDir
+  $launcherTrayScript = Join-Path $launcherDir 'Launch-BridgeTray.ps1'
+  $launcherTrayArgs = '//B //NoLogo "{0}" "{1}" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{2}" -Port {3} -DataDir "{4}"' -f $launcherVbs,$trayEngine,$launcherTrayScript,$LivePort,$InstallDir
+  $useLauncherTray = (Test-Path -LiteralPath $launcherTrayScript -PathType Leaf) -and (Test-Path -LiteralPath $launcherVbs -PathType Leaf)
+  $preferredTrayArgs = if ($useLauncherTray) { $launcherTrayArgs } else { $legacyTrayArgs }
+  $alternateTrayArgs = if ($useLauncherTray) { $legacyTrayArgs } else { $launcherTrayArgs }
   if (-not $NoPersist) {
     try {
-      if (-not (Get-BridgeOwnedStartupShortcut $trayShortcut $trayArgs)) {
+      if (-not (Get-BridgeOwnedStartupShortcut $trayShortcut $preferredTrayArgs $alternateTrayArgs)) {
         $wsh = New-Object -ComObject WScript.Shell
         $sc = $wsh.CreateShortcut($trayShortcut)
         $sc.TargetPath = $wscriptExe
-        $sc.Arguments = $trayArgs
+        $sc.Arguments = $preferredTrayArgs
         $sc.WorkingDirectory = $InstallDir
         $sc.WindowStyle = 7
         $sc.Save()
@@ -543,7 +1131,7 @@ function Register-BridgeTrayShortcut {
       }
     } catch { Write-Warning ('Tray startup not changed: ' + $_.Exception.Message) }
   }
-  return $trayArgs
+  return $preferredTrayArgs
 }
 
 function Start-BridgeDaemonWithVerifiedIdentity {
@@ -564,7 +1152,8 @@ function Start-BridgeDaemonWithVerifiedIdentity {
     return @{Origin='reused'; Port=$current.Port; Data=$current.Data}
   }
   # Capture the daemon itself, not the WScript or Scheduler wrapper.
-  $launched = Start-Process -FilePath $nodeExe -ArgumentList $argLine -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru -ErrorAction Stop
+  $launchArgLine = if ($launcherArgLine -and $launcherCliEntry -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) { $launcherArgLine } else { $argLine }
+  $launched = Start-Process -FilePath $nodeExe -ArgumentList $launchArgLine -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru -ErrorAction Stop
   for ($attempt = 0; $attempt -lt 16; $attempt++) {
     if ($launched.HasExited) { break }
     $after = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port -ExpectedPid $launched.Id
@@ -595,7 +1184,8 @@ if (-not $NoPersist) {
     Assert-BridgeStartupShortcutPresent -AllowDisabledTask
     Write-BridgeInstallLog 'Reusing the verified current-user Startup shortcut. Any matching disabled task was left untouched.'
   } elseif (-not $isAdmin) {
-    $action = New-ScheduledTaskAction -Execute $psRunner -Argument $hiddenPsCmd -WorkingDirectory $InstallDir
+    $taskPsCmd = if ($launcherHiddenPsCmd -and $launcherCliEntry -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) { $launcherHiddenPsCmd } else { $hiddenPsCmd }
+    $action = New-ScheduledTaskAction -Execute $psRunner -Argument $taskPsCmd -WorkingDirectory $InstallDir
     $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $currentUserId))
     $principal = New-ScheduledTaskPrincipal -UserId $currentUserId -LogonType Interactive -RunLevel Limited
     try {
@@ -605,7 +1195,8 @@ if (-not $NoPersist) {
       Invoke-BridgeStartupShortcutFallback
     }
   } else {
-    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $daemonArgs -WorkingDirectory $InstallDir
+    $taskWscriptArgs = if ($launcherDaemonArgs -and $launcherCliEntry -and $launcherVbs -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf) -and (Test-Path -LiteralPath $launcherVbs -PathType Leaf)) { $launcherDaemonArgs } else { $daemonArgs }
+    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $taskWscriptArgs -WorkingDirectory $InstallDir
     $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $currentUserId), (New-ScheduledTaskTrigger -AtStartup))
     try {
       Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $triggers -Settings $settings -ErrorAction Stop | Out-Null
@@ -617,7 +1208,7 @@ if (-not $NoPersist) {
 
   if ($taskRegistered) {
     Assert-BridgeStartupTaskPresent -AllowCompanion
-    if (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs) {
+    if (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs $launcherDaemonArgs) {
       Remove-Item -LiteralPath $daemonShortcut -Force -ErrorAction Stop
     }
     Assert-BridgeStartupTaskPresent
@@ -643,7 +1234,8 @@ if (-not $NoStart) {
   # 3. Auto-run unified One-Click Setup when not browser Step 1
   if (-not $SkipOneClick -and -not $reusedDaemon) {
     try {
-      $ocArgs = @($cliEntry, 'one-click', '--port', "$actualPort", '--data-dir', $InstallDir, '--profile', $OpenAIProfile, '--skip-persistence')
+      $oneClickEntry = if ($launcherCliEntry -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) { $launcherCliEntry } else { $cliEntry }
+      $ocArgs = @($oneClickEntry, 'one-click', '--port', "$actualPort", '--data-dir', $InstallDir, '--profile', $OpenAIProfile, '--skip-persistence')
       if ($TunnelId) { $ocArgs += @('--tunnel-id', $TunnelId) }
       if ($ApiKey) { $ocArgs += @('--api-key', $ApiKey) }
       Write-Host 'Running integrated One-Click Setup, Official tunnel-client check, 26-tool MCP & Doctor...'
@@ -665,7 +1257,7 @@ if (-not $NoStart) {
   Write-Host "Operator PIN file:   $(Join-Path $InstallDir 'operator-pin.txt')"
   if (-not $NoTray -and $trayArgs) {
     $existingTray = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-      Where-Object { $_.CommandLine -match 'AgentContinueBridgeTray\.ps1' }
+      Where-Object { $_.CommandLine -match 'Launch-BridgeTray\.ps1|AgentContinueBridgeTray\.ps1' }
     if (-not $existingTray) {
       Start-Process -FilePath $wscriptExe -ArgumentList $trayArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
     }
