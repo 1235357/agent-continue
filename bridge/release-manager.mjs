@@ -89,7 +89,7 @@ export function canonicalizeDataDir(dataDir, platform = process.platform) {
       } catch { /* walk up */ }
     }
   }
-  const sep = platform === 'win32' ? '\\' : '/';
+  const sep = path.sep;
   const root = path.parse(resolved).root;
   if (resolved !== root && resolved.endsWith(sep)) {
     resolved = resolved.slice(0, -1);
@@ -228,7 +228,7 @@ export function assertPathWithinRoot(candidatePath, rootDir, platform = process.
   const realCandidate = fs.realpathSync.native(path.resolve(candidatePath));
   const normRoot = platform === 'win32' ? realRoot.toLowerCase() : realRoot;
   const normCandidate = platform === 'win32' ? realCandidate.toLowerCase() : realCandidate;
-  const sep = platform === 'win32' ? '\\' : '/';
+  const sep = path.sep;
   const prefix = normRoot.endsWith(sep) ? normRoot : normRoot + sep;
   if (normCandidate !== normRoot && !normCandidate.startsWith(prefix)) {
     throw new Error('release_path_escape');
