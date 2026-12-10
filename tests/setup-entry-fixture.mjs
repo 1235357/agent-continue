@@ -12,7 +12,7 @@ export const hash = bytes => crypto.createHash('sha256').update(bytes).digest('h
 export const assetNames = ['agent-continue-setup.zip', 'install.ps1', 'install-administrator.ps1',
   'Stage-WindowsAdministratorBundle.ps1', 'agent-continue-windows-administrator-x64.zip', 'SHA256SUMS.txt'];
 // Inert test identity only. No URL in these fixtures is fetched or evidence of publication.
-export const entryUrl = 'https://github.com/1235357/agent-continue/releases/download/' + releaseTag + '/install.ps1';
+export const entryUrl = 'https://github.com/Spartina-Technology/agent-continue/releases/download/' + releaseTag + '/install.ps1';
 export const entryBytes = Buffer.from(`$script:acReleaseTag = '${releaseTag}'\n# Inert fixture; never execute an installer.\n`);
 export const sumsBytes = Buffer.from(`${hash(entryBytes)}  install.ps1\n`);
 export const descriptor = (extra = {}) => ({ format: 'agent-continue-windows-setup-entry', version: 1,

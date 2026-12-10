@@ -1,10 +1,10 @@
 blank_issues_enabled: false
 contact_links:
   - name: Developer email - zhentongye2028@u.northwestern.edu
-    url: https://github.com/1235357/agent-continue/blob/main/.github/SUPPORT.md
+    url: https://github.com/Spartina-Technology/agent-continue/blob/main/.github/SUPPORT.md
     about: View the developer's email and support guidance. Do not send private prompts, conversation URLs, credentials, cookies, or documents.
   - name: Project source and documentation
-    url: https://github.com/1235357/agent-continue
+    url: https://github.com/Spartina-Technology/agent-continue
     about: Read the documentation and privacy policy before sharing diagnostic information.
   - name: Author's LinkedIn - Zhentong Ye
     url: https://www.linkedin.com/in/tony-zhentong-ye/

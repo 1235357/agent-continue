@@ -47,25 +47,40 @@ function readManifestSafe(manifest) {
   return null;
 }
 
-export function getDeclaredBridgeHostPattern(manifest) {
+export function getDeclaredBridgeHostPatterns(manifest) {
   const mf = readManifestSafe(manifest);
   const optionalHosts = Array.isArray(mf?.optional_host_permissions) ? mf.optional_host_permissions : [];
   const requiredHosts = Array.isArray(mf?.host_permissions) ? mf.host_permissions : [];
   const allHosts = [...optionalHosts, ...requiredHosts].map((item) => String(item || '').trim()).filter(Boolean);
   if (allHosts.includes(PORTLESS_LOOPBACK_PATTERN)) {
-    return PORTLESS_LOOPBACK_PATTERN;
-  }
-  if (allHosts.includes(DEFAULT_BRIDGE_HOST_PATTERN)) {
-    return DEFAULT_BRIDGE_HOST_PATTERN;
+    return [PORTLESS_LOOPBACK_PATTERN];
   }
   const loopbackHostPrefix = ['http:', '', `${LOOPBACK_HOST}:`].join('/');
-  const explicitLoopback = allHosts.find((item) => item.startsWith(loopbackHostPrefix));
-  return explicitLoopback || DEFAULT_BRIDGE_HOST_PATTERN;
+  const explicit = [];
+  for (const item of allHosts) {
+    if (!item.startsWith(loopbackHostPrefix)) continue;
+    const portPart = item.slice(loopbackHostPrefix.length).split('/')[0];
+    if (normalizeBridgePort(portPart) != null && !explicit.includes(item)) {
+      explicit.push(item);
+    }
+  }
+  if (explicit.length > 0) {
+    return explicit;
+  }
+  return [DEFAULT_BRIDGE_HOST_PATTERN];
+}
+
+export function getDeclaredBridgeHostPattern(manifest) {
+  const patterns = getDeclaredBridgeHostPatterns(manifest);
+  if (patterns.includes(DEFAULT_BRIDGE_HOST_PATTERN)) {
+    return DEFAULT_BRIDGE_HOST_PATTERN;
+  }
+  return patterns[0] || DEFAULT_BRIDGE_HOST_PATTERN;
 }
 
 export function getSupportedBridgePorts(manifest) {
-  const declared = getDeclaredBridgeHostPattern(manifest);
-  if (isPortlessLoopbackPattern(declared)) {
+  const patterns = getDeclaredBridgeHostPatterns(manifest);
+  if (patterns.some(isPortlessLoopbackPattern)) {
     const ports = [];
     for (let p = BRIDGE_PORT_MIN; p <= BRIDGE_PORT_MAX; p += 1) {
       ports.push(p);
@@ -73,12 +88,16 @@ export function getSupportedBridgePorts(manifest) {
     return ports;
   }
   const prefix = ['http:', '', `${LOOPBACK_HOST}:`].join('/');
-  if (declared.startsWith(prefix)) {
-    const portPart = declared.slice(prefix.length).split('/')[0];
+  const ports = [];
+  for (const pattern of patterns) {
+    if (!pattern.startsWith(prefix)) continue;
+    const portPart = pattern.slice(prefix.length).split('/')[0];
     const parsed = normalizeBridgePort(portPart);
-    if (parsed != null) return [parsed];
+    if (parsed != null && !ports.includes(parsed)) {
+      ports.push(parsed);
+    }
   }
-  return [DEFAULT_BRIDGE_PORT];
+  return ports.length > 0 ? ports : [DEFAULT_BRIDGE_PORT];
 }
 
 function isAgentContinueHelloPayload(data, expectedPort) {

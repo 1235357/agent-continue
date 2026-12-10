@@ -1,6 +1,6 @@
 # Agent Continue Development Setup & Colleague Onboarding
 
-This guide lets any contributor clone [agent-continue](https://github.com/1235357/agent-continue), set up a reproducible Windows / macOS / Linux development environment in minutes, load the unpacked Chrome/Edge MV3 extension, run fast verification suites, and ship GitHub / Chrome Web Store releases safely.
+This guide lets any contributor clone [agent-continue](https://github.com/Spartina-Technology/agent-continue), set up a reproducible Windows / macOS / Linux development environment in minutes, load the unpacked Chrome/Edge MV3 extension, run fast verification suites, and ship GitHub / Chrome Web Store releases safely.
 
 ## Prerequisites
 

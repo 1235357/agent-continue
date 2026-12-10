@@ -2,7 +2,7 @@
 .SYNOPSIS
   Zero-Git One-Line Bootstrapper for Agent Continue Windows Bridge.
 .EXAMPLE
-  powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;irm https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1|iex}catch{''+$_|tee ~\ac.log;pause}"
+  powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;irm https://github.com/Spartina-Technology/agent-continue/releases/latest/download/install-bridge.ps1|iex}catch{''+$_|tee ~\ac.log;pause}"
 #>
 & {
   param(

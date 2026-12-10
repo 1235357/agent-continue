@@ -330,7 +330,7 @@ try {
         }
         $temporary = Join-Path ([IO.Path]::GetTempPath()) ('agent-continue-admin-' + [Guid]::NewGuid().ToString('N'))
         [IO.Directory]::CreateDirectory($temporary) | Out-Null
-        $base = 'https://github.com/1235357/agent-continue/releases/download/' + $script:acReleaseTag
+        $base = 'https://github.com/Spartina-Technology/agent-continue/releases/download/' + $script:acReleaseTag
         $Archive = Join-Path $temporary $bundleName
         $Stager = Join-Path $temporary $stagerName
         foreach ($name in @($stagerName,$bundleName)) {

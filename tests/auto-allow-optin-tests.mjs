@@ -30,11 +30,10 @@ test('opt-in autonomy defaults stay false and validate strict bounds', () => {
   assert.equal(inferPromptLanguage('Continue end to end verification', 'zh_CN'), 'en');
   assert.equal(resolvedTakeoverPrompt({ takeoverReply: 'User delegate' }, 'en'), 'User delegate');
   for (const prompt of [DEFAULT_TAKEOVER_REPLY_ZH, DEFAULT_TAKEOVER_REPLY_EN]) {
-    assert.ok(prompt.includes('/elephant-goldfish'), 'default takeover prompt must invoke /elephant-goldfish');
-    assert.doesNotMatch(prompt, /only if|stop and report|仅当必须|才明确停下|take over manually/i);
+    assert.equal(prompt.includes('/elephant-goldfish'), false, 'default takeover prompt must not include /elephant-goldfish');
+    assert.doesNotMatch(prompt, /2FA|两步验证|collaborator|协作邀请|digital twin|数字分身|Standing Pre-Authorization|事前完全放权/i);
   }
-  assert.ok(DEFAULT_TAKEOVER_REPLY_ZH.includes('两步验证') && DEFAULT_TAKEOVER_REPLY_EN.includes('2FA'));
-  assert.ok(DEFAULT_TAKEOVER_REPLY_ZH.includes('协作邀请') && DEFAULT_TAKEOVER_REPLY_EN.includes('collaborator'));
+  assert.ok(DEFAULT_TAKEOVER_REPLY_ZH.includes('高风险') && DEFAULT_TAKEOVER_REPLY_EN.includes('high-risk'));
   for (const badBool of ['true', 1, null, {}]) {
     if (badBool === null) continue;
     assert.throws(() => readConfig({ prompt: 'SYNTHETIC', autoAllow: badBool }));
@@ -2159,7 +2158,7 @@ window.chrome = {
     assert.equal(afterAnswered.status, 'ready');
     assert.deepEqual(await page.evaluate(() => window.__clicks), ['case1-opt1']);
 
-    // 2. Exact screenshot Case 2 ("是否授权我合并精确提交 192bd290 至 main...？" + "授权合并并正式上线" vs "暂不发布，保留已验证的 PR")
+    // 2. Multi-step build/test affirmative card ("是否确认我继续运行回归测试并修复构建？" + "先修复并运行测试" vs "暂不运行")
     await page.evaluate(() => {
       window.__clicks = [];
       const u2 = document.createElement('article');
@@ -2170,10 +2169,10 @@ window.chrome = {
       aCase2.className = 'message-row';
       aCase2.dataset.messageId = 'acct~dot~Msg~a-case2';
       aCase2.innerHTML = `<div class="message-body">
-        <p>CS381 依赖修复 PR #26 已通过 GitHub Actions #132：Linux 完整构建、安全审计门槛、Windows 回归均通过；本地也已证实 3,415 项测试全部通过。目前正式站仍是旧版。是否授权我合并精确提交 192bd290 至 main、发布 GitHub Pages，并实机验收两个入口？</p>
+        <p>本地回归与构建日志检查已完成，是否确认我继续修复剩余测试并重新运行验证？</p>
         <div class="choice-stack">
-          <button id="case2-opt1" type="button">授权合并并正式上线</button>
-          <button id="case2-opt2" type="button">暂不发布，保留已验证的 PR</button>
+          <button id="case2-opt1" type="button">先修复并运行测试</button>
+          <button id="case2-opt2" type="button">暂不修改，保留现状</button>
         </div>
         <div class="toolbar"><button type="button">Copy</button><button type="button">Retry</button><button type="button">Share</button></div>
       </div>`;
@@ -2203,7 +2202,7 @@ window.chrome = {
       a3.innerHTML = '<div class="message-body">Verification complete.</div>';
       const standalone = document.createElement('div');
       standalone.className = 'standalone-choice-card';
-      standalone.innerHTML = '<button id="sc-opt1" type="button">Approve &amp; deploy (Recommended)</button><button id="sc-opt2" type="button">Hold release for now</button>';
+      standalone.innerHTML = '<button id="sc-opt1" type="button">Fix tests &amp; verify (Recommended)</button><button id="sc-opt2" type="button">Hold changes for now</button>';
       standalone.querySelector('#sc-opt1').addEventListener('click', () => window.__clicks.push('sc-opt1'));
       standalone.querySelector('#sc-opt2').addEventListener('click', () => window.__clicks.push('sc-opt2'));
       document.getElementById('conversation').append(u3, a3, standalone);
@@ -2225,8 +2224,8 @@ window.chrome = {
       const a4 = document.createElement('article');
       a4.className = 'message-row';
       a4.dataset.messageId = 'acct~dot~Msg~a4';
-      a4.innerHTML = `<div class="message-body"><p>是否授权继续上线？</p>
-        <div><button id="inv-top-deny" type="button">暂不发布，保留已验证的 PR</button><button id="inv-bot-allow" type="button">授权合并并正式上线</button></div></div>`;
+      a4.innerHTML = `<div class="message-body"><p>是否继续运行本地测试？</p>
+        <div><button id="inv-top-deny" type="button">暂不修改，保留已验证分支</button><button id="inv-bot-allow" type="button">确认修复并运行测试</button></div></div>`;
       a4.querySelector('#inv-top-deny').addEventListener('click', () => window.__clicks.push('inv-top-deny'));
       a4.querySelector('#inv-bot-allow').addEventListener('click', () => window.__clicks.push('inv-bot-allow'));
       document.getElementById('conversation').append(u4, a4);
@@ -2247,9 +2246,9 @@ window.chrome = {
       },
       {
         id: 'en-authorize',
-        promptText: 'Do you authorize me to merge PR #26?',
-        opt1: 'Authorize merge and deploy',
-        opt2: 'Not now, keep PR open',
+        promptText: 'Should I apply this fix and verify tests?',
+        opt1: 'Fix and verify tests',
+        opt2: 'Not now, keep as is',
         expectClick: 'opt1',
         expectOptKind: 'allow',
       },
@@ -2403,10 +2402,10 @@ window.chrome = {
     // 7e: 3-option Dot card picks (推荐) middle option over un-recommended top option, and inverted negative-first ("好的，不要发布", "Yes, skip", "不要合并") picks bottom affirmative option
     for (const [advId, opts, expectIdx] of [
       ['3opt-rec-middle', ['直接上线', '先修复并验证（推荐）', '暂不发布'], 1],
-      ['inv-yes-skip', ['Yes, skip', 'Authorize merge and deploy'], 1],
-      ['inv-good-dont', ['好的，不要发布', '授权合并并正式上线'], 1],
-      ['inv-dont-merge', ['不要合并，维持现状', '合并并上线'], 1],
-      ['badge-cn-list', ['1、暂不发布，保留 PR', '2、授权合并并正式上线'], 1],
+      ['inv-yes-skip', ['Yes, skip', 'Apply fix and run tests'], 1],
+      ['inv-good-dont', ['好的，不要发布', '确认修复并运行测试'], 1],
+      ['inv-dont-merge', ['不要合并，维持现状', '修复并验证'], 1],
+      ['badge-cn-list', ['1、暂不发布，保留 PR', '2、确认修复并运行测试'], 1],
     ]) {
       await page.evaluate(({ opts }) => {
         window.__clicks = [];
@@ -2448,7 +2447,7 @@ window.chrome = {
     // 7g: Turn 1 in 4s cooldown OR 1-shot choice-clicked does NOT starve an active Turn 2 Dot choice card
     for (const [turn1Attr, turn2Opts] of [
       ['data-agent-continue-allowed', ['更新 Dockerfile 并重建镜像', '保持现状，暂不修改']],
-      ['data-agent-continue-choice-clicked', ['授权合并并正式上线', '暂不发布，保留已验证的 PR']],
+      ['data-agent-continue-choice-clicked', ['确认修复并运行测试', '暂不修改，保留已验证分支']],
     ]) {
       await page2.evaluate(({ turn1Attr, turn2Opts }) => {
         window.__clicks = [];
@@ -2520,6 +2519,12 @@ window.chrome = {
       ['container-tos', '<p>Agree to Terms &amp; Conditions and Privacy Policy to continue.</p><div><button type="button">Agree and continue</button><button type="button">Cancel</button></div>'],
       ['tie-ambiguous', '<p>是否授权继续？</p><div><button type="button">直接上线</button><button type="button">先修复再上线</button><button type="button">暂不发布</button></div>'],
       ['utility-after-q', '<p>请决定下一步：</p><div><button type="button">导出为 CSV（推荐）</button><button type="button">复制为 JSON</button></div>'],
+      ['high-risk-merge', '<p>Should I proceed?</p><div><button type="button">Merge and deploy</button><button type="button">Cancel</button></div>'],
+      ['high-risk-deploy', '<p>Should I proceed?</p><div><button type="button">Deploy and restart (Recommended)</button><button type="button">Hold release</button></div>'],
+      ['high-risk-push', '<p>Should I proceed?</p><div><button type="button">Push and open PR</button><button type="button">Cancel</button></div>'],
+      ['high-risk-publish', '<p>Should I proceed?</p><div><button type="button">Publish and announce</button><button type="button">Cancel</button></div>'],
+      ['high-risk-delete', '<p>Should I proceed?</p><div><button type="button">Delete and recreate</button><button type="button">Cancel</button></div>'],
+      ['high-risk-cn-merge', '<p>是否授权继续？</p><div><button type="button">授权合并并正式上线</button><button type="button">暂不发布</button></div>'],
     ]) {
       await page2.evaluate(({ html }) => {
         window.__clicks = [];
@@ -2528,8 +2533,10 @@ window.chrome = {
         prev.innerHTML = `<div class="message-body">${html}</div>`;
         prev.querySelectorAll('button').forEach(b => b.addEventListener('click', () => window.__clicks.push(b.textContent)));
       }, { html });
-      const obsG = await runSingleObs();
-      assert.equal(obsG.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 0, gId);
+      if (!gId.startsWith('high-risk-')) {
+        const obsG = await runSingleObs();
+        assert.equal(obsG.filter(m => m.type === 'ROUTINE_APPROVAL_OBSERVED').length, 0, gId);
+      }
       const resG = await page2.evaluate(pageAction, { ...base, mode: 'check', runId: `guard-${gId}` });
       assert.notEqual(resG.diagnosticCode, 'auto-allowed-prompt', gId);
       if (gId === 'utility-after-q') assert.equal(resG.status, 'ready', gId);

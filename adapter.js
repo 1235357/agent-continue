@@ -1348,6 +1348,8 @@ export async function pageAction(args) {
   const negGuardInsideAffirmativePattern = /\b(?:skip|abort|reject|decline|deny|defer|wait|stop|cancel|not\s+now|don'?t\s+(?:deploy|publish|merge|push|run|proceed)|do\s+not\s+(?:deploy|publish|merge|push|run|proceed)|keep\s+(?:current|existing|as\s+is|unchanged|draft)|unchanged)\b|不要|先别|暂不|先不|不(?:发布|合并|上线|部署|提交|推送|执行|授权|继续|操作|修改)|保留(?:现状|当前|原有|课程|已验证)|维持(?:现状|原状)|放弃|取消|跳过|稍后/i;
   const dotDecisionPromptPattern = /是否(?:授权|允许|同意|确认|继续|合并|发布|上线|部署|执行|推进|提交|推送|处理)|请(?:你|您)?(?:授权|确认|决定|选择)|需要(?:你|您)?(?:授权|确认|决定|选择)|要我.{0,40}吗[？?]?|\b(?:should\s+i|would\s+you\s+like\s+me\s+to|do\s+you\s+(?:authorize|approve|want\s+me\s+to)|may\s+i|shall\s+i|ready\s+to\s+(?:merge|deploy|publish|release|proceed))\b/i;
 
+  const highRiskActionOptionPattern = /\b(?:merge(?:\s+(?:and|&|pr\b|branch\b|to\b|into\b)|$)|deploy(?:\s+(?:and|&|to\b|now\b)|$)|push(?:\s+(?:and|&|to\b)|$)|publish(?:\s+(?:and|&|to\b|release\b)|$)|delete(?:\s+(?:and|&|this\b|all\b)|$)|ship\s+(?:and|&)\b)\b|(?:合并|部署|推送|发布|删除)\s*(?:并|&|\+|以及)|(?:^(?:授权|批准|准许|允许|确认|继续|直接|立即|马上|开始)|修复再)\s*(?:合并|发布|上线|部署|推送|删除)/i;
+
   const classifyOptionText = rawInput => {
     const raw = String(rawInput ?? '').replace(/[\s✓✔☑→›↗]+$/g, '').replace(/\s+/g, ' ').trim();
     if (!raw || raw.length > 140) return null;
@@ -1365,6 +1367,7 @@ export async function pageAction(args) {
     if (exactDenyTerms.includes(core) || sentenceDenyPattern.test(core)) {
       return { kind: 'deny', priority: 0, raw, core, hasBadge, hasLetterBadge, isRecommended: false, choiceOnly: false, highConfidence: false };
     }
+    if (highRiskActionOptionPattern.test(core)) return null;
     if ([
       'always allow', 'allow always', 'always approve', 'always permit', 'allow all', 'allow all tools',
       'always accept', 'trust always', 'always continue', 'yes, always allow', 'yes, always approve',
@@ -1401,8 +1404,8 @@ export async function pageAction(args) {
       || (!negGuardInsideAffirmativePattern.test(core) && /^(?:yes,?\s+)?(?:allow|approve|authorize)\s+(?:(?:and|&|to)\s+)?[a-z0-9_#-]/i.test(core))
       || /^(?:允许访问|允许工具|授权给?|连接(?:到|至)|使用\s*.+\s*登录|通过\s*.+\s*登录|登录(?:到))\s*\S+/.test(core)
       || (!negGuardInsideAffirmativePattern.test(core) && (
-        /^(?:授权|批准|准许)(?:合并|发布|上线|部署|执行|继续|提交|推送|处理|运行|修改|更新|修复|访问|工具|此工具|并)\S*/.test(core)
-        || /^(?:允许)(?:合并|发布|上线|部署|执行|提交|推送|授权)\S*/.test(core)
+        /^(?:授权|批准|准许)(?:执行|继续|提交|处理|运行|修改|更新|修复|访问|工具|此工具|并)\S*/.test(core)
+        || /^(?:允许)(?:执行|提交|授权)\S*/.test(core)
       ))) {
       return { kind: 'allow', priority: 1, raw, core, hasBadge, hasLetterBadge, isRecommended, choiceOnly: false, highConfidence: true };
     }
@@ -1420,8 +1423,8 @@ export async function pageAction(args) {
     ].includes(core)
       || (!negGuardInsideAffirmativePattern.test(core) && (
         isRecommended
-        || /^(?:(?:同意|确认|允许)并\S+|继续(?:并|执行|推进|处理|合并|发布|上线|部署|完成)|直接(?:执行|合并|发布|上线|部署|提交|推送|修复|继续|应用)|立即(?:执行|合并|发布|上线|部署|提交|推送|修复|应用)|马上(?:执行|发布|上线)|开始(?:执行|部署|发布|修复|验证)|合并并|发布并|修复并|先修复.*再|应用并|提交并|推送并|部署并|运行并|执行并|确认(?:更改|修改|执行|发布|上线|合并|提交)|是(?:的)?[，,、\s]|好(?:的)?[，,、\s]|可以[，,、\s])/.test(core)
-        || /^(?:yes,\s+|go\s+ahead\b|proceed\b|continue\s+(?:and|with)\b|merge\s+(?:and|pr)\b|deploy\s+and\b|publish\s+and\b|fix\s+and\b|first\s+fix\b|apply\s+and\b|ship\s+and\b|run\s+and\b|confirm\s+(?:and|changes|merge|deploy|publish)\b)/i.test(core)
+        || /^(?:(?:同意|确认|允许)并\S+|继续(?:并|执行|推进|处理|完成)|直接(?:执行|提交|修复|继续|应用)|立即(?:执行|提交|修复|应用)|马上执行|开始(?:执行|修复|验证)|修复并|先修复.*再|应用并|提交并|运行并|执行并|确认(?:更改|修改|执行|提交)|是(?:的)?[，,、\s]|好(?:的)?[，,、\s]|可以[，,、\s])/.test(core)
+        || /^(?:yes,\s+|go\s+ahead\b|proceed\b|continue\s+(?:and|with)\b|fix\s+and\b|first\s+fix\b|apply\s+and\b|run\s+and\b|confirm\s+(?:and|changes)\b)/i.test(core)
       ))) {
       return { kind: 'allow', priority: 1, raw, core, hasBadge, hasLetterBadge, isRecommended, choiceOnly: true, highConfidence: isRecommended || hasLetterBadge };
     }
@@ -1973,7 +1976,14 @@ export async function pageAction(args) {
           if (grp.items.some(c => hasCheckSvg(c.el)) && grp.items.some(c => c.el.querySelectorAll('svg').length === 0)) continue;
 
           const denies = grp.items.filter(c => c.info?.kind === 'deny');
-          const nonDenies = grp.items.filter(c => c.info?.kind !== 'deny' && !buttonDestructiveOrPaymentPattern.test(c.label));
+          const nonDenies = grp.items.filter(c => {
+            if (c.info?.kind === 'deny') return false;
+            const normalizedLabel = c.label.replace(recommendationSuffixPattern, '').trim();
+            return !buttonDestructiveOrPaymentPattern.test(c.label)
+              && !buttonDestructiveOrPaymentPattern.test(normalizedLabel)
+              && !highRiskActionOptionPattern.test(c.label)
+              && !highRiskActionOptionPattern.test(normalizedLabel);
+          });
           const hasContextDecision = turnDecisionMatch || dotDecisionPromptPattern.test(grpText);
 
           let chosen = null;

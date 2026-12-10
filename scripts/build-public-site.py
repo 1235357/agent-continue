@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REPOSITORY = "https://github.com/1235357/agent-continue"
+REPOSITORY = "https://github.com/Spartina-Technology/agent-continue"
 PORTFOLIO = "https://1235357.github.io/"
 PORTFOLIO_SHOWCASE = "https://1235357.github.io/agent-continue.html"
 EMAIL = "zhentongye2028@u.northwestern.edu"
@@ -16,7 +16,7 @@ PAGE_NAMES = {"index.html", "privacy.html"}
 STYLE = """
 :root {
   color-scheme: light dark;
-  --grey-1: #f4f6fb;
+  --grey-1: #f7f8fa;
   --paper: #ffffff;
   --paper-2: #eef2fa;
   --ink: #0f172a;
@@ -24,11 +24,11 @@ STYLE = """
   --secondary: #475569;
   --line: #c7d2e6;
   --line-subtle: #dce3f0;
-  --accent: #002FA7;
+  --accent: #1d4ed8;
   --accent-soft: #e0e7ff;
-  --ok: #059669;
+  --ok: #047857;
   --ok-soft: #ecfdf5;
-  --coral: #FF6B35;
+  --coral: #c2410c;
 }
 * { box-sizing: border-box; }
 body {
@@ -53,8 +53,8 @@ main::before {
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
-  height: 4px;
-  background: linear-gradient(90deg, #002FA7 0%, #10b981 55%, #FF6B35 100%);
+  height: 3px;
+  background: linear-gradient(90deg, #1d4ed8 0%, #4f46e5 52%, #059669 100%);
 }
 nav {
   border-bottom: 1px solid var(--line-subtle);
@@ -76,6 +76,7 @@ nav {
 .brand-svg { width: 28px; height: 28px; display: block; flex: none; }
 .eyebrow {
   display: inline-block;
+  max-width: 100%;
   margin-top: 1.25rem;
   padding: 0.2rem 0.65rem;
   border-radius: 6px;
@@ -84,6 +85,7 @@ nav {
   font: 600 0.75rem/1.4 ui-monospace, Consolas, monospace;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  white-space: nowrap;
   color: var(--accent);
 }
 h1 { font-size: 2rem; line-height: 1.2; margin: 0.75rem 0 0.5rem; letter-spacing: -0.02em; color: var(--ink); }
@@ -116,34 +118,36 @@ li { margin: 0.5rem 0; color: var(--body); }
 @media (prefers-color-scheme: dark) {
   :root {
     --grey-1: #0b1020;
-    --paper: #12192e;
-    --paper-2: #18223d;
+    --paper: #131a2e;
+    --paper-2: #19223c;
     --ink: #f1f5f9;
     --body: #e2e8f0;
     --secondary: #94a3b8;
     --line: #33446e;
     --line-subtle: #233052;
-    --accent: #60a5fa;
-    --accent-soft: rgba(59, 130, 246, 0.20);
+    --accent: #93c5fd;
+    --accent-soft: rgba(79, 70, 229, 0.24);
     --ok: #34d399;
     --ok-soft: rgba(16, 185, 129, 0.16);
+    --coral: #fdba74;
   }
   main { box-shadow: 0 6px 24px rgba(2, 6, 23, 0.45); }
 }
 @media (max-width: 640px) {
   main { margin: 0.75rem; padding: 1.5rem 1.15rem 2rem; }
+  .eyebrow { font-size: 0.68rem; letter-spacing: 0.04em; padding: 0.18rem 0.5rem; }
 }
 """
 
 BRAND_MARK_SVG = (
     '<svg class="brand-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">'
     '<defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">'
-    '<stop offset="0%" stop-color="#002FA7"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs>'
+    '<stop offset="0%" stop-color="#1d4ed8"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs>'
     '<rect x="2" y="2" width="32" height="32" rx="8" fill="url(#ac-mark-g)"/>'
     '<path d="M9.5 18a8.5 8.5 0 0 1 13.7-6.7" stroke="#34D399" stroke-width="2.4" stroke-linecap="round"/>'
     '<path d="M26.5 18a8.5 8.5 0 0 1-13.7 6.7" stroke="#A5B4FC" stroke-width="2.4" stroke-linecap="round"/>'
     '<path d="M14.5 13l5 5-5 5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
-    '<circle cx="24.5" cy="11.5" r="2.6" fill="#FF6B35" stroke="#ffffff" stroke-width="1.2"/>'
+    '<circle cx="24.5" cy="11.5" r="2.6" fill="#c2410c" stroke="#ffffff" stroke-width="1.2"/>'
     '</svg>'
 )
 
@@ -154,6 +158,7 @@ def render_page(title: str, content: str) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>{escape(title)}</title>
@@ -170,9 +175,9 @@ def render_page(title: str, content: str) -> str:
 
 
 def render_index() -> str:
-    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE EXTENSION &amp; WINDOWS BRIDGE</span>
+    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE BRIDGE · V5.6.0</span>
 <h1>Agent Continue</h1>
-<p>Autonomous background prompt scheduler for ChatGPT, Your Dot, Gemini, and Claude, paired with an optional OS-persistent Windows + OpenSSH MCP bridge.</p>
+<p>Autonomous background prompt scheduler for ChatGPT, Your Dot, Gemini, and Claude, paired with an optional OS-persistent 26-tool Windows + OpenSSH MCP bridge.</p>
 <div class="card">
 <h2>Developer, Showcase &amp; Support</h2>
 <p>Developer: Zhentong Ye</p>

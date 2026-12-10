@@ -1290,16 +1290,14 @@ Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Archive/Microsoft
             self.assert_guided_probe_observation(report, marker)
             self.assertEqual(len(calls), 2)
 
-    def test_release_workflow_carries_matching_setup_assets(self):
+    def test_release_workflow_carries_matching_release_assets(self):
         workflow = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        self.assertIn("scripts/build-setup-release.py --output dist/native-setup", workflow)
-        self.assertIn('npm_config_pack_destination="$PWD/dist/npm-cli" npm pack', workflow)
-        self.assertNotIn('gh release upload', workflow)
-        for section in [workflow.split('gh release create', 1)[1]]:
-            for name in ["agent-continue-setup.zip", "install.ps1", "SHA256SUMS.txt"]:
-                self.assertIn("dist/native-setup/" + name, section)
-            self.assertIn("dist/npm-cli/*.tgz", section)
-            self.assertIn("dist/npm-cli/NPM-SHA256SUMS.txt", section)
+        for flag in ("--dev-unpacked", "--cws-pure", "--firefox", "--windows-bridge"):
+            self.assertIn(f"scripts/package.py {flag}", workflow)
+        self.assertNotIn("gh release upload", workflow)
+        for section in [workflow.split("gh release create", 1)[1]]:
+            for name in ('"$archive"', '"$cws_pure"', '"$firefox"', '"$bridge_zip"', '"$bridge_installer"', '"$sums"'):
+                self.assertIn(name, section)
 
     def test_extracted_release(self):
         with tempfile.TemporaryDirectory(prefix="ac-release-test-") as temporary:

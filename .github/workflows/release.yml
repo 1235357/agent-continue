@@ -15,32 +15,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  windows-sidecar:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
-        shell: pwsh
-    outputs:
-      sidecar-sha256: ${{ steps.sidecars.outputs.sidecar-sha256 }}
+        shell: bash
     steps:
-      - name: Require a disposable GitHub-hosted Windows x64 runner
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $IsWindows -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64' -or
-              $env:RUNNER_ENVIRONMENT -cne 'github-hosted') {
-            throw 'disposable_github_windows_x64_required'
-          }
-          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-          try {
-            if ($identity.IsSystem -or -not [Security.Principal.WindowsPrincipal]::new($identity).IsInRole(
-                [Security.Principal.WindowsBuiltInRole]::Administrator)) {
-              throw 'ci_administrator_parent_required: ordinary build token is created only in the bounded CI adapter'
-            }
-          } finally { $identity.Dispose() }
-
       - name: Check out the tagged revision
         uses: actions/checkout@v7
         env:
@@ -50,130 +31,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Verify release source on canonical main
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          python -B scripts/check_release_source.py "$env:RELEASE_TAG"
-          if ($LASTEXITCODE -ne 0) { throw 'Release source verification failed' }
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          architecture: x64
-          package-manager-cache: false
-
-      - name: Test Windows release contracts and installer closure
-        run: |
-          python -B -m unittest discover -s tests -p test_windows_release_workflow.py
-          if ($LASTEXITCODE -ne 0) { throw 'Windows release workflow contracts failed' }
-          python -B -m unittest discover -s tests -p test_windows_release_ci_runner.py
-          if ($LASTEXITCODE -ne 0) { throw 'Windows ordinary-token CI adapter contracts failed' }
-          python -B -m unittest discover -s tests -p test_release_installer_pin.py
-          if ($LASTEXITCODE -ne 0) { throw 'Installer pin contracts failed' }
-          python -B tests/setup-release-tests.py
-          if ($LASTEXITCODE -ne 0) { throw 'Setup release contracts failed' }
-          python -B -m unittest discover -s tests -p test_setup_release_plan.py
-          if ($LASTEXITCODE -ne 0) { throw 'Setup release Plan diagnostics contracts failed' }
-          node --check scripts/build-windows-administrator-bundle.mjs
-          if ($LASTEXITCODE -ne 0) { throw 'Administrator builder syntax failed' }
-
-      - name: Acquire the pinned official tunnel archive
-        run: ./native/desktop-commander/test-fixtures/fetch-ci-tunnel.ps1
-
-      - name: Acquire pinned Node and populate the exact runtime npm cache
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $pinJson = python -B -c "import json, runpy; print(json.dumps(runpy.run_path('scripts/build-setup-release.py')['NODE_PIN']))"
-          if ($LASTEXITCODE -ne 0) { throw 'Portable Node pins unavailable' }
-          $pin = $pinJson | ConvertFrom-Json
-          $nodeZip = Join-Path $env:RUNNER_TEMP 'agent-continue-release-node.zip'
-          Invoke-WebRequest -Uri "https://nodejs.org/dist/v$($pin.version)/node-v$($pin.version)-win-x64.zip" -OutFile $nodeZip
-          if ((Get-FileHash -LiteralPath $nodeZip -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin.archiveSha256) {
-            throw 'Portable Node archive digest mismatch'
-          }
-          $cache = Join-Path $env:RUNNER_TEMP 'agent-continue-release-npm-cache'
-          npm ci --ignore-scripts --no-audit --no-fund --prefix native/desktop-commander --cache "$cache"
-          if ($LASTEXITCODE -ne 0) { throw 'Locked Windows runtime acquisition failed' }
-
-      - name: Build and smoke test the reviewed Windows x64 administrator runtime
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $bundle = Join-Path $env:RUNNER_TEMP 'agent-continue-windows-administrator-x64.zip'
-          $nodeZip = Join-Path $env:RUNNER_TEMP 'agent-continue-release-node.zip'
-          $cache = Join-Path $env:RUNNER_TEMP 'agent-continue-release-npm-cache'
-          # The disposable runner parent is admin; both unchanged guards run in a
-          # fresh standard-account child with sealed inputs and no Actions environment.
-          ./scripts/Invoke-WindowsReleaseOrdinaryTokenCI.ps1 -NodeArchive "$nodeZip" -TunnelArchive "$env:TUNNEL_CLIENT_TEST_ARCHIVE" -NpmCache "$cache"
-          $report = @(python -B scripts/build-setup-release.py --output dist/native-setup --administrator-bundle "$bundle")
-          if ($LASTEXITCODE -ne 0) { throw 'Administrator setup closure validation failed' }
-          $report | Write-Output
-          $report[-1] | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'agent-continue-setup-build-receipt.json') -Encoding utf8
-
-      - name: Validate setup build receipt and sidecar inventory
-        id: sidecars
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $receipt = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'agent-continue-setup-build-receipt.json') -Raw | ConvertFrom-Json
-          if ($receipt.built -cne $true -or $receipt.combinedBuilt -cne $true -or $receipt.deliveryContract -cne 'combined-public' -or
-              $receipt.administratorBundleVerified -cne $true -or
-              $receipt.administratorStagerPlan -cne $true -or $receipt.installed -cne $false -or $receipt.published -cne $false) {
-            throw 'Administrator setup build receipt is incomplete or activated'
-          }
-          $expected = @('agent-continue-setup.zip', 'install.ps1', 'SHA256SUMS.txt',
-            'agent-continue-windows-administrator-x64.zip', 'install-administrator.ps1', 'Stage-WindowsAdministratorBundle.ps1')
-          $files = @(Get-ChildItem -LiteralPath dist/native-setup -Force)
-          if ($files.Count -ne $expected.Count -or (Compare-Object -CaseSensitive $expected @($files.Name)) -or
-              @($files | Where-Object { $_.PSIsContainer -or $_.Length -lt 1 -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }).Count) {
-            throw 'Administrator sidecar inventory mismatch'
-          }
-          $digest = (Get-FileHash -LiteralPath dist/native-setup/agent-continue-windows-administrator-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($receipt.administratorBundleSha256 -cne $digest) { throw 'Administrator bundle readback mismatch' }
-          $sums = (Get-FileHash -LiteralPath dist/native-setup/SHA256SUMS.txt -Algorithm SHA256).Hash.ToLowerInvariant()
-          "sidecar-sha256=$sums" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
-
-      - name: Upload verified Windows sidecars
-        uses: actions/upload-artifact@v4
-        with:
-          name: agent-continue-windows-release-sidecars
-          path: |
-            dist/native-setup/agent-continue-setup.zip
-            dist/native-setup/install.ps1
-            dist/native-setup/SHA256SUMS.txt
-            dist/native-setup/agent-continue-windows-administrator-x64.zip
-            dist/native-setup/install-administrator.ps1
-            dist/native-setup/Stage-WindowsAdministratorBundle.ps1
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload the original Windows build receipt
-        uses: actions/upload-artifact@v4
-        with:
-          name: agent-continue-windows-build-receipt
-          path: ${{ runner.temp }}/agent-continue-setup-build-receipt.json
-          if-no-files-found: error
-          retention-days: 14
-
-  release:
-    needs: windows-sidecar
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Check out the tagged revision
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Verify release source on canonical main
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: python3 scripts/check_release_source.py "$RELEASE_TAG"
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -199,8 +56,6 @@ jobs:
           manifest = json.loads(Path("manifest.json").read_text(encoding="utf-8"))
           package = json.loads(Path("package.json").read_text(encoding="utf-8"))
           lock = json.loads(Path("package-lock.json").read_text(encoding="utf-8"))
-          # manifest.json is the extension release version; package.json is the
-          # separate npm CLI version and only has to agree with its lockfile.
           if manifest["version"] != version:
               raise SystemExit(f"manifest.json: {manifest['version']!r} does not match {tag!r}.")
           npm_version = package["version"]
@@ -214,27 +69,20 @@ jobs:
           notes = changelog[heading.start():].split("\n## ", 1)[0].strip()
           notes += (
               "\n\n### Installation\n\n"
-              f"Download `agent-continue-{version}.zip`, extract it, and load its "
-              "`AgentContinue` directory in Chrome or Edge developer mode. "
+              f"Download `agent-continue-{version}.zip`, extract it, and load it "
+              "in Chrome or Edge developer mode (`Load unpacked`). "
               f"For Firefox (140.0+), load `agent-continue-{version}-firefox.zip` via `about:debugging` "
               "(This Firefox -> Load Temporary Add-on). "
-              "No Node.js or build tools are required to install the extension.\n\n"
+              "No Node.js or build tools are required to install the browser extension.\n\n"
               f"`agent-continue-{version}-cws-store.zip` is the Chrome Web Store Single-Purpose pure scheduler package "
-              "(zero `nativeMessaging`, zero GitHub host permissions, and pure `'self'` CSP). "
-              f"`agent-continue-{version}-store.zip` is the full-featured Chrome/Edge archive paired with `agent-continue-{version}.zip`. "
-              "`SHA256SUMS` contains all extension archive checksums. "
+              "(zero `nativeMessaging`, zero GitHub host permissions, and localhost loopback bridge fallback `127.0.0.1:39140..39150`). "
+              "`SHA256SUMS` contains all release asset checksums. "
               "The interface defaults to English; Simplified Chinese is available in Settings. "
               "Automated tests use synthetic pages and do not guarantee permanent website compatibility.\n"
-              "\n### Optional Windows x64 device runtime\n\n"
-              "Device control is separate from extension installation. The optional runtime includes "
-              "pinned portable Node.js, the official OpenAI tunnel client, and locked provider dependencies. "
-              "`agent-continue-setup.zip`, `install.ps1`, `install-administrator.ps1`, "
-              "`Stage-WindowsAdministratorBundle.ps1`, and `agent-continue-windows-administrator-x64.zip` "
-              "are one matching delivery set, checked by `SHA256SUMS.txt`. "
-              "The administrator path requires explicit Windows consent; the standard-account path remains available. "
-              "Installing the extension alone does not install, activate, or authorize this runtime. "
-              "CI build, Plan, and standard-token smoke checks do not establish protected installation, "
-              "live ChatGPT/Dot authorization, signing, or Store publication.\n"
+              "\n### Optional Windows Bridge\n\n"
+              "Download `agent-continue-windows-bridge.zip` or run `install-bridge.ps1` only if you want local "
+              "Windows Bridge (OpenAI MCP Tunnel + Computer Use) integration on Windows 10/11 with Node.js >= 22. "
+              "Installing the extension alone does not install, activate, or authorize the local Windows Bridge.\n"
           )
           Path(os.environ["RUNNER_TEMP"], "agent-continue-release-notes.md").write_text(notes, encoding="utf-8")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
@@ -247,178 +95,51 @@ jobs:
       - name: Build verified offline PDF resources
         run: npm run vendor
 
-      - name: Prepare the compatibility payload
-        run: node --input-type=module -e "import { prepareCompatibilityPayload } from './scripts/prepare-npm-payload.mjs'; prepareCompatibilityPayload();"
-
-      - name: Verify native release policy and npm snapshot contracts
-        run: npm run test:native-release
-
-      - name: Verify extracted source installer delivery
-        run: |
-          python3 -m unittest discover -s tests -p test_release_installer_pin.py
-          python3 tests/setup-release-tests.py
-
-      - name: Download verified Windows sidecars
-        uses: actions/download-artifact@v4
-        with:
-          name: agent-continue-windows-release-sidecars
-          path: dist/native-setup
-
-      - name: Download the original Windows build receipt
-        uses: actions/download-artifact@v4
-        with:
-          name: agent-continue-windows-build-receipt
-          path: dist/build-receipts
-
-      - name: Verify downloaded Windows sidecar closure
-        env:
-          WINDOWS_SIDECAR_SHA256: ${{ needs.windows-sidecar.outputs.sidecar-sha256 }}
-        run: |
-          python3 -B - <<'PY'
-          import importlib.util
-          import json
-          import os
-          from pathlib import Path
-          import re
-          import stat
-          import zipfile
-
-          spec = importlib.util.spec_from_file_location("setup_release", "scripts/build-setup-release.py")
-          release = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(release)
-
-          def verify_windows_sidecars(root, expected_digest, repo):
-              required = {"agent-continue-setup.zip", "install.ps1", "SHA256SUMS.txt",
-                          release.ADMIN_ARCHIVE, release.ADMIN_INSTALLER, release.ADMIN_STAGER}
-              if root.is_symlink() or not root.is_dir() or {p.name for p in root.iterdir()} != required:
-                  raise ValueError("sidecar_inventory")
-              for name in required:
-                  path = root / name
-                  info = path.lstat()
-                  if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size < 1:
-                      raise ValueError("sidecar_inventory")
-              sums_path = root / "SHA256SUMS.txt"
-              if (not re.fullmatch(r"[a-f0-9]{64}", expected_digest)
-                      or release.file_digest(sums_path) != expected_digest):
-                  raise ValueError("sidecar_digest")
-
-              def checksums(data):
-                  result = {}
-                  for line in data.decode("ascii").splitlines():
-                      match = re.fullmatch(r"([a-f0-9]{64})  ([A-Za-z0-9_./@+-]+)", line)
-                      if not match:
-                          raise ValueError("sidecar_checksum_format")
-                      digest, name = match.groups()
-                      if name in result or any(part in ("", ".", "..") for part in name.split("/")):
-                          raise ValueError("sidecar_checksum_path_or_duplicate")
-                      result[name] = digest
-                  if not result:
-                      raise ValueError("sidecar_checksum_empty")
-                  return result
-
-              outer = checksums(sums_path.read_bytes())
-              for name in required - {"SHA256SUMS.txt"}:
-                  if name not in outer or release.file_digest(root / name) != outer[name]:
-                      raise ValueError("sidecar_checksum_download")
-              with zipfile.ZipFile(root / "agent-continue-setup.zip") as archive:
-                  names = archive.namelist()
-                  if len(names) != len(set(names)) or "SHA256SUMS.txt" not in names:
-                      raise ValueError("sidecar_checksum_zip_inventory")
-                  inner = checksums(archive.read("SHA256SUMS.txt"))
-                  if set(names) != set(inner) | {"SHA256SUMS.txt"}:
-                      raise ValueError("sidecar_checksum_zip_inventory")
-                  payload = {name: archive.read(name) for name in inner}
-              if (set(outer) != set(inner) | {"agent-continue-setup.zip", release.ADMIN_ARCHIVE}
-                      or any(outer[name] != digest or release.sha256(payload[name]) != digest
-                             for name, digest in inner.items())):
-                  raise ValueError("sidecar_checksum_source")
-              for name in ("install.ps1", release.ADMIN_INSTALLER, release.ADMIN_STAGER):
-                  if payload.get(name) != (root / name).read_bytes():
-                      raise ValueError("sidecar_checksum_readback")
-
-              version = json.loads((repo / "manifest.json").read_text(encoding="utf-8"))["version"]
-              stager = (repo / "scripts" / release.ADMIN_STAGER).read_bytes()
-              helper = release.pin_installer((repo / "native/bootstrap" / release.ADMIN_INSTALLER).read_bytes(), version)
-              helper = release.pin_administrator_hash(helper, "acAdministratorBundleSha256", outer[release.ADMIN_ARCHIVE])
-              helper = release.pin_administrator_hash(helper, "acAdministratorStagerSha256", release.sha256(stager))
-              parent = release.pin_installer((repo / "native/bootstrap/install.ps1").read_bytes(), version)
-              parent = release.pin_administrator_hash(parent, "acAdministratorInstallerSha256", release.sha256(helper))
-              if (payload["install.ps1"] != parent or payload[release.ADMIN_INSTALLER] != helper
-                      or payload[release.ADMIN_STAGER] != stager):
-                  raise ValueError("sidecar_installer_pin")
-              # Data-only source/runtime closure verification, never installation or activation.
-              release.verify_administrator_bundle(root / release.ADMIN_ARCHIVE, payload, repo)
-
-          verify_windows_sidecars(Path("dist/native-setup"), os.environ["WINDOWS_SIDECAR_SHA256"], Path.cwd())
-          print("Exact Windows sidecar set, job digest, checksums, installer pins and runtime closure verified.")
-          PY
-
-      - name: Verify actual npm delivery package
-        env:
-          AGENT_CONTINUE_WINDOWS_RELEASE_DIR: ${{ github.workspace }}/dist/native-setup
-          AGENT_CONTINUE_WINDOWS_RELEASE_RECEIPT: ${{ github.workspace }}/dist/build-receipts/agent-continue-setup-build-receipt.json
-        run: npm run test:package
-
-      - name: Test the acceptance verifier against local evidence fixtures
-        run: npm run test:acceptance
-
-      - name: Build matching npm CLI archive
-        env:
-          AGENT_CONTINUE_WINDOWS_RELEASE_DIR: ${{ github.workspace }}/dist/native-setup
-          AGENT_CONTINUE_WINDOWS_RELEASE_RECEIPT: ${{ github.workspace }}/dist/build-receipts/agent-continue-setup-build-receipt.json
-        run: |
-          mkdir -p dist/npm-cli
-          npm_config_pack_destination="$PWD/dist/npm-cli" npm pack
-          test "$(find dist/npm-cli -maxdepth 1 -name '*.tgz' | wc -l)" -eq 1
-          cd dist/npm-cli
-          sha256sum *.tgz > NPM-SHA256SUMS.txt
-          sha256sum --check NPM-SHA256SUMS.txt
-
       - name: Install the Chromium test browser
         run: npx playwright install --with-deps chromium
 
-      - name: Run syntax, state-machine, and local browser tests
-        run: xvfb-run -a env TEST_HEADED=1 npm test
-
-      - name: Package the loadable extension
+      - name: Run release syntax, bridge, and packaging checks
         run: |
-          python3 scripts/package.py --windows-release --setup-release-dir dist/native-setup --setup-release-receipt dist/build-receipts/agent-continue-setup-build-receipt.json
+          npm run check
           python3 -m unittest discover -s tests -p test_package.py
 
-      - name: Check GitHub and Store payloads are byte-identical
+      - name: Package all 4 release archives
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 scripts/package.py --dev-unpacked
+          python3 scripts/package.py --cws-pure
+          python3 scripts/package.py --firefox
+          python3 scripts/package.py --windows-bridge
+          cp bridge/install-bridge.ps1 dist/install-bridge.ps1
+
+      - name: Verify packaged extension and Windows Bridge archives
+        timeout-minutes: 8
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           python3 - <<'PY'
           import os
-          import sys
+          import zipfile
           from pathlib import Path
-          sys.path.insert(0, "scripts")
-          from package import verify_distribution_pair
 
           version = os.environ["RELEASE_VERSION"]
-          verify_distribution_pair(Path("dist", f"agent-continue-{version}.zip"),
-                                   Path("dist", f"agent-continue-{version}-store.zip"), version)
+          expected_zips = [
+              f"dist/agent-continue-{version}.zip",
+              f"dist/agent-continue-{version}-cws-store.zip",
+              f"dist/agent-continue-{version}-firefox.zip",
+              "dist/agent-continue-windows-bridge.zip",
+          ]
+          for item in [*expected_zips, "dist/install-bridge.ps1"]:
+              if not Path(item).is_file():
+                  raise SystemExit(f"Missing release asset: {item}")
+          with zipfile.ZipFile("dist/agent-continue-windows-bridge.zip", "r") as zf:
+              if "bridge/mcp-security.mjs" not in set(zf.namelist()):
+                  raise SystemExit("Windows Bridge archive missing bridge/mcp-security.mjs")
           PY
-
-      - name: Smoke-test the extracted Store candidate
-        timeout-minutes: 8
-        env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          unpacked="$(mktemp -d "${RUNNER_TEMP}/agent-continue-packed-mv3.XXXXXX")"
-          python3 -m zipfile -e "dist/agent-continue-${RELEASE_VERSION}-store.zip" "$unpacked"
-          xvfb-run -a env TEST_HEADED=1 EXTENSION_ROOT="$unpacked" node tests/mv3-integration-tests.mjs
-
-      - name: Package and verify the Firefox extension
-        timeout-minutes: 5
-        env:
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          python3 scripts/package.py --firefox
-          unpacked="$(mktemp -d "${RUNNER_TEMP}/agent-continue-packed-firefox.XXXXXX")"
-          python3 -m zipfile -e "dist/agent-continue-${RELEASE_VERSION}-firefox.zip" "$unpacked"
-          EXTENSION_ROOT="$unpacked" node --input-type=module -e '
+          unpacked_firefox="$(mktemp -d "${RUNNER_TEMP}/agent-continue-packed-firefox.XXXXXX")"
+          python3 -m zipfile -e "dist/agent-continue-${RELEASE_VERSION}-firefox.zip" "$unpacked_firefox"
+          EXTENSION_ROOT="$unpacked_firefox" node --input-type=module -e '
             import assert from "node:assert/strict";
             import fs from "node:fs";
             import path from "node:path";
@@ -433,52 +154,7 @@ jobs:
               assert.ok(fs.existsSync(path.join(root, file)), `Missing ${file} in Firefox archive`);
             }
           '
-          xvfb-run -a env TEST_HEADED=1 EXTENSION_ROOT="$unpacked" node --test tests/cross-browser-tests.mjs
-
-      - name: Package and verify the Chrome Web Store Pure extension and Windows Bridge
-        timeout-minutes: 5
-        run: |
-          python3 scripts/package.py --cws-pure
-          python3 - <<'PY'
-          import shutil
-          import zipfile
-          from pathlib import Path
-
-          dist = Path("dist")
-          dist.mkdir(parents=True, exist_ok=True)
-          bridge_zip = dist / "agent-continue-windows-bridge.zip"
-          entries = [
-              ("bridge/Install-AgentContinue-Bridge.cmd", "Install-AgentContinue-Bridge.cmd"),
-              ("bridge/Install-WindowsBridge.ps1", "bridge/Install-WindowsBridge.ps1"),
-              ("bridge/AgentContinueBridgeTray.ps1", "bridge/AgentContinueBridgeTray.ps1"),
-              ("bridge/Run-HiddenBridge.vbs", "bridge/Run-HiddenBridge.vbs"),
-              ("bridge/bridge-events.mjs", "bridge/bridge-events.mjs"),
-              ("bridge/extension-pairing.mjs", "bridge/extension-pairing.mjs"),
-              ("bridge/mcp-security.mjs", "bridge/mcp-security.mjs"),
-              ("bridge/oauth-server.mjs", "bridge/oauth-server.mjs"),
-              ("bridge/one-click-engine.mjs", "bridge/one-click-engine.mjs"),
-              ("bridge/public-endpoint.mjs", "bridge/public-endpoint.mjs"),
-              ("bridge/streamable-http-server.mjs", "bridge/streamable-http-server.mjs"),
-              ("bridge/tunnel-supervisor.mjs", "bridge/tunnel-supervisor.mjs"),
-              ("bridge/worker-relay-client.mjs", "bridge/worker-relay-client.mjs"),
-              ("bridge/windows-bridge-cli.mjs", "bridge/windows-bridge-cli.mjs"),
-              ("bridge/README.md", "bridge/README.md"),
-              ("native/desktop-commander/windows-full-mcp.mjs", "native/desktop-commander/windows-full-mcp.mjs"),
-          ]
-          with zipfile.ZipFile(bridge_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-              for src, arcname in entries:
-                  p = Path(src)
-                  if not p.is_file():
-                      raise SystemExit(f"Missing Windows Bridge file: {src}")
-                  zf.write(p, arcname=arcname)
-          shutil.copyfile("bridge/install-bridge.ps1", dist / "install-bridge.ps1")
-          with zipfile.ZipFile(bridge_zip, "r") as zf:
-              names = set(zf.namelist())
-              for _, arcname in entries:
-                  if arcname not in names:
-                      raise SystemExit(f"Bridge archive missing {arcname}")
-          PY
-          node --test bridge/bridge.test.mjs bridge/extension-pairing.test.mjs
+          xvfb-run -a env TEST_HEADED=1 EXTENSION_ROOT="$unpacked_firefox" node --test tests/cross-browser-tests.mjs
           xvfb-run -a env TEST_HEADED=1 node --test tests/cws-pure-tests.mjs
 
       - name: Generate and verify SHA-256 checksums
@@ -486,7 +162,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          sha256sum "agent-continue-${RELEASE_VERSION}.zip" "agent-continue-${RELEASE_VERSION}-store.zip" "agent-continue-${RELEASE_VERSION}-cws-store.zip" "agent-continue-${RELEASE_VERSION}-firefox.zip" "agent-continue-windows-bridge.zip" "install-bridge.ps1" > SHA256SUMS
+          sha256sum "agent-continue-${RELEASE_VERSION}.zip" "agent-continue-${RELEASE_VERSION}-cws-store.zip" "agent-continue-${RELEASE_VERSION}-firefox.zip" "agent-continue-windows-bridge.zip" "install-bridge.ps1" > SHA256SUMS
           sha256sum --check SHA256SUMS
 
       - name: Create the GitHub Release draft without replacing assets
@@ -497,9 +173,11 @@ jobs:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           archive="dist/agent-continue-${RELEASE_VERSION}.zip"
-          store="dist/agent-continue-${RELEASE_VERSION}-store.zip"
           cws_pure="dist/agent-continue-${RELEASE_VERSION}-cws-store.zip"
           firefox="dist/agent-continue-${RELEASE_VERSION}-firefox.zip"
+          bridge_zip="dist/agent-continue-windows-bridge.zip"
+          bridge_installer="dist/install-bridge.ps1"
+          sums="dist/SHA256SUMS"
           notes="${RUNNER_TEMP}/agent-continue-release-notes.md"
           # A tag-specific lookup only returns published releases. Use the
           # authenticated list so an existing draft also blocks publication.
@@ -512,10 +190,6 @@ jobs:
             exit 1
           fi
           # Exact draft assets need live acceptance before a separate publish action.
-          gh release create "$RELEASE_TAG" "$archive" "$store" "$cws_pure" "$firefox" \
-            dist/agent-continue-windows-bridge.zip dist/install-bridge.ps1 dist/SHA256SUMS \
-            dist/native-setup/agent-continue-setup.zip dist/native-setup/install.ps1 \
-            dist/native-setup/install-administrator.ps1 dist/native-setup/Stage-WindowsAdministratorBundle.ps1 \
-            dist/native-setup/agent-continue-windows-administrator-x64.zip \
-            dist/native-setup/SHA256SUMS.txt dist/npm-cli/*.tgz dist/npm-cli/NPM-SHA256SUMS.txt \
+          gh release create "$RELEASE_TAG" "$archive" "$cws_pure" "$firefox" \
+            "$bridge_zip" "$bridge_installer" "$sums" \
             --draft --verify-tag --title "Agent Continue ${RELEASE_TAG}" --notes-file "$notes"

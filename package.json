@@ -1,6 +1,6 @@
 {
   "name": "agent-continue",
-  "version": "0.3.0",
+  "version": "5.6.0",
   "description": "Consent-gated CLI for Agent Continue device setup with the official OpenAI MCP tunnel",
   "license": "MIT",
   "type": "module",
@@ -49,11 +49,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/1235357/agent-continue.git"
+    "url": "git+https://github.com/Spartina-Technology/agent-continue.git"
   },
-  "homepage": "https://github.com/1235357/agent-continue#readme",
+  "homepage": "https://github.com/Spartina-Technology/agent-continue#readme",
   "bugs": {
-    "url": "https://github.com/1235357/agent-continue/issues"
+    "url": "https://github.com/Spartina-Technology/agent-continue/issues"
   },
   "scripts": {
     "prepack": "node scripts/prepare-npm-payload.mjs",

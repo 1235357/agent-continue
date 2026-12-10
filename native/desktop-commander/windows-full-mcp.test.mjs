@@ -430,9 +430,15 @@ test('Computer Use validation, live bridge-policy.json gating, and Win32 GUI/scr
   const installRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-install-space test-'));
   t.after(() => fs.rmSync(installRoot, { recursive: true, force: true }));
   const installedMcpDir = path.join(installRoot, 'app', 'native', 'desktop-commander');
+  const installedBridgeDir = path.join(installRoot, 'app', 'bridge');
   fs.mkdirSync(installedMcpDir, { recursive: true });
+  fs.mkdirSync(installedBridgeDir, { recursive: true });
   const installedMcpScript = path.join(installedMcpDir, 'windows-full-mcp.mjs');
   fs.copyFileSync(SERVER_SCRIPT, installedMcpScript);
+  fs.copyFileSync(
+    path.resolve(path.dirname(SERVER_SCRIPT), '..', '..', 'bridge', 'mcp-security.mjs'),
+    path.join(installedBridgeDir, 'mcp-security.mjs'),
+  );
   fs.writeFileSync(path.join(installRoot, 'bridge-policy.json'), JSON.stringify({ paused: true, computerUseEnabled: false }), 'utf8');
 
   let launchScript = installedMcpScript;
@@ -449,4 +455,91 @@ test('Computer Use validation, live bridge-policy.json gating, and Win32 GUI/scr
   const autoRes = (await autoMcp.waitFor(m => m.body?.id === 501, 15000)).body.result;
   assert.equal(autoRes.isError, true, 'Installed layout (including 8.3 short path) must auto-discover bridge-policy.json');
   assert.match(autoRes.structuredContent.error, /Kill Switch active/);
+  const autoAuditPath = path.join(installRoot, 'audit.jsonl');
+  assert.equal(fs.existsSync(autoAuditPath), true, 'Installed stdio layout must auto-write sibling audit.jsonl');
+  const autoAudit = fs.readFileSync(autoAuditPath, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.ok(autoAudit.some(entry => entry.outcome === 'blocked' && entry.reason === 'bridge_paused' && entry.principal === 'openai-tunnel-stdio:openai-official-tunnel'));
+});
+
+test('OpenAI Tunnel stdio enforces security guardrails, annotates tools, blocks sensitive paths/commands, and logs sanitized audit.jsonl', async t => {
+  const { createWindowsFullMcpRuntime, SERVER_VERSION } = await import('./windows-full-mcp.mjs');
+  assert.equal(SERVER_VERSION, '5.6.0');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-stdio-sec-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const policyFile = path.join(tmp, 'bridge-policy.json');
+  const auditFile = path.join(tmp, 'custom-audit.jsonl');
+
+  // Direct createWindowsFullMcpRuntime defaults enforceSecurity=false (streamable-http-server avoids double audit)
+  const runtimeNoSec = createWindowsFullMcpRuntime({ policyFilePath: policyFile, auditLogPath: auditFile });
+  const noSecEcho = await runtimeNoSec.handleJsonRpcMessage({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'echo', arguments: { message: 'direct-runtime' } },
+  });
+  assert.equal(noSecEcho.result.isError, false);
+  assert.equal(fs.existsSync(auditFile), false, 'enforceSecurity defaults to false on direct runtime');
+
+  const mcp = spawnMcpServer({
+    AC_BRIDGE_POLICY_FILE: policyFile,
+    AC_BRIDGE_AUDIT_LOG: auditFile,
+  });
+  t.after(() => mcp.close());
+
+  let nextId = 600;
+  async function rpc(method, params = {}) {
+    const id = nextId++;
+    mcp.sendNdjson({ jsonrpc: '2.0', id, method, params });
+    return (await mcp.waitFor(m => m.body?.id === id, 15000)).body.result;
+  }
+
+  // 1. tools/list & server/discover carry mcp-security annotations (readOnlyHint/destructiveHint/openWorldHint)
+  const listRes = await rpc('tools/list');
+  const readTool = listRes.tools.find(tool => tool.name === 'read_file');
+  const psTool = listRes.tools.find(tool => tool.name === 'windows_powershell');
+  assert.equal(readTool.annotations.title, 'read_file');
+  assert.equal(readTool.annotations.readOnlyHint, true);
+  assert.equal(readTool.annotations.destructiveHint, false);
+  assert.equal(psTool.annotations.openWorldHint, true);
+  assert.equal(psTool.annotations.destructiveHint, true);
+  const discRes = await rpc('server/discover', {});
+  assert.equal(discRes.serverInfo.version, '5.6.0');
+  assert.equal(discRes.tools.find(tool => tool.name === 'windows_powershell').annotations.openWorldHint, true);
+  assert.ok(!JSON.stringify(discRes.tools.find(tool => tool.name === 'research_ssh')).includes('zye-15'));
+
+  // 2. Sensitive paths & shell patterns are blocked + audited even when not paused
+  const sshBlock = await rpc('tools/call', { name: 'read_file', arguments: { path: path.join(os.homedir(), '.ssh', 'id_rsa') } });
+  assert.equal(sshBlock.isError, true);
+  assert.match(sshBlock.structuredContent.error, /sensitive credential\/key path/i);
+
+  const shellBlock = await rpc('tools/call', {
+    name: 'windows_powershell',
+    arguments: { script: 'Get-Content $env:LOCALAPPDATA\\AgentContinueBridge\\local-control-token.txt' },
+  });
+  assert.equal(shellBlock.isError, true);
+  assert.match(shellBlock.structuredContent.error, /protected bridge\/browser credential/i);
+
+  // 3. Allowed call & error call record sanitized audit entries
+  const okCall = await rpc('tools/call', { name: 'echo', arguments: { message: 'hello-audit' } });
+  assert.equal(okCall.isError, false);
+
+  const errCall = await rpc('tools/call', {
+    name: 'desktop_browser_open',
+    arguments: { url: 'file:///C:/secret?token=supersecrettoken123' },
+  });
+  assert.equal(errCall.isError, true);
+
+  const auditEntries = fs.readFileSync(auditFile, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.equal(auditEntries.length, 4);
+  for (const entry of auditEntries) {
+    assert.equal(entry.principal, 'openai-tunnel-stdio:openai-official-tunnel');
+    assert.equal(typeof entry.durationMs, 'number');
+  }
+  assert.equal(auditEntries[0].outcome, 'blocked');
+  assert.equal(auditEntries[0].reason, 'sensitive_path_blocked');
+  assert.equal(auditEntries[1].outcome, 'blocked');
+  assert.equal(auditEntries[1].reason, 'sensitive_shell_blocked');
+  assert.equal(auditEntries[2].outcome, 'ok');
+  assert.equal(auditEntries[3].outcome, 'error');
+  assert.equal(JSON.stringify(auditEntries[3]).includes('supersecrettoken123'), false);
 });

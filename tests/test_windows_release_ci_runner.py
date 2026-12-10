@@ -64,8 +64,8 @@ class CiWorkflowRouteSourceTests(unittest.TestCase):
         self.assertIsNotNone(predicate, "Missing separately testable CI workflow route predicate")
         predicate = predicate.group(1)
         for value in ("'windows-sidecar'", "'push'", r"\Arefs/tags/v[0-9]+\.[0-9]+\.[0-9]+\z",
-                      "'workflow_dispatch'", "'refs/heads/main'", "'1235357/agent-continue'",
-                      "'1235357/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main'"):
+                      "'workflow_dispatch'", "'refs/heads/main'", "'Spartina-Technology/agent-continue'",
+                      "'Spartina-Technology/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main'"):
             self.assertIn(value, predicate)
         host = source.split("function Assert-CiHost", 1)[1].split("function Set-CiAcl", 1)[0]
         for value in ("Test-CiWorkflowRoute", "$IsWindows", "ProcessArchitecture", "'X64'",
@@ -104,8 +104,8 @@ ConvertTo-Json -InputObject $results -Compress
 
     def manual_context(self):
         return {"job": "windows-sidecar", "event": "workflow_dispatch", "ref": "refs/heads/main",
-                "repository": "1235357/agent-continue",
-                "workflowRef": "1235357/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main"}
+                "repository": "Spartina-Technology/agent-continue",
+                "workflowRef": "Spartina-Technology/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main"}
 
     def test_exact_manual_route_is_accepted_without_forging_environment(self):
         self.assertEqual(self.evaluate([self.manual_context()]), [True])
@@ -135,7 +135,7 @@ ConvertTo-Json -InputObject $results -Compress
             ("event", "pull_request"), ("event", "workflow_call"), ("event", "push"),
             ("ref", "refs/heads/feature"), ("ref", "refs/tags/v2.2.1"),
             ("repository", "fork/agent-continue"), ("job", "release"),
-            ("workflowRef", manual["workflowRef"].replace("1235357/", "fork/")),
+            ("workflowRef", manual["workflowRef"].replace("Spartina-Technology/", "fork/")),
             ("workflowRef", manual["workflowRef"].replace("@refs/heads/main", "@refs/heads/feature")),
             ("workflowRef", manual["workflowRef"].replace("@refs/heads/main", "@refs/tags/v2.2.1")),
             ("workflowRef", manual["workflowRef"].replace("verify-windows-delivery.yml", "release.yml")),

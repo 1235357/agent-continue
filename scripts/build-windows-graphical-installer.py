@@ -82,7 +82,7 @@ def validate_release(repo, release_directory, receipt, version, node):
     if (not isinstance(value, dict) or set(value) != ENTRY_FIELDS
             or value["format"] != "agent-continue-windows-setup-entry" or type(value["version"]) is not int
             or value["version"] != 1 or value["releaseTag"] != "v" + version
-            or value["entryUrl"] != f"https://github.com/1235357/agent-continue/releases/download/v{version}/install.ps1"
+            or value["entryUrl"] != f"https://github.com/Spartina-Technology/agent-continue/releases/download/v{version}/install.ps1"
             or any(not isinstance(value[key], str) or not HASH_PATTERN.fullmatch(value[key])
                    for key in ("entrySha256", "sumsSha256"))):
         raise ValueError("graphical_installer_release")

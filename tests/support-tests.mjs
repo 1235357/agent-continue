@@ -15,8 +15,8 @@ test('developer contact has the exact owner-approved destinations and no upload 
   assert.deepEqual(DEVELOPER_CONTACT, {
     name: 'Zhentong Ye', email: 'zhentongye2028@u.northwestern.edu',
     emailUrl: 'mailto:zhentongye2028@u.northwestern.edu',
-    repository: 'https://github.com/1235357/agent-continue',
-    issues: 'https://github.com/1235357/agent-continue/issues/new/choose',
+    repository: 'https://github.com/Spartina-Technology/agent-continue',
+    issues: 'https://github.com/Spartina-Technology/agent-continue/issues/new/choose',
     linkedin: 'https://www.linkedin.com/in/tony-zhentong-ye/',
   });
   assert.equal(Object.isFrozen(DEVELOPER_CONTACT), true);
@@ -297,7 +297,7 @@ test('GitHub support discovery uses an explicit support document and web contact
   assert.ok(fs.existsSync(document), 'Explicit GitHub support document missing');
   const text = fs.readFileSync(document, 'utf8');
   assert.match(text, /zhentongye2028@u\.northwestern\.edu/);
-  assert.match(text, /https:\/\/github\.com\/1235357\/agent-continue\/issues\/new\/choose/);
+  assert.match(text, /https:\/\/github\.com\/Spartina-Technology\/agent-continue\/issues\/new\/choose/);
   assert.match(text, /https:\/\/www\.linkedin\.com\/in\/tony-zhentong-ye\//);
   const config = fs.readFileSync(new URL('../.github/ISSUE_TEMPLATE/config.yml', import.meta.url), 'utf8');
   const urls = [...config.matchAll(/^\s+url:\s+(.+)$/gm)].map(match => match[1]);
@@ -507,8 +507,8 @@ test('store Description includes the approved plain-text support contacts', () =
   assert.ok(description, 'Store description section missing');
   for (const contact of [
     'Email: zhentongye2028@u.northwestern.edu',
-    'Open-source project: https://github.com/1235357/agent-continue',
-    'Bug reports and suggestions: https://github.com/1235357/agent-continue/issues/new/choose',
+    'Open-source project: https://github.com/Spartina-Technology/agent-continue',
+    'Bug reports and suggestions: https://github.com/Spartina-Technology/agent-continue/issues/new/choose',
     "Author's LinkedIn: https://www.linkedin.com/in/tony-zhentong-ye/",
   ]) assert.ok(description.includes(contact), `Missing plain-text description contact: ${contact}`);
   const version = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8')).version;

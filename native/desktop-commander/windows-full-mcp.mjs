@@ -5,9 +5,15 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  COMPUTER_USE_TOOLS,
+  annotateToolDefinition,
+  createSecurityGuard,
+  sanitizeAuditString,
+} from '../../bridge/mcp-security.mjs';
 
 export const SERVER_NAME = 'agent-continue-windows-full-mcp';
-export const SERVER_VERSION = '5.4.0';
+export const SERVER_VERSION = '5.6.0';
 export const COMPUTER_USE_TOOL_NAMES = Object.freeze([
   'desktop_screenshot',
   'desktop_list_windows',
@@ -76,7 +82,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'windows_status',
-    description: 'Inspect current logged-in Windows user, OS/memory status, VPN/EasyConnect adapters, and configured ~/.ssh/config host aliases.',
+    description: 'Inspect current logged-in Windows user, OS/memory status, VPN adapters, and configured ~/.ssh/config host aliases.',
     annotations: READ_ANNOTATIONS,
     inputSchema: {
       type: 'object',
@@ -340,7 +346,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'research_ssh',
-    description: 'Backward-compatible SSH jump-host execution alias supporting zye-15, zye-18, and any other SSH host or ~/.ssh/config alias.',
+    description: 'Backward-compatible SSH jump-host execution alias supporting gpu-node-1, lab-host, and any other SSH host or ~/.ssh/config alias.',
     annotations: MUTATION_ANNOTATIONS,
     inputSchema: {
       type: 'object',
@@ -814,14 +820,7 @@ function resolveVirtualKey(name) {
   return vk;
 }
 
-export function createWindowsFullMcpRuntime(options = {}) {
-  const platform = options.platform ?? process.platform;
-  const baseEnv = options.env ?? process.env;
-  const spawnImpl = options.spawn ?? spawn;
-  const homedir = options.homedir ?? os.homedir();
-  const activeEphemeralPids = new Set();
-  const sessions = new Map();
-
+function resolveStdioSecurityPaths(options = {}, baseEnv = process.env) {
   const rawMcpModuleDir = path.dirname(fileURLToPath(import.meta.url));
   const mcpModuleDir = (() => {
     try {
@@ -830,13 +829,49 @@ export function createWindowsFullMcpRuntime(options = {}) {
       return rawMcpModuleDir;
     }
   })();
-  const resolvedPolicyFilePath = typeof options.policyFilePath === 'string' && options.policyFilePath.trim()
+  const policyFilePath = typeof options.policyFilePath === 'string' && options.policyFilePath.trim()
     ? options.policyFilePath.trim()
     : (typeof baseEnv?.AC_BRIDGE_POLICY_FILE === 'string' && baseEnv.AC_BRIDGE_POLICY_FILE.trim()
       ? baseEnv.AC_BRIDGE_POLICY_FILE.trim()
       : (POLICY_INSTALL_DIR_RE.test(mcpModuleDir)
         ? path.resolve(mcpModuleDir, '..', '..', '..', 'bridge-policy.json')
         : null));
+  const auditLogPath = typeof options.auditLogPath === 'string' && options.auditLogPath.trim()
+    ? options.auditLogPath.trim()
+    : (typeof baseEnv?.AC_BRIDGE_AUDIT_LOG === 'string' && baseEnv.AC_BRIDGE_AUDIT_LOG.trim()
+      ? baseEnv.AC_BRIDGE_AUDIT_LOG.trim()
+      : (policyFilePath
+        ? path.join(path.dirname(policyFilePath), 'audit.jsonl')
+        : (POLICY_INSTALL_DIR_RE.test(mcpModuleDir)
+          ? path.resolve(mcpModuleDir, '..', '..', '..', 'audit.jsonl')
+          : null)));
+  return { policyFilePath, auditLogPath };
+}
+
+export function createWindowsFullMcpRuntime(options = {}) {
+  const platform = options.platform ?? process.platform;
+  const baseEnv = options.env ?? process.env;
+  const spawnImpl = options.spawn ?? spawn;
+  const homedir = options.homedir ?? os.homedir();
+  const activeEphemeralPids = new Set();
+  const sessions = new Map();
+
+  const enforceSecurity = options.enforceSecurity === true;
+  const { policyFilePath: resolvedPolicyFilePath, auditLogPath: resolvedAuditLogPath } = resolveStdioSecurityPaths(options, baseEnv);
+  const stdioPrincipal = options.principal ?? { type: 'openai-tunnel-stdio', clientId: 'openai-official-tunnel' };
+  const security = options.securityGuard || (enforceSecurity
+    ? createSecurityGuard({
+        platform,
+        homedir,
+        policyFilePath: resolvedPolicyFilePath,
+        auditLogPath: resolvedAuditLogPath,
+        ...(typeof options.fullAccess === 'boolean' ? { fullAccess: options.fullAccess } : {}),
+        ...(typeof options.protectSensitivePaths === 'boolean' ? { protectSensitivePaths: options.protectSensitivePaths } : {}),
+        ...(Array.isArray(options.workspaceRoots) ? { workspaceRoots: options.workspaceRoots } : {}),
+        ...(options.paused === true ? { paused: true } : {}),
+        ...(typeof options.computerUseEnabled === 'boolean' ? { computerUseEnabled: options.computerUseEnabled } : {}),
+      })
+    : null);
 
   function readRuntimePolicy() {
     if (!resolvedPolicyFilePath) {
@@ -860,6 +895,11 @@ export function createWindowsFullMcpRuntime(options = {}) {
   }
 
   function getActiveTools() {
+    if (enforceSecurity && security) {
+      const cuEnabled = security.getState().computerUseEnabled;
+      const filtered = cuEnabled ? TOOLS : TOOLS.filter(tool => !COMPUTER_USE_TOOLS.has(tool.name));
+      return filtered.map(annotateToolDefinition);
+    }
     const policy = readRuntimePolicy();
     if (policy.computerUseEnabled) return TOOLS;
     return TOOLS.filter(tool => !COMPUTER_USE_TOOL_SET.has(tool.name));
@@ -2247,33 +2287,67 @@ export function createWindowsFullMcpRuntime(options = {}) {
           !rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
         return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Invalid tool name or arguments.' } };
       }
-      const policy = readRuntimePolicy();
-      if (policy.paused) {
-        const pausedPayload = { ok: false, error: 'Bridge is currently paused by the local Windows operator (Kill Switch active).' };
-        return {
-          jsonrpc: '2.0',
-          id,
-          result: {
-            content: [{ type: 'text', text: JSON.stringify(pausedPayload, null, 2) }],
-            structuredContent: pausedPayload,
-            isError: true,
-          },
-        };
+      if (enforceSecurity && security) {
+        const decision = security.evaluateToolCall({ toolName, args: rawArgs, principal: stdioPrincipal });
+        if (!decision.allowed) {
+          security.recordAudit({
+            principal: stdioPrincipal,
+            toolName,
+            args: rawArgs,
+            outcome: 'blocked',
+            reason: decision.code,
+            durationMs: 0,
+          });
+          const blockedPayload = { ok: false, error: sanitizeAuditString(decision.message, 320) || 'Tool call blocked by security policy.' };
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [{ type: 'text', text: JSON.stringify(blockedPayload, null, 2) }],
+              structuredContent: blockedPayload,
+              isError: true,
+            },
+          };
+        }
+      } else {
+        const policy = readRuntimePolicy();
+        if (policy.paused) {
+          const pausedPayload = { ok: false, error: 'Bridge is currently paused by the local Windows operator (Kill Switch active).' };
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [{ type: 'text', text: JSON.stringify(pausedPayload, null, 2) }],
+              structuredContent: pausedPayload,
+              isError: true,
+            },
+          };
+        }
+        if (!policy.computerUseEnabled && COMPUTER_USE_TOOL_SET.has(toolName)) {
+          const disabledPayload = { ok: false, error: 'Desktop Computer Use tools are currently disabled by the local Windows operator.' };
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              content: [{ type: 'text', text: JSON.stringify(disabledPayload, null, 2) }],
+              structuredContent: disabledPayload,
+              isError: true,
+            },
+          };
+        }
       }
-      if (!policy.computerUseEnabled && COMPUTER_USE_TOOL_SET.has(toolName)) {
-        const disabledPayload = { ok: false, error: 'Desktop Computer Use tools are currently disabled by the local Windows operator.' };
-        return {
-          jsonrpc: '2.0',
-          id,
-          result: {
-            content: [{ type: 'text', text: JSON.stringify(disabledPayload, null, 2) }],
-            structuredContent: disabledPayload,
-            isError: true,
-          },
-        };
-      }
+      const startedAt = Date.now();
       try {
         const payload = await callTool(toolName, rawArgs);
+        if (enforceSecurity && security) {
+          security.recordAudit({
+            principal: stdioPrincipal,
+            toolName,
+            args: rawArgs,
+            outcome: 'ok',
+            durationMs: Math.max(0, Date.now() - startedAt),
+          });
+        }
         if (payload && typeof payload === 'object' && Array.isArray(payload.__mcpContent)) {
           return {
             jsonrpc: '2.0',
@@ -2295,7 +2369,18 @@ export function createWindowsFullMcpRuntime(options = {}) {
           },
         };
       } catch (err) {
-        const errorPayload = { ok: false, error: String(err?.message || 'Tool execution failed.') };
+        const errorMessage = String(err?.message || 'Tool execution failed.');
+        if (enforceSecurity && security) {
+          security.recordAudit({
+            principal: stdioPrincipal,
+            toolName,
+            args: rawArgs,
+            outcome: 'error',
+            reason: errorMessage,
+            durationMs: Math.max(0, Date.now() - startedAt),
+          });
+        }
+        const errorPayload = { ok: false, error: errorMessage };
         return {
           jsonrpc: '2.0',
           id,
@@ -2423,7 +2508,14 @@ export function createStdioFrameParser({ onFrame, onProtocolError }) {
 }
 
 export function startStdioServer({ input = process.stdin, output = process.stdout, runtimeOptions = {}, exitOnClose = true } = {}) {
-  const runtime = createWindowsFullMcpRuntime(runtimeOptions);
+  const effectiveEnv = runtimeOptions.env ?? process.env;
+  const resolvedPaths = resolveStdioSecurityPaths(runtimeOptions, effectiveEnv);
+  const runtime = createWindowsFullMcpRuntime({
+    ...runtimeOptions,
+    enforceSecurity: runtimeOptions.enforceSecurity !== false,
+    ...(resolvedPaths.policyFilePath && !runtimeOptions.policyFilePath ? { policyFilePath: resolvedPaths.policyFilePath } : {}),
+    ...(resolvedPaths.auditLogPath && !runtimeOptions.auditLogPath ? { auditLogPath: resolvedPaths.auditLogPath } : {}),
+  });
   let closed = false;
   const pendingDispatches = new Set();
 

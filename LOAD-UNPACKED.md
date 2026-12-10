@@ -1,10 +1,10 @@
 # Unified Load Unpacked Extension Guide (Chrome / Edge / Firefox)
 
-This single archive (`agent-continue-5.5.0.zip`) supports **Google Chrome**, **Microsoft Edge**, and **Mozilla Firefox** out of the box without splitting into separate extension downloads.
+This single archive (`agent-continue-5.6.0.zip`) supports **Google Chrome** and **Microsoft Edge** out of the box without splitting into separate downloads (a dedicated Firefox MV3 archive `agent-continue-5.6.0-firefox.zip` is also shipped on GitHub Releases, or switchable via `node scripts/switch-manifest.mjs firefox`).
 
 ## 1. Chrome & Edge (Default Ready)
 
-The default `manifest.json` in this folder is preconfigured for Chromium MV3 (`background.service_worker` only, deterministic development identity `kpjgmkakklpdhjmbfahlkffgkcphebkc`, and portless loopback access `http://127.0.0.1/*` across `39140..39150`):
+The default `manifest.json` in this folder is preconfigured for Chromium MV3 (`background.service_worker` only, deterministic development identity `kpjgmkakklpdhjmbfahlkffgkcphebkc`, and explicit loopback access `http://127.0.0.1:39140/*`..`39150/*`):
 
 1. Extract this ZIP into a permanent local folder (for example `C:\Extensions\AgentContinue` or `~/Extensions/AgentContinue`).
 2. Open `chrome://extensions` (Chrome) or `edge://extensions` (Edge).

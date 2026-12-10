@@ -4,7 +4,7 @@ import runtimeCatalog from './i18n-runtime.js';
 const t = createTranslator(runtimeCatalog);
 
 import { DEFAULT_CONFIG, DELIVERY_BEHAVIOR_VERSION, OPTIONAL_SITE_ORIGIN_MAP, normalizeUrl, validateTarget, siteKindFromUrl, isSupportedSiteOrigin, readConfig, inferPromptLanguage, resolvedTakeoverPrompt, currentPrompt, inQuietHours } from './config.js';
-import { DEFAULT_BRIDGE_ORIGIN, discoverBridgeOrigin, getDeclaredBridgeHostPattern, getSupportedBridgePorts } from './bridge-origin.mjs';
+import { DEFAULT_BRIDGE_ORIGIN, discoverBridgeOrigin, getDeclaredBridgeHostPattern, getDeclaredBridgeHostPatterns, getSupportedBridgePorts } from './bridge-origin.mjs';
 import { pageAction, pageInvocationState, translatePageResult } from './adapter.js';
 import { editorCommit } from './editor-commit.js';
 import { createDeliveryTrace, updateDeliveryTrace, sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
@@ -915,20 +915,31 @@ function isBridgePayloadReady(payload) {
 }
 async function hasBridgeOriginAccess() {
   try {
-    return chrome.permissions?.contains
-      ? (await chrome.permissions.contains({ origins: [getDeclaredBridgeHostPattern()] })) === true
-      : true;
+    if (!chrome.permissions?.contains) return true;
+    const patterns = getDeclaredBridgeHostPatterns();
+    if ((await chrome.permissions.contains({ origins: patterns })) === true) return true;
+    if (patterns.length > 1) {
+      for (const pattern of patterns) {
+        if ((await chrome.permissions.contains({ origins: [pattern] }).catch(() => false)) === true) {
+          return true;
+        }
+      }
+    }
+    return false;
   } catch {
     return false;
   }
 }
-async function isLocalBridgeAlreadyReady() {
+async function probeLocalBridgeState() {
   const granted = await hasBridgeOriginAccess();
-  if (!granted) return false;
-
-  const stored = await chrome.storage?.local?.get?.(['acExtToken']).catch(() => null);
+  const stored = await chrome.storage?.local?.get?.(['acExtToken', 'acBridgeHealth', 'acPairCode', 'acBridgePort']).catch(() => null);
   const token = typeof stored?.acExtToken === 'string' ? stored.acExtToken.trim() : '';
-  if (!token) return false;
+  const wasPairedOrConfigured = Boolean(
+    token || stored?.acBridgeHealth || stored?.acPairCode || stored?.acBridgePort || granted
+  );
+  if (!granted || !token) {
+    return { ready: false, paused: false, granted, wasPairedOrConfigured, payload: null };
+  }
 
   let activeBridgeOrigin = BRIDGE_ORIGIN;
   if (getSupportedBridgePorts().length > 1) {
@@ -942,12 +953,23 @@ async function isLocalBridgeAlreadyReady() {
       headers: { 'X-Agent-Continue-Ext-Token': token },
       signal: AbortSignal.timeout(2500),
     });
-    if (!res.ok) return false;
+    if (!res.ok) {
+      return { ready: false, paused: false, granted, wasPairedOrConfigured, payload: null };
+    }
     const payload = await res.json().catch(() => null);
-    return isBridgePayloadReady(payload);
+    return {
+      ready: isBridgePayloadReady(payload),
+      paused: payload?.security?.paused === true,
+      granted,
+      wasPairedOrConfigured,
+      payload,
+    };
   } catch {
-    return false;
+    return { ready: false, paused: false, granted, wasPairedOrConfigured, payload: null };
   }
+}
+async function isLocalBridgeAlreadyReady() {
+  return (await probeLocalBridgeState()).ready;
 }
 async function openOrFocusConnectPage() {
   if (!chrome.tabs?.create || !chrome.runtime?.getURL) return { opened: false, reason: 'no_tabs_api' };
@@ -971,6 +993,20 @@ async function openOrFocusConnectPage() {
 }
 async function ensureConnectPageIfDisconnected(reason) {
   if (!chrome.tabs?.create || !chrome.runtime?.getURL) return { opened: false, reason: 'no_tabs_api' };
+  if (reason === 'update') {
+    if (typeof chrome.runtime?.getPlatformInfo === 'function') {
+      const platform = await chrome.runtime.getPlatformInfo().catch(() => null);
+      if (platform?.os && platform.os !== 'win') {
+        return { opened: false, reason: 'non_windows_update' };
+      }
+    }
+    const status = await probeLocalBridgeState().catch(() => ({ ready: false, paused: false, wasPairedOrConfigured: false }));
+    if (status.ready) return { opened: false, reason: 'already_ready' };
+    if (status.paused) return { opened: false, reason: 'bridge_paused' };
+    if (!status.wasPairedOrConfigured) return { opened: false, reason: 'never_paired_bridge' };
+    const res = await openOrFocusConnectPage().catch(() => ({ opened: false, reason: 'open_failed' }));
+    return { ...res, trigger: reason };
+  }
   const ready = await isLocalBridgeAlreadyReady().catch(() => false);
   if (ready) return { opened: false, reason: 'already_ready' };
   const res = await openOrFocusConnectPage().catch(() => ({ opened: false, reason: 'open_failed' }));
@@ -990,8 +1026,7 @@ async function runBridgeSelfHealCheck() {
     if (epoch !== bridgeClearEpoch) return;
     const token = typeof stored?.acExtToken === 'string' ? stored.acExtToken.trim() : '';
     if (!token) return;
-    let granted = false;
-    try { granted = (await chrome.permissions?.contains?.({ origins: [getDeclaredBridgeHostPattern()] })) === true; } catch { granted = false; }
+    const granted = await hasBridgeOriginAccess();
     if (epoch !== bridgeClearEpoch || !granted) return;
 
     let activeBridgeOrigin = BRIDGE_ORIGIN;

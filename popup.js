@@ -13,7 +13,7 @@ function t(key, ...values) {
 await initializeLanguage();
 
 import { DEFAULT_CONFIG, normalizeUrl, readConfig, validateTarget } from './config.js';
-import { DEFAULT_BRIDGE_ORIGIN, discoverBridgeOrigin, getDeclaredBridgeHostPattern, getSupportedBridgePorts } from './bridge-origin.mjs';
+import { DEFAULT_BRIDGE_ORIGIN, discoverBridgeOrigin, getDeclaredBridgeHostPattern, getDeclaredBridgeHostPatterns, getSupportedBridgePorts } from './bridge-origin.mjs';
 import { importPromptFile, SUPPORTED_ACCEPT } from './file-import.js';
 import { buildActivityExport } from './activity-export.js';
 import { sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
@@ -432,7 +432,7 @@ function currentMaintenancePrompt() {
       '1. 先调用 `windows_status` 确认主机名、当前登录 Windows 用户名及 PowerShell 可用状态。',
       '2. 调用 `windows_powershell` 执行 `$PSVersionTable.PSVersion; Get-Location` 与 `Get-Command ssh`，验证 PowerShell 全权限执行与 OpenSSH 跳板能力（后续可使用 `ssh_exec` / `research_ssh` 连接远程 Linux 服务器）。',
       '3. 若桌面 Computer Use 已开启，可在当前登录桌面中按需调用 `desktop_list_windows`、`desktop_screenshot`、`desktop_ui_tree`、`desktop_browser_open` 完成可视化协同操作。',
-      '4. 若工具调用遇到连接或 409 初始化门控异常：使用官方 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程，严禁覆盖现有 profile、改动 EasyConnect 路由或绕过暂停开关；更新工具后提示用户在 ChatGPT Plugins 中点击 Refresh。',
+      '4. 若工具调用遇到连接或 409 初始化门控异常：使用官方 `tunnel-client doctor --json` 检查现有 profile，确认 `mcp.stdio_send_initialized_notification: true` 与唯一客户端进程，严禁覆盖现有 profile、改动现有 VPN / SSH 跳板路由或绕过暂停开关；更新工具后提示用户在 ChatGPT Plugins 中点击 Refresh。',
       '5. 在报告结果前，逐项简明汇报实际观测到的 26 工具 Windows + SSH + Computer Use 与官方隧道健康回执。',
     ].join('\n');
   }
@@ -441,7 +441,7 @@ function currentMaintenancePrompt() {
     '1. Call `windows_status` to confirm hostname, current Windows username, and PowerShell availability.',
     '2. Call `windows_powershell` with `$PSVersionTable.PSVersion; Get-Location` and `Get-Command ssh` so you can use `ssh_exec` / `research_ssh` for remote Linux SSH hosts.',
     '3. When Computer Use is enabled by the operator, verify desktop automation (`desktop_list_windows`, `desktop_screenshot`, `desktop_ui_tree`, `desktop_browser_open`) inside the interactive Windows session.',
-    '4. If any tool call fails with connection or 409 init-gate errors: inspect the active official profile with `tunnel-client doctor --json`, confirm `mcp.stdio_send_initialized_notification: true` and single client ownership, and never overwrite existing profiles, change EasyConnect routing, or bypass pause switches; remind the user to click Refresh in ChatGPT Plugins after updating.',
+    '4. If any tool call fails with connection or 409 init-gate errors: inspect the active official profile with `tunnel-client doctor --json`, confirm `mcp.stdio_send_initialized_notification: true` and single client ownership, and never overwrite existing profiles, change active VPN / SSH jump host routing, or bypass pause switches; remind the user to click Refresh in ChatGPT Plugins after updating.',
     '5. Before claiming success, briefly report observed health across the 26-tool Windows + SSH + Computer Use suite and official tunnel status.',
   ].join('\n');
 }
@@ -574,7 +574,7 @@ let heroArt = null;
 function buildBridgeSummaryMarkdown(data) {
   const d = data || {};
   const lines = [
-    `Agent Continue Bridge v${String(d.version || '5.5.0')} (${String(d.tunnelMode || '--')})`,
+    `Agent Continue Bridge v${String(d.version || '5.6.0')} (${String(d.tunnelMode || '--')})`,
     `Ready: ${Boolean(d.tunnelHealth?.ready || d.tunnelHealth?.healthy)} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
   ];
   if (d.summary) {
@@ -599,7 +599,9 @@ async function refreshBridgeSummaryAndLogs() {
     const cachedHealth = stored?.acBridgeHealth && typeof stored.acBridgeHealth === 'object' ? stored.acBridgeHealth : null;
     let permitted = false;
     try {
-      permitted = (await chrome.permissions?.contains?.({ origins: [BRIDGE_HOST_PATTERN_POPUP] })) === true;
+      const patterns = getDeclaredBridgeHostPatterns();
+      permitted = (await chrome.permissions?.contains?.({ origins: patterns })) === true
+        || (await chrome.permissions?.contains?.({ origins: [BRIDGE_HOST_PATTERN_POPUP] })) === true;
     } catch {
       permitted = false;
     }
@@ -692,7 +694,7 @@ async function refreshBridgeSummaryAndLogs() {
     const fleetTotal = Number(data.fleet?.totalProfiles || 0);
     const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
     const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
-    const metaParts = [`Bridge v${String(data.version || '5.5.0')}`, docSummary];
+    const metaParts = [`Bridge v${String(data.version || '5.6.0')}`, docSummary];
     if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
     const warnCnt = Number(data.summary?.warnCount || 0);
     const errCnt = Number(data.summary?.errorCount || 0);
@@ -1551,7 +1553,7 @@ $('exportBridgeDiagBtn')?.addEventListener('click', () => {
     format: 'agent-continue-bridge-diagnostics',
     exportedAt: new Date().toISOString(),
     online: true,
-    version: d.version || '5.5.0',
+    version: d.version || '5.6.0',
     generatedAt: d.generatedAt || new Date().toISOString(),
     tunnelMode: d.tunnelMode || null,
     tunnelDetail: d.tunnelDetail || null,

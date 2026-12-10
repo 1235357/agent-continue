@@ -95,7 +95,7 @@ if (-not $nodeExe -and (Test-NodeBinaryVersion "$env:ProgramFiles\nodejs\node.ex
 }
 
 if (-not $nodeExe) {
-  Write-Host 'Node.js >= 20 not detected; downloading portable Node.js LTS (no admin prompt required)...'
+  Write-Host 'Node.js >= 22 not detected; downloading portable Node.js LTS (no admin prompt required)...'
   Write-BridgeInstallLog 'Node.js >= 22 not found locally; attempting portable Node.js LTS download.'
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $portableStage = Join-Path ([IO.Path]::GetTempPath()) ("ac-node-portable-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -310,26 +310,47 @@ function Get-BridgeReadyOnRange {
   return $null
 }
 
-# 2. Register OS-level persistent Windows Scheduled Task (or silent HKCU Startup shortcut when non-admin)
+# 2. Register OS-level persistent Windows Scheduled Task (AtLogOn Interactive in non-admin sessions when allowed; silent Startup .lnk fallback)
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $taskRegistered = $false
 if (-not $NoPersist) {
+  $settings = New-ScheduledTaskSettingsSet `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable `
+    -RestartInterval (New-TimeSpan -Minutes 1) `
+    -RestartCount 999 `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -MultipleInstances IgnoreNew
+
   if (-not $isAdmin) {
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    New-BridgeStartupShortcut
-    Write-BridgeInstallLog 'Non-elevated session; registered HKCU Startup shortcut silently without UAC or ScheduledTask errors.'
+    try {
+      $currentUserId = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+      if (-not $currentUserId) { $currentUserId = $env:USERNAME }
+      $psRunner = (Get-Command pwsh.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+      if (-not $psRunner) { $psRunner = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
+      $escNode = $nodeExe.Replace("'", "''")
+      $escArgs = $argLine.Replace("'", "''")
+      $escDir = $InstallDir.Replace("'", "''")
+      $hiddenPsCmd = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"& { `$p = Start-Process -FilePath '$escNode' -ArgumentList '$escArgs' -WorkingDirectory '$escDir' -WindowStyle Hidden -PassThru; if (`$p) { `$p.WaitForExit(); exit `$p.ExitCode } }`""
+      $action = New-ScheduledTaskAction -Execute $psRunner -Argument $hiddenPsCmd -WorkingDirectory $InstallDir
+      $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $currentUserId))
+      $principal = New-ScheduledTaskPrincipal -UserId $currentUserId -LogonType Interactive -RunLevel Limited
+      Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings -Principal $principal -Force -ErrorAction Stop | Out-Null
+      $taskRegistered = $true
+      Remove-Item -LiteralPath $daemonShortcut -Force -ErrorAction SilentlyContinue
+      $scopeLabel = 'AtLogOn (Interactive) + RestartOnFailure'
+      Write-Host "Registered user-scoped Windows Scheduled Task '$taskName' ($scopeLabel, mode: $effectiveMode)."
+      Write-BridgeInstallLog "Registered user-scoped Scheduled Task '$taskName' ($scopeLabel, mode=$effectiveMode)"
+    } catch {
+      Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+      New-BridgeStartupShortcut
+      Write-BridgeInstallLog "Non-elevated Scheduled Task denied ($($_.Exception.Message)); registered HKCU Startup shortcut silently."
+    }
   } else {
     try {
       $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $daemonArgs -WorkingDirectory $InstallDir
       $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), (New-ScheduledTaskTrigger -AtStartup))
-      $settings = New-ScheduledTaskSettingsSet `
-        -AllowStartIfOnBatteries `
-        -DontStopIfGoingOnBatteries `
-        -StartWhenAvailable `
-        -RestartInterval (New-TimeSpan -Minutes 1) `
-        -RestartCount 999 `
-        -ExecutionTimeLimit ([TimeSpan]::Zero) `
-        -MultipleInstances IgnoreNew
       Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings -Force -ErrorAction Stop | Out-Null
       $taskRegistered = $true
       Remove-Item -LiteralPath $daemonShortcut -Force -ErrorAction SilentlyContinue

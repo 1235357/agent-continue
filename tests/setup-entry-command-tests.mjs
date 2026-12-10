@@ -12,14 +12,14 @@ const extensionId = 'hjnopijiekcbgiljjfiekeiepkebhido';
 const setupId = 'a'.repeat(32);
 const version = '3.0.0';
 const metadata = Object.freeze({ format: 'agent-continue-windows-setup-entry', version: 1,
-  releaseTag: 'v3.0.0', entryUrl: 'https://github.com/1235357/agent-continue/releases/download/v3.0.0/install.ps1',
+  releaseTag: 'v3.0.0', entryUrl: 'https://github.com/Spartina-Technology/agent-continue/releases/download/v3.0.0/install.ps1',
   entrySha256: 'b'.repeat(64), sumsSha256: 'c'.repeat(64) });
 const build = (extra = {}) => entry.buildWindowsSetupCommand({ extensionId, setupId,
   scope: 'administrator', shell: 'browserPowerShell', version, entryMetadata: metadata, ...extra });
 
 const installerBytes = Uint8Array.of(49, 50, 51, 52);
 const installerFile = 'agent-continue-windows-x64-setup.exe';
-const installerURL = `https://github.com/1235357/agent-continue/releases/download/v3.0.0/${installerFile}`;
+const installerURL = `https://github.com/Spartina-Technology/agent-continue/releases/download/v3.0.0/${installerFile}`;
 const installerPlatform = { os: 'win', arch: 'x86-64' };
 const installerMetadata = Object.freeze({ format: 'agent-continue-windows-graphical-installer',
   version: 1, releaseTag: 'v3.0.0', arch: 'x64', byteLength: installerBytes.length,
@@ -127,7 +127,7 @@ test('graphical installer refuses to return bytes when cancelled during the resp
 test('graphical installer rejects wrong origin, partial responses, size drift and content tampering', async () => {
   for (const options of [{ url: 'https://github.com.evil.invalid/example' },
     { url: 'http://release-assets.githubusercontent.com/example' },
-    { url: 'https://github.com/1235357/agent-continue/releases/latest/download/file.exe' },
+    { url: 'https://github.com/Spartina-Technology/agent-continue/releases/latest/download/file.exe' },
     { url: 'https://release-assets.githubusercontent.com:444/example' }, { status: 206 },
     { headers: { 'Content-Length': '3' } }]) {
     await assert.rejects(acquireGraphicalInstaller({ fetchImpl: async () => installerResponse(installerBytes, options) }),
@@ -143,19 +143,19 @@ test('graphical installer rejects wrong origin, partial responses, size drift an
 test('source manifest declares only the reviewed optional installer and local connector origins', () => {
   const manifest = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   const installerOrigins = ['https://github.com', 'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'];
-  const bridgeOrigin = 'http://127.0.0.1:39140';
+  const bridgeOrigins = Array.from({ length: 11 }, (_, idx) => `http://127.0.0.1:${39140 + idx}`);
   const assistantOrigins = ['https://gemini.google.com', 'https://claude.ai'];
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'storage', 'alarms']);
   assert.deepEqual(manifest.host_permissions, ['https://chatgpt.com/*']);
   assert.deepEqual(manifest.optional_host_permissions, [
     ...installerOrigins.map(origin => origin + '/*'),
-    bridgeOrigin + '/*',
+    ...bridgeOrigins.map(origin => origin + '/*'),
     ...assistantOrigins.map(origin => origin + '/*'),
   ]);
   const connect = manifest.content_security_policy.extension_pages.split(';')
     .map(directive => directive.trim().split(/\s+/))
     .filter(([name]) => name === 'connect-src');
-  assert.deepEqual(connect, [['connect-src', "'self'", bridgeOrigin, ...installerOrigins]]);
+  assert.deepEqual(connect, [['connect-src', "'self'", ...bridgeOrigins, ...installerOrigins]]);
 });
 
 test('a release command needs an exact validated version-bound entry descriptor', () => {
@@ -164,7 +164,7 @@ test('a release command needs an exact validated version-bound entry descriptor'
     { ...metadata, entrySha256: 'B'.repeat(64) }, { ...metadata, releaseTag: 'v3.0.1' },
     { ...metadata, entryUrl: metadata.entryUrl + '?x=1' },
     { ...metadata, entryUrl: metadata.entryUrl.replace('v3.0.0', 'latest') },
-    { ...metadata, entryUrl: metadata.entryUrl.replace('1235357', 'other') }]) {
+    { ...metadata, entryUrl: metadata.entryUrl.replace('Spartina-Technology', 'other') }]) {
     assert.equal(build({ entryMetadata }), '');
   }
   for (const extra of [{ version: '3.0.1' }, { extensionId: '*' }, { setupId: '' },

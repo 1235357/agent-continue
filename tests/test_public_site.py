@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILDER = ROOT / "scripts/build-public-site.py"
 WORKFLOW = ROOT / ".github/workflows/pages.yml"
 PUBLIC_LINKS = {
-    "https://github.com/1235357/agent-continue",
-    "https://github.com/1235357/agent-continue/issues",
+    "https://github.com/Spartina-Technology/agent-continue",
+    "https://github.com/Spartina-Technology/agent-continue/issues",
     "https://1235357.github.io/",
     "https://1235357.github.io/agent-continue.html",
     "mailto:zhentongye2028@u.northwestern.edu",
@@ -89,7 +89,7 @@ class PublicSiteTests(unittest.TestCase):
         privacy_links = {attrs.get("href") for tag, attrs in
                          Page(self.pages["privacy.html"]).elements if tag == "a"}
         self.assertIn("index.html", privacy_links)
-        self.assertIn("https://github.com/1235357/agent-continue/blob/main/PRIVACY.md",
+        self.assertIn("https://github.com/Spartina-Technology/agent-continue/blob/main/PRIVACY.md",
                       privacy_links)
 
     def test_pages_have_no_active_content_external_assets_or_credentials(self):
@@ -108,7 +108,7 @@ class PublicSiteTests(unittest.TestCase):
                     if "href" in attrs:
                         self.assertIn(attrs["href"], PUBLIC_LINKS | {
                             "index.html", "privacy.html",
-                            "https://github.com/1235357/agent-continue/blob/main/PRIVACY.md",
+                            "https://github.com/Spartina-Technology/agent-continue/blob/main/PRIVACY.md",
                         })
                 csp = [attrs["content"] for tag, attrs in page.elements
                        if tag == "meta" and attrs.get("http-equiv") == "Content-Security-Policy"]
@@ -136,6 +136,8 @@ class PublicSiteTests(unittest.TestCase):
         self.assertGreater(dark_pos, css.index("main {"))
         self.assertGreater(dark_pos, css.index(".card {"))
         self.assertGreater(dark_pos, css.index("a {"))
+        self.assertNotIn("1235357/agent-continue", self.pages["index.html"])
+        self.assertNotIn("1235357/agent-continue", self.pages["privacy.html"])
 
     def test_output_with_unexpected_files_is_rejected_without_deletion(self):
         unexpected = self.output / "runtime.key"

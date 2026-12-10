@@ -118,7 +118,7 @@ $null = Git -Arguments @('clone', '--no-checkout', (Join-Path $public 'history.b
 $null = Git -Arguments @('-C', $recovery, 'checkout', 'main')
 $null = Git -Arguments @('-C', $recovery, 'apply', '--check', (Join-Path $public 'pending-tracked.patch'))
 $metadata = [ordered]@{ format = 'agent-continue-handoff'; version = 1; createdAtUtc = [DateTime]::UtcNow.ToString('o');
-    branch = $branch; commit = $head; repository = 'https://github.com/1235357/agent-continue';
+    branch = $branch; commit = $head; repository = 'https://github.com/Spartina-Technology/agent-continue';
     developmentPaused = $true; stableExtension = '2.2.0'; privateBootstrap = '0.3.0';
     sourceSnapshotIncludesUnshippedCandidates = $true; sourceFiles = $paths.Count;
     cleanOfflineCloneVerified = $true; pendingTrackedPatchApplicable = $true;

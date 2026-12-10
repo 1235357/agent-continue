@@ -132,11 +132,13 @@ test('popup HTML and initialization impose no prompt/queue textarea maxlength', 
 
 test('localized import notice distinguishes prompt capacity from document parser bounds', async () => {
   const { default: catalog } = await import(pathToFileURL(path.join(root, 'i18n-html.js')));
-  const notice = Object.keys(catalog).find(key => html.includes(key) && catalog[key].includes('application-set prompt character limit'));
-  assert.ok(notice, 'The active HTML notice must have an English translation');
-  assert.match(catalog[notice], /browser storage, memory, and the target platform/);
-  assert.match(catalog[notice], /DOCX\/PDF files are limited to 5 MiB/);
-  assert.doesNotMatch(catalog[notice], /100,000 characters/);
+  const match = Object.entries(catalog).find(([key, value]) =>
+    (html.includes(value) || html.includes(key)) && value.includes('application-set prompt character limit'));
+  assert.ok(match, 'The active HTML notice must have a bilingual catalog entry');
+  const [, noticeText] = match;
+  assert.match(noticeText, /browser storage, memory, and the target platform/);
+  assert.match(noticeText, /DOCX\/PDF files are limited to 5 MiB/);
+  assert.doesNotMatch(noticeText, /100,000 characters/);
 });
 
 test('queue edit saves long text exactly and still rejects whitespace-only text', () => {

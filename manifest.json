@@ -3,8 +3,8 @@
   "name": "__MSG_extensionName__",
   "default_locale": "en",
   "author": "Zhentong Ye",
-  "homepage_url": "https://github.com/1235357/agent-continue",
-  "version": "5.5.0",
+  "homepage_url": "https://github.com/Spartina-Technology/agent-continue",
+  "version": "5.6.0",
   "description": "__MSG_extensionDescription__",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -56,6 +56,16 @@
     "https://release-assets.githubusercontent.com/*",
     "https://objects.githubusercontent.com/*",
     "http://127.0.0.1:39140/*",
+    "http://127.0.0.1:39141/*",
+    "http://127.0.0.1:39142/*",
+    "http://127.0.0.1:39143/*",
+    "http://127.0.0.1:39144/*",
+    "http://127.0.0.1:39145/*",
+    "http://127.0.0.1:39146/*",
+    "http://127.0.0.1:39147/*",
+    "http://127.0.0.1:39148/*",
+    "http://127.0.0.1:39149/*",
+    "http://127.0.0.1:39150/*",
     "https://gemini.google.com/*",
     "https://claude.ai/*"
   ],
@@ -68,7 +78,7 @@
     "open_in_tab": true
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:39140 https://github.com https://release-assets.githubusercontent.com https://objects.githubusercontent.com; frame-src 'self' http://127.0.0.1:*"
+    "extension_pages": "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:39140 http://127.0.0.1:39141 http://127.0.0.1:39142 http://127.0.0.1:39143 http://127.0.0.1:39144 http://127.0.0.1:39145 http://127.0.0.1:39146 http://127.0.0.1:39147 http://127.0.0.1:39148 http://127.0.0.1:39149 http://127.0.0.1:39150 https://github.com https://release-assets.githubusercontent.com https://objects.githubusercontent.com; frame-src 'self' http://127.0.0.1:*"
   },
   "browser_specific_settings": {
     "gecko": {

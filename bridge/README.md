@@ -22,13 +22,13 @@ Standalone Windows companion daemon that supervises your **OpenAI Official Tunne
 On **any brand-new Windows 10/11 PC** (zero Git, zero Node.js preinstall required), paste one command into Windows PowerShell:
 
 ```powershell
-irm https://github.com/1235357/agent-continue/releases/latest/download/install-bridge.ps1 | iex
+irm https://github.com/Spartina-Technology/agent-continue/releases/latest/download/install-bridge.ps1 | iex
 ```
 
-Or download **`agent-continue-windows-bridge.zip`** from [GitHub Releases](https://github.com/1235357/agent-continue/releases/latest), extract it, and double-click **`Install-AgentContinue-Bridge.cmd`** (from a local git clone, run `powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1`).
+Or download **`agent-continue-windows-bridge.zip`** from [GitHub Releases](https://github.com/Spartina-Technology/agent-continue/releases/latest), extract it, and double-click **`Install-AgentContinue-Bridge.cmd`** (from a local git clone, run `powershell -ExecutionPolicy Bypass -File .\bridge\Install-WindowsBridge.ps1`).
 
 This single command automatically:
-1. **Environment Check** — verifies Node.js (`>= 20`, prefers zero-UAC portable Node.js LTS ZIP into `%LOCALAPPDATA%\AgentContinueBridge\node`, falling back to `winget` if needed), PowerShell, and OpenSSH (`ssh.exe`).
+1. **Environment Check** — verifies Node.js (`>= 22`, prefers zero-UAC portable Node.js LTS ZIP into `%LOCALAPPDATA%\AgentContinueBridge\node`, falling back to `winget` if needed), PowerShell, and OpenSSH (`ssh.exe`).
 2. **Official Binary Auto-Install** — downloads & **SHA-256 verifies** official `openai/tunnel-client v0.0.22` into `%LOCALAPPDATA%\AgentContinueBridge\bin\tunnel-client.exe`.
 3. **Extension Pairing (`/ext/*`), Re-Pair Flow & Auto Tunnel Setup** — supports origin-allowlisted browser extension pairing (`connect.html`, single-use 30-minute pair codes, plus on-demand 3-minute local `/ui` pair codes for fresh browser profiles without re-installing), and automatic OpenAI Tunnel creation when an Admin API Key (`sk-admin-...`) is supplied.
 4. **26-Tool MCP Profile Upgrade & Multi-Profile Parallel Fleet** — configures `%APPDATA%\tunnel-client\<profile>.yaml` (supporting both JSON and indented YAML 1.2) with `windows-full-mcp.mjs` and `mcp.stdio_send_initialized_notification: true` (auto-backing up prior profiles to `.yaml.bak`), checks running OS `tunnel-client*` processes and dual `%LOCALAPPDATA%\state` / `.local\state` `/readyz` files so existing elevated daemons are never duplicated, and supervises validated secondary profiles in parallel.

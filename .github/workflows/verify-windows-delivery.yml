@@ -26,8 +26,8 @@ jobs:
               $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
               $env:RUNNER_ARCH -cne 'X64' -or $env:GITHUB_JOB -cne 'windows-sidecar' -or
               $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GITHUB_REF -cne 'refs/heads/main' -or
-              $env:GITHUB_REPOSITORY -cne '1235357/agent-continue' -or
-              $env:GITHUB_WORKFLOW_REF -cne '1235357/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main') {
+              $env:GITHUB_REPOSITORY -cne 'Spartina-Technology/agent-continue' -or
+              $env:GITHUB_WORKFLOW_REF -cne 'Spartina-Technology/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main') {
             throw 'disposable_canonical_main_verification_runner_required'
           }
           $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -63,7 +63,7 @@ jobs:
                                     check=True, capture_output=True, text=True).stdout.strip()
 
           def verify_main_source(environment, git):
-              repository = "1235357/agent-continue"
+              repository = "Spartina-Technology/agent-continue"
               workflow = repository + "/.github/workflows/verify-windows-delivery.yml@refs/heads/main"
               if (environment.get("GITHUB_REPOSITORY") != repository
                       or environment.get("GITHUB_REF") != "refs/heads/main"
@@ -230,8 +230,8 @@ jobs:
               source = read_receipt(temp / "agent-continue-verification-source.json")
               if (source.get("format") != "agent-continue-windows-delivery-verification-source"
                       or type(source.get("version")) is not int or source["version"] != 1
-                      or source.get("repository") != "1235357/agent-continue" or source.get("ref") != "refs/heads/main"
-                      or source.get("workflowRef") != "1235357/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main"):
+                      or source.get("repository") != "Spartina-Technology/agent-continue" or source.get("ref") != "refs/heads/main"
+                      or source.get("workflowRef") != "Spartina-Technology/agent-continue/.github/workflows/verify-windows-delivery.yml@refs/heads/main"):
                   raise ValueError("verification_source_receipt")
               for field, pattern in (("commit", r"[a-f0-9]{40}"), ("workflowSha", r"[a-f0-9]{40}"),
                                      ("runId", r"[1-9][0-9]*"), ("runAttempt", r"[1-9][0-9]*")):

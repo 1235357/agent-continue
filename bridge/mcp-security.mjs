@@ -202,7 +202,6 @@ export function createSecurityGuard(options = {}) {
     try {
       if (!fs.existsSync(policyFilePath)) return;
       const st = fs.statSync(policyFilePath);
-      if (st.mtimeMs === lastLoadedMtimeMs && st.size === lastLoadedSize) return;
       const parsed = JSON.parse(fs.readFileSync(policyFilePath, 'utf8'));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         paused = true;
@@ -327,9 +326,12 @@ export function createSecurityGuard(options = {}) {
   function recordAudit({ principal = 'unknown', toolName = 'unknown', args = null, outcome = 'ok', reason = '', durationMs = 0 } = {}) {
     totalCalls += 1;
     if (outcome === 'blocked') blockedCalls += 1;
+    const principalText = principal && typeof principal === 'object'
+      ? [principal.type, principal.clientId].filter(Boolean).join(':') || 'unknown'
+      : String(principal);
     const entry = {
       at: new Date(now()).toISOString(),
-      principal: sanitizeAuditString(String(principal), 64),
+      principal: sanitizeAuditString(principalText, 64),
       tool: sanitizeAuditString(String(toolName), 64),
       outcome: sanitizeAuditString(String(outcome), 32),
       ...(reason ? { reason: sanitizeAuditString(String(reason), 80) } : {}),

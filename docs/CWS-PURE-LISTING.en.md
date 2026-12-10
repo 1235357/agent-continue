@@ -1,6 +1,6 @@
-# Chrome Web Store Pure Listing Copy (v5.4.0 — Single-Purpose Edition)
+# Chrome Web Store Pure Listing Copy (v5.6.0 — Single-Purpose Edition)
 
-Use this listing copy together with **`agent-continue-5.4.0-cws-store.zip`** (built by `python scripts/package.py --cws-pure`).
+Use this listing copy together with **`agent-continue-5.6.0-cws-store.zip`** (built by `python scripts/package.py --cws-pure`).
 
 ## Single Purpose Statement (Chrome Web Store Privacy Tab)
 Schedule and send user-authored prompts to a single user-selected ChatGPT, Your dot, or optionally authorized Google Gemini / Anthropic Claude web conversation, with local prompt queues, pause/resume controls, and optional routine confirmation assistance.
@@ -11,7 +11,7 @@ Schedule and send user-authored prompts to a single user-selected ChatGPT, Your 
 - **`storage`**: Persists the user's local prompt drafts, prompt queues, templates, schedule intervals, language/theme preferences, and sanitized activity logs locally in browser storage.
 - **`alarms`**: Schedules periodic wakeups in the Manifest V3 service worker so configured prompt intervals continue running in the background.
 - **`power` (optional)**: Requested only if the user explicitly checks "Prevent idle computer sleep while running" in Settings; released immediately when paused.
-- **Host permission (`https://chatgpt.com/*`) & optional host permissions (`https://gemini.google.com/*`, `https://claude.ai/*`, `http://127.0.0.1:39140/*`)**: Install-time host access remains strictly `https://chatgpt.com/*`; Gemini and Claude site permissions are requested at runtime only on explicit user click to schedule existing conversations and opt into routine tool confirmations, and `127.0.0.1:39140` is requested only when connecting a local bridge.
+- **Host permission (`https://chatgpt.com/*`) & optional host permissions (`https://gemini.google.com/*`, `https://claude.ai/*`, `http://127.0.0.1:39140/*`..`39150/*`)**: Install-time host access remains strictly `https://chatgpt.com/*`; Gemini and Claude site permissions are requested at runtime only on explicit user click to schedule existing conversations and opt into routine tool confirmations, and local loopback ports `127.0.0.1:39140..39150` are requested only when connecting a local bridge.
 - **Remote code**: **No**, I am not using remote code. All JavaScript, CSS, HTML, and offline PDF.js parsing assets are bundled inside the extension package, and CSP restricts all directives strictly to `'self'`.
 
 ## Store Description (English)
@@ -33,5 +33,5 @@ Important notes:
 Free and open source under the MIT license.
 Developer: Zhentong Ye
 Email: zhentongye2028@u.northwestern.edu
-Source & issues: https://github.com/1235357/agent-continue
-Privacy policy: https://github.com/1235357/agent-continue/blob/main/PRIVACY.md
+Source & issues: https://github.com/Spartina-Technology/agent-continue
+Privacy policy: https://github.com/Spartina-Technology/agent-continue/blob/main/PRIVACY.md
