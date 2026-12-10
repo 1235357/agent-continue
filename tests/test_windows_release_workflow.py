@@ -244,6 +244,11 @@ class WindowsReleaseWorkflowTests(unittest.TestCase):
             "--windows-release",
         ):
             self.assertNotIn(forbidden, release)
+        prepare = step(release, "Prepare compatibility payload manifest")
+        self.assertIn("prepareCompatibilityPayload()", prepare)
+        self.assertLess(release.index("run: npm run vendor"), release.index("prepareCompatibilityPayload()"))
+        self.assertLess(release.index("prepareCompatibilityPayload()"), release.index("npm run check"))
+        self.assertLess(release.index("prepareCompatibilityPayload()"), release.index("scripts/package.py"))
 
     def test_release_packages_all_four_archives_and_checksums_safely(self):
         release = job(self.source, "release")
