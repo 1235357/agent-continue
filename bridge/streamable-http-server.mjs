@@ -18,7 +18,7 @@ import { createOAuth21Server } from './oauth-server.mjs';
 import { createExtensionPairing, writePairCodeFile } from './extension-pairing.mjs';
 import { DEFAULT_OPENAI_PROFILE, discoverOfficialProfiles, inspectOfficialProfile, runOneClickSetupAndHeal } from './one-click-engine.mjs';
 
-const BRIDGE_VERSION = '5.6.0';
+const BRIDGE_VERSION = '5.7.0';
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'cf-connecting-ip', 'cf-ray', 'forwarded', 'x-real-ip', 'true-client-ip', 'x-tailscale-user', 'tailscale-user-login', 'x-agent-continue-relay'];
@@ -1026,22 +1026,22 @@ export function createStreamableHttpBridge(options = {}) {
       --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'SF Mono', Consolas, ui-monospace, Menlo, monospace;
       --grey-1: #f7f8fa;
       --paper: #ffffff;
-      --paper-2: #eef2f8;
-      --ink: #0f172a;
-      --body: #1e293b;
-      --secondary: #475569;
-      --helper: #64748b;
-      --line-strong: #94a3b8;
-      --line: #cbd5e1;
-      --line-subtle: #e2e8f0;
-      --accent: #1d4ed8;
-      --accent-hover: #1e40af;
+      --paper-2: #f1f2f4;
+      --ink: #0a0a0a;
+      --body: #171717;
+      --secondary: #525252;
+      --helper: #525252;
+      --line-strong: #a3a3a0;
+      --line: #d4d4d2;
+      --line-subtle: #e5e5e3;
+      --accent: #002fa7;
+      --accent-hover: #001d6b;
       --accent-on: #ffffff;
-      --accent-ink: #1d4ed8;
-      --accent-bright: #3b82f6;
-      --accent-border: #1d4ed8;
-      --accent-soft: #e0e7ff;
-      --ok: #047857;
+      --accent-ink: #002fa7;
+      --accent-bright: #2563eb;
+      --accent-border: #002fa7;
+      --accent-soft: #e6edfa;
+      --ok: #15803d;
       --ok-soft: #ecfdf5;
       --ok-line: #6ee7b7;
       --warn: #b45309;
@@ -1053,7 +1053,7 @@ export function createStreamableHttpBridge(options = {}) {
       --danger-on: #ffffff;
       --danger-soft: #fff7ed;
       --danger-line: #fdba74;
-      --sw-ikb: #1d4ed8;
+      --sw-ikb: #002fa7;
       --sw-orange: #c2410c;
       --sw-green: #C5E803;
       --sw-yellow: #FFD500;
@@ -1097,13 +1097,13 @@ export function createStreamableHttpBridge(options = {}) {
       --line-strong: #4b6094;
       --line: #2d3c63;
       --line-subtle: #1f2b49;
-      --accent: #4f46e5;
-      --accent-hover: #6366f1;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
       --accent-on: #ffffff;
       --accent-ink: #93c5fd;
       --accent-bright: #60a5fa;
-      --accent-border: #6366f1;
-      --accent-soft: rgba(99, 102, 241, 0.22);
+      --accent-border: #60a5fa;
+      --accent-soft: rgba(37, 99, 235, 0.22);
       --ok: #34d399;
       --ok-soft: rgba(16, 185, 129, 0.16);
       --ok-line: rgba(52, 211, 153, 0.45);
@@ -1143,66 +1143,6 @@ export function createStreamableHttpBridge(options = {}) {
       --accent-bright: #FFE34D;
       --accent-soft: rgba(255, 213, 0, 0.16);
     }
-    @media (prefers-color-scheme: dark) {
-      html:not([data-theme="light"]) {
-        color-scheme: dark;
-        --grey-1: #0b1020;
-        --paper: #131a2e;
-        --paper-2: #19223c;
-        --ink: #f8fafc;
-        --body: #e2e8f0;
-        --secondary: #94a3b8;
-        --helper: #94a3b8;
-        --line-strong: #4b6094;
-        --line: #2d3c63;
-        --line-subtle: #1f2b49;
-        --accent: #4f46e5;
-        --accent-hover: #6366f1;
-        --accent-on: #ffffff;
-        --accent-ink: #93c5fd;
-        --accent-bright: #60a5fa;
-        --accent-border: #6366f1;
-        --accent-soft: rgba(99, 102, 241, 0.22);
-        --ok: #34d399;
-        --ok-soft: rgba(16, 185, 129, 0.16);
-        --ok-line: rgba(52, 211, 153, 0.45);
-        --warn: #fcd34d;
-        --warn-solid: #f59e0b;
-        --warn-soft: rgba(245, 158, 11, 0.14);
-        --warn-line: rgba(252, 211, 77, 0.45);
-        --danger: #fdba74;
-        --danger-solid: #c2410c;
-        --danger-on: #ffffff;
-        --danger-soft: rgba(194, 65, 12, 0.18);
-        --danger-line: rgba(251, 146, 60, 0.50);
-      }
-      html:not([data-theme="light"])[data-accent="safety-orange"] {
-        --accent: #c2410c;
-        --accent-hover: #ea580c;
-        --accent-on: #ffffff;
-        --accent-ink: #fdba74;
-        --accent-bright: #fb923c;
-        --accent-border: #ea580c;
-        --accent-soft: rgba(194, 65, 12, 0.20);
-      }
-      html:not([data-theme="light"])[data-accent="lemon-green"] {
-        --accent: #C5E803;
-        --accent-hover: #d4f040;
-        --accent-on: #0a0a0a;
-        --accent-ink: #D4F040;
-        --accent-bright: #D4F040;
-        --accent-border: #C5E803;
-        --accent-soft: rgba(197, 232, 3, 0.16);
-      }
-      html:not([data-theme="light"])[data-accent="lemon"] {
-        --accent: #FFD500;
-        --accent-hover: #ffe34d;
-        --accent-on: #0a0a0a;
-        --accent-ink: #FFE34D;
-        --accent-bright: #FFE34D;
-        --accent-soft: rgba(255, 213, 0, 0.16);
-      }
-    }
     *, *::before, *::after { box-sizing: border-box; }
     [hidden] { display: none !important; }
     :lang(zh) { line-break: strict; text-spacing-trim: normal; overflow-wrap: break-word; }
@@ -1222,7 +1162,7 @@ export function createStreamableHttpBridge(options = {}) {
       display: block;
       width: 100%;
       height: 3px;
-      background: linear-gradient(90deg, #1d4ed8 0%, #4f46e5 55%, #047857 100%);
+      background: linear-gradient(90deg, #002fa7 0% 25%, #ff6b35 25% 50%, #c5e803 50% 75%, #ffd500 75% 100%);
     }
     .studio-shell {
       max-width: 1120px;
@@ -1239,7 +1179,7 @@ export function createStreamableHttpBridge(options = {}) {
       background: var(--paper);
       border: 1px solid var(--line);
       border-top: 3px solid var(--accent-border);
-      border-radius: 12px;
+      border-radius: 4px;
       display: flex;
       flex-direction: column;
       min-width: 0;
@@ -1263,7 +1203,7 @@ export function createStreamableHttpBridge(options = {}) {
       display: inline-block;
       padding: 2px 7px;
       margin-bottom: 6px;
-      border-radius: 6px;
+      border-radius: 3px;
       background: var(--accent-soft);
       border: 1px solid var(--line);
       font-family: var(--font-mono);
@@ -1301,7 +1241,7 @@ export function createStreamableHttpBridge(options = {}) {
       border-radius: 0;
       transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms cubic-bezier(0.23, 1, 0.32, 1), color 150ms cubic-bezier(0.23, 1, 0.32, 1);
     }
-    .rail-nav.active { background: var(--paper-2); color: var(--ink); font-weight: 600; border-left-color: var(--accent-border); }
+    .rail-nav.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; border-left-color: var(--accent-border); }
     .rail-idx { font-family: var(--font-mono); font-size: 10px; color: var(--helper); flex: 0 0 auto; }
     .rail-nav.active .rail-idx { color: var(--accent-ink); }
 
@@ -1309,7 +1249,7 @@ export function createStreamableHttpBridge(options = {}) {
     .pill {
       width: 100%;
       padding: 5px 9px;
-      border-radius: 6px;
+      border-radius: 3px;
       font-family: var(--font-mono);
       font-size: 10.5px;
       font-weight: 600;
@@ -1336,9 +1276,9 @@ export function createStreamableHttpBridge(options = {}) {
       width: 16px;
       height: 16px;
       padding: 0;
-      border-radius: 6px;
+      border-radius: 3px;
       border: 1px solid var(--line-strong);
-      background: var(--sw, #1d4ed8);
+      background: var(--sw, #002fa7);
       flex: 0 0 16px;
       transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
     }
@@ -1358,7 +1298,7 @@ export function createStreamableHttpBridge(options = {}) {
       background: var(--paper);
       border: 1px solid var(--line);
       border-top: 3px solid var(--accent-border);
-      border-radius: 12px;
+      border-radius: 4px;
       padding: 18px 20px;
     }
     .hero-head { display: flex; flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -1374,7 +1314,7 @@ export function createStreamableHttpBridge(options = {}) {
       white-space: nowrap;
       padding: 3px 9px;
       border: 1px solid var(--line);
-      border-radius: 6px;
+      border-radius: 3px;
       background: var(--accent-soft);
       color: var(--accent-ink);
       flex: 0 0 auto;
@@ -1385,7 +1325,7 @@ export function createStreamableHttpBridge(options = {}) {
       display: grid;
       grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr) minmax(0, 0.65fr) minmax(0, 0.95fr);
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: 4px;
       overflow: hidden;
       background: var(--paper-2);
       margin: 14px 0 16px;
@@ -1395,12 +1335,16 @@ export function createStreamableHttpBridge(options = {}) {
       color: var(--ink);
       padding: 10px 12px;
       border-left: 1px solid var(--line-subtle);
+      border-top: 3px solid var(--accent-border);
       min-width: 0;
       display: flex;
       flex-direction: column;
       gap: 4px;
     }
     .chip:first-child { border-left: 0; }
+    .chip:nth-child(2) { border-top-color: #ff6b35; }
+    .chip:nth-child(3) { border-top-color: var(--ok); }
+    .chip:nth-child(4) { border-top-color: #c59b00; }
     .chip strong {
       font-family: var(--font-mono);
       font-size: 10px;
@@ -1428,7 +1372,7 @@ export function createStreamableHttpBridge(options = {}) {
       gap: 10px;
     }
     .cap-banner {
-      --cap-bg: #1d4ed8;
+      --cap-bg: #002fa7;
       --cap-fg: #ffffff;
       --cap-sub: rgba(255, 255, 255, 0.86);
       position: relative;
@@ -1438,14 +1382,14 @@ export function createStreamableHttpBridge(options = {}) {
       padding: 0;
       min-height: 98px;
       border: 1px solid var(--line);
-      border-radius: 12px;
+      border-radius: 4px;
       background: var(--cap-bg);
       color: var(--cap-fg);
       text-align: left;
       overflow: hidden;
       transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
     }
-    .cap-banner[data-cap-theme="ikb"] { --cap-bg: #1d4ed8; --cap-fg: #ffffff; --cap-sub: rgba(255, 255, 255, 0.88); }
+    .cap-banner[data-cap-theme="ikb"] { --cap-bg: #002fa7; --cap-fg: #ffffff; --cap-sub: rgba(255, 255, 255, 0.88); }
     .cap-banner[data-cap-theme="safety-orange"] { --cap-bg: #c2410c; --cap-fg: #ffffff; --cap-sub: rgba(255, 255, 255, 0.92); }
     .cap-banner[data-cap-theme="lemon-green"] { --cap-bg: #C5E803; --cap-fg: #0a0a0a; --cap-sub: rgba(10, 10, 10, 0.80); }
     .cap-banner[data-cap-theme="lemon"] { --cap-bg: #FFD500; --cap-fg: #0a0a0a; --cap-sub: rgba(10, 10, 10, 0.80); }
@@ -1477,7 +1421,7 @@ export function createStreamableHttpBridge(options = {}) {
       justify-content: center;
       width: 22px;
       height: 22px;
-      border-radius: 6px;
+      border-radius: 3px;
       background: #ffffff;
       color: #0f172a;
       font-family: var(--font-mono);
@@ -1499,7 +1443,7 @@ export function createStreamableHttpBridge(options = {}) {
     button {
       padding: 9px 14px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: 4px;
       background: var(--paper);
       color: var(--ink);
       font-family: var(--font-sans);
@@ -1528,10 +1472,10 @@ export function createStreamableHttpBridge(options = {}) {
       border-color: var(--danger-line);
     }
     button.ghost { background: transparent; color: var(--secondary); font-size: 12.5px; padding: 8px 12px; }
-    .inline-btn { padding: 3px 9px; font-size: 11.5px; border-radius: 6px; margin-left: 6px; }
+    .inline-btn { padding: 3px 9px; font-size: 11.5px; border-radius: 3px; margin-left: 6px; }
     @media (hover: hover) and (pointer: fine) {
       .rail-nav:hover:not(:disabled) { background: var(--paper-2); color: var(--ink); border-left-color: var(--line-strong); }
-      .swatch:hover:not(:disabled) { border-color: var(--ink); background: var(--sw, #1d4ed8); }
+      .swatch:hover:not(:disabled) { border-color: var(--ink); background: var(--sw, #002fa7); }
       .cap-banner:hover:not(:disabled) { border-color: var(--ink); background: var(--cap-bg); transform: translateY(-1px); }
       button:hover:not(:disabled) { border-color: var(--accent-border); background: var(--paper-2); }
       button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-on); }
@@ -1541,7 +1485,7 @@ export function createStreamableHttpBridge(options = {}) {
 
     .status-note { font-size: 12.5px; color: var(--accent-ink); margin-top: 12px; min-height: 20px; font-weight: 500; }
 
-    .cred-box { margin-top: 16px; padding: 16px; background: var(--paper-2); border: 1px solid var(--line); border-left: 3px solid var(--accent-border); border-radius: 12px; }
+    .cred-box { margin-top: 16px; padding: 16px; background: var(--paper-2); border: 1px solid var(--line); border-left: 3px solid var(--accent-border); border-radius: 4px; }
     .cred-box h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
     .cred-hint { margin: 0 0 10px; font-size: 12.5px; color: var(--secondary); line-height: 1.5; }
     .cred-links { font-size: 12.5px; color: var(--secondary); margin: 0 0 12px; }
@@ -1553,7 +1497,7 @@ export function createStreamableHttpBridge(options = {}) {
       width: 100%;
       padding: 8px 10px;
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: 4px;
       background: var(--paper);
       color: var(--ink);
       font-family: var(--font-mono);
@@ -1561,7 +1505,7 @@ export function createStreamableHttpBridge(options = {}) {
     }
     .field input:focus, .field select:focus { outline: none; border-color: var(--accent-border); }
 
-    .pipeline { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .pipeline { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 0; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
     .step-item {
       display: flex;
       align-items: flex-start;
@@ -1581,7 +1525,7 @@ export function createStreamableHttpBridge(options = {}) {
       font-size: 10.5px;
       font-weight: 600;
       padding: 2px 8px;
-      border-radius: 6px;
+      border-radius: 3px;
       text-transform: uppercase;
       letter-spacing: 0.06em;
       border: 1px solid var(--line);
@@ -1594,11 +1538,11 @@ export function createStreamableHttpBridge(options = {}) {
       background: var(--paper);
       border: 1px solid var(--line);
       border-top: 3px solid var(--accent-border);
-      border-radius: 12px;
+      border-radius: 4px;
       padding: 18px 20px;
     }
     .oauth-top h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; color: var(--ink); }
-    details.drawer { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }
+    details.drawer { background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 14px 18px; }
     details.drawer > summary {
       cursor: pointer;
       font-weight: 600;
@@ -1614,7 +1558,7 @@ export function createStreamableHttpBridge(options = {}) {
     details.drawer[open] > summary::after { content: '-'; }
     .drawer-body { margin-top: 16px; display: grid; gap: 14px; }
 
-    .subcard { background: var(--paper-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+    .subcard { background: var(--paper-2); border: 1px solid var(--line); border-radius: 4px; padding: 14px 16px; min-width: 0; }
     .subcard h3 { margin: 0 0 8px; font-size: 13.5px; font-weight: 600; }
     .kv { font-size: 12.5px; margin: 0 0 6px; word-break: break-word; color: var(--secondary); }
     .kv strong { color: var(--ink); font-weight: 600; }
@@ -1624,7 +1568,7 @@ export function createStreamableHttpBridge(options = {}) {
       background: var(--paper-2);
       padding: 2px 6px;
       border: 1px solid var(--line);
-      border-radius: 6px;
+      border-radius: 3px;
       color: var(--ink);
       word-break: break-all;
     }
@@ -1634,7 +1578,7 @@ export function createStreamableHttpBridge(options = {}) {
       font-family: var(--font-mono);
       padding: 3px 8px;
       border: 1px solid var(--line);
-      border-radius: 6px;
+      border-radius: 3px;
       background: var(--paper);
       color: var(--secondary);
     }
@@ -1651,15 +1595,15 @@ export function createStreamableHttpBridge(options = {}) {
 
     .log-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
     .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-    .filter-pill { padding: 5px 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; background: var(--paper); color: var(--secondary); border: 1px solid var(--line); border-radius: 6px; }
+    .filter-pill { padding: 5px 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; background: var(--paper); color: var(--secondary); border: 1px solid var(--line); border-radius: 3px; }
     .filter-pill.active { background: var(--accent); color: var(--accent-on); border-color: var(--accent); }
     .event-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 240px; overflow-y: auto; }
-    .event-item { background: var(--paper); border: 1px solid var(--line-subtle); border-left: 3px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+    .event-item { background: var(--paper); border: 1px solid var(--line-subtle); border-left: 3px solid var(--line-strong); border-radius: 4px; padding: 8px 10px; font-size: 12px; }
     .event-item.warn { border-left-color: var(--warn-solid); background: var(--warn-soft); }
     .event-item.error { border-left-color: var(--danger-line); background: var(--danger-soft); }
     .event-head { display: flex; justify-content: space-between; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--secondary); margin-bottom: 2px; }
     .event-msg { color: var(--ink); word-break: break-word; }
-    .sys-log { margin: 0; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--body); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+    .sys-log { margin: 0; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; color: var(--body); max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
 
     @media (max-width: 960px) {
       .meta-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1697,9 +1641,9 @@ export function createStreamableHttpBridge(options = {}) {
     <aside class="rail">
       <div class="rail-brand">
         <div class="brand">
-          <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#1d4ed8"/><stop offset="100%" stop-color="#4f46e5"/></linearGradient></defs><rect x="2" y="2" width="32" height="32" rx="8" fill="url(#ac-mark-g)"/><path d="M9.5 18a8.5 8.5 0 0 1 13.7-6.7" stroke="#34D399" stroke-width="2.4" stroke-linecap="round"/><path d="M26.5 18a8.5 8.5 0 0 1-13.7 6.7" stroke="#A5B4FC" stroke-width="2.4" stroke-linecap="round"/><path d="M14.5 13l5 5-5 5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="24.5" cy="11.5" r="2.6" fill="#c2410c" stroke="#ffffff" stroke-width="1.2"/></svg></div>
+          <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="1.5" y="1.5" width="33" height="33" rx="3" fill="#ffffff" stroke="#d4d4d2" stroke-width="1.5"/><rect x="6" y="6" width="10.5" height="10.5" rx="1" fill="#002fa7"/><rect x="19.5" y="6" width="10.5" height="10.5" rx="1" fill="#ff6b35"/><rect x="6" y="19.5" width="10.5" height="10.5" rx="1" fill="#c5e803"/><rect x="19.5" y="19.5" width="10.5" height="10.5" rx="1" fill="#ffd500"/></svg></div>
           <div>
-            <span class="eyebrow" data-i18n="eyebrow">LOCAL CONSOLE · V5.6.0</span>
+            <span class="eyebrow" data-i18n="eyebrow">LOCAL CONSOLE · V5.7.0</span>
             <h1 data-i18n="title">Agent Continue</h1>
           </div>
         </div>
@@ -1716,10 +1660,10 @@ export function createStreamableHttpBridge(options = {}) {
         <div class="accent-row">
           <span class="accent-label" data-i18n="accentLabel">Accent</span>
           <div class="accent-swatches" role="group" aria-label="Accent Palette">
-            <button type="button" class="swatch is-active" data-bridge-accent="ikb" title="Cobalt Blue" aria-label="Cobalt Blue" aria-pressed="true"></button>
+            <button type="button" class="swatch is-active" data-bridge-accent="ikb" title="Klein Blue" aria-label="Klein Blue" aria-pressed="true"></button>
             <button type="button" class="swatch" data-bridge-accent="safety-orange" title="Safety Orange" aria-label="Safety Orange" aria-pressed="false"></button>
-            <button type="button" class="swatch" data-bridge-accent="lemon-green" title="Lemon Green" aria-label="Lemon Green" aria-pressed="false"></button>
-            <button type="button" class="swatch" data-bridge-accent="lemon" title="Lemon Yellow" aria-label="Lemon Yellow" aria-pressed="false"></button>
+            <button type="button" class="swatch" data-bridge-accent="lemon-green" title="Citron Lime" aria-label="Citron Lime" aria-pressed="false"></button>
+            <button type="button" class="swatch" data-bridge-accent="lemon" title="Bauhaus Yellow" aria-label="Bauhaus Yellow" aria-pressed="false"></button>
           </div>
         </div>
         <div class="rail-toggles">
@@ -1736,7 +1680,7 @@ export function createStreamableHttpBridge(options = {}) {
             <h2 data-i18n="heroTitle">Local Bridge Console &amp; Kill Switch</h2>
             <p class="hero-desc" data-i18n="heroDesc">Local operator panel on 127.0.0.1: pause all remote MCP calls immediately, manage OAuth 2.1 Operator PIN &amp; sessions, generate browser pairing codes, or run bridge doctor checks.</p>
           </div>
-          <span class="hero-tag">WINDOWS · V5.6.0</span>
+          <span class="hero-tag">WINDOWS · V5.7.0</span>
         </div>
 
         <div class="meta-strip">
@@ -1944,7 +1888,7 @@ export function createStreamableHttpBridge(options = {}) {
     let pinVisible = false;
     let userSelectedProvider = false;
     let userSelectedBackup = false;
-    let uiTheme = 'system';
+    let uiTheme = 'light';
     let uiAccent = 'ikb';
     try {
       const savedAccent = localStorage.getItem('acBridgeAccent');
@@ -1954,7 +1898,7 @@ export function createStreamableHttpBridge(options = {}) {
 
     const I18N = {
       zh: {
-        eyebrow: '本地控制台 · V5.6.0',
+        eyebrow: '本地控制台 · V5.7.0',
         title: 'Agent Continue',
         subtitle: '本机控制台 · OAuth 2.1 PIN · 急停开关 · 遥测与审计',
         navOverview: '急停与隧道',
@@ -2022,7 +1966,7 @@ export function createStreamableHttpBridge(options = {}) {
         themeToLight: '浅色',
       },
       en: {
-        eyebrow: 'LOCAL CONSOLE · V5.6.0',
+        eyebrow: 'LOCAL CONSOLE · V5.7.0',
         title: 'Agent Continue',
         subtitle: 'Local Bridge Console · OAuth 2.1 PIN · Kill Switch · Telemetry & Audit',
         navOverview: 'Kill Switch & Tunnel',
@@ -2094,9 +2038,7 @@ export function createStreamableHttpBridge(options = {}) {
     function t(key) { return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key; }
 
     function resolveEffectiveDark() {
-      if (uiTheme === 'dark') return true;
-      if (uiTheme === 'light') return false;
-      return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      return uiTheme === 'dark';
     }
 
     function applyAccent() {
@@ -2113,12 +2055,9 @@ export function createStreamableHttpBridge(options = {}) {
 
     function applyTheme() {
       const root = document.documentElement;
-      if (uiTheme === 'dark' || uiTheme === 'light') {
-        root.dataset.theme = uiTheme;
-      } else {
-        delete root.dataset.theme;
-      }
       const dark = resolveEffectiveDark();
+      root.dataset.theme = dark ? 'dark' : 'light';
+      root.style.colorScheme = dark ? 'dark' : 'light';
       const btn = document.getElementById('themeToggle');
       if (btn) {
         btn.textContent = dark ? t('themeToLight') : t('themeToDark');
@@ -2388,7 +2327,7 @@ export function createStreamableHttpBridge(options = {}) {
       const d = logsData || currentLogs || {};
       const s = currentStatus || {};
       const lines = [
-        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.6.0'),
+        'Agent Continue Bridge Diagnostics v' + String(d.version || s.version || '5.7.0'),
         'Generated: ' + String(d.generatedAt || new Date().toISOString()),
         'Mode: ' + String(d.tunnelMode || s.tunnelMode || '--') + ' | Ready: ' + String(Boolean(d.tunnelHealth?.ready ?? s.tunnelHealth?.ready)),
         'Runtime: Node ' + String(d.runtime?.nodeVersion || '--') + ' · PID ' + String(d.runtime?.pid || '--') + ' · Uptime ' + String(d.runtime?.uptimeSec ?? '--') + 's',

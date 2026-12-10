@@ -11,12 +11,11 @@
   <header class="app-header">
     <div class="brand-mark" aria-hidden="true">
       <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#1d4ed8"/><stop offset="100%" stop-color="#4f46e5"/></linearGradient></defs>
-        <rect x="2" y="2" width="32" height="32" rx="8" fill="url(#ac-mark-g)"/>
-        <path d="M9.5 18a8.5 8.5 0 0 1 13.7-6.7" stroke="#34D399" stroke-width="2.4" stroke-linecap="round"/>
-        <path d="M26.5 18a8.5 8.5 0 0 1-13.7 6.7" stroke="#A5B4FC" stroke-width="2.4" stroke-linecap="round"/>
-        <path d="M14.5 13l5 5-5 5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="24.5" cy="11.5" r="2.6" fill="#c2410c" stroke="#ffffff" stroke-width="1.2"/>
+        <rect x="1.5" y="1.5" width="33" height="33" rx="3" fill="#ffffff" stroke="#d4d4d2" stroke-width="1.5"/>
+        <rect x="6" y="6" width="10.5" height="10.5" rx="1" fill="#002fa7"/>
+        <rect x="19.5" y="6" width="10.5" height="10.5" rx="1" fill="#ff6b35"/>
+        <rect x="6" y="19.5" width="10.5" height="10.5" rx="1" fill="#c5e803"/>
+        <rect x="19.5" y="19.5" width="10.5" height="10.5" rx="1" fill="#ffd500"/>
       </svg>
     </div>
     <div class="brand"><h1>Agent Continue</h1><p>Keep your work moving forward.</p></div>
@@ -45,7 +44,7 @@
           </div>
           <div class="hero-art" aria-hidden="true">
             <canvas id="heroArtCanvas" class="hero-art-canvas"></canvas>
-            <span class="hero-art-tag">V5.6.0</span>
+            <span class="hero-art-tag">V5.7.0</span>
           </div>
         </section>
         <section class="card target-card">
@@ -119,13 +118,13 @@
         <section class="card">
           <h3>Appearance</h3>
           <label for="theme">Interface theme</label>
-          <select id="theme"><option value="system">System</option><option value="light">Porcelain Light</option><option value="dark">Midnight Indigo</option></select>
+          <select id="theme"><option value="system">System</option><option value="light">Clear Paper</option><option value="dark">Night Ink</option></select>
           <label for="accentSwatches">Accent palette</label>
           <div class="accent-swatches" id="accentSwatches" role="group" aria-label="Theme accent">
-            <button type="button" class="swatch active" data-accent-pick="ikb" aria-pressed="true" aria-label="Cobalt Blue" title="Cobalt Blue (#1D4ED8)"><span class="swatch-chip swatch-ikb"></span><span>Cobalt Blue</span></button>
+            <button type="button" class="swatch active" data-accent-pick="ikb" aria-pressed="true" aria-label="Klein Blue" title="Klein Blue (#002FA7)"><span class="swatch-chip swatch-ikb"></span><span>Klein Blue</span></button>
             <button type="button" class="swatch" data-accent-pick="safety-orange" aria-pressed="false" aria-label="Safety Orange" title="Safety Orange (#C2410C)"><span class="swatch-chip swatch-orange"></span><span>Safety Orange</span></button>
-            <button type="button" class="swatch" data-accent-pick="lemon-green" aria-pressed="false" aria-label="Lemon Green" title="Lemon Green (#C5E803)"><span class="swatch-chip swatch-green"></span><span>Lemon Green</span></button>
-            <button type="button" class="swatch" data-accent-pick="lemon" aria-pressed="false" aria-label="Lemon Yellow" title="Lemon Yellow (#FFD500)"><span class="swatch-chip swatch-lemon"></span><span>Lemon Yellow</span></button>
+            <button type="button" class="swatch" data-accent-pick="lemon-green" aria-pressed="false" aria-label="Citron Lime" title="Citron Lime (#C5E803)"><span class="swatch-chip swatch-green"></span><span>Citron Lime</span></button>
+            <button type="button" class="swatch" data-accent-pick="lemon" aria-pressed="false" aria-label="Bauhaus Yellow" title="Bauhaus Yellow (#FFD500)"><span class="swatch-chip swatch-lemon"></span><span>Bauhaus Yellow</span></button>
           </div>
         </section>
         <section class="card"><h3>Configuration backup</h3><p class="helper">Exports send settings only by default, excluding prompts, queue content, and target URLs.</p><label class="check-line"><input id="includeSecrets" type="checkbox"><span>Include prompts and queue content in this export</span></label><div class="button-row"><button id="exportConfig">Export JSON</button><button id="importConfig">Import JSON</button></div><input id="configFile" type="file" accept=".json,application/json" hidden><p class="helper">Importing configuration does not start a task. Review settings before binding.</p></section>

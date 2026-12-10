@@ -134,13 +134,9 @@ $('clear-logs').addEventListener('click', () => clearDeveloperLogs());
 function applySupportAppearance(theme, accent) {
   const root = document.documentElement;
   if (root?.dataset) {
-    if (theme === 'light' || theme === 'dark') {
-      root.dataset.theme = theme;
-      if (root.style) root.style.colorScheme = theme;
-    } else {
-      delete root.dataset.theme;
-      if (root.style) root.style.colorScheme = 'light dark';
-    }
+    const resolvedTheme = theme === 'dark' ? 'dark' : 'light';
+    root.dataset.theme = resolvedTheme;
+    if (root.style) root.style.colorScheme = resolvedTheme;
     const validAccents = ['ikb', 'safety-orange', 'lemon-green', 'lemon'];
     root.dataset.accent = validAccents.includes(accent) ? accent : 'ikb';
   }

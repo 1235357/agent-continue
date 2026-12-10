@@ -574,7 +574,7 @@ let heroArt = null;
 function buildBridgeSummaryMarkdown(data) {
   const d = data || {};
   const lines = [
-    `Agent Continue Bridge v${String(d.version || '5.6.0')} (${String(d.tunnelMode || '--')})`,
+    `Agent Continue Bridge v${String(d.version || '5.7.0')} (${String(d.tunnelMode || '--')})`,
     `Ready: ${Boolean(d.tunnelHealth?.ready || d.tunnelHealth?.healthy)} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
   ];
   if (d.summary) {
@@ -694,7 +694,7 @@ async function refreshBridgeSummaryAndLogs() {
     const fleetTotal = Number(data.fleet?.totalProfiles || 0);
     const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
     const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
-    const metaParts = [`Bridge v${String(data.version || '5.6.0')}`, docSummary];
+    const metaParts = [`Bridge v${String(data.version || '5.7.0')}`, docSummary];
     if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
     const warnCnt = Number(data.summary?.warnCount || 0);
     const errCnt = Number(data.summary?.errorCount || 0);
@@ -952,7 +952,7 @@ async function act(type, extras = {}, { powerUnavailable = false } = {}) {
       messageRecipes.clear(); lastTranslation = null;
       clearTimeout(saveTimer); draftConfig = normalized(); templates = []; logs = []; loaded = false;
       hidePrompt(); closeQueueEditor(); renderTemplates(); renderLogs();
-      $('includeSecrets').checked = false; $('theme').value = 'system'; applyTheme('system');
+      $('includeSecrets').checked = false; $('theme').value = 'light'; applyTheme('light');
       tell(t('任务已暂停，本机配置、模板和日志已清空。'));
     } else { lastTranslation = null; tell(response.job?.statusText || t('本轮检查已结束。')); }
   } catch (error) { if (sequence === actionSequence) tell(safeFailure(error), true); }
@@ -1162,14 +1162,18 @@ function applyAccent(accent) {
 }
 
 function applyTheme(theme) {
-  if (theme === 'light' || theme === 'dark') {
-    document.body.dataset.theme = theme;
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
+  if (theme === 'dark') {
+    document.body.dataset.theme = 'dark';
+    document.documentElement.dataset.theme = 'dark';
+    document.documentElement.style.colorScheme = 'dark';
+  } else if (theme === 'light') {
+    document.body.dataset.theme = 'light';
+    document.documentElement.dataset.theme = 'light';
+    document.documentElement.style.colorScheme = 'light';
   } else {
     delete document.body.dataset.theme;
     delete document.documentElement.dataset.theme;
-    document.documentElement.style.colorScheme = 'light dark';
+    document.documentElement.style.colorScheme = 'light';
   }
   heroArt?.renderNow?.();
 }
@@ -1553,7 +1557,7 @@ $('exportBridgeDiagBtn')?.addEventListener('click', () => {
     format: 'agent-continue-bridge-diagnostics',
     exportedAt: new Date().toISOString(),
     online: true,
-    version: d.version || '5.6.0',
+    version: d.version || '5.7.0',
     generatedAt: d.generatedAt || new Date().toISOString(),
     tunnelMode: d.tunnelMode || null,
     tunnelDetail: d.tunnelDetail || null,
@@ -1663,7 +1667,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (area === 'local' && changes.logs) { logRevision++; logs = Array.isArray(changes.logs.newValue) ? changes.logs.newValue : []; renderLogs(); }
   if (area === 'local' && Object.hasOwn(changes, 'uiTheme')) {
-    const nextTheme = ['system', 'light', 'dark'].includes(changes.uiTheme.newValue) ? changes.uiTheme.newValue : 'system';
+    const nextTheme = ['system', 'light', 'dark'].includes(changes.uiTheme.newValue) ? changes.uiTheme.newValue : 'light';
     if ($('theme')) $('theme').value = nextTheme;
     applyTheme(nextTheme);
   }
@@ -1740,7 +1744,7 @@ void refreshBridgeSummaryAndLogs();
     if (currentTemplateRevision === templateRevision && local.draftClearPending !== true) {
       templates = Array.isArray(local.templates) ? local.templates.filter(item => typeof item?.id === 'string' && typeof item.name === 'string' && typeof item.prompt === 'string' && Array.isArray(item.queue)).slice(0, 30) : [];
     }
-    const theme = ['system', 'light', 'dark'].includes(local.uiTheme) ? local.uiTheme : 'system';
+    const theme = ['system', 'light', 'dark'].includes(local.uiTheme) ? local.uiTheme : 'light';
     $('theme').value = theme; applyTheme(theme); applyAccent(local.uiAccent); renderTemplates();
   } catch { tell(t('部分本机偏好未能载入。'), true); }
 })();

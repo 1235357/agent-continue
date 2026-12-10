@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.6.0)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.7.0)</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.md">Engineering Blog</a> ·
   <a href="https://1235357.github.io/agent-continue-blog.html">Interactive Web Blog</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">Draw.io Diagrams</a> ·
@@ -37,9 +37,9 @@
 ---
 
 > [!TIP]
-> **v5.6.0 — OpenAI Tunnel Stdio Security Parity, `--cws-pure` Port Fallback (`39140..39150`), DPAPI Key Protection & Security/UI Unification:**
-> **v5.6.0** enforces [`bridge/mcp-security.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/mcp-security.mjs) policy (`COMPUTER_USE_TOOLS` filtering + `audit.jsonl`) inside [`native/desktop-commander/windows-full-mcp.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/native/desktop-commander/windows-full-mcp.mjs) stdio mode by default, unlocks full `127.0.0.1:39140..39150` loopback fallback in `--cws-pure`, protects OpenAI Admin Keys at rest with Windows DPAPI, adds a 120s failover standdown cooldown, hardens non-admin Task Scheduler persistence without `.vbs` wrappers, sanitizes default takeover/auto-allow guards, makes `onInstalled(update)` OS/bridge-aware, eliminates the popup initial-paint CJK flash, and ships a pre-built Firefox MV3 ZIP (`agent-continue-5.6.0-firefox.zip`) alongside `agent-continue-5.6.0.zip`.
-> Built on **v5.5.0** smart readiness auto-open + Orbital-Bridge Porcelain Light / Midnight Indigo Dark UI (linked with [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html)), **v5.4.0** loopback port negotiation via `bridge-port.json` + [`bridge-origin.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge-origin.mjs) + keyless unpacked pairing + [`scripts/switch-manifest.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/scripts/switch-manifest.mjs) + [`LOAD-UNPACKED.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/LOAD-UNPACKED.md), **v5.3.0** Studio UI, and **v5.2.0** sanitized diagnostics.
+> **v5.7.0 — Spartina Forge "晴纸" (Clear Paper) UI Unification & Safe Tunnel Reconciliation:**
+> **v5.7.0** sets the **晴纸 (Clear Paper)** light theme (`#f7f8fa`/`#ffffff`/`#002fa7` Klein Blue, 4-square Swiss Bauhaus mark, `3–4px` architectural radii, explicit dark toggle only) as the consistent default across extension UI, Connect hub, Support, Bridge `/ui`, and GitHub Pages (`scripts/build-public-site.py`), and resolves stale/duplicate same-profile `tunnel-client` deadlocks via `reconcileTunnelProcesses()` in [`bridge/one-click-engine.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/one-click-engine.mjs) + [`bridge/tunnel-supervisor.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/tunnel-supervisor.mjs) — building on **v5.6.0** OpenAI Tunnel stdio security parity (`bridge/mcp-security.mjs` + `windows-full-mcp.mjs`), `--cws-pure` loopback fallback (`39140..39150`), DPAPI Admin Key protection, and Firefox MV3 packaging.
+> Built on **v5.5.0** smart readiness auto-open (linked with [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html)), **v5.4.0** loopback port negotiation via `bridge-port.json` + [`bridge-origin.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge-origin.mjs) + keyless unpacked pairing + [`scripts/switch-manifest.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/scripts/switch-manifest.mjs) + [`LOAD-UNPACKED.md`](https://github.com/Spartina-Technology/agent-continue/blob/main/LOAD-UNPACKED.md), **v5.3.0** Studio UI, and **v5.2.0** sanitized diagnostics.
 
 ---
 

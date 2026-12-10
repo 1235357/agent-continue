@@ -27,22 +27,22 @@
   font-size: 12px;
   font-weight: 600;
 }
-.existing-mcp-diagnostics > summary:hover { border-color: #17654b; }
-.existing-mcp-diagnostics > summary:focus-visible { outline: 2px solid #17654b; outline-offset: 2px; }
+.existing-mcp-diagnostics > summary:hover { border-color: #002fa7; }
+.existing-mcp-diagnostics > summary:focus-visible { outline: 2px solid #002fa7; outline-offset: 2px; }
 .existing-mcp-diagnostics > summary[aria-disabled="true"] { cursor: wait; opacity: .65; }
 .existing-mcp-diagnostic-body { margin-top: 8px; }
-#existingMcpSummaryState { color: #17654b; font-weight: 600; }
+#existingMcpSummaryState { color: #002fa7; font-weight: 600; }
 .existing-mcp-status { margin-top: 8px; font-size: 13px; }
 #existingMcpFeedback { margin-bottom: 4px; }
 .handoff-command { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, Consolas, monospace; }
-#request-preview { margin: 16px 0; padding: 12px; border: 1px solid #cfd5da; border-radius: 4px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, Consolas, monospace; }
-#reviewSetup { background: #17654b; border-color: #17654b; color: #fff; }
-#reviewSetup:disabled { background: #526b60; border-color: #526b60; color: #fff; }
+#request-preview { margin: 16px 0; padding: 12px; border: 1px solid #d4d4d2; border-radius: 4px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, Consolas, monospace; }
+#reviewSetup { background: #002fa7; border-color: #002fa7; color: #fff; }
+#reviewSetup:disabled { background: #4b5c86; border-color: #4b5c86; color: #fff; }
 .os-switch { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; }
 .os-switch button { flex: 1 1 auto; min-width: 96px; }
-.os-switch button[aria-pressed="true"] { background: #17654b; border-color: #17654b; color: #fff; }
-.os-switch button[aria-pressed="true"]:hover:not(:disabled) { background: #124f3b; }
-.install-label { margin-top: 16px; color: #525b64; }
+.os-switch button[aria-pressed="true"] { background: #002fa7; border-color: #002fa7; color: #fff; }
+.os-switch button[aria-pressed="true"]:hover:not(:disabled) { background: #001d6b; }
+.install-label { margin-top: 16px; color: #525252; }
 .local-control-address { box-sizing: border-box; width: 100%; padding: 8px; font: inherit; }
 #localControlButtons[hidden] { display: none; }
 #localControlReceipt { overflow-wrap: anywhere; }
@@ -53,9 +53,9 @@
 #installConsentLabel { margin-bottom: 8px; }
 #installFeedback { margin-top: 0; font-size: 12px; }
 .primary-setup-action { margin-top: 8px; }
-#copyWindowsBrowserPowerShell { background: #17654b; border-color: #17654b; color: #fff; }
-#copyWindowsBrowserPowerShell:hover:not(:disabled) { background: #124f3b; }
-#copyWindowsBrowserPowerShell:disabled { background: #526b60; border-color: #526b60; color: #fff; }
+#copyWindowsBrowserPowerShell { background: #002fa7; border-color: #002fa7; color: #fff; }
+#copyWindowsBrowserPowerShell:hover:not(:disabled) { background: #001d6b; }
+#copyWindowsBrowserPowerShell:disabled { background: #4b5c86; border-color: #4b5c86; color: #fff; }
 .setup-result { margin-top: 16px; }
 #installSection .setup-result h3 { margin: 0; font-size: 13px; }
 .setup-status { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); column-gap: 12px; row-gap: 4px; margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }

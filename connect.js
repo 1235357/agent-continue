@@ -599,7 +599,7 @@ const DEFAULT_DOT_PROMPT = [
 function initConnectPage() {
   const $ = id => document.getElementById(id);
   let lang = resolveConnectLocale(undefined, typeof navigator !== 'undefined' ? navigator.language : 'en');
-  let uiTheme = 'system';
+  let uiTheme = 'light';
   let uiAccent = 'ikb';
   let activeBridgeOrigin = DEFAULT_BRIDGE_ORIGIN;
   let activeBridgePort = null;
@@ -841,13 +841,11 @@ function initConnectPage() {
   }
 
   function resolveEffectiveDark(themePref) {
-    if (themePref === 'dark') return true;
-    if (themePref === 'light') return false;
-    return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+    return themePref === 'dark';
   }
 
   function applyConnectTheme(themePref) {
-    uiTheme = ['system', 'light', 'dark'].includes(themePref) ? themePref : 'system';
+    uiTheme = ['system', 'light', 'dark'].includes(themePref) ? themePref : 'light';
     const root = document.documentElement;
     if (uiTheme === 'light' || uiTheme === 'dark') {
       root.dataset.theme = uiTheme;
@@ -856,7 +854,7 @@ function initConnectPage() {
     } else {
       delete root.dataset.theme;
       if (document.body) delete document.body.dataset.theme;
-      root.style.colorScheme = 'light dark';
+      root.style.colorScheme = 'light';
     }
     const themeBtn = $('themeToggle');
     if (themeBtn) {
@@ -1380,7 +1378,7 @@ function initConnectPage() {
   function buildDiagSummaryMarkdown() {
     const d = lastLogsData;
     const lines = [
-      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.6.0'})`,
+      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.7.0'})`,
       `- Generated: ${new Date().toISOString()}`,
       `- Mode: ${d?.tunnelMode || lastStatus?.tunnelMode || 'offline'} | Ready: ${Boolean(d?.tunnelHealth?.ready ?? lastStatus?.tunnelHealth?.ready)}`,
       d?.runtime ? `- Runtime: Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid} · Uptime ${d.runtime.uptimeSec}s` : '- Runtime: Daemon unreachable from browser',
@@ -1435,7 +1433,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: true,
-          version: d.version || '5.6.0',
+          version: d.version || '5.7.0',
           generatedAt: d.generatedAt || new Date().toISOString(),
           tunnelMode: d.tunnelMode || null,
           tunnelDetail: d.tunnelDetail || null,
@@ -1458,7 +1456,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: false,
-          version: '5.6.0',
+          version: '5.7.0',
           hostPermission: permitted,
           lastHello: lastHello ? { bridge: Boolean(lastHello.bridge), version: lastHello.version || null, paired: Boolean(lastHello.paired), pairingOpen: Boolean(lastHello.pairingOpen) } : null,
           probeTimeline: probeLog,
@@ -2163,7 +2161,7 @@ function initConnectPage() {
   (async () => {
     const stored = await chrome.storage.local.get(['uiLanguage', 'uiTheme', 'uiAccent', 'acExtToken', 'acPairCode', 'acConnectProbeLog']).catch(() => ({}));
     lang = resolveConnectLocale(stored?.uiLanguage, navigator.language);
-    uiTheme = ['system', 'light', 'dark'].includes(stored?.uiTheme) ? stored.uiTheme : 'system';
+    uiTheme = ['system', 'light', 'dark'].includes(stored?.uiTheme) ? stored.uiTheme : 'light';
     uiAccent = ['ikb', 'safety-orange', 'lemon-green', 'lemon'].includes(stored?.uiAccent) ? stored.uiAccent : 'ikb';
     if (typeof stored?.acExtToken === 'string') extToken = stored.acExtToken;
     if (Array.isArray(stored?.acConnectProbeLog)) probeLog = stored.acConnectProbeLog.slice(-40);

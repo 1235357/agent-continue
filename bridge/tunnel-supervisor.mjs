@@ -2,11 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import {
+  analyzeTunnelProcessEntries,
   discoverOfficialProfiles,
   inspectOfficialProfile,
   inspectRunningTunnelProcesses,
   probeTunnelLoopbackHealth,
   readBridgePausedFailClosed,
+  reconcileTunnelProcesses,
   resolveHealthUrlCandidates,
   resolveProfileDir,
 } from './one-click-engine.mjs';
@@ -278,6 +280,8 @@ export async function startTunnelSupervisor(options = {}) {
     let healthTimer = null;
     const initialBackoffMs = options.initialBackoffMs ?? 3000;
     const maxBackoffMs = options.maxBackoffMs ?? 30000;
+    const canTerminateProcs = typeof options.killProcess === 'function'
+      || (options.allowProcessTerminate !== false && typeof options.inspectProcesses !== 'function' && typeof options.spawnSync !== 'function');
 
     function normPathKey(p) {
       if (!p) return '';
@@ -308,6 +312,9 @@ export async function startTunnelSupervisor(options = {}) {
         lastAnnouncedHealthy: null,
         checkedAt: null,
         busy: false,
+        processCount: 0,
+        sameAliasProcessCount: 0,
+        ambiguous: false,
       };
     }
 
@@ -374,6 +381,50 @@ export async function startTunnelSupervisor(options = {}) {
       if (seenTunnels.has(slot.tunnelId)) return false;
       if (slot.healthUrlCandidates?.[0] && seenUrls.has(normPathKey(slot.healthUrlCandidates[0]))) return false;
       return true;
+    }
+
+    function updateSlotProcessTelemetry(slot, runningProcs) {
+      const analysis = analyzeTunnelProcessEntries(runningProcs, slot.alias);
+      if (runningProcs?.ok) {
+        slot.processCount = analysis.totalCount;
+        slot.sameAliasProcessCount = analysis.sameAliasCount;
+        slot.ambiguous = analysis.ambiguous;
+      } else if (slot.child) {
+        slot.processCount = Math.max(slot.processCount || 0, 1);
+        slot.sameAliasProcessCount = Math.max(slot.sameAliasProcessCount || 0, 1);
+      }
+      return analysis;
+    }
+
+    function reconcileSlotProcesses(slot, runningProcs, { healthReady = false, terminateHung = false } = {}) {
+      const protectedPids = [];
+      for (const other of slots.values()) {
+        if (other.alias !== slot.alias && other.child?.pid) protectedPids.push(other.child.pid);
+      }
+      const res = reconcileTunnelProcesses({
+        entries: runningProcs?.entries,
+        ok: Boolean(runningProcs?.ok),
+        profile: slot.alias,
+        healthReady,
+        managedPid: slot.child?.pid ?? null,
+        allowTerminate: canTerminateProcs,
+        terminateHung,
+        killProcess: options.killProcess,
+        protectedPids,
+        onEvent,
+        spawnSync: runSpawnSync,
+        env,
+        platform,
+      });
+      if (slot.child?.pid && res.killedPids.includes(slot.child.pid)) {
+        slot.child = null;
+        slot.managed = false;
+      }
+      const nextProcs = runningProcs?.ok
+        ? { ok: true, entries: res.remainingEntries }
+        : runningProcs;
+      updateSlotProcessTelemetry(slot, nextProcs);
+      return { reconcile: res, procs: nextProcs };
     }
 
     function spawnSlotChild(slot, runningProcs) {
@@ -465,7 +516,15 @@ export async function startTunnelSupervisor(options = {}) {
         slot.reachable = h.reachable;
         slot.mcpState = h.mcpState;
         slot.checkedAt = Date.now();
-        const hasProc = Boolean(slot.child) || Boolean(runningProcs?.ok && runningProcs.entries.some(e => e.alias === slot.alias));
+        let effectiveProcs = runningProcs;
+        const procAnalysis = updateSlotProcessTelemetry(slot, effectiveProcs);
+        if (procAnalysis.sameAliasAmbiguous) {
+          effectiveProcs = reconcileSlotProcesses(slot, effectiveProcs, {
+            healthReady: h.ready,
+            terminateHung: !h.ready && (isStartup || slot.consecutiveFailures >= 1),
+          }).procs;
+        }
+        let hasProc = Boolean(slot.child) || Boolean(effectiveProcs?.ok && effectiveProcs.entries.some(e => e.alias === slot.alias));
 
         if (h.ready) {
           slot.healthy = true;
@@ -499,15 +558,30 @@ export async function startTunnelSupervisor(options = {}) {
           return;
         }
 
-        if (hasProc) {
-          // Existing external or starting process already running; do not duplicate.
-          slot.managed = Boolean(slot.child);
+        slot.consecutiveFailures += 1;
+        if (!isStartup && slot.consecutiveFailures < 2) {
+          if (hasProc) slot.managed = Boolean(slot.child);
           return;
         }
 
-        slot.consecutiveFailures += 1;
-        if (!isStartup && slot.consecutiveFailures < 2) {
-          return;
+        if (hasProc) {
+          const recOut = reconcileSlotProcesses(slot, effectiveProcs, {
+            healthReady: false,
+            terminateHung: true,
+          });
+          effectiveProcs = recOut.procs;
+          if (slot.child && canTerminateProcs) {
+            const staleChild = slot.child;
+            slot.child = null;
+            slot.managed = false;
+            try { staleChild.kill(); } catch { /* ignore */ }
+          }
+          hasProc = Boolean(slot.child) || Boolean(effectiveProcs?.ok && effectiveProcs.entries.some(e => e.alias === slot.alias));
+          if (hasProc) {
+            // Unreconcilable or protected process still running; do not duplicate.
+            slot.managed = Boolean(slot.child);
+            return;
+          }
         }
         if (slot.lastAnnouncedHealthy === true) {
           slot.lastAnnouncedHealthy = false;
@@ -523,7 +597,7 @@ export async function startTunnelSupervisor(options = {}) {
         }
         if (!slot.restartTimer && canAutoSuperviseSlot(slot)) {
           if (!isStartup) slot.restarts += 1;
-          spawnSlotChild(slot, runningProcs);
+          spawnSlotChild(slot, effectiveProcs);
         }
       } finally {
         slot.busy = false;
@@ -571,6 +645,9 @@ export async function startTunnelSupervisor(options = {}) {
         managed: Boolean(p?.managed),
         restarts: p?.restarts || 0,
         profile,
+        processCount: p?.processCount || 0,
+        sameAliasProcessCount: p?.sameAliasProcessCount || 0,
+        ambiguous: Boolean(p?.ambiguous),
         checkedAt: p?.checkedAt ?? null,
       };
     };
@@ -665,15 +742,17 @@ export async function startTunnelSupervisor(options = {}) {
           const procs = inspectRunningTunnelProcesses({ platform, env, inspectProcesses: options.inspectProcesses, spawnSync: runSpawnSync });
           const preHealth = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
           if (preHealth.ready) {
+            const cleanReady = reconcileSlotProcesses(slot, procs, { healthReady: true, terminateHung: false });
             slot.ready = true;
             slot.reachable = true;
             slot.mcpState = preHealth.mcpState;
             slot.healthy = true;
             slot.checkedAt = Date.now();
-            return { healthy: true };
+            return { healthy: true, killedPids: cleanReady.reconcile.killedPids };
           }
+          const cleaned = reconcileSlotProcesses(slot, procs, { healthReady: false, terminateHung: true });
           if (!checkPaused() && canAutoSuperviseSlot(slot)) {
-            spawnSlotChild(slot, procs);
+            spawnSlotChild(slot, cleaned.procs);
             for (let i = 0; i < 12; i++) {
               await new Promise(r => setTimeout(r, 500));
               const h = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);

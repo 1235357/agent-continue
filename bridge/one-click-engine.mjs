@@ -285,6 +285,151 @@ export function inspectRunningTunnelProcesses(options = {}) {
   }
 }
 
+export function analyzeTunnelProcessEntries(procCheck, targetProfile = DEFAULT_OPENAI_PROFILE) {
+  const ok = Boolean(procCheck?.ok);
+  const rawEntries = Array.isArray(procCheck?.entries) ? procCheck.entries : [];
+  const entries = rawEntries.filter(e => e && Number.isInteger(e.pid) && e.pid > 0);
+  const sameAliasEntries = entries.filter(e => e.alias === targetProfile);
+  const otherAliasEntries = entries.filter(e => e.alias !== targetProfile);
+  return {
+    ok,
+    totalCount: entries.length,
+    sameAliasCount: sameAliasEntries.length,
+    otherCount: otherAliasEntries.length,
+    sameAliasEntries,
+    otherAliasEntries,
+    sameAliasAmbiguous: sameAliasEntries.length > 1,
+    totalAmbiguous: entries.length > 1,
+    ambiguous: entries.length > 1,
+  };
+}
+
+function terminateTunnelPid(pid, { platform = process.platform, env = process.env, spawnSync: runSpawnSync = spawnSync, killProcess = null } = {}) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  if (typeof killProcess === 'function') {
+    try {
+      return killProcess(pid) !== false;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    if (platform === 'win32') {
+      const systemRoot = env.SystemRoot || 'C:\\Windows';
+      const ps = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const script = `$ErrorActionPreference='SilentlyContinue'; $p=Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p -and $p.Name -like 'tunnel-client*') { Stop-Process -Id ${pid} -Force -ErrorAction SilentlyContinue; 'killed' }`;
+      const r = runSpawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 4000,
+      });
+      return r.status === 0 && String(r.stdout || '').includes('killed');
+    }
+    const check = runSpawnSync('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 3000 });
+    if (check.status !== 0 || !/tunnel-client/i.test(String(check.stdout || ''))) return false;
+    process.kill(pid, 'SIGTERM');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function reconcileTunnelProcesses({
+  entries = [],
+  ok = true,
+  profile = DEFAULT_OPENAI_PROFILE,
+  healthReady = false,
+  managedPid = null,
+  allowTerminate = false,
+  terminateHung = false,
+  killProcess = null,
+  protectedPids = [],
+  onEvent = null,
+  spawnSync: runSpawnSync = spawnSync,
+  env = process.env,
+  platform = process.platform,
+} = {}) {
+  const analysis = analyzeTunnelProcessEntries({ ok, entries }, profile);
+  const protectedSet = new Set([process.pid, ...(Array.isArray(protectedPids) ? protectedPids : [])].filter(n => Number.isInteger(n) && n > 0));
+  const samePids = analysis.sameAliasEntries.map(e => e.pid);
+
+  if (analysis.sameAliasAmbiguous && typeof onEvent === 'function') {
+    try {
+      onEvent({
+        level: 'warn',
+        category: 'tunnel',
+        code: 'tunnel_duplicate_detected',
+        message: `Detected ${analysis.sameAliasCount} concurrent tunnel-client processes for profile '${profile}' (PIDs: ${samePids.join(', ')}).`,
+      });
+    } catch { /* ignore */ }
+  }
+
+  const canTerminate = typeof killProcess === 'function' || allowTerminate === true;
+  let survivingPid = null;
+  let targets = [];
+  if (analysis.sameAliasCount > 1) {
+    if (healthReady) {
+      survivingPid = (Number.isInteger(managedPid) && samePids.includes(managedPid))
+        ? managedPid
+        : (samePids.find(pid => protectedSet.has(pid)) ?? samePids[0]);
+      targets = samePids.filter(pid => pid !== survivingPid && !protectedSet.has(pid));
+    } else if (terminateHung) {
+      targets = samePids.filter(pid => !protectedSet.has(pid));
+    } else {
+      survivingPid = (Number.isInteger(managedPid) && samePids.includes(managedPid)) ? managedPid : samePids[0];
+      targets = samePids.filter(pid => pid !== survivingPid && !protectedSet.has(pid));
+    }
+  } else if (analysis.sameAliasCount === 1 && !healthReady && terminateHung) {
+    if (!protectedSet.has(samePids[0])) {
+      targets = [samePids[0]];
+    }
+  }
+
+  const killedPids = [];
+  if (canTerminate && targets.length > 0) {
+    for (const pid of targets) {
+      if (terminateTunnelPid(pid, { platform, env, spawnSync: runSpawnSync, killProcess })) {
+        killedPids.push(pid);
+      }
+    }
+  }
+
+  const killedSet = new Set(killedPids);
+  const remainingEntries = (Array.isArray(entries) ? entries : []).filter(e => e && !killedSet.has(e.pid));
+  const remainingAnalysis = analyzeTunnelProcessEntries({ ok, entries: remainingEntries }, profile);
+  const action = killedPids.length > 0
+    ? (!healthReady && terminateHung && !remainingAnalysis.sameAliasCount ? 'terminated_stale' : 'reconciled_duplicates')
+    : (analysis.sameAliasAmbiguous ? 'ambiguous_unterminated' : 'noop');
+
+  if (killedPids.length > 0 && typeof onEvent === 'function') {
+    try {
+      onEvent({
+        level: 'info',
+        category: 'tunnel',
+        code: action === 'terminated_stale' ? 'tunnel_stale_terminated' : 'tunnel_reconciled',
+        message: action === 'terminated_stale'
+          ? `Terminated stale unresponsive tunnel-client PID(s) [${killedPids.join(', ')}] for profile '${profile}' before auto-heal.`
+          : `Reconciled duplicate tunnel-client PID(s) [${killedPids.join(', ')}] for profile '${profile}'${survivingPid ? `; kept PID ${survivingPid}` : ''}.`,
+      });
+    } catch { /* ignore */ }
+  }
+
+  return {
+    ok,
+    action,
+    profile,
+    ambiguous: remainingAnalysis.ambiguous,
+    sameAliasAmbiguous: remainingAnalysis.sameAliasAmbiguous,
+    totalCount: remainingAnalysis.totalCount,
+    sameAliasCount: remainingAnalysis.sameAliasCount,
+    otherCount: remainingAnalysis.otherCount,
+    killedPids,
+    survivingPid,
+    sameAliasAliveAfter: remainingAnalysis.sameAliasCount > 0,
+    remainingEntries,
+  };
+}
+
 export function parseSemverTuple(text) {
   const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(text || ''));
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
@@ -2147,8 +2292,25 @@ export async function runOneClickSetupAndHeal(options = {}) {
     { env: options.env ?? process.env, platform: options.platform ?? process.platform },
   );
   let health = await probeTunnelLoopbackHealth(healthCandidates, options.fetch ?? globalThis.fetch);
-  const procCheck = inspectRunningTunnelProcesses(options);
-  const externalProcAlive = procCheck.ok && procCheck.entries.some(e => e.alias === profile);
+  let procCheck = inspectRunningTunnelProcesses(options);
+  const allowProcessTerminate = typeof options.killProcess === 'function'
+    || (options.allowProcessTerminate !== false && typeof options.inspectProcesses !== 'function' && typeof options.spawnSync !== 'function');
+  const initialProcAnalysis = analyzeTunnelProcessEntries(procCheck, profile);
+  const reconcileRes = reconcileTunnelProcesses({
+    entries: procCheck.entries,
+    ok: procCheck.ok,
+    profile,
+    healthReady: health.ready,
+    allowTerminate: allowProcessTerminate,
+    terminateHung: !options.bootVerifyOnly && !pausedNow && !health.ready,
+    killProcess: options.killProcess,
+    protectedPids: options.protectedPids,
+    onEvent: options.onEvent,
+    spawnSync: options.spawnSync,
+    env: options.env,
+    platform: options.platform,
+  });
+  let externalProcAlive = procCheck.ok && reconcileRes.sameAliasAliveAfter;
   let healed = false;
   const wantsHeal = !health.ready
     || (!options.bootVerifyOnly && !externalProcAlive && (profileRes.action === 'created' || profileRes.action === 'upgraded' || binaryRes.action === 'upgraded'));
@@ -2163,6 +2325,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
       });
       healed = true;
       health = await probeTunnelLoopbackHealth(healthCandidates, options.fetch ?? globalThis.fetch);
+      procCheck = inspectRunningTunnelProcesses(options);
     } catch { /* doctor will report */ }
   }
 
@@ -2257,6 +2420,14 @@ export async function runOneClickSetupAndHeal(options = {}) {
     tunnelReady: health.ready,
     reachable: health.reachable,
     mcpHealth: health.mcpState,
+    tunnelProcesses: {
+      totalCount: healed ? analyzeTunnelProcessEntries(procCheck, profile).totalCount : reconcileRes.totalCount,
+      sameAliasCount: healed ? analyzeTunnelProcessEntries(procCheck, profile).sameAliasCount : reconcileRes.sameAliasCount,
+      otherCount: healed ? analyzeTunnelProcessEntries(procCheck, profile).otherCount : reconcileRes.otherCount,
+      ambiguous: healed ? analyzeTunnelProcessEntries(procCheck, profile).ambiguous : (initialProcAnalysis.ambiguous && reconcileRes.killedPids.length === 0 ? true : reconcileRes.ambiguous),
+      killedPids: reconcileRes.killedPids,
+      action: reconcileRes.action,
+    },
     persistenceState: persistRes.state,
     persistenceRegistrationVerified,
     doctor: doctorRes,

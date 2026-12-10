@@ -18,15 +18,15 @@ STYLE = """
   color-scheme: light dark;
   --grey-1: #f7f8fa;
   --paper: #ffffff;
-  --paper-2: #eef2fa;
-  --ink: #0f172a;
-  --body: #1e293b;
-  --secondary: #475569;
-  --line: #c7d2e6;
-  --line-subtle: #dce3f0;
-  --accent: #1d4ed8;
-  --accent-soft: #e0e7ff;
-  --ok: #047857;
+  --paper-2: #f1f2f4;
+  --ink: #0a0a0a;
+  --body: #171717;
+  --secondary: #525252;
+  --line: #d4d4d2;
+  --line-subtle: #e5e5e3;
+  --accent: #002fa7;
+  --accent-soft: #e6edfa;
+  --ok: #15803d;
   --ok-soft: #ecfdf5;
   --coral: #c2410c;
 }
@@ -46,15 +46,15 @@ main {
   padding: 2.25rem 2rem 3rem;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
+  border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(10, 10, 10, 0.04);
 }
 main::before {
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
   height: 3px;
-  background: linear-gradient(90deg, #1d4ed8 0%, #4f46e5 52%, #059669 100%);
+  background: linear-gradient(90deg, #002fa7 0% 25%, #ff6b35 25% 50%, #c5e803 50% 75%, #ffd500 75% 100%);
 }
 nav {
   border-bottom: 1px solid var(--line-subtle);
@@ -79,7 +79,7 @@ nav {
   max-width: 100%;
   margin-top: 1.25rem;
   padding: 0.2rem 0.65rem;
-  border-radius: 6px;
+  border-radius: 3px;
   background: var(--accent-soft);
   border: 1px solid var(--line);
   font: 600 0.75rem/1.4 ui-monospace, Consolas, monospace;
@@ -99,8 +99,8 @@ li { margin: 0.5rem 0; color: var(--body); }
 .card {
   background: var(--paper-2);
   border: 1px solid var(--line);
-  border-top: 3px solid var(--ok);
-  border-radius: 10px;
+  border-top: 3px solid var(--accent);
+  border-radius: 4px;
   padding: 1.15rem 1.35rem;
   margin-top: 1.5rem;
 }
@@ -112,7 +112,7 @@ li { margin: 0.5rem 0; color: var(--body); }
   color: var(--body);
   background: var(--paper-2);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 4px;
   padding: 1.25rem;
 }
 @media (prefers-color-scheme: dark) {
@@ -126,7 +126,7 @@ li { margin: 0.5rem 0; color: var(--body); }
     --line: #33446e;
     --line-subtle: #233052;
     --accent: #93c5fd;
-    --accent-soft: rgba(79, 70, 229, 0.24);
+    --accent-soft: rgba(37, 99, 235, 0.24);
     --ok: #34d399;
     --ok-soft: rgba(16, 185, 129, 0.16);
     --coral: #fdba74;
@@ -141,13 +141,11 @@ li { margin: 0.5rem 0; color: var(--body); }
 
 BRAND_MARK_SVG = (
     '<svg class="brand-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">'
-    '<defs><linearGradient id="ac-mark-g" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">'
-    '<stop offset="0%" stop-color="#1d4ed8"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs>'
-    '<rect x="2" y="2" width="32" height="32" rx="8" fill="url(#ac-mark-g)"/>'
-    '<path d="M9.5 18a8.5 8.5 0 0 1 13.7-6.7" stroke="#34D399" stroke-width="2.4" stroke-linecap="round"/>'
-    '<path d="M26.5 18a8.5 8.5 0 0 1-13.7 6.7" stroke="#A5B4FC" stroke-width="2.4" stroke-linecap="round"/>'
-    '<path d="M14.5 13l5 5-5 5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
-    '<circle cx="24.5" cy="11.5" r="2.6" fill="#c2410c" stroke="#ffffff" stroke-width="1.2"/>'
+    '<rect x="1.5" y="1.5" width="33" height="33" rx="3" fill="#ffffff" stroke="#d4d4d2" stroke-width="1.5"/>'
+    '<rect x="6" y="6" width="10.5" height="10.5" rx="1" fill="#002fa7"/>'
+    '<rect x="19.5" y="6" width="10.5" height="10.5" rx="1" fill="#ff6b35"/>'
+    '<rect x="6" y="19.5" width="10.5" height="10.5" rx="1" fill="#c5e803"/>'
+    '<rect x="19.5" y="19.5" width="10.5" height="10.5" rx="1" fill="#ffd500"/>'
     '</svg>'
 )
 
@@ -175,7 +173,7 @@ def render_page(title: str, content: str) -> str:
 
 
 def render_index() -> str:
-    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE BRIDGE · V5.6.0</span>
+    return render_page("Agent Continue", f"""<span class="eyebrow">OPEN-SOURCE BRIDGE · V5.7.0</span>
 <h1>Agent Continue</h1>
 <p>Autonomous background prompt scheduler for ChatGPT, Your Dot, Gemini, and Claude, paired with an optional OS-persistent 26-tool Windows + OpenSSH MCP bridge.</p>
 <div class="card">

@@ -442,7 +442,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
   let pairedToken = '';
   const fakeStatus = {
     ok: true,
-    version: '5.6.0',
+    version: '5.7.0',
     tunnelMode: 'openai',
     officialProfile: { exists: true, valid: true, hasApiKeyRef: true, hasFullMcp: true, initGateEnabled: true, tunnelId: 'tunnel_live_99' },
     tunnelHealth: { ready: true, healthy: true, mode: 'openai', status: 200 },
@@ -482,7 +482,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.6.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+          body: JSON.stringify({ bridge: true, version: '5.7.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -504,7 +504,7 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           contentType: 'application/json',
           body: JSON.stringify({
             ok: true,
-            version: '5.6.0',
+            version: '5.7.0',
             generatedAt: '2026-12-09T01:00:00.000Z',
             tunnelMode: 'openai',
             tunnelHealth: fakeStatus.tunnelHealth,
@@ -684,7 +684,7 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
   try {
     globalThis.fetch = async url => {
       if (String(url).includes('/ext/hello')) {
-        return new Response(JSON.stringify({ bridge: true, version: '5.6.0', paired: true, port: 39140 }), { status: 200 });
+        return new Response(JSON.stringify({ bridge: true, version: '5.7.0', paired: true, port: 39140 }), { status: 200 });
       }
       return new Response(JSON.stringify(fetchResponse.body), { status: fetchResponse.status });
     };
@@ -716,7 +716,7 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
       scripting: { async executeScript() { return [{ frameId: 0, result: { status: 'ready' } }]; } },
       runtime: {
         id: 'ext-smart-open',
-        getManifest: () => ({ version: '5.6.0', optional_host_permissions: ['http://127.0.0.1/*'] }),
+        getManifest: () => ({ version: '5.7.0', optional_host_permissions: ['http://127.0.0.1/*'] }),
         getPlatformInfo: async () => ({ os: mockOs }),
         getURL: p => 'chrome-extension://ext-smart-open/' + p,
         onMessage: { addListener: fn => listeners.onMessage.push(fn) },

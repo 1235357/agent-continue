@@ -15,6 +15,7 @@ import { createStreamableHttpBridge } from './streamable-http-server.mjs';
 import { createSecurityGuard } from './mcp-security.mjs';
 import { parseQuickTunnelUrl, parseTailscaleDnsName, startTunnelSupervisor } from './tunnel-supervisor.mjs';
 import {
+  analyzeTunnelProcessEntries,
   compareSemver,
   createStartupRegistrationObserver,
   configureOrUpgradeOfficialProfile,
@@ -26,6 +27,7 @@ import {
   parseSha256Sums,
   protectAdminKeyAtRest,
   readBridgePausedFailClosed,
+  reconcileTunnelProcesses,
   resolveHealthUrlCandidates,
   runOneClickSetupAndHeal,
   syncNativeProfileShaIfUnpaused,
@@ -2002,5 +2004,143 @@ test('v5.0.2 Win+R irm|iex installer works in real Windows PowerShell 5.1, verif
   } finally {
     await new Promise(resolve => (server ? server.close(resolve) : resolve()));
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('reconcileTunnelProcesses resolves duplicate and hung same-profile PIDs without touching unrelated profiles', async () => {
+  const events = [];
+  const killed = [];
+  const entries = [
+    { pid: 1001, alias: 'work-box' },
+    { pid: 1002, alias: 'work-box' },
+    { pid: 22740, alias: 'private-research' },
+  ];
+  const analysis = analyzeTunnelProcessEntries({ ok: true, entries }, 'work-box');
+  assert.equal(analysis.totalCount, 3);
+  assert.equal(analysis.sameAliasCount, 2);
+  assert.equal(analysis.otherCount, 1);
+  assert.equal(analysis.ambiguous, true);
+
+  // Case A: healthy duplicates -> collapse same-alias to surviving PID 1001, keep unrelated 22740 untouched
+  const recDup = reconcileTunnelProcesses({
+    entries,
+    ok: true,
+    profile: 'work-box',
+    healthReady: true,
+    managedPid: 1001,
+    killProcess: pid => { killed.push(pid); return true; },
+    onEvent: ev => events.push(ev),
+  });
+  assert.deepEqual(killed, [1002]);
+  assert.equal(recDup.survivingPid, 1001);
+  assert.equal(recDup.sameAliasCount, 1);
+  assert.equal(recDup.sameAliasAliveAfter, true);
+  assert.ok(recDup.remainingEntries.some(e => e.pid === 22740 && e.alias === 'private-research'));
+  assert.ok(events.some(e => e.code === 'tunnel_duplicate_detected'));
+  assert.ok(events.some(e => e.code === 'tunnel_reconciled'));
+
+  // Case B: hung single same-profile process -> terminateHung clears blocker so one-click heal / restart can respawn
+  const killedHung = [];
+  const hungEvents = [];
+  const recHung = reconcileTunnelProcesses({
+    entries: [{ pid: 3009, alias: 'work-box' }, { pid: 22740, alias: 'private-research' }],
+    ok: true,
+    profile: 'work-box',
+    healthReady: false,
+    terminateHung: true,
+    killProcess: pid => { killedHung.push(pid); return true; },
+    onEvent: ev => hungEvents.push(ev),
+  });
+  assert.deepEqual(killedHung, [3009]);
+  assert.equal(recHung.action, 'terminated_stale');
+  assert.equal(recHung.sameAliasAliveAfter, false);
+  assert.equal(recHung.remainingEntries.length, 1);
+  assert.equal(recHung.remainingEntries[0].pid, 22740);
+  assert.ok(hungEvents.some(e => e.code === 'tunnel_stale_terminated'));
+});
+
+test('startTunnelSupervisor reconciles hung/duplicate same-profile processes on startup and restart without touching other profiles', async () => {
+  const tmpDir = makeTempDir('ac-sup-reconcile-');
+  const dataDir = path.join(tmpDir, 'data');
+  const profileDir = path.join(tmpDir, 'profiles');
+  const fakeExe = path.join(tmpDir, process.platform === 'win32' ? 'tunnel-client.exe' : 'tunnel-client');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(profileDir, { recursive: true });
+  fs.writeFileSync(fakeExe, 'stub', 'utf8');
+  fs.writeFileSync(path.join(profileDir, 'work-box.yaml'), [
+    'config_version: 1',
+    'control_plane:',
+    '  tunnel_id: tun_sup_test',
+    'health:',
+    '  listen_addr: "127.0.0.1:41999"',
+    'mcp:',
+    '  commands:',
+    '    - channel: main',
+    '      command: node',
+  ].join('\n') + '\n', 'utf8');
+
+  const testEnv = { LOCALAPPDATA: tmpDir, USERPROFILE: tmpDir };
+  const healthUrlFile = resolveHealthUrlCandidates('work-box', null, { env: testEnv })[0];
+  fs.mkdirSync(path.dirname(healthUrlFile), { recursive: true });
+  fs.writeFileSync(healthUrlFile, 'http://127.0.0.1:41999\n', 'utf8');
+
+  let activeProcs = [
+    { pid: 4101, alias: 'work-box' },
+    { pid: 4102, alias: 'work-box' },
+    { pid: 22740, alias: 'private-research' },
+  ];
+  const killed = [];
+  const spawned = [];
+  const events = [];
+  let ready = false;
+
+  const sup = await startTunnelSupervisor({
+    mode: 'openai',
+    port: 39199,
+    dataDir,
+    profileDir,
+    env: testEnv,
+    openaiProfile: 'work-box',
+    tunnelClientPath: fakeExe,
+    healthIntervalMs: 0,
+    inspectProcesses: () => ({ ok: true, entries: activeProcs }),
+    killProcess: pid => {
+      killed.push(pid);
+      activeProcs = activeProcs.filter(e => e.pid !== pid);
+      return true;
+    },
+    fetch: async () => (ready
+      ? { ok: true, status: 200, json: async () => ({ status: 'ok', mcp: 'connected' }), text: async () => 'ok' }
+      : { ok: false, status: 503, text: async () => 'down' }),
+    spawn: (cmd, args) => {
+      const child = new EventEmitter();
+      child.pid = 5000 + spawned.length;
+      child.kill = () => {};
+      spawned.push({ cmd, args, pid: child.pid });
+      ready = true;
+      return child;
+    },
+    onEvent: ev => events.push(ev),
+    onUpdate: () => {},
+  });
+
+  try {
+    assert.deepEqual(killed, [4101, 4102], 'both hung same-profile PIDs reconciled before respawn');
+    assert.ok(activeProcs.some(e => e.pid === 22740 && e.alias === 'private-research'), 'unrelated profile PID never killed');
+    assert.equal(spawned.length, 1, 'cleanly spawns one replacement supervised child');
+    assert.ok(events.some(e => e.code === 'tunnel_duplicate_detected'));
+    assert.ok(events.some(e => e.code === 'tunnel_stale_terminated'));
+    assert.equal(typeof sup.getHealth().processCount, 'number');
+
+    // Simulate a subsequent hung external PID blocking restart()
+    ready = false;
+    activeProcs = [{ pid: 4201, alias: 'work-box' }, { pid: 22740, alias: 'private-research' }];
+    const r = await sup.restart();
+    assert.equal(r.healthy, true, 'restart() clears hung PID 4201 and brings tunnel back healthy');
+    assert.ok(killed.includes(4201), 'restart() terminates stale hung PID');
+    assert.ok(activeProcs.some(e => e.pid === 22740 && e.alias === 'private-research'), 'unrelated profile PID still untouched');
+  } finally {
+    await sup.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

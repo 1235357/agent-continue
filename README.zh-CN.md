@@ -21,7 +21,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">版本下载 (v5.6.0)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">版本下载 (v5.7.0)</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ENGINEERING-BLOG.zh-CN.md">工程技术长文</a> ·
   <a href="https://1235357.github.io/agent-continue-blog.html">网页交互博客</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/figures/agent-continue-architecture.drawio">Draw.io 架构源文件</a> ·
@@ -37,9 +37,9 @@
 ---
 
 > [!TIP]
-> **v5.6.0 — OpenAI 官方隧道 stdio 安全对齐、`--cws-pure` 端口回退 (`39140..39150`)、DPAPI 密钥保护与安全/UI 统一：**
-> **v5.6.0** 在 [`native/desktop-commander/windows-full-mcp.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/native/desktop-commander/windows-full-mcp.mjs) stdio 模式默认开启 [`bridge/mcp-security.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/mcp-security.mjs) 策略拦截与 `audit.jsonl` 审计，在 `--cws-pure` 完整支持 `127.0.0.1:39140..39150` 回环端口回退，使用 Windows DPAPI 保护配置期提供的 OpenAI Admin Key，为故障转移备用隧道增加 120 秒恢复冷却期，优化非管理员 `AtLogOn` 计划任务自启（不再依赖 `.vbs` 包装），净化默认接管与高风险自动确认护栏，让 `onInstalled(update)` 智能区分系统环境与已暂停守护桥，并同步提供预构建 Firefox MV3 压缩包 `agent-continue-5.6.0-firefox.zip`。
-> 延续 **v5.5.0**（智能未配对自动弹窗、Orbital-Bridge Porcelain/Indigo 界面、联动 [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html)）与 **v5.4.0**（`bridge-port.json` 顺延发现、[`bridge-origin.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge-origin.mjs) 与 [`scripts/switch-manifest.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/scripts/switch-manifest.mjs)）。
+> **v5.7.0 — 晴纸（Clear Paper）设计统一与同配置冗余/僵死隧道安全协调：**
+> **v5.7.0** 将默认界面统一为 **晴纸 (Clear Paper)** 浅色体系（`#f7f8fa`/`#ffffff`/`#002fa7` 克莱因蓝、四色包豪斯方块徽标、`3–4px` 建筑棱角与显式深色切换，不再受系统深色模式劫持变蓝黑），并在 [`bridge/one-click-engine.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/one-click-engine.mjs) 与 [`bridge/tunnel-supervisor.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge/tunnel-supervisor.mjs) 加入 `reconcileTunnelProcesses()` 安全清理同配置冗余或失联的 `tunnel-client` 进程（绝不误杀其他独立配置）；延续 **v5.6.0** OpenAI 官方隧道 stdio 安全对齐、`--cws-pure` 端口回退、DPAPI 密钥保护与 Firefox MV3 打包能力。
+> 延续 **v5.5.0**（智能未配对自动弹窗、联动 [`1235357.github.io/agent-continue.html`](https://1235357.github.io/agent-continue.html)）与 **v5.4.0**（`bridge-port.json` 顺延发现、[`bridge-origin.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/bridge-origin.mjs) 与 [`scripts/switch-manifest.mjs`](https://github.com/Spartina-Technology/agent-continue/blob/main/scripts/switch-manifest.mjs)）。
 
 ---
 

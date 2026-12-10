@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.7.0] - 2026-12-10
+
+### UI Unification & Tunnel Resilience
+- **Default Spartina Forge "晴纸" (Clear Paper) Light Theme Across Every Surface (`popup.*`, `connect.*`, `support.*`, `devices.css`, `setup.css`, `bridge/streamable-http-server.mjs`, `scripts/build-public-site.py`, `docs/assets/hero-light.svg`)**:
+  - Defaulted `uiTheme` to `'light'` across extension popup, Connect hub, Support page, and Bridge `/ui` Local Console so OS dark mode never hijacks surfaces into unintended dark navy, while preserving manual `data-theme="dark"` switching.
+  - Replaced legacy purple gradients with the 4-square Swiss Bauhaus brand mark (`#002fa7`, `#ff6b35`, `#c5e803`, `#ffd500`), `#f7f8fa`/`#ffffff`/`#f1f2f4` Clear Paper surfaces, Klein Blue (`#002fa7`) primary accents, 4-color `3px` KPI top rules, and crisp architectural `3–4px` radii.
+- **Safe Stale / Duplicate `tunnel-client` Process Reconciliation (`bridge/one-click-engine.mjs`, `bridge/tunnel-supervisor.mjs`)**:
+  - Added `analyzeTunnelProcessEntries()` and `reconcileTunnelProcesses()` to prune duplicate same-profile PIDs, terminate verified stale unresponsive same-profile PIDs before auto-heal or supervisor `restart()`, expose `processCount` / `sameAliasProcessCount` / `ambiguous` telemetry, and never touch unrelated profiles.
+
 ## [5.6.0] - 2026-12-09
 
 ### Security, Packaging & Stability
