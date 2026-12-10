@@ -24,6 +24,7 @@ import {
   readSanitizedLogTail,
 } from './bridge-events.mjs';
 import { sanitizeAuditString } from './mcp-security.mjs';
+import { acquireSingleInstanceFence } from './release-manager.mjs';
 
 function defaultDataDir() {
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
@@ -60,7 +61,7 @@ export function readLiveBridgePort(dataDir, fallbackPort = 39140) {
   return fallbackPort;
 }
 
-function writeLiveBridgePort(dataDir, portNum) {
+function writeLiveBridgePort(dataDir, portNum, releaseId = '') {
   try {
     fs.mkdirSync(dataDir, { recursive: true });
     const target = path.join(dataDir, BRIDGE_PORT_FILENAME);
@@ -68,7 +69,13 @@ function writeLiveBridgePort(dataDir, portNum) {
       if (fs.lstatSync(target).isSymbolicLink()) return;
     } catch { /* target does not exist yet */ }
     const tmp = `${target}.tmp.${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify({ port: portNum, pid: process.pid, updatedAt: new Date().toISOString() }, null, 2) + '\n', 'utf8');
+    const payload = {
+      port: portNum,
+      pid: process.pid,
+      updatedAt: new Date().toISOString(),
+      ...(releaseId ? { releaseId } : {}),
+    };
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
     fs.renameSync(tmp, target);
   } catch { /* ignore */ }
 }
@@ -152,8 +159,8 @@ async function localControlRequest(dataDir, port, method, apiPath, bodyObj = nul
   return data;
 }
 
-async function main() {
-  const opts = parseBridgeCliArgs(process.argv.slice(2));
+export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {}) {
+  const opts = parseBridgeCliArgs(argv);
   const configFile = path.join(opts.dataDir, 'bridge-config.json');
   const controlPort = opts.portExplicit ? opts.port : readLiveBridgePort(opts.dataDir, opts.port);
 
@@ -254,6 +261,31 @@ async function main() {
   }
 
   fs.mkdirSync(opts.dataDir, { recursive: true });
+  // Acquire OS-kernel single-instance fence BEFORE mutating local-control-token.txt,
+  // bridge-port.json, bridge-config.json, or probing fallback ports (prevents split-brain).
+  const instanceFence = await acquireSingleInstanceFence({
+    dataDir: opts.dataDir,
+    scope: 'daemon',
+  });
+  if (!instanceFence.acquired) {
+    const fencedDetail = `Daemon startup fenced: another Bridge instance already owns ${opts.dataDir}; refusing to clobber local token or bind another port.`;
+    appendSanitizedDaemonLog(opts.dataDir, 'WARN', fencedDetail);
+    const fencedPayload = {
+      ok: false,
+      fenced: true,
+      error: 'bridge_instance_already_running',
+      dataDir: opts.dataDir,
+    };
+    console.error(JSON.stringify(fencedPayload));
+    if (runtimeOpts.exitOnFence === false) {
+      return fencedPayload;
+    }
+    process.exit(1);
+  }
+  const activeReleaseId = typeof process.env.AC_BRIDGE_ACTIVE_RELEASE_ID === 'string'
+    ? process.env.AC_BRIDGE_ACTIVE_RELEASE_ID.trim()
+    : '';
+  try {
   const pairFile = opts.pairCodeFile || process.env.AC_PAIR_CODE_FILE || '';
   if (pairFile && fs.existsSync(pairFile)) {
     try {
@@ -421,6 +453,8 @@ async function main() {
     dataDir: opts.dataDir,
     host: opts.host,
     port: effectivePort,
+    deferLocalTokenWrite: true,
+    releaseId: activeReleaseId,
     publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
     tunnelMode: effectiveMode,
     openaiProfile: effectiveProfile,
@@ -534,7 +568,7 @@ async function main() {
 
   const started = await bridge.start();
   boundPort = started.port;
-  writeLiveBridgePort(opts.dataDir, started.port);
+  writeLiveBridgePort(opts.dataDir, started.port, activeReleaseId);
   ensurePublicEndpointManager();
   await startOrAttachSupervisor();
 
@@ -738,14 +772,19 @@ async function main() {
     try { await supervisor?.stop(); } catch { /* ignore */ }
     try { await bridge.stop(); } catch { /* ignore */ }
     clearLiveBridgePortIfOwned(opts.dataDir);
+    try { await instanceFence.release(); } catch { /* ignore */ }
     process.exit(0);
   };
   process.once('SIGINT', () => { void shutdown('SIGINT'); });
   process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
+  } catch (startupErr) {
+    try { await instanceFence.release(); } catch { /* ignore */ }
+    throw startupErr;
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch(err => {
+  runBridgeCli(process.argv.slice(2)).catch(err => {
     const opts = parseBridgeCliArgs(process.argv.slice(2));
     const clean = sanitizeAuditString(err?.stack || err?.message || err, 220) || 'fatal_startup_error';
     appendSanitizedDaemonLog(opts.dataDir, 'ERROR', `Fatal CLI error: ${clean}`);

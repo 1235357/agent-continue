@@ -315,6 +315,8 @@ export function parseTunnelClientVersion(exePath, runSpawnSync = spawnSync) {
 }
 
 function defaultWindowsMcpScriptPath(dataDir) {
+  const fromLauncher = path.join(dataDir, 'launcher', 'windows-full-mcp.mjs');
+  if (fs.existsSync(fromLauncher)) return fromLauncher;
   const fromDataDir = path.join(dataDir, 'app', 'native', 'desktop-commander', 'windows-full-mcp.mjs');
   if (fs.existsSync(fromDataDir)) return fromDataDir;
   const fromBridgeRepo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'native', 'desktop-commander', 'windows-full-mcp.mjs');
@@ -1156,7 +1158,8 @@ function isStrictBridgeManagedProfile(inspected, mcpScript, platform = process.p
     if (!envPath) return false;
     const expectedEnvCandidates = new Set();
     const inferredRoot = path.resolve(mcpScript, '..', '..', '..');
-    for (const rootDir of [dataDir, inferredRoot].filter(Boolean)) {
+    const inferredLauncherRoot = path.resolve(mcpScript, '..', '..');
+    for (const rootDir of [dataDir, inferredRoot, inferredLauncherRoot].filter(Boolean)) {
       const candidate = path.join(rootDir, 'mcp-stdio.env');
       expectedEnvCandidates.add(normalizeComparePath(candidate, platform));
       expectedEnvCandidates.add(normalizeComparePath(resolveShortPathIfSpaced(candidate, platform, runSpawnSync), platform));
@@ -1717,8 +1720,9 @@ export function ensureWindowsPersistenceTask(options = {}) {
     if (!samePath(record.dir, dataDir) || typeof record.args !== 'string') return [];
     if (samePath(record.exe, wscript)) {
       const [batch, logo, vbs, node, ...rest] = splitArgs(record.args);
-      if (batch !== '//B' || logo !== '//NoLogo' || !isExe(node, 'node.exe')
-        || !samePath(vbs, win.join(dataDir, 'app', 'bridge', 'Run-HiddenBridge.vbs'))) return [];
+      const validVbs = samePath(vbs, win.join(dataDir, 'launcher', 'Launch-BridgeHidden.vbs'))
+        || samePath(vbs, win.join(dataDir, 'app', 'bridge', 'Run-HiddenBridge.vbs'));
+      if (batch !== '//B' || logo !== '//NoLogo' || !isExe(node, 'node.exe') || !validVbs) return [];
       return rest;
     }
     if (record.kind !== 'task' || (!samePath(record.exe, powershell)
@@ -1732,7 +1736,9 @@ export function ensureWindowsPersistenceTask(options = {}) {
   }
   function installationFlags(record, pwsh) {
     const [entry, verb, ...argv] = readBridgeArgs(record, pwsh);
-    if (!samePath(entry, win.join(dataDir, 'app', 'bridge', 'windows-bridge-cli.mjs')) || verb !== 'start') return null;
+    const validEntry = samePath(entry, win.join(dataDir, 'launcher', 'bridge-launcher.mjs'))
+      || samePath(entry, win.join(dataDir, 'app', 'bridge', 'windows-bridge-cli.mjs'));
+    if (!validEntry || verb !== 'start') return null;
     const flags = new Map();
     for (let i = 0; i < argv.length; i++) {
       const flag = argv[i] === '--profile' ? '--openai-profile' : argv[i];

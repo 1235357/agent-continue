@@ -26,6 +26,7 @@ export const COMPUTER_USE_TOOL_NAMES = Object.freeze([
 ]);
 const COMPUTER_USE_TOOL_SET = new Set(COMPUTER_USE_TOOL_NAMES);
 const POLICY_INSTALL_DIR_RE = /[\\/]app[\\/]native[\\/]desktop-commander$/i;
+const POLICY_IMMUTABLE_RELEASE_DIR_RE = /[\\/]releases[\\/][^\\/]+[\\/]native[\\/]desktop-commander$/i;
 const SUPPORTED_MCP_PROTOCOLS = new Set(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
 const DISCOVER_PROTOCOL = '2026-07-28';
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
@@ -829,12 +830,17 @@ function resolveStdioSecurityPaths(options = {}, baseEnv = process.env) {
       return rawMcpModuleDir;
     }
   })();
+  const inferredInstallDir = POLICY_INSTALL_DIR_RE.test(mcpModuleDir)
+    ? path.resolve(mcpModuleDir, '..', '..', '..')
+    : (POLICY_IMMUTABLE_RELEASE_DIR_RE.test(mcpModuleDir)
+      ? path.resolve(mcpModuleDir, '..', '..', '..', '..')
+      : null);
   const policyFilePath = typeof options.policyFilePath === 'string' && options.policyFilePath.trim()
     ? options.policyFilePath.trim()
     : (typeof baseEnv?.AC_BRIDGE_POLICY_FILE === 'string' && baseEnv.AC_BRIDGE_POLICY_FILE.trim()
       ? baseEnv.AC_BRIDGE_POLICY_FILE.trim()
-      : (POLICY_INSTALL_DIR_RE.test(mcpModuleDir)
-        ? path.resolve(mcpModuleDir, '..', '..', '..', 'bridge-policy.json')
+      : (inferredInstallDir
+        ? path.join(inferredInstallDir, 'bridge-policy.json')
         : null));
   const auditLogPath = typeof options.auditLogPath === 'string' && options.auditLogPath.trim()
     ? options.auditLogPath.trim()
@@ -842,8 +848,8 @@ function resolveStdioSecurityPaths(options = {}, baseEnv = process.env) {
       ? baseEnv.AC_BRIDGE_AUDIT_LOG.trim()
       : (policyFilePath
         ? path.join(path.dirname(policyFilePath), 'audit.jsonl')
-        : (POLICY_INSTALL_DIR_RE.test(mcpModuleDir)
-          ? path.resolve(mcpModuleDir, '..', '..', '..', 'audit.jsonl')
+        : (inferredInstallDir
+          ? path.join(inferredInstallDir, 'audit.jsonl')
           : null)));
   return { policyFilePath, auditLogPath };
 }

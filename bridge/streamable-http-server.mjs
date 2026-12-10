@@ -199,10 +199,30 @@ export function createStreamableHttpBridge(options = {}) {
   let lastOneClick = null;
   let oneClickInFlight = false;
 
+  const releaseId = typeof options.releaseId === 'string' && options.releaseId.trim()
+    ? options.releaseId.trim()
+    : '';
+  const deferLocalTokenWrite = options.deferLocalTokenWrite === true;
+
   fs.mkdirSync(dataDir, { recursive: true });
   const localControlToken = crypto.randomBytes(24).toString('hex');
   const localTokenFile = path.join(dataDir, 'local-control-token.txt');
-  fs.writeFileSync(localTokenFile, localControlToken + '\n', { encoding: 'utf8', mode: 0o600 });
+  function writeLocalControlTokenAtomic() {
+    try {
+      if (fs.lstatSync(localTokenFile).isSymbolicLink()) return;
+    } catch { /* target does not exist yet */ }
+    const tmp = `${localTokenFile}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+    try {
+      fs.writeFileSync(tmp, localControlToken + '\n', { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, localTokenFile);
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+      throw err;
+    }
+  }
+  if (!deferLocalTokenWrite) {
+    writeLocalControlTokenAtomic();
+  }
 
   const oauth = createOAuth21Server({
     dataDir,
@@ -2882,6 +2902,7 @@ export function createStreamableHttpBridge(options = {}) {
             profile: openaiProfile,
             pid: process.pid,
             port: boundPort,
+            ...(releaseId ? { releaseId } : {}),
           });
         }
         if (req.method === 'GET' && pathname === '/api/status') {
@@ -3174,6 +3195,9 @@ export function createStreamableHttpBridge(options = {}) {
           server.listen(candidatePort, host);
         });
         if (bound) {
+          if (deferLocalTokenWrite) {
+            writeLocalControlTokenAtomic();
+          }
           return { host, port: boundPort, localControlToken };
         }
         attempt += 1;
