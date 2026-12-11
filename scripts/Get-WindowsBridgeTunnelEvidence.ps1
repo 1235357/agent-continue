@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param(
-  [ValidateRange(39140, 39150)][int]$BridgePort = 39140,
-  [ValidatePattern('\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,48}\z')][string]$ProfileAlias = 'private-research'
+  [ValidateRange(39140, 39150)][int]$BridgePort = 39140
 )
 
 function ConvertTo-TunnelLoopbackUri([string]$Value) {
@@ -9,6 +8,16 @@ function ConvertTo-TunnelLoopbackUri([string]$Value) {
   $uri = $null
   if (![Uri]::TryCreate($Value, [UriKind]::Absolute, [ref]$uri) -or $uri.Port -lt 1) { return $null }
   return $uri
+}
+
+function Get-TunnelListenerOwner([string]$Address, [int]$Port, [object[]]$Listeners) {
+  $exact = @($Listeners | Where-Object { $_.LocalPort -eq $Port -and $_.LocalAddress -ceq $Address })
+  if ($exact.Count -eq 0) { return $null }
+  $owners = @($Listeners | Where-Object {
+    $_.LocalPort -eq $Port -and $_.LocalAddress -cin @($Address, '::', '0.0.0.0')
+  } | Select-Object -ExpandProperty OwningProcess -Unique)
+  if ($owners.Count -ne 1 -or [int]$owners[0] -le 0) { return $null }
+  return [int]$owners[0]
 }
 
 function Select-TunnelEvidenceEndpoint {
@@ -19,12 +28,10 @@ function Select-TunnelEvidenceEndpoint {
     $safe = ConvertTo-TunnelLoopbackUri $uri.OriginalString
     if (-not $safe) { continue }
     $address = [Net.IPAddress]::Parse($safe.DnsSafeHost).ToString()
-    foreach ($listener in $Listeners) {
-      if ($listener.LocalAddress -eq $address -and $listener.LocalPort -eq $safe.Port -and
-          [int]$listener.OwningProcess -in $AllowedPids) {
-        $owned["$address/$($safe.Port)/$($listener.OwningProcess)"] = [pscustomobject]@{
-          Uri = $safe; ProcessId = [int]$listener.OwningProcess; Address = $address
-        }
+    $owner = Get-TunnelListenerOwner $address $safe.Port $Listeners
+    if ($null -ne $owner -and $owner -in $AllowedPids) {
+      $owned["$address/$($safe.Port)/$owner"] = [pscustomobject]@{
+        Uri = $safe; ProcessId = $owner; Address = $address
       }
     }
   }
@@ -32,16 +39,24 @@ function Select-TunnelEvidenceEndpoint {
   return $null
 }
 
-function ConvertTo-TunnelComponentEvidence($Http, [string]$Body) {
+function ConvertTo-TunnelComponentEvidence($Http, [string]$Body, [string]$Component) {
   $out = [ordered]@{ Http = $Http }
-  if ($Body.Length -gt 65536 -or -not $Body.TrimStart().StartsWith('{')) { return [pscustomobject]$out }
+  if ($Http -ne 200 -or $Body.Length -gt 65536 -or -not $Body.TrimStart().StartsWith('{')) {
+    return [pscustomobject]$out
+  }
   try { $data = ConvertFrom-Json -InputObject $Body -ErrorAction Stop } catch { return [pscustomobject]$out }
+  if (($data.schema_version -isnot [int] -and $data.schema_version -isnot [long]) -or
+      $data.schema_version -ne 1 -or $data.component -isnot [string] -or $data.component -cne $Component) {
+    return [pscustomobject]$out
+  }
+  $out.ComponentVerified = $true
   if ($data.status -is [string] -and $data.status -cin @('ok', 'degraded', 'unknown', 'disabled')) {
     $out.Status = $data.status
   }
-  if ($data.state -is [string] -and $data.state -cin @(
-      'polling', 'idle', 'backoff', 'waiting', 'paused', 'disabled', 'not_observed',
-      'not_applicable', 'initialized', 'server_discovered', 'discovered', 'failed')) {
+  $states = if ($Component -ceq 'mcp') {
+    @('not_observed', 'not_applicable', 'initialized', 'server_discovered', 'discovered', 'failed', 'disabled')
+  } else { @('polling', 'idle', 'backoff', 'waiting', 'paused', 'disabled', 'failed') }
+  if ($data.state -is [string] -and $data.state -cin $states) {
     $out.State = $data.state
   }
   return [pscustomobject]$out
@@ -66,12 +81,11 @@ function Test-TunnelListenerOwner($Endpoint, $Original) {
   $now = Get-TunnelEvidenceProcess $Endpoint.ProcessId
   if (-not $now -or $now.CreationDate -ne $Original.CreationDate -or
       $now.ParentProcessId -ne $Original.ParentProcessId) { return $false }
-  $params = @{ State = 'Listen'; LocalPort = $Endpoint.Uri.Port; LocalAddress = $Endpoint.Address
-               OwningProcess = $Endpoint.ProcessId; ErrorAction = 'SilentlyContinue' }
-  return [bool](Get-NetTCPConnection @params)
+  $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Endpoint.Uri.Port -ErrorAction SilentlyContinue)
+  return (Get-TunnelListenerOwner $Endpoint.Address $Endpoint.Uri.Port $listeners) -eq $Endpoint.ProcessId
 }
 
-function Get-WindowsBridgeTunnelEvidence([int]$Port, [string]$Alias) {
+function Get-WindowsBridgeTunnelEvidence([int]$Port) {
   $result = [ordered]@{
     ObservedAt = [DateTimeOffset]::UtcNow.ToString('o')
     Bridge = [ordered]@{ Port = $Port; Ready = $false; Mode = $null; Version = $null }
@@ -85,10 +99,9 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port, [string]$Alias) {
     $result.Startup.LogonTriggerConfigured = $task.State -ne 'Disabled' -and
       [bool]($task.Triggers | Where-Object { $_.Enabled -and $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' })
   }
-  $bridgeSockets = @(Get-NetTCPConnection -State Listen -LocalAddress '127.0.0.1' -LocalPort $Port -ErrorAction SilentlyContinue)
-  $bridgeOwners = @($bridgeSockets | Select-Object -ExpandProperty OwningProcess -Unique)
-  if ($bridgeOwners.Count -ne 1) { return [pscustomobject]$result }
-  $bridgeProcessId = [int]$bridgeOwners[0]
+  $bridgeSockets = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+  $bridgeProcessId = Get-TunnelListenerOwner '127.0.0.1' $Port $bridgeSockets
+  if ($null -eq $bridgeProcessId) { return [pscustomobject]$result }
   $bridgeProc = Get-TunnelEvidenceProcess $bridgeProcessId
   if (-not $bridgeProc -or -not $bridgeProc.CreationDate) { return [pscustomobject]$result }
   $bridgeEndpoint = [pscustomobject]@{
@@ -102,6 +115,7 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port, [string]$Alias) {
   $client.Timeout = [TimeSpan]::FromSeconds(3)
   $client.MaxResponseContentBufferSize = 65536
   try {
+    if (!(Test-TunnelListenerOwner $bridgeEndpoint $bridgeProc)) { return [pscustomobject]$result }
     $reply = Read-TunnelEvidenceHttp $client $bridgeEndpoint.Uri '/readyz'
     if ($reply.Http -ne 200 -or !(Test-TunnelListenerOwner $bridgeEndpoint $bridgeProc)) { return [pscustomobject]$result }
     try { $bridge = ConvertFrom-Json -InputObject $reply.Body -ErrorAction Stop } catch { return [pscustomobject]$result }
@@ -124,15 +138,10 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port, [string]$Alias) {
       if ($children.Count -gt 1) { $result.Tunnel.Attribution = 'MultipleOwnedClients' }
       return [pscustomobject]$result
     }
-    $paths = @(
-      (Join-Path $env:LOCALAPPDATA "state/tunnel-client/health/$Alias.url"),
-      (Join-Path $env:USERPROFILE ".local/state/tunnel-client/health/$Alias.url")
-    )
-    $candidates = @(foreach ($path in $paths) {
-      $f = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-      if (-not $f -or $f.PSIsContainer -or $f.Length -gt 1024 -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-      $raw = Get-Content -LiteralPath $path -Raw -ErrorAction SilentlyContinue
-      if ($raw) { ConvertTo-TunnelLoopbackUri $raw.TrimEnd([char]13, [char]10) }
+    $ownedSockets = @(Get-NetTCPConnection -State Listen -OwningProcess $children[0].ProcessId -ErrorAction SilentlyContinue)
+    $candidates = @(foreach ($socket in $ownedSockets) {
+      if ($socket.LocalAddress -ceq '127.0.0.1') { [Uri]"http://127.0.0.1:$($socket.LocalPort)/" }
+      if ($socket.LocalAddress -ceq '::1') { [Uri]"http://[::1]:$($socket.LocalPort)/" }
     })
     $sockets = @(foreach ($candidate in $candidates) {
       Get-NetTCPConnection -State Listen -LocalPort $candidate.Port -ErrorAction SilentlyContinue
@@ -154,14 +163,18 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port, [string]$Alias) {
       $result.Tunnel.Attribution = 'ChangedDuringObservation'
       return [pscustomobject]$result
     }
+    $result.Tunnel.ControlPlane = ConvertTo-TunnelComponentEvidence $control.Http $control.Body 'control-plane'
+    $result.Tunnel.Mcp = ConvertTo-TunnelComponentEvidence $mcp.Http $mcp.Body 'mcp'
+    if (-not $result.Tunnel.ControlPlane.ComponentVerified -and -not $result.Tunnel.Mcp.ComponentVerified) {
+      $result.Tunnel.Attribution = 'UnrecognizedHealthEndpoint'
+      return [pscustomobject]$result
+    }
     $result.Tunnel.Attribution = 'BridgeChildVerified'
     $result.Tunnel.Ready = if ($null -ne $ready.Http) { $ready.Http -eq 200 } else { $null }
-    $result.Tunnel.ControlPlane = ConvertTo-TunnelComponentEvidence $control.Http $control.Body
-    $result.Tunnel.Mcp = ConvertTo-TunnelComponentEvidence $mcp.Http $mcp.Body
     return [pscustomobject]$result
   } finally { $client.Dispose() }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-  Get-WindowsBridgeTunnelEvidence -Port $BridgePort -Alias $ProfileAlias | ConvertTo-Json -Depth 6
+  Get-WindowsBridgeTunnelEvidence -Port $BridgePort | ConvertTo-Json -Depth 6
 }

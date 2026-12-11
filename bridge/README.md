@@ -49,8 +49,8 @@ For an installed OpenAI-mode Bridge, run
 `powershell.exe -NoProfile -File .\scripts\Get-WindowsBridgeTunnelEvidence.ps1`
 from the repository to distinguish loopback Bridge readiness, a
 process-attributed official tunnel listener, control-plane polling, and observed
-MCP discovery. The diagnostic uses only loopback GETs, does not read credentials
-or profile YAML, and never restarts or configures anything. It withholds
+MCP discovery. The diagnostic uses only loopback GETs, does not open profile
+or health URL files, and never restarts or configures anything. It withholds
 attribution on ambiguous ownership and never certifies a hosted call or reboot.
 
 Open the extension's **Connect this computer** full-tab flow (or `http://127.0.0.1:39140/ui`) anytime — just paste your **OpenAI API Key** and click one button!

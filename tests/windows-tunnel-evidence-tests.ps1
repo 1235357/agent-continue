@@ -64,6 +64,7 @@ $otherSessionV4 = New-ListenerFixture '127.0.0.1' 39140 9042
 $otherSessionV6 = New-ListenerFixture '::1' 39140 9042
 $wildcardV4 = New-ListenerFixture '0.0.0.0' 39140 8042
 $wildcardV6 = New-ListenerFixture '::' 39140 8042
+$foreignWildcard = New-ListenerFixture '0.0.0.0' 39140 9042
 $wrongV4 = New-ListenerFixture '127.0.0.2' 39140 8042
 $wrongV6 = New-ListenerFixture '::ffff:127.0.0.1' 39140 8042
 
@@ -82,6 +83,9 @@ Assert-Fixture ($null -ne $uniqueV6 -and $uniqueV6.Address -ceq '::1' -and
 
 foreach ($case in @(
     @{ Candidates = @($v4); Listeners = @($otherSessionV4); Label = 'exact address owned by another session PID' },
+    @{ Candidates = @($v4); Listeners = @($ownedV4, $otherSessionV4); Label = 'competing exact owners' },
+    @{ Candidates = @($v4); Listeners = @($ownedV4, $foreignWildcard); Label = 'competing wildcard owner' },
+    @{ Candidates = @($v6); Listeners = @($ownedV6, $otherSessionV6); Label = 'competing IPv6 owners' },
     @{ Candidates = @($v4); Listeners = @($wildcardV4, $wrongV4); Label = 'IPv4 wildcard and different loopback address' },
     @{ Candidates = @($v6); Listeners = @($wildcardV6, $wrongV6); Label = 'IPv6 wildcard and mapped address' },
     @{ Candidates = @($v4); Listeners = @($ownedV6); Label = 'IPv6 socket for an IPv4 candidate' },
@@ -103,13 +107,15 @@ function Assert-ComponentProjection($Evidence, [int]$Http) {
         @($Evidence.PSObject.Properties.Name)
     }
     foreach ($name in $names) {
-        Assert-Fixture ($name -in @('Http', 'State', 'Status')) "only evidence fields retained: $name"
+        Assert-Fixture ($name -in @('Http', 'State', 'Status', 'ComponentVerified')) "only evidence fields retained: $name"
     }
     $json = $Evidence | ConvertTo-Json -Depth 8 -Compress
     Assert-Fixture ($json -notmatch 'fixture_private_marker') 'raw component data is not retained'
 }
 
 $body = @{
+    schema_version = 1
+    component = 'mcp'
     State = 'discovered'
     Status = 'ok'
     reason_code = 'not_configured'
@@ -118,9 +124,22 @@ $body = @{
     PrivateDetail = 'fixture_private_marker'
     Nested = @{ endpoint = 'fixture_private_marker' }
 }
-$projected = ConvertTo-TunnelComponentEvidence -Http 200 -Body ($body | ConvertTo-Json -Depth 4 -Compress)
+$projected = ConvertTo-TunnelComponentEvidence -Http 200 -Component mcp -Body ($body | ConvertTo-Json -Depth 4 -Compress)
 Assert-ComponentProjection $projected 200
-Assert-Fixture ($projected.State -ceq 'discovered' -and $projected.Status -ceq 'ok') 'known state and status retained'
+Assert-Fixture ($projected.ComponentVerified -and $projected.State -ceq 'discovered' -and
+    $projected.Status -ceq 'ok') 'known component, state and status retained'
+
+foreach ($case in @(
+    @{ Http = 503; Component = 'mcp'; Version = 1 },
+    @{ Http = 200; Component = 'control-plane'; Version = 1 },
+    @{ Http = 200; Component = 'mcp'; Version = 2 },
+    @{ Http = 200; Component = 'mcp'; Version = '1' }
+)) {
+    $wrong = @{ schema_version = $case.Version; component = $case.Component; status = 'ok'; state = 'discovered' }
+    $projected = ConvertTo-TunnelComponentEvidence -Http $case.Http -Component mcp -Body ($wrong | ConvertTo-Json -Compress)
+    Assert-ComponentProjection $projected $case.Http
+    Assert-Fixture (-not $projected.ComponentVerified -and -not $projected.State -and -not $projected.Status) 'wrong component, schema or HTTP status is not discovery evidence'
+}
 
 foreach ($body in @(
     @{
@@ -129,10 +148,13 @@ foreach ($body in @(
     },
     @{ State = @('fixture_private_marker'); Status = @{ value = 'fixture_private_marker' } }
 )) {
-    $projected = ConvertTo-TunnelComponentEvidence -Http 503 -Body ($body | ConvertTo-Json -Depth 4 -Compress)
-    Assert-ComponentProjection $projected 503
+    $body.schema_version = 1
+    $body.component = 'mcp'
+    $projected = ConvertTo-TunnelComponentEvidence -Http 200 -Component mcp -Body ($body | ConvertTo-Json -Depth 4 -Compress)
+    Assert-ComponentProjection $projected 200
+    Assert-Fixture ($projected.ComponentVerified -and -not $projected.State -and -not $projected.Status) 'unknown state or status is not copied to output'
 }
-$nonJson = ConvertTo-TunnelComponentEvidence -Http 200 -Body '<html>fixture_private_marker</html>'
+$nonJson = ConvertTo-TunnelComponentEvidence -Http 200 -Component mcp -Body '<html>fixture_private_marker</html>'
 Assert-ComponentProjection $nonJson 200
 
 if ($fixtureFailures.Count -gt 0) {
