@@ -1,0 +1,164 @@
+$ErrorActionPreference = 'Stop'
+$definitionPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\Get-WindowsBridgeTunnelEvidence.ps1'
+$fixtureFailures = [Collections.Generic.List[string]]::new()
+
+function Assert-Fixture([bool]$Condition, [string]$Label) {
+    if (-not $Condition) { $fixtureFailures.Add($Label) }
+}
+
+function Invoke-RestMethod { throw 'Offline fixture attempted an HTTP request' }
+function Invoke-WebRequest { throw 'Offline fixture attempted an HTTP request' }
+function Get-NetTCPConnection { throw 'Offline fixture attempted live listener discovery' }
+function Get-Process { throw 'Offline fixture attempted live process discovery' }
+function Get-CimInstance { throw 'Offline fixture attempted live CIM discovery' }
+function Start-Process { throw 'Offline fixture attempted to start a process' }
+
+if (-not (Test-Path -LiteralPath $definitionPath -PathType Leaf)) {
+    throw "Production tunnel evidence script is missing: $definitionPath"
+}
+$initialOutput = @(. $definitionPath)
+Assert-Fixture ($initialOutput.Count -eq 0) 'dot-sourcing exports functions without running the dispatcher'
+
+foreach ($case in @(
+    @{ Value = 'http://127.0.0.1:39140'; Host = '127.0.0.1'; Port = 39140 },
+    @{ Value = 'http://127.0.0.1:80/'; Host = '127.0.0.1'; Port = 80 },
+    @{ Value = 'http://[::1]:39140/'; Host = '::1'; Port = 39140 },
+    @{ Value = 'http://[::1]:65535'; Host = '::1'; Port = 65535 }
+)) {
+    $uri = ConvertTo-TunnelLoopbackUri -Value $case.Value
+    Assert-Fixture ($uri -is [uri] -and $uri.Scheme -ceq 'http' -and
+        $uri.HostNameType -in @([UriHostNameType]::IPv4, [UriHostNameType]::IPv6) -and
+        ([Net.IPAddress]::Parse($uri.DnsSafeHost)).Equals([Net.IPAddress]::Parse($case.Host)) -and
+        $uri.Port -eq $case.Port -and
+        $uri.AbsolutePath -ceq '/') "literal loopback URI accepted: $($case.Value)"
+}
+
+foreach ($value in @(
+    '', 'http://127.0.0.1', 'http://[::1]/',
+    'https://127.0.0.1:39140', 'http://localhost:39140', 'http://127.0.0.2:39140',
+    'http://127.1:39140', 'http://2130706433:39140', 'http://0.0.0.0:39140',
+    'http://[::]:39140', 'http://[0:0:0:0:0:0:0:1]:39140', 'http://[::ffff:127.0.0.1]:39140',
+    'http://192.0.2.10:39140', 'http://127.0.0.1.example.test:39140',
+    'http://fixture:fixture@127.0.0.1:39140', 'http://@127.0.0.1:39140',
+    'http://127.0.0.1:39140?probe=1', 'http://[::1]:39140/#fragment',
+    'http://127.0.0.1:39140/health', 'http://127.0.0.1:39140//', 'http://127.0.0.1:39140/./',
+    'http://127.0.0.1:65536', 'http://[::1]:invalid', ' http://127.0.0.1:39140',
+    ('http://127.0.0.1:39140/' + [char]10)
+)) {
+    $uri = ConvertTo-TunnelLoopbackUri -Value $value
+    Assert-Fixture ($null -eq $uri) "nonexact or unsafe URI rejected: [$value]"
+}
+
+function New-ListenerFixture([string]$Address, [int]$Port, [int]$OwnerPid) {
+    [pscustomobject]@{ LocalAddress = $Address; LocalPort = $Port; OwningProcess = $OwnerPid }
+}
+
+$v4 = [uri]'http://127.0.0.1:39140'
+$v4Slash = [uri]'http://127.0.0.1:39140/'
+$v4OtherPort = [uri]'http://127.0.0.1:39141'
+$v6 = [uri]'http://[::1]:39140'
+$ownedV4 = New-ListenerFixture '127.0.0.1' 39140 8042
+$ownedV6 = New-ListenerFixture '::1' 39140 8042
+$ownedOtherPort = New-ListenerFixture '127.0.0.1' 39141 8042
+$otherSessionV4 = New-ListenerFixture '127.0.0.1' 39140 9042
+$otherSessionV6 = New-ListenerFixture '::1' 39140 9042
+$wildcardV4 = New-ListenerFixture '0.0.0.0' 39140 8042
+$wildcardV6 = New-ListenerFixture '::' 39140 8042
+$foreignWildcard = New-ListenerFixture '0.0.0.0' 39140 9042
+$wrongV4 = New-ListenerFixture '127.0.0.2' 39140 8042
+$wrongV6 = New-ListenerFixture '::ffff:127.0.0.1' 39140 8042
+
+$duplicates = @{
+    CandidateUris = @($v4, $v4Slash, $v6)
+    Listeners = @($ownedV4, $ownedV4, $otherSessionV6, $wildcardV6)
+    AllowedPids = @(8042)
+}
+$unique = @(Select-TunnelEvidenceEndpoint @duplicates)
+Assert-Fixture ($unique.Count -eq 1 -and $null -ne $unique[0] -and
+    $unique[0].Uri.DnsSafeHost -ceq '127.0.0.1' -and $unique[0].Uri.Port -eq 39140 -and
+    $unique[0].ProcessId -eq 8042) 'duplicate URI and listener rows resolve to the exact owned IPv4 endpoint'
+$uniqueV6 = Select-TunnelEvidenceEndpoint -CandidateUris @($v6) -Listeners @($ownedV6) -AllowedPids @(8042)
+Assert-Fixture ($null -ne $uniqueV6 -and $uniqueV6.Address -ceq '::1' -and
+    $uniqueV6.Uri.Port -eq 39140 -and $uniqueV6.ProcessId -eq 8042) 'literal IPv6 loopback resolves to the exact owned listener'
+
+foreach ($case in @(
+    @{ Candidates = @($v4); Listeners = @($otherSessionV4); Label = 'exact address owned by another session PID' },
+    @{ Candidates = @($v4); Listeners = @($ownedV4, $otherSessionV4); Label = 'competing exact owners' },
+    @{ Candidates = @($v4); Listeners = @($ownedV4, $foreignWildcard); Label = 'competing wildcard owner' },
+    @{ Candidates = @($v6); Listeners = @($ownedV6, $otherSessionV6); Label = 'competing IPv6 owners' },
+    @{ Candidates = @($v4); Listeners = @($wildcardV4, $wrongV4); Label = 'IPv4 wildcard and different loopback address' },
+    @{ Candidates = @($v6); Listeners = @($wildcardV6, $wrongV6); Label = 'IPv6 wildcard and mapped address' },
+    @{ Candidates = @($v4); Listeners = @($ownedV6); Label = 'IPv6 socket for an IPv4 candidate' },
+    @{ Candidates = @($v4); Listeners = @($ownedOtherPort); Label = 'same address and owner but different port' },
+    @{ Candidates = @($v4, $v4OtherPort); Listeners = @($ownedV4, $ownedOtherPort); Label = 'unresolved ambiguity across ports' },
+    @{ Candidates = @($v4, $v6); Listeners = @($ownedV4, $ownedV6); Label = 'unresolved ambiguity across addresses' }
+)) {
+    $result = Select-TunnelEvidenceEndpoint -CandidateUris $case.Candidates -Listeners $case.Listeners -AllowedPids @(8042)
+    Assert-Fixture ($null -eq $result) "fail closed: $($case.Label)"
+}
+$noOwner = Select-TunnelEvidenceEndpoint -CandidateUris @($v4) -Listeners @($ownedV4) -AllowedPids @()
+Assert-Fixture ($null -eq $noOwner) 'no allowed process cannot select a listener'
+
+function Assert-ComponentProjection($Evidence, [int]$Http) {
+    Assert-Fixture ($null -ne $Evidence -and $Evidence.Http -eq $Http) "HTTP status $Http retained"
+    $names = if ($Evidence -is [Collections.IDictionary]) {
+        @($Evidence.Keys)
+    } else {
+        @($Evidence.PSObject.Properties.Name)
+    }
+    foreach ($name in $names) {
+        Assert-Fixture ($name -in @('Http', 'State', 'Status', 'ComponentVerified')) "only evidence fields retained: $name"
+    }
+    $json = $Evidence | ConvertTo-Json -Depth 8 -Compress
+    Assert-Fixture ($json -notmatch 'fixture_private_marker') 'raw component data is not retained'
+}
+
+$body = @{
+    schema_version = 1
+    component = 'mcp'
+    State = 'discovered'
+    Status = 'ok'
+    reason_code = 'not_configured'
+    Ready = $true
+    Limited = $false
+    PrivateDetail = 'fixture_private_marker'
+    Nested = @{ endpoint = 'fixture_private_marker' }
+}
+$projected = ConvertTo-TunnelComponentEvidence -Http 200 -Component mcp -Body ($body | ConvertTo-Json -Depth 4 -Compress)
+Assert-ComponentProjection $projected 200
+Assert-Fixture ($projected.ComponentVerified -and $projected.State -ceq 'discovered' -and
+    $projected.Status -ceq 'ok') 'known component, state and status retained'
+
+foreach ($case in @(
+    @{ Http = 503; Component = 'mcp'; Version = 1 },
+    @{ Http = 200; Component = 'control-plane'; Version = 1 },
+    @{ Http = 200; Component = 'mcp'; Version = 2 },
+    @{ Http = 200; Component = 'mcp'; Version = '1' }
+)) {
+    $wrong = @{ schema_version = $case.Version; component = $case.Component; status = 'ok'; state = 'discovered' }
+    $projected = ConvertTo-TunnelComponentEvidence -Http $case.Http -Component mcp -Body ($wrong | ConvertTo-Json -Compress)
+    Assert-ComponentProjection $projected $case.Http
+    Assert-Fixture (-not $projected.ComponentVerified -and -not $projected.State -and -not $projected.Status) 'wrong component, schema or HTTP status is not discovery evidence'
+}
+
+foreach ($body in @(
+    @{
+        State = 'fixture_private_marker'; Status = 'fixture_private_marker'
+        reason_code = 'fixture_private_marker: raw provider exception / private endpoint'
+    },
+    @{ State = @('fixture_private_marker'); Status = @{ value = 'fixture_private_marker' } }
+)) {
+    $body.schema_version = 1
+    $body.component = 'mcp'
+    $projected = ConvertTo-TunnelComponentEvidence -Http 200 -Component mcp -Body ($body | ConvertTo-Json -Depth 4 -Compress)
+    Assert-ComponentProjection $projected 200
+    Assert-Fixture ($projected.ComponentVerified -and -not $projected.State -and -not $projected.Status) 'unknown state or status is not copied to output'
+}
+$nonJson = ConvertTo-TunnelComponentEvidence -Http 200 -Component mcp -Body '<html>fixture_private_marker</html>'
+Assert-ComponentProjection $nonJson 200
+
+if ($fixtureFailures.Count -gt 0) {
+    throw ("Tunnel evidence fixture failures ({0}):{1}{2}" -f $fixtureFailures.Count,
+        [Environment]::NewLine, ($fixtureFailures -join [Environment]::NewLine))
+}
+'WindowsTunnelEvidenceFixturesPassed'
