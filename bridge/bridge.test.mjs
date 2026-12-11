@@ -2419,13 +2419,13 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     const extStatus = await (await fetch(`${base}/ext/status`, { headers: extHeaders })).json();
     const extLogs = await (await fetch(`${base}/ext/logs?limit=25`, { headers: extHeaders })).json();
 
-    assert.equal(apiStatus.version, '5.9.0');
-    assert.equal(extStatus.version, '5.9.0');
+    assert.equal(apiStatus.version, '5.9.1');
+    assert.equal(extStatus.version, '5.9.1');
     assert.ok(apiStatus.layers && extStatus.layers && extLogs.layers);
 
     // L2..L6 canonical schema checks
     assert.equal(extStatus.layers.L2_device.state, 'ok');
-    assert.equal(extStatus.layers.L2_device.version, '5.9.0');
+    assert.equal(extStatus.layers.L2_device.version, '5.9.1');
     assert.equal(extStatus.layers.L2_device.port, started.port);
     assert.equal(extStatus.layers.L2_device.startupRegistrationVerified, true);
     assert.equal(extStatus.layers.L2_device.policyIntegrityOk, true);
@@ -2473,9 +2473,9 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     })).json();
     assert.equal(scopeOn.layers.L5_tools.activeToolCount, 26);
 
-    // /ui non-false-green guard and V5.9.0 markup
+    // /ui non-false-green guard and V5.9.1 markup
     const uiHtml = await (await fetch(`${base}/ui`, { headers: { Origin: base } })).text();
-    assert.ok(uiHtml.includes('V5.9.0'));
+    assert.ok(uiHtml.includes('V5.9.1'));
     assert.ok(uiHtml.includes('id="selfTestBtn"'));
     assert.ok(uiHtml.includes('id="toggleCuBtn"'));
     assert.ok(uiHtml.includes('l3.anyChannelReady'));

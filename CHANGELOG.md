@@ -1,5 +1,11 @@
 # Changelog
 
+## [5.9.1] - 2026-12-10
+### Added, Polished & Synchronized
+- **Porcelain Swiss UI & Engineering Diagram Upgrades (`connect.css`, `popup.css`, `support.css`, `scripts/render_drawio_svg.py`, `docs/figures/`)**:
+  - Upgraded `scripts/render_drawio_svg.py` (`embed_font=False` default) with v6 Anyscale semantic Draw.io shapes (`manualInput`, `trapezoid`, `swimlane`, `stepBadge`, `curlyBracket`, `note`, 3D `cylinder3`, cascading `multi-document`/`chunkStack`) and the `fontStyle=1` bold-span fix; refreshed `agent-continue-architecture.svg`, `agent-continue-transport-recovery.svg`, and added `agent-continue-l1-l6-selftest.{drawio,svg}`.
+  - Refined `README.md`, `README.zh-CN.md`, `docs/README.md`, `docs/ENGINEERING-BLOG.md`, and `docs/ENGINEERING-BLOG.zh-CN.md` with newcomer glossaries, plain-English 1-minute orientations, and `v5.9.1` parity across `manifest.json`, `package*.json`, bridge runtime/installer/tests, hero SVGs, and GitHub Pages builds (`scripts/check_version_parity.py`).
+
 ## [5.9.0] - 2026-12-10
 ### Added, Hardened & Synchronized
 - **6-Layer (`L1–L6`) Health Model & Bounded End-to-End Self-Test (`bridge/`, `connect.*`, `popup.*`, `AgentContinueBridgeTray.ps1`)**:

@@ -1193,7 +1193,7 @@ function initConnectPage() {
     setLayerCell(
       2,
       unreachable ? 'error' : (!connected ? 'muted' : (l2?.state || (persistActive ? 'ok' : 'warn'))),
-      connected ? `v${String(l2?.version || lastStatus?.version || '5.9.0')}` : (unreachable ? t('statusOffline') : '--'),
+      connected ? `v${String(l2?.version || lastStatus?.version || '5.9.1')}` : (unreachable ? t('statusOffline') : '--'),
       connected ? `${persistActive ? (lang === 'zh_CN' ? '自启已验证' : 'AtLogOn ✓') : (lang === 'zh_CN' ? '自启未确认' : 'AtLogOn ?')}${l2?.port ? ` · :${l2.port}` : ''}` : (lang === 'zh_CN' ? '本机后台进程未连接' : 'Bridge daemon offline')
     );
     const activeL3Parts = [];
@@ -1676,7 +1676,7 @@ function initConnectPage() {
   function buildDiagSummaryMarkdown() {
     const d = lastLogsData;
     const lines = [
-      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.9.0'})`,
+      `## Agent Continue Bridge Diagnostics (v${d?.version || '5.9.1'})`,
       `- Generated: ${new Date().toISOString()}`,
       `- Mode: ${d?.tunnelMode || lastStatus?.tunnelMode || 'offline'} | Ready: ${Boolean(d?.tunnelHealth?.ready ?? lastStatus?.tunnelHealth?.ready)}`,
       d?.runtime ? `- Runtime: Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid} · Uptime ${d.runtime.uptimeSec}s` : '- Runtime: Daemon unreachable from browser',
@@ -1731,7 +1731,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: true,
-          version: d.version || '5.9.0',
+          version: d.version || '5.9.1',
           generatedAt: d.generatedAt || new Date().toISOString(),
           tunnelMode: d.tunnelMode || null,
           tunnelDetail: d.tunnelDetail || null,
@@ -1754,7 +1754,7 @@ function initConnectPage() {
           format: 'agent-continue-bridge-diagnostics',
           exportedAt: new Date().toISOString(),
           online: false,
-          version: '5.9.0',
+          version: '5.9.1',
           hostPermission: permitted,
           lastHello: lastHello ? { bridge: Boolean(lastHello.bridge), version: lastHello.version || null, paired: Boolean(lastHello.paired), pairingOpen: Boolean(lastHello.pairingOpen) } : null,
           probeTimeline: probeLog,

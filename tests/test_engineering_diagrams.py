@@ -15,6 +15,7 @@ import render_drawio_svg  # noqa: E402
 FIGURES = (
     "agent-continue-architecture",
     "agent-continue-transport-recovery",
+    "agent-continue-l1-l6-selftest",
 )
 
 SANITIZED_DOCS = (
@@ -22,6 +23,8 @@ SANITIZED_DOCS = (
     ROOT / "docs" / "figures" / "agent-continue-architecture.svg",
     ROOT / "docs" / "figures" / "agent-continue-transport-recovery.drawio",
     ROOT / "docs" / "figures" / "agent-continue-transport-recovery.svg",
+    ROOT / "docs" / "figures" / "agent-continue-l1-l6-selftest.drawio",
+    ROOT / "docs" / "figures" / "agent-continue-l1-l6-selftest.svg",
     ROOT / "docs" / "ENGINEERING-BLOG.md",
     ROOT / "docs" / "ENGINEERING-BLOG.zh-CN.md",
     ROOT / "README.md",
