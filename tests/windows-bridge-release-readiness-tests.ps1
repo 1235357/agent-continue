@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $definitionPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'bridge\Install-WindowsBridge.ps1'
 $ast = [Management.Automation.Language.Parser]::ParseFile($definitionPath, [ref]$null, [ref]$null)
-foreach ($name in 'Get-BridgeDaemonObservation','Test-BridgeSameDaemonObservation','Start-BridgeDaemonWithVerifiedIdentity','Assert-BridgeNonReparseDirectoryIfExists','Publish-BridgeCompatibilityTree') {
+foreach ($name in 'Get-BridgeDaemonObservation','Test-BridgeSameDaemonObservation','Start-BridgeDaemonWithVerifiedIdentity','Assert-BridgeNonReparseDirectoryIfExists','Publish-BridgeCompatibilityTree','Assert-BridgePayloadUpdateAllowed','Select-BridgeInstallerStartup','Assert-BridgeImmutableStartupTarget') {
   $node = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name }, $true)
   if (-not $node) { throw "Missing production definition: $name" }
   . ([scriptblock]::Create($node.Extent.Text))
@@ -68,7 +68,8 @@ function Get-BridgeDaemonObservation {
   param($DataDir, $RequestedPort, $ExpectedPid)
   return $script:observations.Dequeue()
 }
-function Assert-BridgeStartupPreflight { return @{Task=$null} }
+$script:startupFixture = @{Task=$null; Shortcut=$null}
+function Assert-BridgeStartupPreflight { return $script:startupFixture }
 function Start-Process {
   [CmdletBinding()]
   param($FilePath, $ArgumentList, $WorkingDirectory, $WindowStyle, [switch]$PassThru)
@@ -114,6 +115,39 @@ Assert-Fixture ($script:launchCount -eq 0) 'missing launcher cannot fall back to
 Set-FixtureObservations @($previous, $previous)
 $existing = Start-BridgeDaemonWithVerifiedIdentity -ExpectedReleaseId $expected
 Assert-Fixture ($existing.Origin -eq 'reused' -and $script:launchCount -eq 0) 'existing daemon reuse does not require a new launcher'
+
+$psRunner = 'C:\fixture\powershell.exe'
+$wscriptExe = 'C:\fixture\wscript.exe'
+$launcherHiddenPsCmd = 'immutable startup'
+$launcherDaemonArgs = 'immutable shortcut'
+$directTask = [pscustomobject]@{State='Ready';Actions=@([pscustomobject]@{Execute=$psRunner;Arguments='legacy app startup'})}
+$script:startupFixture = @{Task=$directTask;Shortcut=$null}
+$NoPersist = $false
+Set-FixtureObservations @($absent)
+try {
+  Assert-BridgePayloadUpdateAllowed
+  throw 'Unexpected persistence success with an owned legacy task'
+} catch {
+  Assert-Fixture ($_.Exception.Message.StartsWith('BRIDGE_LEGACY_STARTUP_NOT_UPGRADED:')) 'legacy task blocks persistent upgrade before applying payload'
+}
+Assert-Fixture ($directTask.Actions[0].Arguments -ceq 'legacy app startup') 'legacy task was preserved without retargeting'
+$NoPersist = $true
+Set-FixtureObservations @($absent,$absent)
+Assert-BridgePayloadUpdateAllowed
+Assert-Fixture ($script:observations.Count -eq 0) 'no-persistence path does not require a new startup target'
+$NoPersist = $false
+$directTask.State = 'Disabled'
+$script:startupFixture.Shortcut = [pscustomobject]@{Arguments=$launcherDaemonArgs}
+Set-FixtureObservations @($absent,$absent)
+Assert-BridgePayloadUpdateAllowed
+$script:startupFixture = @{Task=$null;Shortcut=[pscustomobject]@{Arguments='legacy app shortcut'}}
+Set-FixtureObservations @($absent)
+try {
+  Assert-BridgePayloadUpdateAllowed
+  throw 'Unexpected persistence success with an owned legacy shortcut'
+} catch {
+  Assert-Fixture ($_.Exception.Message.StartsWith('BRIDGE_LEGACY_STARTUP_NOT_UPGRADED:')) 'legacy shortcut blocks persistent upgrade before applying payload'
+}
 
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $fixtureName = 'bridge-compat-fixture-' + [Guid]::NewGuid().ToString('N')

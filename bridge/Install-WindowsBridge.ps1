@@ -125,6 +125,7 @@ function Assert-BridgeStartupTaskPresent {
   if (-not $current.Task -or $current.Task.State -notin 'Ready','Running','Queued') {
     throw 'The intended root scheduled task is absent or is not enabled; startup registrations were preserved.'
   }
+  Assert-BridgeImmutableStartupTarget $current 'task'
   if ($current.Shortcut -and -not $AllowCompanion) {
     throw 'Both the startup task and shortcut are still present; startup was not verified.'
   }
@@ -137,9 +138,20 @@ function Select-BridgeInstallerStartup($Current) {
   return 'register'
 }
 
+function Assert-BridgeImmutableStartupTarget($Current, [string]$Selection) {
+  if ($Selection -eq 'register') { return }
+  if ($Selection -eq 'task') {
+    $action = $Current.Task.Actions[0]
+    if (($launcherHiddenPsCmd -and $action.Execute -ieq $psRunner -and $action.Arguments -ceq $launcherHiddenPsCmd) -or
+        ($launcherDaemonArgs -and $action.Execute -ieq $wscriptExe -and $action.Arguments -ceq $launcherDaemonArgs)) { return }
+  }
+  if ($Selection -eq 'shortcut' -and $launcherDaemonArgs -and $Current.Shortcut.Arguments -ceq $launcherDaemonArgs) { return }
+  throw 'BRIDGE_LEGACY_STARTUP_NOT_UPGRADED: The owned startup entry does not use the immutable launcher. Persistent startup was not upgraded; the startup entry was preserved.'
+}
+
 function Assert-BridgeStartupShortcutPresent {
   param([switch]$AllowDisabledTask)
-  if (-not (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs $launcherDaemonArgs)) {
+  if (-not $launcherDaemonArgs -or -not (Get-BridgeOwnedStartupShortcut $daemonShortcut $launcherDaemonArgs)) {
     throw 'The current-user Startup shortcut could not be verified after save or selection.'
   }
   $task = Get-BridgeRootStartupTask
@@ -267,6 +279,9 @@ function Assert-BridgePayloadUpdateAllowed {
   catch { throw ('BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: Startup ownership could not be verified. No payload was applied by preflight. ' + $_.Exception.Message) }
   if ($observed.State -eq 'Absent' -and $startup.Task -and $startup.Task.State -in 'Running','Queued') {
     throw 'BRIDGE_UPGRADE_TASK_ACTIVE: The exact root scheduled task is active without an authenticated Bridge listener. No payload was applied by preflight. Wait for the task to settle or stop the verified Bridge through its operator controls, then rerun setup.'
+  }
+  if (-not $NoPersist) {
+    Assert-BridgeImmutableStartupTarget $startup (Select-BridgeInstallerStartup $startup)
   }
   # Scheduler and runtime observations are separate. Recheck after the task read, but this is not a scheduler lock.
   $current = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
@@ -1119,13 +1134,15 @@ $env:AC_PAIR = $null
 
 function New-BridgeStartupShortcut {
   if (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs $launcherDaemonArgs) { return }
-  $useLauncher = $launcherDaemonArgs -and $launcherCliEntry -and $launcherVbs -and
-    (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf) -and
-    (Test-Path -LiteralPath $launcherVbs -PathType Leaf)
+  if (-not $launcherDaemonArgs -or -not $launcherCliEntry -or -not $launcherVbs -or
+      -not (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf) -or
+      -not (Test-Path -LiteralPath $launcherVbs -PathType Leaf)) {
+    throw 'BRIDGE_IMMUTABLE_LAUNCHER_MISSING: Cannot register startup without the immutable launcher.'
+  }
   $wsh = New-Object -ComObject WScript.Shell
   $sc = $wsh.CreateShortcut($daemonShortcut)
   $sc.TargetPath = $wscriptExe
-  $sc.Arguments = if ($useLauncher) { $launcherDaemonArgs } else { $daemonArgs }
+  $sc.Arguments = $launcherDaemonArgs
   $sc.WorkingDirectory = $InstallDir
   $sc.WindowStyle = 7
   $sc.Save()
@@ -1224,15 +1241,19 @@ if (-not $NoPersist) {
     -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -MultipleInstances IgnoreNew
 
-  $startupChoice = Select-BridgeInstallerStartup (Assert-BridgeStartupPreflight)
+  $startupEvidence = Assert-BridgeStartupPreflight
+  $startupChoice = Select-BridgeInstallerStartup $startupEvidence
+  Assert-BridgeImmutableStartupTarget $startupEvidence $startupChoice
+  if (-not $launcherCliEntry -or -not (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) {
+    throw 'BRIDGE_IMMUTABLE_LAUNCHER_MISSING: Cannot verify startup without the immutable launcher.'
+  }
   if ($startupChoice -eq 'task') {
     $taskRegistered = $true
   } elseif ($startupChoice -eq 'shortcut') {
     Assert-BridgeStartupShortcutPresent -AllowDisabledTask
     Write-BridgeInstallLog 'Reusing the verified current-user Startup shortcut. Any matching disabled task was left untouched.'
   } elseif (-not $isAdmin) {
-    $taskPsCmd = if ($launcherHiddenPsCmd -and $launcherCliEntry -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) { $launcherHiddenPsCmd } else { $hiddenPsCmd }
-    $action = New-ScheduledTaskAction -Execute $psRunner -Argument $taskPsCmd -WorkingDirectory $InstallDir
+    $action = New-ScheduledTaskAction -Execute $psRunner -Argument $launcherHiddenPsCmd -WorkingDirectory $InstallDir
     $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $currentUserId))
     $principal = New-ScheduledTaskPrincipal -UserId $currentUserId -LogonType Interactive -RunLevel Limited
     try {
@@ -1242,8 +1263,10 @@ if (-not $NoPersist) {
       Invoke-BridgeStartupShortcutFallback
     }
   } else {
-    $taskWscriptArgs = if ($launcherDaemonArgs -and $launcherCliEntry -and $launcherVbs -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf) -and (Test-Path -LiteralPath $launcherVbs -PathType Leaf)) { $launcherDaemonArgs } else { $daemonArgs }
-    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $taskWscriptArgs -WorkingDirectory $InstallDir
+    if (-not $launcherVbs -or -not (Test-Path -LiteralPath $launcherVbs -PathType Leaf)) {
+      throw 'BRIDGE_IMMUTABLE_LAUNCHER_MISSING: Cannot register startup without the immutable Windows Script Host launcher.'
+    }
+    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $launcherDaemonArgs -WorkingDirectory $InstallDir
     $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $currentUserId), (New-ScheduledTaskTrigger -AtStartup))
     try {
       Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $triggers -Settings $settings -ErrorAction Stop | Out-Null

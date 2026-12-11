@@ -41,6 +41,9 @@ release. An existing authenticated daemon may be reused without restarting it;
 that does not prove it is running the newly prepared release. A newly launched
 daemon must report the exact prepared release ID through the authenticated
 loopback identity check. Neither receipt proves a hosted call or cold reboot.
+An owned startup task or shortcut still pointing to the legacy `app\` tree
+is preserved; the installer refuses to report a persistent upgrade for that
+entry. A non-persistent installation does not migrate or certify the next logon.
 
 Open the extension's **Connect this computer** full-tab flow (or `http://127.0.0.1:39140/ui`) anytime — just paste your **OpenAI API Key** and click one button!
 
