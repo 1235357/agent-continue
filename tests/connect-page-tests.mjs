@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,6 +59,7 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   assert.equal(isBridgeStatusReady({ ok: true, layers: { L3_transport: { anyChannelReady: true } } }), true);
   assert.equal(classifyRecoveryLadder({ readyzOk: true, statusHttp: 401 }), 'l4-re-pair');
   assert.equal(classifyRecoveryLadder({ readyzOk: true, statusHttp: 403 }), 'l4-re-pair');
+  assert.equal(classifyRecoveryLadder({ readyzOk: true, statusHttp: 503 }), 'status-unverified');
   assert.equal(classifyRecoveryLadder({ readyzOk: true, statusHttp: 200, statusData: { ok: true, tunnelMode: 'openai', officialProfile: { valid: false }, tunnelHealth: { ready: false } } }), 'l3-tunnel-down');
   assert.equal(classifyRecoveryLadder({ readyzOk: false, statusHttp: 0 }), 'offline');
   assert.match(generateWorkerSecretString(), /^[A-Za-z0-9_-]{32}$/);
@@ -93,13 +95,15 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-connect-e2e-'));
   let context = null;
   let pairingOpen = false;
+  let publicProbeWrongTarget = false;
   let expectedCode = '';
   let pairedToken = '';
   let statusState = null;
 
   try {
     context = await chromium.launchPersistentContext(userDataDir, {
-      headless: false,
+      channel: 'chromium',
+      headless: process.env.TEST_HEADED !== '1',
       args: [
         `--disable-extensions-except=${root}`,
         `--load-extension=${root}`,
@@ -207,6 +211,13 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           summaryZh: '全部就绪：OpenAI 官方隧道 + 26 工具 MCP 已打通。',
         };
         statusState.officialProfile = { exists: true, valid: true, tunnelId: tid, hasApiKeyRef: true, hasFullMcp: true };
+        statusState.tunnelHealth = { ready: true };
+        statusState.layers.L3_transport = {
+          ...statusState.layers.L3_transport,
+          state: 'ok',
+          anyChannelReady: true,
+          openaiTunnel: { configured: true, ready: true },
+        };
         statusState.oneClick = resp;
         return route.fulfill({ status: 200, headers: corsHeaders, contentType: 'application/json', body: JSON.stringify(resp) });
       }
@@ -323,7 +334,12 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
           checks: {
             unauthRejected: { ok: true, status: 401 },
             loopbackToolRoundTrip: { ok: true, latencyMs: 14, invalidSessionStatus: 404 },
-            publicDiscovery: body.probePublicDiscovery ? { ok: true, status: 200, latencyMs: 9 } : { skipped: true },
+            publicDiscovery: body.probePublicDiscovery ? {
+              ok: true, status: 200, latencyMs: 9,
+              targetDigest: createHash('sha256').update(
+                publicProbeWrongTarget ? 'https://alternate-relay.example.invalid' : statusState.publicEndpoint.url,
+              ).digest('hex'),
+            } : { skipped: true },
             revokedTokenRejected: { ok: true, status: 401 },
             pauseGateVerified: body.verifyPauseGate === false ? { skipped: true } : { ok: true, status: 423 },
           },
@@ -387,7 +403,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.click('#configureBtn');
     await page.waitForSelector('#tunnelIdRow:not([hidden])', { timeout: 5000 });
 
-    // Step 2b: Fill Tunnel ID -> connects all green & clears API key input + storage
+    // Step 2b: Fill Tunnel ID, observe live tunnel readiness, and clear the API key.
     await page.fill('#tunnelIdInput', 'tunnel_e2e_12345678');
     await page.click('#configureBtn');
     await page.waitForFunction(() => document.getElementById('cardStep2')?.classList.contains('is-done'), { timeout: 5000 });
@@ -429,8 +445,14 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.fill('#publicWorkerSecretInput', 'worker_secret_never_saved_in_ext_123456');
     await page.click('#enablePublicEndpointBtn');
     await page.waitForFunction(() => (document.getElementById('publicMcpUrlCode')?.textContent || '').includes('agent-continue-relay.example.workers.dev/mcp'), null, { timeout: 5000 });
+    publicProbeWrongTarget = true;
+    await page.click('#verifyPublicDiscoveryBtn');
+    await page.waitForFunction(() => document.getElementById('publicDiscoveryStatus')?.textContent
+      === 'The probed public address was not confirmed.', null, { timeout: 5000 });
+    publicProbeWrongTarget = false;
     await page.click('#verifyPublicDiscoveryBtn');
     await page.waitForFunction(() => (document.getElementById('publicDiscoveryStatus')?.textContent || '').includes('verified'), null, { timeout: 5000 });
+    assert.equal(await page.locator('#publicDiscoveryStatus').isVisible(), true);
     await page.waitForSelector('#backupStatusRow:not([hidden])', { timeout: 5000 });
     assert.equal(await page.inputValue('#publicWorkerSecretInput'), '', 'RELAY_SECRET input must clear after enable');
     assert.equal(await page.inputValue('#backupTokenInput'), '', 'Backup tunnel token must clear after enable');
@@ -444,6 +466,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.selectOption('#backupProviderSelect', '');
     await page.click('#enablePublicEndpointBtn');
     await page.waitForFunction(() => (document.getElementById('publicMcpUrlCode')?.textContent || '').includes('demo-public.trycloudflare.com/mcp'), null, { timeout: 5000 });
+    assert.equal(await page.locator('#publicDiscoveryStatus').isHidden(), true);
     assert.ok((await page.locator('#badgeScopePublic').getAttribute('class')).includes('active'));
     assert.ok((await page.locator('#geminiOauthSummary').textContent()).includes('ChatGPT, Gemini'));
 
@@ -524,7 +547,8 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
 
   try {
     context = await chromium.launchPersistentContext(userDataDir, {
-      headless: false,
+      channel: 'chromium',
+      headless: process.env.TEST_HEADED !== '1',
       acceptDownloads: true,
       args: [
         `--disable-extensions-except=${root}`,
@@ -688,7 +712,8 @@ test('connect.html logs synchronous host-permission denial and invokes chrome.pe
   let context = null;
   try {
     context = await chromium.launchPersistentContext(userDataDir, {
-      headless: false,
+      channel: 'chromium',
+      headless: process.env.TEST_HEADED !== '1',
       args: [
         `--disable-extensions-except=${root}`,
         `--load-extension=${root}`,
@@ -905,13 +930,15 @@ test('background.js onInstalled auto-opens or focuses connect.html on install/up
   }
 });
 
-test('connect.html v5.9.0 targeted post-reboot ladder separates L4 re-pair, L3 heal, and full offline steps', async () => {
+test('connect.html post-reboot ladder keeps OpenAI readiness separate from relay and pairing', async () => {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-connect-ladder-e2e-'));
   let context = null;
   let scenario = 'l4-expired';
+  let repairRequests = 0;
   try {
     context = await chromium.launchPersistentContext(userDataDir, {
-      headless: false,
+      channel: 'chromium',
+      headless: process.env.TEST_HEADED !== '1',
       args: [`--disable-extensions-except=${root}`, `--load-extension=${root}`, '--no-sandbox'],
     });
     let sw = context.serviceWorkers()[0];
@@ -919,7 +946,7 @@ test('connect.html v5.9.0 targeted post-reboot ladder separates L4 re-pair, L3 h
     const extId = new URL(sw.url()).host;
     const expectedOrigin = `chrome-extension://${extId}`;
 
-    await context.route(`${BRIDGE_ORIGIN}/**`, async route => {
+    await context.route('http://127.0.0.1:*/**', async route => {
       const url = new URL(route.request().url());
       const corsHeaders = {
         'Access-Control-Allow-Origin': expectedOrigin,
@@ -938,6 +965,14 @@ test('connect.html v5.9.0 targeted post-reboot ladder separates L4 re-pair, L3 h
         if (scenario === 'l4-expired') {
           return route.fulfill({ status: 401, headers: corsHeaders, contentType: 'application/json', body: '{"error":"invalid_ext_token"}' });
         }
+        if (scenario === 'status-unavailable') {
+          return route.fulfill({ status: 503, headers: corsHeaders, contentType: 'application/json', body: '{"ok":false}' });
+        }
+        const openaiReady = ['openai-ready', 'legacy-ready', 'paused'].includes(scenario);
+        const relayReady = scenario === 'relay-only';
+        const localOnly = scenario === 'local-only';
+        const legacy = scenario.startsWith('legacy-');
+        const paused = scenario === 'paused';
         return route.fulfill({
           status: 200,
           headers: corsHeaders,
@@ -945,18 +980,20 @@ test('connect.html v5.9.0 targeted post-reboot ladder separates L4 re-pair, L3 h
           body: JSON.stringify({
             ok: true,
             version: '5.9.0',
-            tunnelMode: 'openai',
+            tunnelMode: localOnly ? 'local' : 'openai',
             officialProfile: { valid: true, tunnelId: 'tunnel_reboot_check' },
-            tunnelHealth: { ready: false },
+            ...(scenario !== 'legacy-unknown' ? { tunnelHealth: { ready: openaiReady } } : {}),
+            ...(relayReady ? { publicEndpoint: { enabled: true, state: 'running', mcpUrl: 'https://relay.example.invalid/mcp' } } : {}),
             capabilities: { activeTools: 26, paused: false },
-            security: { paused: false },
-            layers: {
+            security: { paused },
+            ...(!legacy ? { layers: {
               L2_device: { state: 'ok', version: '5.9.0', port: 39140, startupRegistrationVerified: true },
-              L3_transport: { state: 'error', anyChannelReady: false, mode: 'openai', openaiTunnel: { configured: true, ready: false }, publicEndpoint: { active: false }, localLoopback: { ready: true } },
-            },
+              L3_transport: { state: openaiReady || relayReady || localOnly ? 'ok' : 'error', anyChannelReady: openaiReady || relayReady || localOnly, mode: localOnly ? 'local' : 'openai', openaiTunnel: { configured: true, ready: openaiReady || localOnly }, publicEndpoint: { active: relayReady }, localLoopback: { ready: true } },
+            } } : {}),
           }),
         });
       }
+      if (url.pathname === '/ext/repair') repairRequests += 1;
       return route.fulfill({ status: 404, headers: corsHeaders, body: '{}' });
     });
 
@@ -990,11 +1027,69 @@ test('connect.html v5.9.0 targeted post-reboot ladder separates L4 re-pair, L3 h
     await page.waitForFunction(() => (document.getElementById('offlineTitle')?.textContent || '').includes('L3 Tunnel Down'), null, { timeout: 5000 });
     assert.equal(await page.locator('#ladderHealTunnelBtn').isVisible(), true);
 
-    // Case 3: All ports offline -> full 3-step ladder shown with reinstall as final Step 3 fallback
+    // Status can go stale between rendering a repair control and clicking it.
+    scenario = 'status-unavailable';
+    await page.click('#ladderHealTunnelBtn');
+    await page.waitForFunction(() => (document.getElementById('offlineTitle')?.textContent || '').includes('Status Unverified'), null, { timeout: 5000 });
+    assert.equal(repairRequests, 0);
+    assert.equal(await page.locator('#ladderHealTunnelBtn').isVisible(), false);
+    assert.equal(await page.locator('#valConnector').textContent(), 'Bridge Status Unverified');
+    assert.equal(await page.locator('#layerSubL4').textContent(), 'Bridge Status Unverified');
+    assert.equal(await page.evaluate(async () => (await chrome.storage.local.get('acExtToken')).acExtToken), 'valid_tok_l3_down');
+
+    const reloadWith = async next => {
+      scenario = next;
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.evaluate(() => {
+        chrome.permissions.contains = async () => true;
+        chrome.permissions.request = async () => true;
+      });
+      await page.click('#detectBridgeBtn');
+    };
+
+    // A live fallback does not prove the selected OpenAI transport or a hosted call.
+    await reloadWith('relay-only');
+    await page.waitForFunction(() => document.getElementById('layerSubL3')?.textContent.includes('HTTPS'), null, { timeout: 5000 });
+    assert.doesNotMatch(await page.locator('#badgeStep2').getAttribute('class'), /\bdone\b/);
+    assert.doesNotMatch(await page.locator('#badgeStep3').getAttribute('class'), /\bdone\b/);
+    assert.equal(await page.locator('#ladderHealTunnelBtn').isVisible(), true);
+    await page.click('#chanRelayBtn');
+    assert.match(await page.locator('#badgeStep2').getAttribute('class'), /\bdone\b/);
+    assert.equal(await page.locator('#offlineNotice').isVisible(), false);
+    await page.click('#chanOpenaiBtn');
+
+    await reloadWith('local-only');
+    await page.waitForFunction(() => document.getElementById('valTunnel')?.textContent === 'Official tunnel unverified', null, { timeout: 5000 });
+    assert.doesNotMatch(await page.locator('#badgeStep2').getAttribute('class'), /\bdone\b/);
+    await page.click('#tabCustomMcp');
+    assert.match(await page.locator('#badgeStep3').getAttribute('class'), /\bdone\b/);
+    await page.click('#tabChatgpt');
+
+    await reloadWith('legacy-unknown');
+    await page.waitForFunction(() => document.getElementById('valTunnel')?.textContent === 'Official tunnel unverified', null, { timeout: 5000 });
+    assert.doesNotMatch(await page.locator('#badgeStep2').getAttribute('class'), /\bdone\b/);
+    assert.equal(await page.locator('#offlineNotice').isVisible(), false);
+
+    await reloadWith('paused');
+    await page.waitForFunction(() => document.getElementById('valTunnel')?.textContent === 'Paused', null, { timeout: 5000 });
+    assert.doesNotMatch(await page.locator('#badgeStep2').getAttribute('class'), /\bdone\b/);
+    assert.equal(await page.locator('#offlineNotice').isVisible(), false);
+
+    for (const scenario of ['openai-ready', 'legacy-ready']) {
+      await reloadWith(scenario);
+      await page.waitForFunction(() => document.getElementById('layerSubL3')?.textContent.includes('OpenAI \u2713'), null, { timeout: 5000 });
+      assert.match(await page.locator('#badgeStep2').getAttribute('class'), /\bdone\b/);
+    }
+    assert.equal(await page.locator('#valTunnel').textContent(), 'Official tunnel ready');
+    assert.match(await page.locator('#badgeStep3').getAttribute('class'), /\bwarn\b/);
+    assert.equal(await page.locator('#badgeStep3').textContent(), 'Hosted call unverified');
+
+    // All ports offline must clear verified UI state, even just after a successful probe.
     scenario = 'offline';
-    await page.click('#ladderProbeBtn');
+    await page.click('#detectBridgeBtn');
     await page.waitForSelector('#offlineLadderSteps:not([hidden])', { timeout: 5000 });
     assert.ok((await page.locator('#ladderStep3').textContent()).toLowerCase().includes('final fallback'));
+    assert.doesNotMatch(await page.locator('#badgeStep2').getAttribute('class'), /\bdone\b/);
   } finally {
     if (context) await context.close().catch(() => {});
     fs.rmSync(userDataDir, { recursive: true, force: true });
