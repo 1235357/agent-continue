@@ -174,8 +174,17 @@ function Get-BridgeDaemonObservation {
     if ($null -ne $record) {
       $receipt = ConvertFrom-Json -InputObject $record -ErrorAction Stop
       if (-not [int]::TryParse([string]$receipt.port, [ref]$recordPort) -or $recordPort -lt 1024 -or $recordPort -gt 65535 -or
-          -not [int]::TryParse([string]$receipt.pid, [ref]$recordPid) -or $recordPid -lt 1 -or
-          -not [DateTimeOffset]::TryParse([string]$receipt.updatedAt, [ref]$writtenAt)) { return $unverified }
+          -not [int]::TryParse([string]$receipt.pid, [ref]$recordPid) -or $recordPid -lt 1) { return $unverified }
+      $receiptTime = $receipt.updatedAt
+      # PowerShell 7 may decode an ISO timestamp to DateTime; do not stringify it and lose its offset or precision.
+      if ($receiptTime -is [DateTimeOffset]) {
+        $writtenAt = $receiptTime
+      } elseif ($receiptTime -is [datetime] -and $receiptTime.Kind -ne [DateTimeKind]::Unspecified) {
+        $writtenAt = [DateTimeOffset]::new($receiptTime)
+      } elseif ($receiptTime -is [string] -and $receiptTime -cmatch 'T.*(?:Z|[+-]\d{2}:\d{2})\z') {
+        if (-not [DateTimeOffset]::TryParse($receiptTime, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$writtenAt)) { return $unverified }
+      } else { return $unverified }
     }
     $lastPort = [Math]::Min(65535, $RequestedPort + 10)
     $listeners = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object {
@@ -1043,25 +1052,47 @@ if (-not (Test-Path -LiteralPath $mcpSrc)) {
 $publishedRelease = Publish-BridgeImmutableRelease -TargetInstallDir $InstallDir -SourceBridgeDir $scriptRoot -SourceMcpPath $mcpSrc -BridgeFiles $bridgeFiles -Version '5.9.1'
 Write-BridgeInstallLog "Published immutable release $($publishedRelease.ReleaseId) (reused=$($publishedRelease.Reused), prev=$($publishedRelease.PreviousReleaseId)) and updated current-release.json atomically."
 
-# Sync legacy app\ compatibility tree only when no live daemon is running so active code is never mutated in place.
-$preMirrorObs = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
-if ($preMirrorObs.State -eq 'Absent') {
-  New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
-  New-Item -ItemType Directory -Path $mcpDst -Force | Out-Null
-  foreach ($file in $bridgeFiles) {
-    $srcPath = Join-Path $scriptRoot $file
-    $dstPath = Join-Path $bridgeDst $file
-    if (-not [IO.Path]::GetFullPath($srcPath).Equals([IO.Path]::GetFullPath($dstPath), [StringComparison]::OrdinalIgnoreCase)) {
-      Copy-Item -LiteralPath $srcPath -Destination $dstPath -Force
+function Publish-BridgeCompatibilityTree {
+  param([string]$TargetInstallDir, [string]$ReleaseRoot, [string[]]$BridgeFiles)
+  $destination = Join-Path $TargetInstallDir 'app'
+  if (Test-Path -LiteralPath $destination) { return $false }
+  $stagingRoot = [IO.Path]::GetFullPath((Join-Path $TargetInstallDir '.staging'))
+  Assert-BridgeNonReparseDirectoryIfExists -DirPath $stagingRoot -ErrorCode 'BRIDGE_COMPAT_STAGING_INVALID'
+  $stageName = 'compat-' + [Guid]::NewGuid().ToString('N')
+  $stage = [IO.Path]::GetFullPath((Join-Path $stagingRoot $stageName))
+  $stageBridge = Join-Path $stage 'bridge'
+  $mcpRelative = 'native\desktop-commander'
+  $stageMcp = Join-Path $stage $mcpRelative
+  try {
+    New-Item -ItemType Directory -Path $stageBridge,$stageMcp -Force -ErrorAction Stop | Out-Null
+    foreach ($file in $BridgeFiles) {
+      Copy-Item -LiteralPath (Join-Path (Join-Path $ReleaseRoot 'bridge') $file) -Destination (Join-Path $stageBridge $file) -ErrorAction Stop
+    }
+    Copy-Item -LiteralPath (Join-Path (Join-Path $ReleaseRoot $mcpRelative) 'windows-full-mcp.mjs') -Destination $stageMcp -ErrorAction Stop
+    try { [IO.Directory]::Move($stage, $destination) }
+    catch [IO.IOException] {
+      if (Test-Path -LiteralPath $destination) { return $false }
+      throw
+    }
+    return $true
+  } finally {
+    if ([IO.Path]::GetDirectoryName($stage) -ieq $stagingRoot -and
+        [IO.Path]::GetFileName($stage) -ceq $stageName) {
+      $stageItem = Get-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
+      if ($stageItem -is [IO.DirectoryInfo] -and -not ($stageItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+      }
     }
   }
-  $mcpDstPath = Join-Path $mcpDst 'windows-full-mcp.mjs'
-  if (-not [IO.Path]::GetFullPath($mcpSrc).Equals([IO.Path]::GetFullPath($mcpDstPath), [StringComparison]::OrdinalIgnoreCase)) {
-    Copy-Item -LiteralPath $mcpSrc -Destination $mcpDstPath -Force
-  }
-  Write-BridgeInstallLog "Synced $($bridgeFiles.Count) bridge files and windows-full-mcp.mjs into $appDir"
+}
+
+# Do not overwrite a compatibility tree that a legacy startup action can open.
+$preMirrorObs = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
+$publishedRoot = Join-Path (Join-Path $InstallDir 'releases') $publishedRelease.ReleaseId
+if ($preMirrorObs.State -eq 'Absent' -and (Publish-BridgeCompatibilityTree -TargetInstallDir $InstallDir -ReleaseRoot $publishedRoot -BridgeFiles $bridgeFiles)) {
+  Write-BridgeInstallLog 'Published a complete compatibility tree for this new installation.'
 } else {
-  Write-BridgeInstallLog "Skipped in-place legacy app\ overwrite while authenticated Bridge daemon (PID=$($preMirrorObs.Pid)) is running; immutable release $($publishedRelease.ReleaseId) is active for next launch."
+  Write-BridgeInstallLog 'Left the existing compatibility tree and any live daemon untouched. The prepared release is selected by the immutable launcher only.'
 }
 
 $effectivePair = if ($PairCode) { $PairCode.Trim() } elseif ($env:AC_PAIR) { $env:AC_PAIR.Trim() } else { '' }
@@ -1163,8 +1194,10 @@ function Start-BridgeDaemonWithVerifiedIdentity {
     return @{Origin='reused'; Port=$current.Port; Data=$current.Data; ReleaseId=$current.ReleaseId}
   }
   # Capture the daemon itself, not the WScript or Scheduler wrapper.
-  $launchArgLine = if ($launcherArgLine -and $launcherCliEntry -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) { $launcherArgLine } else { $argLine }
-  $launched = Start-Process -FilePath $nodeExe -ArgumentList $launchArgLine -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru -ErrorAction Stop
+  if (-not $launcherArgLine -or -not $launcherCliEntry -or -not (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) {
+    throw 'BRIDGE_IMMUTABLE_LAUNCHER_MISSING: Cannot verify a new Bridge launch without the immutable launcher. No daemon was launched.'
+  }
+  $launched = Start-Process -FilePath $nodeExe -ArgumentList $launcherArgLine -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru -ErrorAction Stop
   for ($attempt = 0; $attempt -lt 16; $attempt++) {
     if ($launched.HasExited) { break }
     $after = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port -ExpectedPid $launched.Id

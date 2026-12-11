@@ -257,6 +257,7 @@ test('Windows startup registration requires exact readback after installer succe
 
 test('Windows installer daemon reuse never attributes pre-existing readiness to a new launch', {skip:process.platform !== 'win32'}, () => {
   const installer = fileURLToPath(new URL('./Install-WindowsBridge.ps1', import.meta.url)).replaceAll("'", "''");
+  const launcher = fileURLToPath(new URL('./bridge-launcher.mjs', import.meta.url)).replaceAll("'", "''");
   const source = [
     "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
     "$ast=[Management.Automation.Language.Parser]::ParseFile('" + installer + "',[ref]$null,[ref]$errors);",
@@ -266,12 +267,13 @@ test('Windows installer daemon reuse never attributes pre-existing readiness to 
     "  if (-not $fn) { throw ('Missing daemon guard function: ' + $name) }; . ([scriptblock]::Create($fn.Extent.Text))",
     '};',
     "$InstallDir='C:\\SyntheticFixture'; $Port=39140; $nodeExe='C:\\Fixture\\node.exe'; $argLine='synthetic action'; $NoPersist=$false;",
+    "$launcherCliEntry='" + launcher + "'; $launcherArgLine='synthetic launcher action';",
     "function Assert-BridgeStartupPreflight { $script:taskRead=$true; @{Task=[pscustomobject]@{State='Disabled'};Shortcut=$true} };",
     "function Start-ScheduledTask { throw 'disabled task was started' };",
     "function Stop-ScheduledTask { throw 'disabled task was stopped' };",
     'function Start-Sleep { param($Milliseconds) };',
     'function Start-Process { param($FilePath,$ArgumentList,$WorkingDirectory,$WindowStyle,[switch]$PassThru)',
-    "  if ($FilePath -cne $nodeExe -or -not $PassThru) { throw 'launch did not capture Node identity' };",
+    "  if ($FilePath -cne $nodeExe -or -not $PassThru -or $ArgumentList -cne $launcherArgLine) { throw 'launch did not capture immutable Node identity' };",
     '  $script:launches++; [pscustomobject]@{Id=9001;HasExited=$false}',
     '};',
     'function Get-BridgeDaemonObservation { param($DataDir,$RequestedPort,$ExpectedPid)',

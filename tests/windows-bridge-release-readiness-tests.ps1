@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $definitionPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'bridge\Install-WindowsBridge.ps1'
 $ast = [Management.Automation.Language.Parser]::ParseFile($definitionPath, [ref]$null, [ref]$null)
-foreach ($name in 'Get-BridgeDaemonObservation','Test-BridgeSameDaemonObservation','Start-BridgeDaemonWithVerifiedIdentity') {
+foreach ($name in 'Get-BridgeDaemonObservation','Test-BridgeSameDaemonObservation','Start-BridgeDaemonWithVerifiedIdentity','Assert-BridgeNonReparseDirectoryIfExists','Publish-BridgeCompatibilityTree') {
   $node = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name }, $true)
   if (-not $node) { throw "Missing production definition: $name" }
   . ([scriptblock]::Create($node.Extent.Text))
@@ -18,14 +18,15 @@ $expected = '5.9.1-deadbeef'
 $older = '5.6.0-cafebabe'
 $effectiveMode = 'openai'
 $OpenAIProfile = 'fixture'
-$launcherArgLine = ''
-$launcherCliEntry = ''
+$launcherArgLine = 'fixture-immutable-launcher'
+$launcherCliEntry = Join-Path (Split-Path -Parent $PSScriptRoot) 'bridge\bridge-launcher.mjs'
 $argLine = 'fixture-only'
-$started = [datetime]::UtcNow.AddMinutes(-1)
+$started = [datetime]::new(2026,1,1,12,0,0,400,[DateTimeKind]::Utc)
+$script:receiptAt = '2026-01-01T12:00:00.401Z'
 
 function Read-BridgeRuntimeFile([string]$Path) {
   if ($Path.EndsWith('local-control-token.txt')) { return 'fixture' }
-  return (@{ port=$Port; pid=12345; updatedAt=[DateTimeOffset]::UtcNow.ToString('o') } | ConvertTo-Json -Compress)
+  return (@{ port=$Port; pid=12345; updatedAt=$script:receiptAt } | ConvertTo-Json -Compress)
 }
 function Get-NetTCPConnection {
   [CmdletBinding()] param()
@@ -53,6 +54,15 @@ Assert-Fixture ((Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort
 $script:identity.PSObject.Properties.Remove('releaseId')
 $legacy = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
 Assert-Fixture ($legacy.State -eq 'Authenticated' -and $legacy.ReleaseId -ceq '') 'legacy identity is retained without false release claim'
+foreach ($fixture in @(
+  @{At='2026-01-01T12:00:00.399Z'; Expected='Unverified'},
+  @{At='2026-01-01T12:00:00.400Z'; Expected='Authenticated'},
+  @{At='2026-01-01T06:00:00.401-06:00'; Expected='Authenticated'},
+  @{At='2026-01-01T12:00:00.401'; Expected='Unverified'})) {
+  $script:receiptAt = $fixture.At
+  $age = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
+  Assert-Fixture ($age.State -eq $fixture.Expected) "precise, zoned receipt age: $($fixture.At)"
+}
 
 function Get-BridgeDaemonObservation {
   param($DataDir, $RequestedPort, $ExpectedPid)
@@ -62,6 +72,7 @@ function Assert-BridgeStartupPreflight { return @{Task=$null} }
 function Start-Process {
   [CmdletBinding()]
   param($FilePath, $ArgumentList, $WorkingDirectory, $WindowStyle, [switch]$PassThru)
+  Assert-Fixture ($ArgumentList -ceq $launcherArgLine) 'fresh launch takes only the immutable launcher'
   $script:launchCount++
   return [pscustomobject]@{Id=12345; HasExited=$false}
 }
@@ -90,5 +101,57 @@ foreach ($bad in @($previous, $legacy)) {
     Assert-Fixture ($_.Exception.Message.StartsWith('BRIDGE_LAUNCHED_RELEASE_UNVERIFIED:')) 'distinct unverified-release error'
   }
   Assert-Fixture ($script:launchCount -eq 1) 'no duplicate launch on wrong or missing release'
+}
+$launcherCliEntry = Join-Path $InstallDir 'missing-launcher.mjs'
+Set-FixtureObservations @($absent, $absent)
+try {
+  $null = Start-BridgeDaemonWithVerifiedIdentity -ExpectedReleaseId $expected
+  throw 'Unexpected launch with unavailable immutable launcher'
+} catch {
+  Assert-Fixture ($_.Exception.Message.StartsWith('BRIDGE_IMMUTABLE_LAUNCHER_MISSING:')) 'missing launcher fails before spawning'
+}
+Assert-Fixture ($script:launchCount -eq 0) 'missing launcher cannot fall back to the direct CLI'
+Set-FixtureObservations @($previous, $previous)
+$existing = Start-BridgeDaemonWithVerifiedIdentity -ExpectedReleaseId $expected
+Assert-Fixture ($existing.Origin -eq 'reused' -and $script:launchCount -eq 0) 'existing daemon reuse does not require a new launcher'
+
+$temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$fixtureName = 'bridge-compat-fixture-' + [Guid]::NewGuid().ToString('N')
+$fixtureRoot = [IO.Path]::GetFullPath((Join-Path $temp $fixtureName))
+try {
+  $releaseRoot = Join-Path $fixtureRoot 'release'
+  $fixtureInstall = Join-Path $fixtureRoot 'install'
+  $sourceBridge = Join-Path $releaseRoot 'bridge'
+  $sourceMcp = Join-Path $releaseRoot 'native\desktop-commander'
+  $null = New-Item -ItemType Directory -Path $sourceBridge,$sourceMcp,$fixtureInstall -Force
+  $sourceFile = Join-Path $sourceBridge 'windows-bridge-cli.mjs'
+  Set-Content -LiteralPath $sourceFile -Value 'original fixture'
+  Set-Content -LiteralPath (Join-Path $sourceMcp 'windows-full-mcp.mjs') -Value 'mock fixture'
+  Assert-Fixture (Publish-BridgeCompatibilityTree -TargetInstallDir $fixtureInstall -ReleaseRoot $releaseRoot -BridgeFiles 'windows-bridge-cli.mjs') 'first compatibility tree published'
+  $output = Join-Path $fixtureInstall 'app\bridge\windows-bridge-cli.mjs'
+  Assert-Fixture ((Get-Content -LiteralPath $output) -ceq 'original fixture') 'compatibility copy has exact fixture contents'
+  Set-Content -LiteralPath $sourceFile -Value 'second fixture'
+  Assert-Fixture (-not (Publish-BridgeCompatibilityTree -TargetInstallDir $fixtureInstall -ReleaseRoot $releaseRoot -BridgeFiles 'windows-bridge-cli.mjs')) 'never replace a pre-existing legacy tree'
+  Assert-Fixture ((Get-Content -LiteralPath $output) -ceq 'original fixture') 'pre-existing legacy bytes remain unchanged'
+
+  $racingInstall = Join-Path $fixtureRoot 'race-install'
+  $racingLegacy = Join-Path $racingInstall 'app\bridge'
+  function Copy-Item {
+    [CmdletBinding()]
+    param([string]$LiteralPath, [string]$Destination)
+    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -ErrorAction Stop
+    if (-not (Test-Path -LiteralPath $racingLegacy)) {
+      $null = New-Item -ItemType Directory -Path $racingLegacy -Force
+      Set-Content -LiteralPath (Join-Path $racingLegacy 'windows-bridge-cli.mjs') -Value 'concurrent legacy fixture'
+    }
+  }
+  Assert-Fixture (-not (Publish-BridgeCompatibilityTree -TargetInstallDir $racingInstall -ReleaseRoot $releaseRoot -BridgeFiles 'windows-bridge-cli.mjs')) 'concurrent legacy tree wins without replacement'
+  Assert-Fixture ((Get-Content -LiteralPath (Join-Path $racingLegacy 'windows-bridge-cli.mjs')) -ceq 'concurrent legacy fixture') 'atomic move did not overwrite the competing tree'
+  Assert-Fixture (-not (Test-Path -LiteralPath (Join-Path $racingInstall 'app\native'))) 'atomic move did not merge a partial tree'
+} finally {
+  if ([IO.Path]::GetDirectoryName($fixtureRoot) -ieq $temp.TrimEnd([char]'\') -and
+      [IO.Path]::GetFileName($fixtureRoot) -ceq $fixtureName -and (Test-Path -LiteralPath $fixtureRoot -PathType Container)) {
+    Remove-Item -LiteralPath $fixtureRoot -Recurse -Force
+  }
 }
 Write-Output 'BridgeReleaseReadinessFixturesPassed'
