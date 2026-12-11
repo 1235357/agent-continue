@@ -30,10 +30,17 @@ Or download **`agent-continue-windows-bridge.zip`** from [GitHub Releases](https
 This single command automatically:
 1. **Environment Check** — verifies Node.js (`>= 22`, prefers zero-UAC portable Node.js LTS ZIP into `%LOCALAPPDATA%\AgentContinueBridge\node`, falling back to `winget` if needed), PowerShell, and OpenSSH (`ssh.exe`).
 2. **Official Binary Auto-Install** — downloads & **SHA-256 verifies** official `openai/tunnel-client v0.0.22` into `%LOCALAPPDATA%\AgentContinueBridge\bin\tunnel-client.exe`.
+
 3. **Extension Pairing (`/ext/*`), Re-Pair Flow & Auto Tunnel Setup** — supports origin-allowlisted browser extension pairing (`connect.html`, single-use 30-minute pair codes, plus on-demand 3-minute local `/ui` pair codes for fresh browser profiles without re-installing), and automatic OpenAI Tunnel creation when an Admin API Key (`sk-admin-...`) is supplied.
 4. **26-Tool MCP Profile Upgrade & Multi-Profile Parallel Fleet** — configures `%APPDATA%\tunnel-client\<profile>.yaml` (supporting both JSON and indented YAML 1.2) with `windows-full-mcp.mjs` and `mcp.stdio_send_initialized_notification: true` (auto-backing up prior profiles to `.yaml.bak`), checks running OS `tunnel-client*` processes and dual `%LOCALAPPDATA%\state` / `.local\state` `/readyz` files so existing elevated daemons are never duplicated, and supervises validated secondary profiles in parallel.
 5. **OS-Level Persistent Watchdog & Silent Boot Auto-Heal (`bridge-events.jsonl`)** — registers **`AgentContinue Bridge Daemon`** in Windows Task Scheduler (`AtLogOn` + `AtStartup` when elevated + infinite `RestartOnFailure`), runs non-blocking 3s boot verification and 15-minute self-heal checks (strictly gated on Kill Switch `paused === false`), exposes sanitized diagnostics at `/ext/logs` and `/api/logs` alongside `bridge-events.jsonl`, installs the System Tray Kill Switch, and shares `bridge-policy.json` live between Streamable HTTP and `tunnel-client` stdio.
 6. **Integrated Official Doctor & Auto-Heal** — runs `tunnel-client doctor --json`, verifies the 26-tool MCP stdio handshake, and starts/heals the live tunnel.
+
+The Windows installer reports the prepared release separately from the running
+release. An existing authenticated daemon may be reused without restarting it;
+that does not prove it is running the newly prepared release. A newly launched
+daemon must report the exact prepared release ID through the authenticated
+loopback identity check. Neither receipt proves a hosted call or cold reboot.
 
 Open the extension's **Connect this computer** full-tab flow (or `http://127.0.0.1:39140/ui`) anytime — just paste your **OpenAI API Key** and click one button!
 

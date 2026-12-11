@@ -283,11 +283,11 @@ test('Windows installer daemon reuse never attributes pre-existing readiness to 
     '  };',
     "  if ($ExpectedPid -ne 9001) { throw 'incorrect expected daemon PID' };",
     "  if ($script:scenario -eq 'stale') { return @{State='Authenticated';Pid=8001;Port=39140;Data=@{ok=$true}} };",
-    "  @{State='Authenticated';Pid=9001;Port=39141;Data=@{ok=$true}}",
+    "  @{State='Authenticated';Pid=9001;Port=39141;ReleaseId='fixture-release';Data=@{ok=$true}}",
     '};',
     "$results=@(foreach ($case in 'reuse','occupied','fresh','stale','appeared','pidRecycled') {",
     "  $script:scenario=$case; $script:launches=0; $script:taskRead=$false; $origin='';",
-    "  try { $result=Start-BridgeDaemonWithVerifiedIdentity; $origin=$result.Origin } catch { $origin='refused' };",
+    "  try { $result=Start-BridgeDaemonWithVerifiedIdentity -ExpectedReleaseId 'fixture-release'; $origin=$result.Origin } catch { $origin='refused' };",
     '  @{scenario=$case;launches=$script:launches;origin=$origin}',
     '}); ConvertTo-Json -Compress -InputObject $results',
   ].join('\n');

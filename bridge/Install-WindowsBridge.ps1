@@ -223,7 +223,15 @@ function Get-BridgeDaemonObservation {
         $identity.pid -ne $recordPid -or $identity.dataDir -ine $expectedDir -or
         $identity.mode -cne $effectiveMode -or $identity.profile -cne $OpenAIProfile.Trim() -or
         $daemonProcess.HasExited) { return $unverified }
-    return @{State='Authenticated'; Pid=$recordPid; Port=$recordPort; StartedAt=$daemonProcess.StartTime.ToUniversalTime().Ticks; Data=@{
+    $releaseId = ''
+    $releaseProperty = $identity.PSObject.Properties['releaseId']
+    if ($releaseProperty) {
+      if ($releaseProperty.Value -isnot [string] -or $releaseProperty.Value -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z') {
+        return $unverified
+      }
+      $releaseId = $releaseProperty.Value
+    }
+    return @{State='Authenticated'; Pid=$recordPid; Port=$recordPort; StartedAt=$daemonProcess.StartTime.ToUniversalTime().Ticks; ReleaseId=$releaseId; Data=@{
       ok=$true; tunnelMode=$identity.mode; mcpUrl="http://127.0.0.1:$recordPort/mcp"
     }}
   } catch { return $unverified }
@@ -233,7 +241,8 @@ function Test-BridgeSameDaemonObservation($Before, $After) {
   if ($Before.State -cne $After.State) { return $false }
   if ($Before.State -eq 'Absent') { return $true }
   return ($Before.State -eq 'Authenticated' -and $Before.StartedAt -and
-    $Before.Pid -eq $After.Pid -and $Before.Port -eq $After.Port -and $Before.StartedAt -eq $After.StartedAt)
+    $Before.Pid -eq $After.Pid -and $Before.Port -eq $After.Port -and
+    $Before.StartedAt -eq $After.StartedAt -and $Before.ReleaseId -ceq $After.ReleaseId)
 }
 
 function Assert-BridgePayloadUpdateAllowed {
@@ -1135,6 +1144,8 @@ function Register-BridgeTrayShortcut {
 }
 
 function Start-BridgeDaemonWithVerifiedIdentity {
+  param([Parameter(Mandatory)][string]$ExpectedReleaseId)
+  if ($ExpectedReleaseId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z') { throw 'Invalid prepared Bridge release ID.' }
   if ($Port -lt 1024 -or $Port -gt 65535) { throw 'Invalid Windows Bridge port.' }
   $before = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
   if ($before.State -notin 'Absent','Authenticated') {
@@ -1149,7 +1160,7 @@ function Start-BridgeDaemonWithVerifiedIdentity {
     throw 'The Windows Bridge runtime changed during startup inspection; no daemon was launched.'
   }
   if ($current.State -eq 'Authenticated') {
-    return @{Origin='reused'; Port=$current.Port; Data=$current.Data}
+    return @{Origin='reused'; Port=$current.Port; Data=$current.Data; ReleaseId=$current.ReleaseId}
   }
   # Capture the daemon itself, not the WScript or Scheduler wrapper.
   $launchArgLine = if ($launcherArgLine -and $launcherCliEntry -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) { $launcherArgLine } else { $argLine }
@@ -1158,7 +1169,10 @@ function Start-BridgeDaemonWithVerifiedIdentity {
     if ($launched.HasExited) { break }
     $after = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port -ExpectedPid $launched.Id
     if ($after.State -eq 'Authenticated' -and $after.Pid -eq $launched.Id -and -not $launched.HasExited) {
-      return @{Origin='launched'; Port=$after.Port; Data=$after.Data}
+      if ($after.ReleaseId -cne $ExpectedReleaseId) {
+        throw 'BRIDGE_LAUNCHED_RELEASE_UNVERIFIED: The new Bridge did not report the prepared release ID. The process was left untouched; cold start and hosted readiness were not verified.'
+      }
+      return @{Origin='launched'; Port=$after.Port; Data=$after.Data; ReleaseId=$after.ReleaseId}
     }
     Start-Sleep -Milliseconds 400
   }
@@ -1222,7 +1236,7 @@ if (-not $NoPersist) {
 }
 
 if (-not $NoStart) {
-  $readyInfo = Start-BridgeDaemonWithVerifiedIdentity
+  $readyInfo = Start-BridgeDaemonWithVerifiedIdentity -ExpectedReleaseId $publishedRelease.ReleaseId
   $actualPort = $readyInfo.Port
   $ready = $readyInfo.Data
   $reusedDaemon = $readyInfo.Origin -eq 'reused'
@@ -1249,6 +1263,15 @@ if (-not $NoStart) {
 
   Write-Host ''
   Write-Host $daemonSummary
+  Write-Host "Prepared release:     $($publishedRelease.ReleaseId)"
+  if ($readyInfo.ReleaseId) {
+    Write-Host "Running release:      $($readyInfo.ReleaseId)"
+    if ($readyInfo.ReleaseId -cne $publishedRelease.ReleaseId) {
+      Write-Warning 'The existing Bridge is running a different release. Current runtime is unchanged; the prepared release is not yet verified running.'
+    }
+  } else {
+    Write-Warning 'The existing Bridge did not report a release ID. Current runtime is unchanged; the prepared release is not yet verified running.'
+  }
   Write-Host "Local Control Panel: http://127.0.0.1:$actualPort/ui"
   if ($ready) {
     Write-Host "Tunnel Mode:         $($ready.tunnelMode)"
