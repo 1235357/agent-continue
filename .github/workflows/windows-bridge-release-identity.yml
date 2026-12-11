@@ -1,0 +1,32 @@
+name: Windows Bridge release identity
+
+on:
+  push:
+    paths:
+      - 'bridge/Install-WindowsBridge.ps1'
+      - 'tests/windows-bridge-release-readiness-tests.ps1'
+      - '.github/workflows/windows-bridge-release-identity.yml'
+  pull_request:
+    paths:
+      - 'bridge/Install-WindowsBridge.ps1'
+      - 'tests/windows-bridge-release-readiness-tests.ps1'
+      - '.github/workflows/windows-bridge-release-identity.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-release-readiness-fixtures:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify release readback in Windows PowerShell 5.1
+        shell: powershell
+        run: ./tests/windows-bridge-release-readiness-tests.ps1
+      - name: Verify release readback in PowerShell 7
+        shell: pwsh
+        run: ./tests/windows-bridge-release-readiness-tests.ps1

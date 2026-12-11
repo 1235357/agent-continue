@@ -29,6 +29,13 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const SOURCE_BRIDGE_DIR = path.join(REPO_ROOT, 'bridge');
 const SOURCE_MCP_PATH = path.join(REPO_ROOT, 'native', 'desktop-commander', 'windows-full-mcp.mjs');
 
+test('Windows Bridge installer attributes readiness to the prepared release, not just the process', { skip: process.platform !== 'win32' }, () => {
+  const output = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-File',
+    path.join(REPO_ROOT, 'tests', 'windows-bridge-release-readiness-tests.ps1')],
+  { encoding: 'utf8', windowsHide: true });
+  assert.match(output, /BridgeReleaseReadinessFixturesPassed/);
+});
+
 function makeTempDir(prefix = 'ac-immutable-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }

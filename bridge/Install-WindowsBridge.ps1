@@ -125,6 +125,7 @@ function Assert-BridgeStartupTaskPresent {
   if (-not $current.Task -or $current.Task.State -notin 'Ready','Running','Queued') {
     throw 'The intended root scheduled task is absent or is not enabled; startup registrations were preserved.'
   }
+  Assert-BridgeImmutableStartupTarget $current 'task'
   if ($current.Shortcut -and -not $AllowCompanion) {
     throw 'Both the startup task and shortcut are still present; startup was not verified.'
   }
@@ -137,9 +138,20 @@ function Select-BridgeInstallerStartup($Current) {
   return 'register'
 }
 
+function Assert-BridgeImmutableStartupTarget($Current, [string]$Selection) {
+  if ($Selection -eq 'register') { return }
+  if ($Selection -eq 'task') {
+    $action = $Current.Task.Actions[0]
+    if (($launcherHiddenPsCmd -and $action.Execute -ieq $psRunner -and $action.Arguments -ceq $launcherHiddenPsCmd) -or
+        ($launcherDaemonArgs -and $action.Execute -ieq $wscriptExe -and $action.Arguments -ceq $launcherDaemonArgs)) { return }
+  }
+  if ($Selection -eq 'shortcut' -and $launcherDaemonArgs -and $Current.Shortcut.Arguments -ceq $launcherDaemonArgs) { return }
+  throw 'BRIDGE_LEGACY_STARTUP_NOT_UPGRADED: The owned startup entry does not use the immutable launcher. Persistent startup was not upgraded; the startup entry was preserved.'
+}
+
 function Assert-BridgeStartupShortcutPresent {
   param([switch]$AllowDisabledTask)
-  if (-not (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs $launcherDaemonArgs)) {
+  if (-not $launcherDaemonArgs -or -not (Get-BridgeOwnedStartupShortcut $daemonShortcut $launcherDaemonArgs)) {
     throw 'The current-user Startup shortcut could not be verified after save or selection.'
   }
   $task = Get-BridgeRootStartupTask
@@ -174,8 +186,17 @@ function Get-BridgeDaemonObservation {
     if ($null -ne $record) {
       $receipt = ConvertFrom-Json -InputObject $record -ErrorAction Stop
       if (-not [int]::TryParse([string]$receipt.port, [ref]$recordPort) -or $recordPort -lt 1024 -or $recordPort -gt 65535 -or
-          -not [int]::TryParse([string]$receipt.pid, [ref]$recordPid) -or $recordPid -lt 1 -or
-          -not [DateTimeOffset]::TryParse([string]$receipt.updatedAt, [ref]$writtenAt)) { return $unverified }
+          -not [int]::TryParse([string]$receipt.pid, [ref]$recordPid) -or $recordPid -lt 1) { return $unverified }
+      $receiptTime = $receipt.updatedAt
+      # PowerShell 7 may decode an ISO timestamp to DateTime; do not stringify it and lose its offset or precision.
+      if ($receiptTime -is [DateTimeOffset]) {
+        $writtenAt = $receiptTime
+      } elseif ($receiptTime -is [datetime] -and $receiptTime.Kind -ne [DateTimeKind]::Unspecified) {
+        $writtenAt = [DateTimeOffset]::new($receiptTime)
+      } elseif ($receiptTime -is [string] -and $receiptTime -cmatch 'T.*(?:Z|[+-]\d{2}:\d{2})\z') {
+        if (-not [DateTimeOffset]::TryParse($receiptTime, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$writtenAt)) { return $unverified }
+      } else { return $unverified }
     }
     $lastPort = [Math]::Min(65535, $RequestedPort + 10)
     $listeners = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object {
@@ -223,7 +244,15 @@ function Get-BridgeDaemonObservation {
         $identity.pid -ne $recordPid -or $identity.dataDir -ine $expectedDir -or
         $identity.mode -cne $effectiveMode -or $identity.profile -cne $OpenAIProfile.Trim() -or
         $daemonProcess.HasExited) { return $unverified }
-    return @{State='Authenticated'; Pid=$recordPid; Port=$recordPort; StartedAt=$daemonProcess.StartTime.ToUniversalTime().Ticks; Data=@{
+    $releaseId = ''
+    $releaseProperty = $identity.PSObject.Properties['releaseId']
+    if ($releaseProperty) {
+      if ($releaseProperty.Value -isnot [string] -or $releaseProperty.Value -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z') {
+        return $unverified
+      }
+      $releaseId = $releaseProperty.Value
+    }
+    return @{State='Authenticated'; Pid=$recordPid; Port=$recordPort; StartedAt=$daemonProcess.StartTime.ToUniversalTime().Ticks; ReleaseId=$releaseId; Data=@{
       ok=$true; tunnelMode=$identity.mode; mcpUrl="http://127.0.0.1:$recordPort/mcp"
     }}
   } catch { return $unverified }
@@ -233,7 +262,8 @@ function Test-BridgeSameDaemonObservation($Before, $After) {
   if ($Before.State -cne $After.State) { return $false }
   if ($Before.State -eq 'Absent') { return $true }
   return ($Before.State -eq 'Authenticated' -and $Before.StartedAt -and
-    $Before.Pid -eq $After.Pid -and $Before.Port -eq $After.Port -and $Before.StartedAt -eq $After.StartedAt)
+    $Before.Pid -eq $After.Pid -and $Before.Port -eq $After.Port -and
+    $Before.StartedAt -eq $After.StartedAt -and $Before.ReleaseId -ceq $After.ReleaseId)
 }
 
 function Assert-BridgePayloadUpdateAllowed {
@@ -249,6 +279,9 @@ function Assert-BridgePayloadUpdateAllowed {
   catch { throw ('BRIDGE_UPGRADE_IDENTITY_UNVERIFIED: Startup ownership could not be verified. No payload was applied by preflight. ' + $_.Exception.Message) }
   if ($observed.State -eq 'Absent' -and $startup.Task -and $startup.Task.State -in 'Running','Queued') {
     throw 'BRIDGE_UPGRADE_TASK_ACTIVE: The exact root scheduled task is active without an authenticated Bridge listener. No payload was applied by preflight. Wait for the task to settle or stop the verified Bridge through its operator controls, then rerun setup.'
+  }
+  if (-not $NoPersist) {
+    Assert-BridgeImmutableStartupTarget $startup (Select-BridgeInstallerStartup $startup)
   }
   # Scheduler and runtime observations are separate. Recheck after the task read, but this is not a scheduler lock.
   $current = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
@@ -1034,25 +1067,47 @@ if (-not (Test-Path -LiteralPath $mcpSrc)) {
 $publishedRelease = Publish-BridgeImmutableRelease -TargetInstallDir $InstallDir -SourceBridgeDir $scriptRoot -SourceMcpPath $mcpSrc -BridgeFiles $bridgeFiles -Version '5.9.1'
 Write-BridgeInstallLog "Published immutable release $($publishedRelease.ReleaseId) (reused=$($publishedRelease.Reused), prev=$($publishedRelease.PreviousReleaseId)) and updated current-release.json atomically."
 
-# Sync legacy app\ compatibility tree only when no live daemon is running so active code is never mutated in place.
-$preMirrorObs = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
-if ($preMirrorObs.State -eq 'Absent') {
-  New-Item -ItemType Directory -Path $bridgeDst -Force | Out-Null
-  New-Item -ItemType Directory -Path $mcpDst -Force | Out-Null
-  foreach ($file in $bridgeFiles) {
-    $srcPath = Join-Path $scriptRoot $file
-    $dstPath = Join-Path $bridgeDst $file
-    if (-not [IO.Path]::GetFullPath($srcPath).Equals([IO.Path]::GetFullPath($dstPath), [StringComparison]::OrdinalIgnoreCase)) {
-      Copy-Item -LiteralPath $srcPath -Destination $dstPath -Force
+function Publish-BridgeCompatibilityTree {
+  param([string]$TargetInstallDir, [string]$ReleaseRoot, [string[]]$BridgeFiles)
+  $destination = Join-Path $TargetInstallDir 'app'
+  if (Test-Path -LiteralPath $destination) { return $false }
+  $stagingRoot = [IO.Path]::GetFullPath((Join-Path $TargetInstallDir '.staging'))
+  Assert-BridgeNonReparseDirectoryIfExists -DirPath $stagingRoot -ErrorCode 'BRIDGE_COMPAT_STAGING_INVALID'
+  $stageName = 'compat-' + [Guid]::NewGuid().ToString('N')
+  $stage = [IO.Path]::GetFullPath((Join-Path $stagingRoot $stageName))
+  $stageBridge = Join-Path $stage 'bridge'
+  $mcpRelative = 'native\desktop-commander'
+  $stageMcp = Join-Path $stage $mcpRelative
+  try {
+    New-Item -ItemType Directory -Path $stageBridge,$stageMcp -Force -ErrorAction Stop | Out-Null
+    foreach ($file in $BridgeFiles) {
+      Copy-Item -LiteralPath (Join-Path (Join-Path $ReleaseRoot 'bridge') $file) -Destination (Join-Path $stageBridge $file) -ErrorAction Stop
+    }
+    Copy-Item -LiteralPath (Join-Path (Join-Path $ReleaseRoot $mcpRelative) 'windows-full-mcp.mjs') -Destination $stageMcp -ErrorAction Stop
+    try { [IO.Directory]::Move($stage, $destination) }
+    catch [IO.IOException] {
+      if (Test-Path -LiteralPath $destination) { return $false }
+      throw
+    }
+    return $true
+  } finally {
+    if ([IO.Path]::GetDirectoryName($stage) -ieq $stagingRoot -and
+        [IO.Path]::GetFileName($stage) -ceq $stageName) {
+      $stageItem = Get-Item -LiteralPath $stage -Force -ErrorAction SilentlyContinue
+      if ($stageItem -is [IO.DirectoryInfo] -and -not ($stageItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+      }
     }
   }
-  $mcpDstPath = Join-Path $mcpDst 'windows-full-mcp.mjs'
-  if (-not [IO.Path]::GetFullPath($mcpSrc).Equals([IO.Path]::GetFullPath($mcpDstPath), [StringComparison]::OrdinalIgnoreCase)) {
-    Copy-Item -LiteralPath $mcpSrc -Destination $mcpDstPath -Force
-  }
-  Write-BridgeInstallLog "Synced $($bridgeFiles.Count) bridge files and windows-full-mcp.mjs into $appDir"
+}
+
+# Do not overwrite a compatibility tree that a legacy startup action can open.
+$preMirrorObs = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
+$publishedRoot = Join-Path (Join-Path $InstallDir 'releases') $publishedRelease.ReleaseId
+if ($preMirrorObs.State -eq 'Absent' -and (Publish-BridgeCompatibilityTree -TargetInstallDir $InstallDir -ReleaseRoot $publishedRoot -BridgeFiles $bridgeFiles)) {
+  Write-BridgeInstallLog 'Published a complete compatibility tree for this new installation.'
 } else {
-  Write-BridgeInstallLog "Skipped in-place legacy app\ overwrite while authenticated Bridge daemon (PID=$($preMirrorObs.Pid)) is running; immutable release $($publishedRelease.ReleaseId) is active for next launch."
+  Write-BridgeInstallLog 'Left the existing compatibility tree and any live daemon untouched. The prepared release is selected by the immutable launcher only.'
 }
 
 $effectivePair = if ($PairCode) { $PairCode.Trim() } elseif ($env:AC_PAIR) { $env:AC_PAIR.Trim() } else { '' }
@@ -1079,13 +1134,15 @@ $env:AC_PAIR = $null
 
 function New-BridgeStartupShortcut {
   if (Get-BridgeOwnedStartupShortcut $daemonShortcut $daemonArgs $launcherDaemonArgs) { return }
-  $useLauncher = $launcherDaemonArgs -and $launcherCliEntry -and $launcherVbs -and
-    (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf) -and
-    (Test-Path -LiteralPath $launcherVbs -PathType Leaf)
+  if (-not $launcherDaemonArgs -or -not $launcherCliEntry -or -not $launcherVbs -or
+      -not (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf) -or
+      -not (Test-Path -LiteralPath $launcherVbs -PathType Leaf)) {
+    throw 'BRIDGE_IMMUTABLE_LAUNCHER_MISSING: Cannot register startup without the immutable launcher.'
+  }
   $wsh = New-Object -ComObject WScript.Shell
   $sc = $wsh.CreateShortcut($daemonShortcut)
   $sc.TargetPath = $wscriptExe
-  $sc.Arguments = if ($useLauncher) { $launcherDaemonArgs } else { $daemonArgs }
+  $sc.Arguments = $launcherDaemonArgs
   $sc.WorkingDirectory = $InstallDir
   $sc.WindowStyle = 7
   $sc.Save()
@@ -1135,6 +1192,8 @@ function Register-BridgeTrayShortcut {
 }
 
 function Start-BridgeDaemonWithVerifiedIdentity {
+  param([Parameter(Mandatory)][string]$ExpectedReleaseId)
+  if ($ExpectedReleaseId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z') { throw 'Invalid prepared Bridge release ID.' }
   if ($Port -lt 1024 -or $Port -gt 65535) { throw 'Invalid Windows Bridge port.' }
   $before = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
   if ($before.State -notin 'Absent','Authenticated') {
@@ -1149,16 +1208,21 @@ function Start-BridgeDaemonWithVerifiedIdentity {
     throw 'The Windows Bridge runtime changed during startup inspection; no daemon was launched.'
   }
   if ($current.State -eq 'Authenticated') {
-    return @{Origin='reused'; Port=$current.Port; Data=$current.Data}
+    return @{Origin='reused'; Port=$current.Port; Data=$current.Data; ReleaseId=$current.ReleaseId}
   }
   # Capture the daemon itself, not the WScript or Scheduler wrapper.
-  $launchArgLine = if ($launcherArgLine -and $launcherCliEntry -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) { $launcherArgLine } else { $argLine }
-  $launched = Start-Process -FilePath $nodeExe -ArgumentList $launchArgLine -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru -ErrorAction Stop
+  if (-not $launcherArgLine -or -not $launcherCliEntry -or -not (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) {
+    throw 'BRIDGE_IMMUTABLE_LAUNCHER_MISSING: Cannot verify a new Bridge launch without the immutable launcher. No daemon was launched.'
+  }
+  $launched = Start-Process -FilePath $nodeExe -ArgumentList $launcherArgLine -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru -ErrorAction Stop
   for ($attempt = 0; $attempt -lt 16; $attempt++) {
     if ($launched.HasExited) { break }
     $after = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port -ExpectedPid $launched.Id
     if ($after.State -eq 'Authenticated' -and $after.Pid -eq $launched.Id -and -not $launched.HasExited) {
-      return @{Origin='launched'; Port=$after.Port; Data=$after.Data}
+      if ($after.ReleaseId -cne $ExpectedReleaseId) {
+        throw 'BRIDGE_LAUNCHED_RELEASE_UNVERIFIED: The new Bridge did not report the prepared release ID. The process was left untouched; cold start and hosted readiness were not verified.'
+      }
+      return @{Origin='launched'; Port=$after.Port; Data=$after.Data; ReleaseId=$after.ReleaseId}
     }
     Start-Sleep -Milliseconds 400
   }
@@ -1177,15 +1241,19 @@ if (-not $NoPersist) {
     -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -MultipleInstances IgnoreNew
 
-  $startupChoice = Select-BridgeInstallerStartup (Assert-BridgeStartupPreflight)
+  $startupEvidence = Assert-BridgeStartupPreflight
+  $startupChoice = Select-BridgeInstallerStartup $startupEvidence
+  Assert-BridgeImmutableStartupTarget $startupEvidence $startupChoice
+  if (-not $launcherCliEntry -or -not (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) {
+    throw 'BRIDGE_IMMUTABLE_LAUNCHER_MISSING: Cannot verify startup without the immutable launcher.'
+  }
   if ($startupChoice -eq 'task') {
     $taskRegistered = $true
   } elseif ($startupChoice -eq 'shortcut') {
     Assert-BridgeStartupShortcutPresent -AllowDisabledTask
     Write-BridgeInstallLog 'Reusing the verified current-user Startup shortcut. Any matching disabled task was left untouched.'
   } elseif (-not $isAdmin) {
-    $taskPsCmd = if ($launcherHiddenPsCmd -and $launcherCliEntry -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf)) { $launcherHiddenPsCmd } else { $hiddenPsCmd }
-    $action = New-ScheduledTaskAction -Execute $psRunner -Argument $taskPsCmd -WorkingDirectory $InstallDir
+    $action = New-ScheduledTaskAction -Execute $psRunner -Argument $launcherHiddenPsCmd -WorkingDirectory $InstallDir
     $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $currentUserId))
     $principal = New-ScheduledTaskPrincipal -UserId $currentUserId -LogonType Interactive -RunLevel Limited
     try {
@@ -1195,8 +1263,10 @@ if (-not $NoPersist) {
       Invoke-BridgeStartupShortcutFallback
     }
   } else {
-    $taskWscriptArgs = if ($launcherDaemonArgs -and $launcherCliEntry -and $launcherVbs -and (Test-Path -LiteralPath $launcherCliEntry -PathType Leaf) -and (Test-Path -LiteralPath $launcherVbs -PathType Leaf)) { $launcherDaemonArgs } else { $daemonArgs }
-    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $taskWscriptArgs -WorkingDirectory $InstallDir
+    if (-not $launcherVbs -or -not (Test-Path -LiteralPath $launcherVbs -PathType Leaf)) {
+      throw 'BRIDGE_IMMUTABLE_LAUNCHER_MISSING: Cannot register startup without the immutable Windows Script Host launcher.'
+    }
+    $action = New-ScheduledTaskAction -Execute $wscriptExe -Argument $launcherDaemonArgs -WorkingDirectory $InstallDir
     $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $currentUserId), (New-ScheduledTaskTrigger -AtStartup))
     try {
       Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $triggers -Settings $settings -ErrorAction Stop | Out-Null
@@ -1222,7 +1292,7 @@ if (-not $NoPersist) {
 }
 
 if (-not $NoStart) {
-  $readyInfo = Start-BridgeDaemonWithVerifiedIdentity
+  $readyInfo = Start-BridgeDaemonWithVerifiedIdentity -ExpectedReleaseId $publishedRelease.ReleaseId
   $actualPort = $readyInfo.Port
   $ready = $readyInfo.Data
   $reusedDaemon = $readyInfo.Origin -eq 'reused'
@@ -1249,6 +1319,15 @@ if (-not $NoStart) {
 
   Write-Host ''
   Write-Host $daemonSummary
+  Write-Host "Prepared release:     $($publishedRelease.ReleaseId)"
+  if ($readyInfo.ReleaseId) {
+    Write-Host "Running release:      $($readyInfo.ReleaseId)"
+    if ($readyInfo.ReleaseId -cne $publishedRelease.ReleaseId) {
+      Write-Warning 'The existing Bridge is running a different release. Current runtime is unchanged; the prepared release is not yet verified running.'
+    }
+  } else {
+    Write-Warning 'The existing Bridge did not report a release ID. Current runtime is unchanged; the prepared release is not yet verified running.'
+  }
   Write-Host "Local Control Panel: http://127.0.0.1:$actualPort/ui"
   if ($ready) {
     Write-Host "Tunnel Mode:         $($ready.tunnelMode)"
