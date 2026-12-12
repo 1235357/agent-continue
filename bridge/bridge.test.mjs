@@ -2300,6 +2300,59 @@ test('reconcileTunnelProcesses resolves duplicate and hung same-profile PIDs wit
   assert.ok(hungEvents.some(e => e.code === 'tunnel_stale_terminated'));
 });
 
+test('overdue control poll invalidates readiness without killing a reachable tunnel', async t => {
+  const dir = makeTempDir('ac-poll-');
+  const env = { LOCALAPPDATA: dir, USERPROFILE: dir };
+  const file = resolveHealthUrlCandidates('work-box', null, { env })[0];
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'http://127.0.0.1:41999\n');
+  fs.writeFileSync(path.join(dir, 'work-box.yaml'), 'config_version: 1\ncontrol_plane:\n  tunnel_id: tun_sup_test\n');
+  const exe = path.join(dir, 'tunnel-client.exe');
+  fs.writeFileSync(exe, 'stub');
+  let tick, age = 94207, paused = false, holdPoll;
+  const changes = [], events = [];
+  t.mock.method(globalThis, 'setInterval', fn => { tick = fn; return { unref() {} }; });
+  const sup = await startTunnelSupervisor({
+    mode: 'openai', port: 39199, dataDir: dir, profileDir: dir, env,
+    openaiProfile: 'work-box', tunnelClientPath: exe, healthIntervalMs: 30000,
+    isPaused: () => paused,
+    inspectProcesses: () => ({ ok: true, entries: [{ pid: 4101, alias: 'work-box' }] }),
+    killProcess: () => changes.push('kill'), spawn: () => changes.push('spawn'),
+    onEvent: ev => events.push(ev.code), onUpdate: () => {},
+    fetch: async url => ({ ok: true, status: 200, json: async () =>
+      url.endsWith('/control-plane') ? { schema_version: 1, component: 'control-plane',
+        status: 'ok', state: 'polling', details: { current_poll_age_seconds: holdPoll ? await holdPoll : age, deadline_seconds: 35 } }
+        : { status: 'ok' } }),
+  });
+  try {
+    assert.equal(sup.getHealth().pollOverdue, true);
+    assert.equal(sup.getHealth().ready, false);
+    assert.equal(sup.getHealth().reachable, true);
+    age = '1';
+    await tick();
+    assert.equal(sup.getHealth().healthy, false);
+    assert.equal(events.filter(x => x === 'tunnel_poll_overdue').length, 1);
+    age = 2;
+    await tick();
+    assert.equal(sup.getHealth().ready, true);
+    assert.equal(sup.getHealth().pollOverdue, false);
+    let release;
+    holdPoll = new Promise(resolve => { release = resolve; });
+    const pending = tick();
+    await new Promise(resolve => setImmediate(resolve));
+    const restart = sup.restart();
+    paused = true;
+    release(3);
+    await pending;
+    assert.deepEqual(await restart, { healthy: false, paused: true });
+    assert.equal(sup.getHealth().healthy, false);
+    assert.deepEqual(changes, []);
+  } finally {
+    await sup.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('startTunnelSupervisor reconciles hung/duplicate same-profile processes on startup and restart without touching other profiles', async () => {
   const tmpDir = makeTempDir('ac-sup-reconcile-');
   const dataDir = path.join(tmpDir, 'data');

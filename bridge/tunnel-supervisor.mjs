@@ -482,7 +482,8 @@ export async function startTunnelSupervisor(options = {}) {
           if (stopped || checkPaused() || slot.paused || slot.busy) return;
           slot.busy = true;
           try {
-            const h = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
+            const h = await probeSlot(slot);
+            if (stopped || checkPaused() || slot.paused || (h.ready && slot.pollOverdue)) return;
             const procs = inspectRunningTunnelProcesses({ platform, env, inspectProcesses: options.inspectProcesses, spawnSync: runSpawnSync });
             const hasExt = procs.ok && procs.entries.some(e => e.alias === slot.alias);
             if (h.ready || hasExt) {
@@ -508,11 +509,46 @@ export async function startTunnelSupervisor(options = {}) {
       });
     }
 
+    async function probeSlot(slot) {
+      const h = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
+      if (!h.ready || stopped || checkPaused() || slot.paused) return h;
+      // Legacy clients may lack this endpoint. Missing evidence cannot clear a known stall.
+      try {
+        const res = await fetchImpl(h.healthUrl + '/health/control-plane', {
+          signal: AbortSignal.timeout(1500), redirect: 'error',
+        });
+        const data = res.status === 200 ? await res.json() : null;
+        const { current_poll_age_seconds: age, deadline_seconds: deadline } = data?.details ?? {};
+        if (data?.schema_version === 1 && data.component === 'control-plane' &&
+            data.state === 'polling' && Number.isFinite(age) && age >= 0 &&
+            Number.isFinite(deadline) && deadline > 0) {
+          if (age > deadline) slot.pollOverdue = true;
+          else if (data.status === 'ok') slot.pollOverdue = false;
+        }
+      } catch { /* retain previous observation */ }
+      // Do not feed a control-plane delay into the process termination path.
+      if (slot.pollOverdue) {
+        slot.ready = slot.healthy = false;
+        slot.reachable = true;
+        slot.checkedAt = Date.now();
+        slot.mcpObservation = null;
+        slot.mcpState = 'not_observed';
+        if (slot.lastAnnouncedHealthy !== false && !stopped && !checkPaused() && !slot.paused) {
+          slot.lastAnnouncedHealthy = false;
+          onEvent({ level: 'warn', category: slot.isPrimary ? 'tunnel' : 'fleet',
+            code: 'tunnel_poll_overdue', message: 'Control-plane poll exceeded its deadline.' });
+          if (slot.isPrimary) emitPrimaryState('Control-plane poll overdue.', { healthy: false });
+        }
+      }
+      return h;
+    }
+
     async function probeAndMaintainSlot(slot, runningProcs, { isStartup = false } = {}) {
       if (stopped || slot.busy) return;
       slot.busy = true;
       try {
-        const h = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
+        const h = await probeSlot(slot);
+        if (stopped || checkPaused() || slot.paused || (h.ready && slot.pollOverdue)) return;
         slot.ready = h.ready;
         slot.reachable = h.reachable;
         slot.mcpState = h.mcpState;
@@ -639,11 +675,12 @@ export async function startTunnelSupervisor(options = {}) {
     const getHealth = () => {
       const p = slots.get(profile);
       return {
-        ready: Boolean(p?.ready),
+        ready: Boolean(p?.ready && !p.paused && !checkPaused()),
+        pollOverdue: p?.pollOverdue ?? null,
         reachable: Boolean(p?.reachable),
         mcpState: p?.mcpState || 'not_observed',
         mcpObservation: p?.ready && !p.paused && !checkPaused() ? p.mcpObservation ?? null : null,
-        healthy: Boolean(p?.healthy),
+        healthy: Boolean(p?.healthy && !p.paused && !checkPaused()),
         paused: checkPaused() || Boolean(p?.paused),
         managed: Boolean(p?.managed),
         restarts: p?.restarts || 0,
@@ -663,11 +700,12 @@ export async function startTunnelSupervisor(options = {}) {
         paused: Boolean(s.paused),
         hasFullMcp: Boolean(s.hasFullMcp),
         initGateEnabled: Boolean(s.initGateEnabled),
-        ready: Boolean(s.ready),
+        ready: Boolean(s.ready && !s.paused && !checkPaused()),
+        pollOverdue: s.pollOverdue ?? null,
         reachable: Boolean(s.reachable),
         mcpState: s.mcpState || 'not_observed',
         mcpObservation: s.ready && !s.paused && !checkPaused() ? s.mcpObservation ?? null : null,
-        healthy: Boolean(s.healthy),
+        healthy: Boolean(s.healthy && !s.paused && !checkPaused()),
         managed: Boolean(s.managed),
         restarts: s.restarts || 0,
         isPrimary: Boolean(s.isPrimary),
@@ -732,6 +770,9 @@ export async function startTunnelSupervisor(options = {}) {
         while (slot.busy) {
           await new Promise(r => setTimeout(r, 50));
         }
+        if (stopped || checkPaused() || slot.paused) {
+          return { healthy: false, paused: checkPaused() || Boolean(slot.paused) };
+        }
         slot.busy = true;
         try {
           if (slot.child) {
@@ -744,7 +785,8 @@ export async function startTunnelSupervisor(options = {}) {
           slot.backoffMs = initialBackoffMs;
           slot.consecutiveFailures = 0;
           const procs = inspectRunningTunnelProcesses({ platform, env, inspectProcesses: options.inspectProcesses, spawnSync: runSpawnSync });
-          const preHealth = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
+          const preHealth = await probeSlot(slot);
+          if (stopped || checkPaused() || slot.paused || (preHealth.ready && slot.pollOverdue)) return { healthy: false };
           if (preHealth.ready) {
             const cleanReady = reconcileSlotProcesses(slot, procs, { healthReady: true, terminateHung: false });
             slot.ready = true;
@@ -760,7 +802,8 @@ export async function startTunnelSupervisor(options = {}) {
             spawnSlotChild(slot, cleaned.procs);
             for (let i = 0; i < 12; i++) {
               await new Promise(r => setTimeout(r, 500));
-              const h = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
+              const h = await probeSlot(slot);
+              if (stopped || checkPaused() || slot.paused || (h.ready && slot.pollOverdue)) return { healthy: false };
               if (h.ready) {
                 slot.ready = true;
                 slot.reachable = true;
