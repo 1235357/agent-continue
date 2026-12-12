@@ -1568,27 +1568,6 @@ export function syncNativeProfileShaIfUnpaused({
       pending.push([tunnelsPath, nextData]);
     }
 
-    // Stage both before publishing either. Separate renames are not crash-atomic.
-    const staged = new Map();
-    try {
-      for (const [dest, data] of pending) {
-        const temp = `${dest}.tmp.${process.pid}`;
-        const fd = fs.openSync(temp, 'wx', 0o600);
-        staged.set(temp, dest);
-        try { fs.writeFileSync(fd, JSON.stringify(data) + '\n', 'utf8'); }
-        finally { fs.closeSync(fd); }
-      }
-      for (const [temp, dest] of staged) {
-        fs.renameSync(temp, dest);
-        staged.delete(temp);
-        updated = true;
-      }
-    } finally {
-      for (const temp of staged.keys()) {
-        try { fs.unlinkSync(temp); } catch { /* best effort */ }
-      }
-    }
-
     const expectedStartupPrevSha = typeof previousProfileSha === 'string' && shaHexRe.test(previousProfileSha)
       ? previousProfileSha.toLowerCase()
       : preSyncRtSha;
@@ -1608,13 +1587,30 @@ export function syncNativeProfileShaIfUnpaused({
           && startup.profileSha256.toLowerCase() === expectedStartupPrevSha
           && startup.profileSha256.toLowerCase() !== newSha
         ) {
-          const nextStartup = { ...startup, profileSha256: newSha };
-          const tmpStartup = `${startupPath}.tmp.${process.pid}`;
-          fs.writeFileSync(tmpStartup, JSON.stringify(nextStartup) + '\n', 'utf8');
-          fs.renameSync(tmpStartup, startupPath);
-          updated = true;
+          pending.push([startupPath, { ...startup, profileSha256: newSha }]);
         }
       } catch { /* ignore malformed or inaccessible official-runtime-startup.json */ }
+    }
+
+    // Stage all eligible snapshots before publishing any. Separate renames are not crash-atomic.
+    const staged = new Map();
+    try {
+      for (const [dest, data] of pending) {
+        const temp = `${dest}.tmp.${process.pid}`;
+        const fd = fs.openSync(temp, 'wx', 0o600);
+        staged.set(temp, dest);
+        try { fs.writeFileSync(fd, JSON.stringify(data) + '\n', 'utf8'); }
+        finally { fs.closeSync(fd); }
+      }
+      for (const [temp, dest] of staged) {
+        fs.renameSync(temp, dest);
+        staged.delete(temp);
+        updated = true;
+      }
+    } finally {
+      for (const temp of staged.keys()) {
+        try { fs.unlinkSync(temp); } catch { /* best effort */ }
+      }
     }
 
     return updated;

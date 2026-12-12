@@ -357,6 +357,42 @@ test('secondary bridge cannot stage files or rewrite the desktop profile', t => 
   assert.equal(fs.existsSync(path.join(root,'tunnel-client')), false);
 });
 
+test('startup staging collision preserves all native snapshots and the foreign temp file', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-staging-'));
+  t.after(() => fs.rmSync(root, {recursive:true, force:true}));
+  const dir = path.join(root, 'AgentContinue');
+  fs.mkdirSync(dir);
+  const profilePath = path.join(root, 'test.yaml');
+  fs.writeFileSync(profilePath, 'fixture');
+  const entry = {alias:'test', paused:false, profileSha256:'0'.repeat(64)};
+  const files = ['runtime', 'tunnels', 'runtime-startup'].map(name => path.join(dir, 'official-' + name + '.json'));
+  const initial = [entry, {entries:{test:entry}}, {format:'agent-continue-official-startup',
+    version:1, enabled:true, profileSha256:entry.profileSha256}];
+  files.forEach((file,i) => fs.writeFileSync(file, JSON.stringify(initial[i])));
+  const read = () => files.map(file => JSON.parse(fs.readFileSync(file, 'utf8')));
+  // Isolate native disk writes from Windows command validation on non-Windows CI.
+  const source = fs.readFileSync(new URL('../bridge/one-click-engine.mjs', import.meta.url), 'utf8');
+  const {runInNewContext} = await import('node:vm');
+  const sync = runInNewContext('(' + source.slice(source.indexOf('function syncNativeProfileShaIfUnpaused'),
+    source.indexOf('function changesTunnelBinding')) + ')', {
+    fs, path, crypto:{createHash}, process:{pid:process.pid}, spawnSync:assert.fail,
+    resolveProfileDir:()=>root, isRegularNonSymlinkFile:()=>true, isSafeRegularFile:()=>true,
+    inspectOfficialProfile:()=>({}), isStrictBridgeManagedProfile:()=>true
+  });
+  const run = () => sync({alias:'test', profilePath, platform:'win32', mcpScript:'fixture',
+    env:{APPDATA:root, LOCALAPPDATA:root}});
+  const collision = files[2] + '.tmp.' + process.pid;
+  fs.writeFileSync(collision, 'occupied');
+  assert.equal(run(), false);
+  assert.deepEqual(read(), initial);
+  assert.equal(fs.readFileSync(collision, 'utf8'), 'occupied');
+  fs.unlinkSync(collision);
+  assert.equal(run(), true);
+  const [runtime, registry, startup] = read();
+  for (const record of [runtime, registry.entries.test, startup])
+    assert.equal(record.profileSha256, createHash('sha256').update('fixture').digest('hex'));
+});
+
 test('profile diagnostics agree with discovery without updating trust', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-hold-'));
   t.after(() => fs.rmSync(root, { recursive:true, force:true }));
