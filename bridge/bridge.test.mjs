@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { REQUIRED_RELEASE_FILES } from './release-manager.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -71,6 +72,7 @@ import {
   resolveHealthUrlCandidates,
   runOneClickSetupAndHeal,
   syncNativeProfileShaIfUnpaused,
+  observeManagedCommand,
   unprotectAdminKeyAtRest,
 } from './one-click-engine.mjs';
 
@@ -2562,6 +2564,11 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
         'bridge/mcp-security.mjs': shaFile(activeRelSec),
       },
     };
+    for (const relative of REQUIRED_RELEASE_FILES) {
+      const file = path.join(activeRelDir, relative);
+      if (!fs.existsSync(file)) fs.writeFileSync(file, '// stub\n');
+      manifestObj.files[relative] = shaFile(file);
+    }
     const manifestPath = path.join(activeRelDir, 'release-manifest.json');
     fs.writeFileSync(manifestPath, JSON.stringify(manifestObj, null, 2) + '\n', 'utf8');
     fs.writeFileSync(path.join(dataDir, 'current-release.json'), JSON.stringify({
@@ -2606,6 +2613,22 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
 
     // 1. Active immutable release command is accepted even when mcpScript arg points to launcher\windows-full-mcp.mjs
     const activeProfilePath = makeProfile('active-rel', activeRelMcp);
+    for (const changed of [activeRelSec, launcherMcp]) {
+      const saved = fs.readFileSync(changed);
+      fs.appendFileSync(changed, '// changed\n');
+      makeProfile('active-rel', launcherMcp);
+      assert.equal(observeManagedCommand('active-rel', dataDir, env, 'win32'), false);
+      assert.equal(syncNativeProfileShaIfUnpaused({
+        alias:'active-rel', profilePath:activeProfilePath, mcpScript:launcherMcp, dataDir, env,
+        platform:'win32', runSpawnSync: () => ({ status:1, stdout:'' }),
+      }), false, 'changed release or launcher must not refresh registration');
+      assert.equal(JSON.parse(fs.readFileSync(rtPath)).profileSha256, zeroSha);
+      assert.equal(JSON.parse(fs.readFileSync(ftPath)).entries['active-rel'].profileSha256, zeroSha);
+      fs.writeFileSync(changed, saved);
+    }
+    makeProfile('active-rel', activeRelMcp);
+    assert.equal(observeManagedCommand('active-rel', dataDir, env, 'win32'), true);
+    assert.equal(JSON.parse(fs.readFileSync(rtPath)).profileSha256, zeroSha);
     fs.writeFileSync(rtPath, JSON.stringify({ alias: 'active-rel', paused: false, profileSha256: zeroSha }), 'utf8');
     fs.writeFileSync(ftPath, JSON.stringify({ entries: { 'active-rel': { alias: 'active-rel', paused: false, profileSha256: zeroSha } } }), 'utf8');
     assert.equal(syncNativeProfileShaIfUnpaused({

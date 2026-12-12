@@ -6,7 +6,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { detectAvailableTransports } from './tunnel-supervisor.mjs';
-import { resolveActiveRelease, isRegularNonSymlinkFile as isSafeRegularFile } from './release-manager.mjs';
+import { readReleasePointer, resolveActiveRelease, isRegularNonSymlinkFile as isSafeRegularFile } from './release-manager.mjs';
 import { sanitizeAuditString } from './mcp-security.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -1353,16 +1353,22 @@ function isStrictBridgeManagedProfile(inspected, mcpScript, platform = process.p
     const appCandidate = path.join(rootDir, 'app', 'native', 'desktop-commander', 'windows-full-mcp.mjs');
     if (isSafeRegularFile(appCandidate)) addCandidateScript(appCandidate);
     try {
+      if (!readReleasePointer(rootDir).exists) continue;
       const active = resolveActiveRelease({
         installDir: rootDir,
-        verifyIntegrity: false,
+        verifyIntegrity: true,
         allowLegacyFallback: false,
         platform,
       });
-      if (active?.ok && typeof active.mcpEntry === 'string' && isSafeRegularFile(active.mcpEntry)) {
-        addCandidateScript(active.mcpEntry);
+      if (!active.ok) return false;
+      // The installed launcher is outside the immutable release tree.
+      if (fs.existsSync(launcherCandidate)) {
+        const source = path.join(active.releaseDir, 'bridge', 'mcp-stdio-launcher.mjs');
+        if (!isSafeRegularFile(launcherCandidate, fs.statSync(source).size) ||
+            !fs.readFileSync(source).equals(fs.readFileSync(launcherCandidate))) return false;
       }
-    } catch { /* ignore inactive or invalid release pointers */ }
+      addCandidateScript(active.mcpEntry);
+    } catch { return false; }
   }
 
   if (parts.length === 3) {
@@ -1397,6 +1403,17 @@ function isStrictBridgeManagedProfile(inspected, mcpScript, platform = process.p
 
 function isRegularNonSymlinkFile(filePath) {
   return isSafeRegularFile(filePath);
+}
+
+// Diagnostic only: command compatibility does not establish account ownership.
+export function observeManagedCommand(alias, dataDir, env = process.env, platform = process.platform) {
+  if (platform !== 'win32' || !env.APPDATA || !dataDir || typeof alias !== 'string' ||
+      !/^[a-z0-9][a-z0-9_-]{0,48}$/i.test(alias)) return null;
+  try {
+    const inspected = inspectOfficialProfile({ profile: alias, env, platform });
+    if (!inspected.exists || !readReleasePointer(dataDir).exists) return null;
+    return isStrictBridgeManagedProfile(inspected, defaultWindowsMcpScriptPath(dataDir), platform, spawnSync, dataDir);
+  } catch { return null; }
 }
 
 export function syncNativeProfileShaIfUnpaused({
