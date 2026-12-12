@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -21,7 +22,7 @@ import {
   stageImmutableRelease,
   verifyImmutableReleaseDir,
 } from './release-manager.mjs';
-import { resolveLauncherTarget } from './bridge-launcher.mjs';
+import { resolveLauncherTarget, requestIdleHandoff } from './bridge-launcher.mjs';
 import { resolveMcpLauncherTarget } from './mcp-stdio-launcher.mjs';
 import { ensureWindowsPersistenceTask } from './one-click-engine.mjs';
 
@@ -213,6 +214,57 @@ test('immutable releases stage versioned directories, switch atomically, preserv
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('local supervised upgrade defers a busy listener then hands off the same port without killing it', async t => {
+  const root = makeTempDir('ac-idle-');
+  const installDir = path.join(root, 'install');
+  const children = [];
+  t.after(async () => {
+    for (const child of children) await stopChild(child);
+    fs.rmSync(root, {recursive:true, force:true});
+  });
+  const port = await findAdjacentFreePorts(2);
+  const src = makeBridgeSourceCopy(path.join(root, 'src'));
+  const {installed} = installLauncherShims({installDir, sourceBridgeDir:src.srcBridge});
+  const stage = version => stageImmutableRelease({installDir, version,
+    sourceBridgeDir:src.srcBridge, sourceMcpPath:src.mcpPath}).releaseId;
+  const from = stage('5.6.0');
+  const to = stage('5.7.0');
+  const wait = (emitter, event) => once(emitter, event, {signal: AbortSignal.timeout(8000)});
+  async function launch(id) {
+    const child = spawn(process.execPath, [installed['bridge-launcher.mjs'], 'start',
+      '--mode', 'local', '--port', String(port), '--data-dir', installDir], {
+      env:{...process.env, AC_DISABLE_BOOT_HEAL:'1', AC_BRIDGE_INSTALL_DIR:installDir},
+      windowsHide:true, stdio:['ignore','ignore','ignore','ipc'], timeout:25000,
+    });
+    children.push(child);
+    assert.deepEqual((await wait(child, 'message'))[0], {type:'bridge-upgrade-capable',releaseId:id});
+    const {identity} = await waitForDaemonReady(installDir, port);
+    assert.equal(identity.pid, child.pid);
+    assert.equal(identity.port, port);
+    assert.equal(identity.releaseId, id);
+    return child;
+  }
+  await activateImmutableRelease({installDir,releaseId:from});
+  const old = await launch(from);
+  const request = {type:'bridge-upgrade-if-idle',from,to,requestId:crypto.randomUUID()};
+  await activateImmutableRelease({installDir,releaseId:to});
+  const socket = net.connect(port, '127.0.0.1');
+  t.after(() => socket.destroy());
+  await wait(socket,'connect');
+  socket.write('GET / HTTP/1.1\r\n');
+  for (const [message, reason] of [[{...request,to:'wrong'},'identity'],[request,'busy']]) {
+    const reply = wait(old,'message');
+    old.send(message);
+    assert.deepEqual((await reply)[0], {type:'bridge-upgrade-deferred',reason,requestId:request.requestId});
+  }
+  const closed = wait(socket,'close');
+  socket.destroy();
+  await closed;
+  assert.equal(await requestIdleHandoff(old, from, to), 'exited');
+  assert.equal(old.exitCode, 0);
+  await launch(to);
 });
 
 test('failed cold launch rolls back to a serving Bridge on the original port', async () => {

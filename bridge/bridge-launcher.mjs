@@ -185,6 +185,35 @@ function resolvePointer(installDir, filename, verifyIntegrity) {
   };
 }
 
+export async function requestIdleHandoff(child, from, to) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!child.connected || child.exitCode !== null) return 'unknown';
+    const requestId = crypto.randomUUID();
+    const outcome = await new Promise(resolve => {
+      const finish = value => {
+        clearTimeout(timer);
+        child.off('message', reply);
+        child.off('exit', exit);
+        resolve(value);
+      };
+      const reply = msg => {
+        if (msg?.type === 'bridge-upgrade-deferred' && msg.requestId === requestId) {
+          finish(msg.reason === 'busy' ? 'busy' : 'refused');
+        }
+      };
+      const exit = (code, signal) => finish(code === 0 && !signal ? 'exited' : 'unknown');
+      const timer = setTimeout(() => finish('unknown'), 8000);
+      child.on('message', reply);
+      child.once('exit', exit);
+      try {
+        child.send({type:'bridge-upgrade-if-idle', from, to, requestId}, err => { if (err) finish('unknown'); });
+      } catch { finish('unknown'); }
+    });
+    if (outcome !== 'busy' || attempt === 4) return outcome;
+    await new Promise(resolve => setTimeout(resolve, 400 * 2 ** attempt));
+  }
+}
+
 export async function launchBridgeCli(argv = process.argv.slice(2), { installDir = null } = {}) {
   const resolvedInstallDir = installDir ? path.resolve(installDir) : resolveInstallDirFromArgs(argv);
   if (argv[0] === 'verify-upgrade-pair') {
@@ -207,7 +236,9 @@ export async function launchBridgeCli(argv = process.argv.slice(2), { installDir
   if (typeof mod.runBridgeCli !== 'function') {
     throw new Error('launcher_target_missing_runBridgeCli');
   }
-  return await mod.runBridgeCli(argv);
+  return await mod.runBridgeCli(argv, {
+    verifyHandoff: nextId => verifyUpgradePair(resolvedInstallDir, target.releaseId).target.releaseId === nextId,
+  });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

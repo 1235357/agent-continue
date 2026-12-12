@@ -825,13 +825,37 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     }
     try { await publicEndpointManager?.stop({ clearSecrets: false }); } catch { /* ignore */ }
     try { await supervisor?.stop(); } catch { /* ignore */ }
-    try { await bridge.stop(); } catch { /* ignore */ }
+    if (signalName !== 'idle-upgrade') {
+      try { await bridge.stop(); } catch { /* ignore */ }
+    }
     clearLiveBridgePortIfOwned(opts.dataDir);
     try { await instanceFence.release(); } catch { /* ignore */ }
     process.exit(0);
   };
   process.once('SIGINT', () => { void shutdown('SIGINT'); });
   process.once('SIGTERM', () => { void shutdown('SIGTERM'); });
+  // Only a supervising local launcher with an inherited IPC channel can request handoff.
+  if (process.connected && opts.mode === 'local' && activeReleaseId && runtimeOpts.verifyHandoff) {
+    let transferring = false;
+    process.on('message', async message => {
+      if (message?.type !== 'bridge-upgrade-if-idle' || transferring) return;
+      const defer = reason => {
+        if (process.connected) process.send({ type: 'bridge-upgrade-deferred', reason, requestId: message.requestId }, () => {});
+      };
+      try {
+        if (message.from !== activeReleaseId || runtimeOpts.verifyHandoff(message.to) !== true) {
+          return defer('identity');
+        }
+      } catch { return defer('integrity'); }
+      transferring = true;
+      if (bootHealInFlight || !await bridge.stopForUpgradeIfIdle()) {
+        transferring = false;
+        return defer('busy');
+      }
+      await shutdown('idle-upgrade');
+    });
+    process.send({ type: 'bridge-upgrade-capable', releaseId: activeReleaseId }, () => {});
+  }
   } catch (startupErr) {
     try { await instanceFence.release(); } catch { /* ignore */ }
     throw startupErr;
