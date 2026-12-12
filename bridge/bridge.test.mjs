@@ -2434,6 +2434,8 @@ test('overdue control poll invalidates readiness without killing a reachable tun
     await pending;
     assert.deepEqual(await restart, { healthy: false, paused: true });
     assert.equal(sup.getHealth().healthy, false);
+    assert.equal(sup.getHealth().mcpState, 'not_observed');
+    assert.equal(sup.getFleetStatus().profiles.find(p => p.isPrimary).mcpState, 'not_observed');
     assert.deepEqual(changes, []);
   } finally {
     await sup.stop();
@@ -2965,6 +2967,15 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     assert.equal(controls.tunnelIdInput.value, '');
     const pill = runInNewContext('(' + uiHtml.slice(uiHtml.indexOf('function discoveryPill('),
       uiHtml.indexOf('function tunnelConflict(')) + ')');
+    const holdLabel = runInNewContext(uiHtml.slice(uiHtml.indexOf('function profileHoldLabel('),
+      uiHtml.indexOf('function renderStatus(')) + 'profileHoldLabel');
+    const heldStatus = {tunnelMode:'openai', security:{paused:false}, tunnelHealth:{paused:true, profileHold:'profile_changed'}};
+    assert.match(holdLabel(heldStatus, true), /配置已变化/);
+    assert.match(holdLabel(heldStatus, false), /configuration changed/);
+    heldStatus.tunnelHealth.profileHold = 'pause_recorded';
+    assert.match(holdLabel(heldStatus, true), /手动暂停/);
+    heldStatus.security.paused = true;
+    assert.equal(holdLabel(heldStatus, true), '');
     const pluginLabel = runInNewContext(uiHtml.slice(uiHtml.indexOf('function tunnelConflict('),
       uiHtml.indexOf('function renderStatus(')) + 'pluginCheckLabel');
     const waiting = {tunnelMode: 'openai', security: {paused: false},

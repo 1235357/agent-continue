@@ -42,6 +42,7 @@ test('profile diagnostics agree with discovery without updating trust', t => {
   const check = expected => {
     assert.equal(observeProfileHold('test', env, 'win32'), expected);
     assert.equal(discoverOfficialProfiles({env, platform:'win32'})[0].paused, Boolean(expected));
+    assert.equal(discoverOfficialProfiles({env, platform:'win32'})[0].profileHold, expected);
   };
   fs.writeFileSync(file, original);
   fs.writeFileSync(runtime, JSON.stringify(entry));

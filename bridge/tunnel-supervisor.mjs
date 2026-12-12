@@ -327,6 +327,7 @@ export async function startTunnelSupervisor(options = {}) {
         tunnelId: meta.tunnelId || null,
         valid: Boolean(meta.valid),
         paused: Boolean(meta.paused),
+        profileHold: meta.profileHold ?? null,
         hasFullMcp: Boolean(meta.hasFullMcp),
         initGateEnabled: Boolean(meta.initGateEnabled),
         isPrimary: alias === profile,
@@ -362,6 +363,7 @@ export async function startTunnelSupervisor(options = {}) {
         primarySlot.tunnelId = pMeta.tunnelId || null;
         primarySlot.valid = Boolean(pMeta.valid);
         primarySlot.paused = Boolean(pMeta.paused);
+        primarySlot.profileHold = pMeta.profileHold ?? null;
         primarySlot.hasFullMcp = Boolean(pMeta.hasFullMcp);
         primarySlot.initGateEnabled = Boolean(pMeta.initGateEnabled);
         primarySlot.healthUrlCandidates = pMeta.healthUrlCandidates || primarySlot.healthUrlCandidates;
@@ -374,6 +376,7 @@ export async function startTunnelSupervisor(options = {}) {
           s.tunnelId = p.tunnelId || null;
           s.valid = Boolean(p.valid);
           s.paused = Boolean(p.paused);
+          s.profileHold = p.profileHold ?? null;
           s.hasFullMcp = Boolean(p.hasFullMcp);
           s.initGateEnabled = Boolean(p.initGateEnabled);
           s.healthUrlCandidates = p.healthUrlCandidates || s.healthUrlCandidates;
@@ -767,10 +770,11 @@ export async function startTunnelSupervisor(options = {}) {
         stdioActivity: observed ? sample.state : null,
         stdioObservedAt: observed && sample.state ? sample.at : null,
         reachable: Boolean(p?.reachable),
-        mcpState: p?.mcpState || 'not_observed',
+        mcpState: p?.paused || checkPaused() ? 'not_observed' : p?.mcpState || 'not_observed',
         mcpObservation: p?.ready && !p.paused && !checkPaused() ? p.mcpObservation ?? null : null,
         healthy: Boolean(p?.healthy && !p.paused && !checkPaused()),
         paused: checkPaused() || Boolean(p?.paused),
+        profileHold: p?.profileHold ?? null,
         managed: Boolean(p?.managed),
         restarts: p?.restarts || 0,
         profile,
@@ -793,7 +797,7 @@ export async function startTunnelSupervisor(options = {}) {
         pollOverdue: s.pollOverdue ?? null,
         pollRetrying: s.pollRetrying ?? null,
         reachable: Boolean(s.reachable),
-        mcpState: s.mcpState || 'not_observed',
+        mcpState: s.paused || checkPaused() ? 'not_observed' : s.mcpState || 'not_observed',
         mcpObservation: s.ready && !s.paused && !checkPaused() ? s.mcpObservation ?? null : null,
         healthy: Boolean(s.healthy && !s.paused && !checkPaused()),
         managed: Boolean(s.managed),

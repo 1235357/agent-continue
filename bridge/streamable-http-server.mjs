@@ -2763,6 +2763,17 @@ export function createStreamableHttpBridge(options = {}) {
       return (zh ? '核对 ChatGPT 插件 · 隧道尾号 ' : 'Check ChatGPT plugins · Tunnel ending ') + id.slice(-8);
     }
 
+    function profileHoldLabel(status, zh) {
+      if (status.tunnelMode !== 'openai' || status.security?.paused || !status.tunnelHealth?.paused) return '';
+      switch (status.tunnelHealth.profileHold) {
+        case 'profile_changed': return zh ? '隧道配置已变化，请核对后再连接' : 'Tunnel configuration changed. Review before reconnecting.';
+        case 'registry_invalid': return zh ? '隧道登记异常，请检查本机记录' : 'Check local tunnel registration';
+        case 'profile_unreadable': return zh ? '无法读取隧道配置' : 'Cannot read tunnel configuration';
+        case 'pause_recorded': return zh ? '隧道已手动暂停' : 'Tunnel manually paused';
+        default: return zh ? '隧道已暂停' : 'Tunnel paused';
+      }
+    }
+
     function renderStatus(status) {
       const pluginCheck = document.getElementById('checkChatPlugin');
       pluginCheck.textContent = pluginCheckLabel(status, lang === 'zh');
@@ -2783,6 +2794,10 @@ export function createStreamableHttpBridge(options = {}) {
         pill.className = 'pill paused';
         pillText.textContent = t('pausedPill');
         pauseBtn.textContent = t('resumeBtn');
+      } else if (status.tunnelMode === 'openai' && status.tunnelHealth?.paused) {
+        pill.className = 'pill warn';
+        pillText.textContent = profileHoldLabel(status, lang === 'zh');
+        pauseBtn.textContent = t('pauseBtn');
       } else if (status.tunnelMode === 'openai' && !prof.valid && !peRunning) {
         pill.className = 'pill warn';
         pillText.textContent = t('needInputPill');

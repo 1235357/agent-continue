@@ -1169,6 +1169,7 @@ export function discoverOfficialProfiles(options = {}) {
       healthUrlFile: inspected.healthUrlFile || null,
       healthUrlCandidates: inspected.healthUrlCandidates || [],
       paused: Boolean(hold),
+      profileHold: hold,
     });
   }
   return profiles;
