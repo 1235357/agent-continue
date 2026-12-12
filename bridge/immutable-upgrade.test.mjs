@@ -496,6 +496,11 @@ test('failed activation preserves both pointers and refuses to overwrite a corru
   });
   await assert.rejects(activate('third'), /blocked_current_switch/);
   fault.mock.restore();
+  const fallbackFile = path.join(installDir, 'releases', 'second', 'bridge', 'bridge-events.mjs');
+  const original = fs.readFileSync(fallbackFile);
+  fs.appendFileSync(fallbackFile, 'modified');
+  await assert.rejects(activate('third'), /BRIDGE_ROLLBACK_UNVERIFIED/);
+  fs.writeFileSync(fallbackFile, original);
   assert.deepEqual([current, previous].map(file => fs.readFileSync(file)), before);
   fs.writeFileSync(previous, '{invalid');
   await assert.rejects(activate('third'), /BRIDGE_POINTER_CORRUPT/);
@@ -807,6 +812,12 @@ test('Windows PowerShell 5.1 Publish-BridgeImmutableRelease performs atomic swit
       '$v1StillValid = (Test-BridgeImmutableRelease -TargetInstallDir $installDir -ReleaseId $r1.ReleaseId).Ok;',
       '$v2StillValid = (Test-BridgeImmutableRelease -TargetInstallDir $installDir -ReleaseId $r2.ReleaseId).Ok;',
       '$live = { @{State="Authenticated"; ReleaseId=$r1.ReleaseId} };',
+      '$oldFile = Join-Path $installDir ("releases/" + $r1.ReleaseId + "/bridge/windows-bridge-cli.mjs");',
+      '$saved = [IO.File]::ReadAllBytes($oldFile); [IO.File]::AppendAllText($oldFile, "modified");',
+      'try { $null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV3.srcBridge) + ' -SourceMcpPath ' + q(srcV3.mcpPath) + ' -BridgeFiles $files -Version "5.8.0" -ObserveDaemon $live; throw "accepted corrupted fallback" }',
+      'catch { if ($_.Exception.Message -notlike "BRIDGE_ROLLBACK_UNVERIFIED:*") { throw } }',
+      'finally { [IO.File]::WriteAllBytes($oldFile, $saved) }',
+      'if ((Read-BridgeReleasePointer $installDir).Pointer.releaseId -cne $r2.ReleaseId -or (Read-BridgeReleasePointer $installDir "previous-release.json").Pointer.releaseId -cne $r1.ReleaseId) { throw "fallback failure changed pointers" }',
       '$r3 = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV3.srcBridge) + ' -SourceMcpPath ' + q(srcV3.mcpPath) + ' -BridgeFiles $files -Version "5.8.0" -ObserveDaemon $live -PreflightCheck { $true };',
       'if ($r3.PreviousReleaseId -cne $r1.ReleaseId -or (Read-BridgeReleasePointer $installDir "previous-release.json").Pointer.releaseId -cne $r1.ReleaseId) { throw "staged release displaced live fallback" };',
       '$null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV2.srcBridge) + ' -SourceMcpPath ' + q(srcV2.mcpPath) + ' -BridgeFiles $files -Version "5.7.0" -ObserveDaemon { @{State="Unknown"} } -PreflightCheck { $true };',

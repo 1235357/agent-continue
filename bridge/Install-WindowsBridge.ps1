@@ -945,6 +945,13 @@ function Publish-BridgeImmutableRelease {
         $previousUpdated = $false
       }
     }
+    $fallback = if ($previousUpdated) { $priorPointer } else { $priorPreviousPointer }
+    if ($fallback -and $fallback.releaseId -cne $effectiveReleaseId) {
+      $fallbackCheck = Test-BridgeImmutableRelease -TargetInstallDir $TargetInstallDir -ReleaseId $fallback.releaseId -ExpectedManifestSha256 $fallback.manifestSha256
+      if (-not $fallbackCheck.Ok) {
+        throw "BRIDGE_ROLLBACK_UNVERIFIED: Cannot publish with invalid fallback ($($fallbackCheck.Error))."
+      }
+    }
     if ($previousUpdated) {
       if ($priorPrevRead.Exists -and -not $priorPrevRead.Valid) {
         throw 'BRIDGE_POINTER_CORRUPT: Existing previous-release.json is invalid; refusing to overwrite.'

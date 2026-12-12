@@ -641,6 +641,13 @@ export async function activateImmutableRelease({
     const currentPath = path.join(installDir, CURRENT_RELEASE_FILENAME);
     const previousPath = path.join(installDir, PREVIOUS_RELEASE_FILENAME);
     const previousUpdated = Boolean(priorPointer && priorPointer.releaseId !== releaseId);
+    const fallback = previousUpdated ? priorPointer : priorPreviousPointer;
+    if (fallback && fallback.releaseId !== releaseId) {
+      const check = verifyImmutableReleaseDir(installDir, fallback.releaseId, {
+        expectedManifestSha256: fallback.manifestSha256, platform,
+      });
+      if (!check.ok) throw new Error(`BRIDGE_ROLLBACK_UNVERIFIED: ${check.error}`);
+    }
     if (previousUpdated) {
       if (priorPrevRead.exists && !priorPrevRead.valid) {
         throw new Error(`BRIDGE_POINTER_CORRUPT: Existing ${PREVIOUS_RELEASE_FILENAME} is invalid; refusing to overwrite.`);
