@@ -115,10 +115,121 @@ function fixture(t) {
     assert.equal(result.status, expected.markerMatched ? 0 : 1);
     assert.deepEqual(JSON.parse(result.stdout), { surface, otherReadCalls: 0, providerErrors: 0,
       origins: {ui: 0, llm: 0, unattributed: expected.exactCalls}, ...expected });
+    return JSON.parse(result.stdout);
   }
 
-  return {prepare, compare, challenges, history};
+  return {prepare, compare, challenges, history, invoke, assertRedacted};
 }
+
+function auditFixture(t, surface = 'chatgpt') {
+  const {prepare, invoke, assertRedacted} = fixture(t);
+  const run = prepare();
+  const closedAt = Date.now();
+  const openedAt = closedAt - 2000;
+  const file = path.join(run.dir, 'audit.jsonl');
+  const probe = run.probes[surface];
+  const other = run.probes[surface === 'chatgpt' ? 'dot' : 'chatgpt'];
+  const entry = {
+    at: new Date(openedAt + 500).toISOString(), tool: 'read_file',
+    principal: 'openai-tunnel-stdio:openai-official-tunnel',
+    summary: probe.file, outcome: 'ok', durationMs: 2,
+  };
+
+  function check(entries, status, {input = probe.raw, name = surface, start = openedAt, end = closedAt,
+    markerMatched = true, callsInWindow = 1, auditMatched = false} = {}) {
+    if (entries !== null) {
+      writeFileSync(file, typeof entries === 'string' ? entries :
+        entries.map(row => JSON.stringify(row)).join('\n') + '\n');
+    }
+    const result = invoke(['audit', run.dir, name, String(start), String(end)], input);
+    assertRedacted(result);
+    for (const value of [run.dir, JSON.stringify(run.dir).slice(1, -1), entry.principal, entry.at, 'private-audit-data']) {
+      assert.ok(!result.stdout.includes(value) && !result.stderr.includes(value), 'raw audit data leaked');
+    }
+    assert.equal(result.status, status);
+    if (status === 2) {
+      const error = JSON.parse(result.stderr || result.stdout);
+      assert.match(error.error, /^[a-z][a-z0-9_-]*$/i);
+      assert.deepEqual(error, {ok: false, error: error.error});
+      return;
+    }
+    assert.equal(result.stderr, '');
+    assert.deepEqual(JSON.parse(result.stdout), {
+      surface, correlated: status === 0, toolInvocationVerified: false,
+      markerMatched, callsInWindow, auditMatched,
+    });
+  }
+  return {check, entry, other, openedAt, closedAt};
+}
+
+for (const surface of surfaces) {
+  test('audit correlates one official read without claiming invocation proof: ' + surface, t => {
+    const {check, entry, openedAt, closedAt} = auditFixture(t, surface);
+    check([{...entry, at: new Date(openedAt - 1).toISOString()}, entry], 0, {auditMatched: true});
+    check([entry], 0, {start: closedAt - 120000, auditMatched: true});
+  });
+}
+
+test('a real local runtime read can correlate without proving a hosted invocation', async t => {
+  const {createWindowsFullMcpRuntime} = await import('../native/desktop-commander/windows-full-mcp.mjs');
+  const {prepare, invoke, assertRedacted} = fixture(t);
+  const {dir, probes} = prepare();
+  const runtime = createWindowsFullMcpRuntime({
+    env: {}, homedir: dir, enforceSecurity: true, fullAccess: false, workspaceRoots: [dir],
+    policyFilePath: path.join(dir, 'test-policy.json'), auditLogPath: path.join(dir, 'audit.jsonl'),
+  });
+  const start = Date.now() - 1;
+  const {result} = await runtime.handleJsonRpcMessage({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: {name: 'read_file', arguments: {path: probes.chatgpt.file}},
+  });
+  assert.equal(result.isError, false);
+  const receipt = invoke(['audit', dir, 'chatgpt', String(start), String(Date.now())], result.content[0].text);
+  assertRedacted(receipt);
+  const fullPathFits = probes.chatgpt.file.length <= 120;
+  assert.equal(receipt.status, fullPathFits ? 0 : 1);
+  assert.deepEqual(JSON.parse(receipt.stdout), {
+    surface: 'chatgpt', correlated: fullPathFits, toolInvocationVerified: false,
+    markerMatched: true, callsInWindow: 1, auditMatched: fullPathFits,
+  });
+});
+
+test('audit checks the returned marker independently of the selected probe path', t => {
+  const {check, entry, other} = auditFixture(t);
+  check([entry], 1, {input: other.raw, markerMatched: false, auditMatched: true});
+  check([{...entry, summary: other.file}], 1);
+});
+
+test('audit rejects unsuccessful, foreign and UI reads even with the right marker', t => {
+  const {check, entry} = auditFixture(t);
+  for (const patch of [{outcome: 'blocked'}, {outcome: 'error'}, {principal: 'ui'}, {origin: 'ui'}]) {
+    check([{...entry, ...patch}], 1);
+  }
+});
+
+test('audit counts all calls in the window and rejects ambiguous or absent reads', t => {
+  const {check, entry, openedAt, closedAt} = auditFixture(t);
+  check([entry, entry], 1, {callsInWindow: 2});
+  check([entry, {...entry, tool: 'list_directory', summary: 'private-audit-data'}], 1, {callsInWindow: 2});
+  check([{...entry, at: new Date(openedAt - 1).toISOString()},
+    {...entry, at: new Date(closedAt).toISOString()}], 1, {end: closedAt - 1, callsInWindow: 0});
+});
+
+test('audit refuses invalid surfaces and reversed, empty or overlong windows', t => {
+  const {check, entry, openedAt, closedAt} = auditFixture(t);
+  check([entry], 2, {name: 'invalid'});
+  check([entry], 2, {start: closedAt, end: openedAt});
+  check([entry], 2, {start: closedAt});
+  check([entry], 2, {start: closedAt - 120001});
+});
+
+test('audit fails closed on missing, malformed or oversized local JSONL', t => {
+  const {check, entry} = auditFixture(t);
+  check(null, 2);
+  const valid = JSON.stringify(entry);
+  check(valid + '\n{private-audit-data\n', 2);
+  check(valid + ' '.repeat(stdinLimit) + '\n', 2);
+});
 
 test('prepare isolates the surface probes and does not reveal either challenge', t => {
   const {prepare} = fixture(t);
@@ -217,6 +328,33 @@ test('comparison separates preview attribution and catches alternate-tool reads 
     {exactCalls: 0, otherReadCalls: 1, matchingCalls: 0, markerMatched: false});
 });
 
+test('a UI preview is transport evidence, never a passing single read', t => {
+  const {prepare, history} = fixture(t);
+  const run = prepare();
+  for (const surface of surfaces) {
+    const {file, raw} = run.probes[surface];
+    const selected = new Set([surface]);
+    for (const [origin, diagnostic] of [['ui', 'ui-preview'], [undefined, 'origin-unconfirmed'], ['llm', 'llm-tagged']]) {
+      const entries = [{
+        timestamp: new Date(1500).toISOString(), toolName: 'read_file', arguments: {path: file, origin},
+        output: {content: [{type: 'text', text: raw}]} },
+      ];
+      const receipt = history(run, surface, entries, {exactCalls: 1, matchingCalls: 1, markerMatched: true,
+        origins: {ui: Number(origin === 'ui'), llm: Number(origin === 'llm'), unattributed: Number(!origin)}});
+      const idle = history(run, surfaces.find(name => name !== surface), entries,
+        {exactCalls: 0, matchingCalls: 0, markerMatched: false});
+      const evidence = summarizeHostedReadEvidence([receipt, idle], selected);
+      assert.equal(hostedReadGate(evidence, selected, {requireSingle: false}), true);
+      assert.equal(hostedReadGate(evidence, selected), origin !== 'ui');
+      assert.equal(evidence[0].diagnostic, diagnostic);
+      assert.equal(evidence[0].singleRead, origin === 'ui' ? 'failed' : 'verified');
+      if (origin === 'ui') {
+        assert.equal(hostedReadGate([{...evidence[0], singleRead: 'verified'}, evidence[1]], selected), false);
+      }
+    }
+  }
+});
+
 test('hosted evidence separates working transport from repeated reads and untested surfaces', () => {
   const regular = {surface: 'chatgpt', exactCalls: 3, otherReadCalls: 0, matchingCalls: 3, markerMatched: false};
   const dot = {surface: 'dot', exactCalls: 0, otherReadCalls: 0, matchingCalls: 0, markerMatched: false};
@@ -228,7 +366,8 @@ test('hosted evidence separates working transport from repeated reads and untest
   assert.equal(summarizeHostedReadEvidence([dot], new Set(['dot']))[0].readPath, 'not-observed');
   assert.equal(summarizeHostedReadEvidence([{...dot, otherReadCalls: 1}], new Set())[0].readPath, 'unexpected-traffic');
   assert.equal(summarizeHostedReadEvidence([{...dot, exactCalls: 1}], new Set(['dot']))[0].readPath, 'unverified');
-  assert.equal(summarizeHostedReadEvidence([{...regular, exactCalls: 1, matchingCalls: 1, markerMatched: true}],
+  assert.equal(summarizeHostedReadEvidence([{...regular, exactCalls: 1, matchingCalls: 1, markerMatched: true,
+    origins: {ui: 0, llm: 0, unattributed: 1}}],
     new Set(['chatgpt']))[0].singleRead, 'verified');
   const [unobserved, error, mismatch, duplicate, alternate] = summarizeHostedReadEvidence([
     dot, {...dot, exactCalls: 1, providerErrors: 1}, {...dot, exactCalls: 1}, regular,
@@ -240,18 +379,35 @@ test('hosted evidence separates working transport from repeated reads and untest
 });
 
 test('hosted release gate cannot pass missing, repeated, or out-of-scope reads', () => {
-  const one = surface => ({surface, exactCalls: 1, matchingCalls: 1, otherReadCalls: 0, markerMatched: true});
+  const one = surface => ({surface, exactCalls: 1, matchingCalls: 1, otherReadCalls: 0, markerMatched: true,
+    origins: {ui: 0, llm: 1, unattributed: 0}});
   const selected = new Set(['chatgpt', 'dot']);
   const summarize = values => summarizeHostedReadEvidence(values, selected);
+  for (const [active, idle] of [['chatgpt', 'dot'], ['dot', 'chatgpt']]) {
+    const single = new Set([active]);
+    const quiet = surface => ({surface, exactCalls: 0, otherReadCalls: 0, matchingCalls: 0, markerMatched: false});
+    const pair = summarizeHostedReadEvidence([one(active), quiet(idle)], single);
+    for (const requireSingle of [true, false]) {
+      assert.equal(hostedReadGate(pair, single, {requireSingle}), true);
+      assert.equal(hostedReadGate(pair.slice(0, 1), single, {requireSingle}), false);
+      assert.equal(hostedReadGate([...pair, {...quiet('chatgpt-control'), readPath: 'not-tested'}],
+        single, {requireSingle, comparisonEnabled: true}), true);
+      assert.equal(hostedReadGate(pair, single, {requireSingle, comparisonEnabled: true}), false);
+    }
+  }
   assert.equal(hostedReadGate(summarize([one('chatgpt'), one('dot')]), selected), true);
   assert.equal(hostedReadGate(summarize([one('chatgpt')]), selected), false);
   assert.equal(hostedReadGate(summarize([one('chatgpt'), one('dot'), one('dot')]), selected), false);
-  const repeated = {...one('chatgpt'), exactCalls: 3, matchingCalls: 3, markerMatched: false};
+  const repeated = {...one('chatgpt'), exactCalls: 3, matchingCalls: 3, markerMatched: false,
+    origins: {ui: 1, llm: 0, unattributed: 2}};
   const receipts = summarize([repeated, one('dot')]);
   assert.equal(hostedReadGate(receipts, selected), false);
   assert.equal(hostedReadGate(receipts, selected, {requireSingle: false}), true);
   assert.equal(hostedReadGate(summarize([one('chatgpt'), one('dot'), one('chatgpt-control')]), selected), false);
   const verified = summarize([one('chatgpt'), one('dot')]);
+  for (const origins of [undefined, {}, {ui: 0, llm: 1, unattributed: 1}, {ui: 0, llm: '1', unattributed: 0}]) {
+    assert.equal(hostedReadGate([{...verified[0], origins}, verified[1]], selected), false);
+  }
   for (const inconsistent of [{exactCalls: 0}, {matchingCalls: 0}, {exactCalls: 2}, {matchingCalls: 2}, {markerMatched: false}]) {
     assert.equal(hostedReadGate([{...verified[0], ...inconsistent}, verified[1]], selected), false);
   }

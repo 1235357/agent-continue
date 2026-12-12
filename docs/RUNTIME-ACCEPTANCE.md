@@ -4638,6 +4638,41 @@ an instruction to reinstall the Windows device.
    and success on just one surface are not end-to-end acceptance. Record each
    surface separately. Pause the test owner afterwards and verify status.
 
+For the Windows stdio runtime with summary-only audit records, use a dedicated
+test profile with its own audit sink. Only for a standalone launcher, direct
+its process-scoped `AC_BRIDGE_AUDIT_LOG` to `<runDir>/audit.jsonl` from step 3.
+The managed supervisor overrides that variable with its configured audit path
+(normally `<dataDir>/audit.jsonl`). Use a fresh isolated data directory. After
+stopping only that test instance and confirming there was no unrelated activity,
+copy the whole isolated audit as a private regular file to `<runDir>/audit.jsonl`.
+Never edit or filter rows. If isolation is uncertain, discard the attempt.
+Do not redirect an installed production client, copy its logs, or expand access
+to a workspace to run this test. Record local Unix milliseconds just before and
+after the one tool call (at most 120 seconds). Pipe only the returned read_file
+text (e.g. `result.content[0].text`), not duplicate structured content or chat history, to
+`node scripts/hosted-read-acceptance.mjs audit <runDir> <chatgpt|dot> <startMs> <endMs>`.
+Use a fresh probe per attempt. The isolated audit must be at most 64 KiB and
+contain exactly one call in that window, a successful official stdio read of
+the exact path. A truncated path, extra call or mismatching marker cannot pass.
+Exit codes: 0 correlated, 1 mismatch, 2 unavailable or malformed input.
+The client label selects a challenge; it is not evidence of who issued the call.
+This check cannot distinguish a preview, prove delivery to the model or replace
+the named client tool record. It never sets `toolInvocationVerified` to true.
+
+The current Windows hosted read fixture reports two **local** checks.
+`transport` accepts a matching provider result for the expected tool, even
+when repeated or caused by a preview. The default `single` gate also requires
+exactly one matching read, valid origin counts and no explicit UI preview.
+Both reject alternate reads of that probe. A standalone `history` result
+checks the marker and call counts, not the single-read gate.
+
+An ordinary request can omit the optional origin (`origin-unconfirmed`).
+An explicit `llm` argument (`llm-tagged`) is a caller label, not proof of
+identity. Neither gate verifies a specific client: the fixture reports
+`toolInvocationVerified: false`. Pair the fresh local receipt with the
+named app's actual tool record and returned marker in step 4. Do not treat
+historical transport results as new end-to-end evidence.
+
 ## Signing eligibility and Microsoft readback (November 5, Chicago)
 
 In-app browser readback of the existing Microsoft submission again showed

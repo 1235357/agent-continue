@@ -617,9 +617,11 @@ void chrome.storage.local.get('armed').then(({armed}) => {
           const selected = new Set(webSelection === 'chatgpt' ? probes.filter(surface => surface !== 'dot') :
             webSelection === 'dot' ? ['dot'] : probes);
           const evidence = summarizeHostedReadEvidence(receipts, selected);
-          readEvidenceVerified = hostedReadGate(evidence, selected, { requireSingle: readGate !== 'transport' });
+          readEvidenceVerified = hostedReadGate(evidence, selected, {
+            requireSingle: readGate !== 'transport', comparisonEnabled: Boolean(webComparison),
+          });
           console.log(JSON.stringify({ phase: 'web-tool-receipts', gate: readGate ?? 'single',
-            verified: readEvidenceVerified, receipts: evidence }));
+            verified: readEvidenceVerified, toolInvocationVerified: false, receipts: evidence }));
         }
         await context.close(); context = undefined;
         await waitFor(released, 'browser did not release the paused hosted owner');
