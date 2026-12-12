@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildPackage } from '../native/bootstrap/build-package.mjs';
+import { parsePayloadAuditResult, renderPayloadAuditResult } from '../setup-payload-audit.js';
 import { runPayloadAudit, stageStartupPayloadHandoff } from '../native/bootstrap/payload-audit.mjs';
 import { PROVIDER, RUNTIME_FILES } from '../native/bootstrap/payload-layout.mjs';
 import { maintainStartupPayload } from '../scripts/startup-payload-transaction.mjs';
@@ -394,6 +395,18 @@ test('packaged bin payload-audit command preserves read-only exit codes', t => {
   assert.equal(drifted.status, 2, drifted.stderr);
   assert.equal(JSON.parse(drifted.stdout).status, 'upgrade-required');
   assert.deepEqual(snapshot(f.installDir), beforeDrift);
+  for (const name of ['official-runtime.json', 'official-runtime-startup.json']) {
+    const marker = path.join(f.installDir, name);
+    fs.writeFileSync(marker, 'opaque');
+    const beforeProtected = snapshot(f.installDir);
+    const check = spawnSync(process.execPath, args, {encoding:'utf8',timeout:10000,windowsHide:true});
+    assert.equal(check.status, 2);
+    const parsed = parsePayloadAuditResult(check.stdout);
+    assert.equal(parsed.status, 'replacement-blocked');
+    assert.doesNotMatch(renderPayloadAuditResult(parsed), /guided-browser-replace/);
+    assert.deepEqual(snapshot(f.installDir), beforeProtected);
+    fs.unlinkSync(marker);
+  }
 });
 
 test('installed payload audit rejects overlapping roots in either direction', t => {

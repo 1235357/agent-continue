@@ -192,11 +192,20 @@ function audit(installDir, current, includeBaseline = false) {
   return result;
 }
 
-export function runPayloadAudit(args, { includeBaseline = false } = {}) {
+export function runPayloadAudit(args, { includeBaseline = false, checkReplacement = false } = {}) {
   const options = parsePayloadAuditArguments(args);
   if (options.help) return { ok: true, usage: 'payload-audit --install-dir <directory> [--package-root <directory>]',
     exitCodes: { current: 0, 'upgrade-required': 2, invalid: 1 } };
-  return audit(options.installDir, sourceManifest(options.packageRoot), includeBaseline);
+  const result = audit(options.installDir, sourceManifest(options.packageRoot), includeBaseline);
+  if (checkReplacement && result.status === 'upgrade-required') {
+    // Match the installer's veto without opening either configuration file.
+    const guarded = ['official-runtime.json', 'official-runtime-startup.json'].some(name => {
+      try { fs.lstatSync(path.join(options.installDir, name)); return true; }
+      catch (error) { return error.code !== 'ENOENT'; }
+    });
+    if (guarded) result.replacementBlocked = 'existing_install_connection_state';
+  }
+  return result;
 }
 
 const startupFiles = new Set(['official-startup-maintenance.mjs', 'official-startup-runtime.mjs', 'runtime-diagnostics.mjs']);

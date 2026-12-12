@@ -39,7 +39,7 @@ function validateRegistrationManifest(file, extensionId) {
 export async function main(args) {
   if (args[0] === 'payload-audit') {
     const { runPayloadAudit } = await import('./payload-audit.mjs');
-    return runPayloadAudit(args.slice(1));
+    return runPayloadAudit(args.slice(1), { checkReplacement: true });
   }
   if (args[0] === 'startup-rebind') {
     const applyToken = args.length === 1 ? null : args[2];
@@ -82,16 +82,11 @@ export async function main(args) {
       // Only distinguish verified payload drift. Never infer binding or startup readiness.
       try {
         const { runPayloadAudit } = await import('./payload-audit.mjs');
-        const audit = runPayloadAudit(args.slice(1), { includeBaseline: true });
+        const audit = runPayloadAudit(args.slice(1), { includeBaseline: true, checkReplacement: true });
         if (audit.ok && audit.status === 'upgrade-required') {
           const payloadStatus = audit.installedFilesMatchManifest ? audit.status : 'installed-baseline-unverified';
-          // Mirror the installer's connection-state veto without reading saved configuration.
-          const protectedRoot = ['official-runtime.json', 'official-runtime-startup.json'].some(name => {
-            try { fs.lstatSync(path.join(args[2], name)); return true; }
-            catch (cause) { return cause.code !== 'ENOENT'; }
-          });
-          if (protectedRoot) return { ok: false, error: error.message, payloadStatus,
-            replacementBlocked: 'existing_install_connection_state', changed: false };
+          if (audit.replacementBlocked) return { ok: false, error: error.message, payloadStatus,
+            replacementBlocked: audit.replacementBlocked, changed: false };
           return { ok: false, error: error.message, payloadStatus, changed: false };
         }
       } catch { /* Preserve the original error for unverified installations. */ }
