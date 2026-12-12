@@ -24,8 +24,23 @@ test('rolling eviction totals retain only bounded state and receipt counts', () 
   const exported = exportActivity({deliveryEvictions:{...totals, extra:'private'}});
   assert.deepEqual(exported.coverage.evictedSnapshots, {
     sent:112, 'manual-sent':0, unknown:1, running:1, error:1, blocked:0,
-    interrupted:0, cancelled:0, confirmedReceipts:1
+    interrupted:0, cancelled:0, confirmedReceipts:1, automaticReceipts:1, manualReceipts:0, unclassifiedReceipts:0
   });
+});
+
+test('130 sends across rolling windows preserve receipt source without attributing legacy totals', () => {
+  let totals = { confirmedReceipts: 7, sent: 7 };
+  for (let i = 0; i < 130; i++) {
+    totals = evictionCounts(totals, [i % 10 === 0
+      ? { state: 'manual-sent', stage: 'receipt', reason: 'manual-receipt-confirmed' }
+      : { state: 'sent', stage: 'receipt', reason: 'receipt-confirmed' }]);
+  }
+  const counts = exportActivity({ deliveryEvictions: totals }).coverage.evictedSnapshots;
+  assert.equal(counts.confirmedReceipts, 137);
+  assert.equal(counts.automaticReceipts, 117);
+  assert.equal(counts.manualReceipts, 13);
+  assert.equal(counts.unclassifiedReceipts, 7);
+  assert.equal(evictionCounts({ ...counts, manualReceipts: 900 }).unclassifiedReceipts, 137);
 });
 
 const now = Date.UTC(2026, 10, 10, 12);

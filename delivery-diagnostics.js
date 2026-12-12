@@ -1,9 +1,14 @@
 // Count discarded snapshots, not unique jobs or successful model responses.
 export function evictionCounts(raw, removed = []) {
   const counts = {};
-  for (const key of [...STATES, 'confirmedReceipts']) {
+  for (const key of [...STATES, 'confirmedReceipts', 'automaticReceipts', 'manualReceipts']) {
     const value = Object.getOwnPropertyDescriptor(raw ?? {}, key)?.value;
     counts[key] = Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  }
+  // Legacy totals did not distinguish manual submissions. Never infer their source.
+  if (counts.automaticReceipts > counts.sent || counts.manualReceipts > counts['manual-sent'] ||
+      counts.automaticReceipts > counts.confirmedReceipts - counts.manualReceipts) {
+    counts.automaticReceipts = counts.manualReceipts = 0;
   }
   for (const entry of removed) {
     if (!STATES.has(entry.state)) continue;
@@ -11,8 +16,12 @@ export function evictionCounts(raw, removed = []) {
     if (entry.stage === 'receipt' &&
         ((entry.state === 'sent' && entry.reason === 'receipt-confirmed') ||
          (entry.state === 'manual-sent' && entry.reason === 'manual-receipt-confirmed')) &&
-        counts.confirmedReceipts < Number.MAX_SAFE_INTEGER) counts.confirmedReceipts++;
+        counts.confirmedReceipts < Number.MAX_SAFE_INTEGER) {
+      counts.confirmedReceipts++;
+      counts[entry.state === 'sent' ? 'automaticReceipts' : 'manualReceipts']++;
+    }
   }
+  counts.unclassifiedReceipts = counts.confirmedReceipts - counts.automaticReceipts - counts.manualReceipts;
   return counts;
 }
 
