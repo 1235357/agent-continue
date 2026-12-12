@@ -4634,6 +4634,10 @@ an instruction to reinstall the Windows device.
    before each command (`prepare`, `compare`, `audit`, `history`). Use the same
    existing non-root directory throughout. For example:
    `node scripts/hosted-read-acceptance.mjs --workspace "C:\Work\Probe" prepare`.
+   For ChatGPT and Dot read probes longer than 120 path characters, the updated
+   runtime records a SHA-256 digest of the full UTF-8 path instead of a truncated
+   prefix. Older truncated audit rows cannot establish a match. Use a shorter
+   allowed workspace or upgrade the runtime and prepare a fresh probe.
    This selects the fixture location only; it does not grant access or change
    Bridge settings. Keep the full probe file path within the 120-character
    audit limit; a truncated summary cannot verify the call.

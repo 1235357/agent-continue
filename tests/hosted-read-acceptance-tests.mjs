@@ -214,7 +214,9 @@ for (const scoped of [false, true]) test('a real local runtime read can correlat
     (scoped ? 'workspace' : 'temporary'), async t => {
   const {createWindowsFullMcpRuntime} = await import('../native/desktop-commander/windows-full-mcp.mjs');
   const {prepare, invoke, assertRedacted, scratch, challenges} = fixture(t);
-  const flags = scoped ? ['--workspace', scratch] : [];
+  const workspace = path.join(scratch, '研究-' + 'w'.repeat(Math.max(1, 121 - scratch.length)));
+  if (scoped) mkdirSync(workspace);
+  const flags = scoped ? ['--workspace', workspace] : [];
   const prepared = scoped ? JSON.parse(invoke([...flags, 'prepare']).stdout) : prepare();
   const dir = prepared.runDir ?? prepared.dir;
   const {probes} = prepared;
@@ -231,13 +233,19 @@ for (const scoped of [false, true]) test('a real local runtime read can correlat
   assert.equal(result.isError, false);
   const receipt = invoke([...flags, 'audit', dir, 'chatgpt', String(start), String(Date.now())], result.content[0].text);
   assertRedacted(receipt);
-  const fullPathFits = probes.chatgpt.file.length <= 120;
-  t.diagnostic('Local audit correlated: ' + JSON.parse(receipt.stdout).correlated);
-  assert.equal(receipt.status, fullPathFits ? 0 : 1);
+  assert.equal(receipt.status, 0);
   assert.deepEqual(JSON.parse(receipt.stdout), {
-    surface: 'chatgpt', correlated: fullPathFits, toolInvocationVerified: false,
-    markerMatched: true, callsInWindow: 1, auditMatched: fullPathFits,
+    surface: 'chatgpt', correlated: true, toolInvocationVerified: false,
+    markerMatched: true, callsInWindow: 1, auditMatched: true,
   });
+  if (scoped) {
+    assert.equal(probes.chatgpt.file.slice(0, 120), probes.dot.file.slice(0, 120));
+    const other = invoke([...flags, 'audit', dir, 'dot', String(start), String(Date.now())],
+      readFileSync(probes.dot.file, 'utf8'));
+    assert.equal(other.status, 1);
+    assert.equal(JSON.parse(other.stdout).auditMatched, false);
+    assert.equal(JSON.parse(other.stdout).markerMatched, true);
+  }
 });
 
 test('audit checks the returned marker independently of the selected probe path', t => {

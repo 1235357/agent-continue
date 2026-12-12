@@ -186,9 +186,11 @@ export function correlateAudit(runDir, surface, returnedText, openedAt, closedAt
   }
   assertCurrent();
   const [call] = calls;
+  const expectedSummary = file.length <= 120 ? file :
+    'probe-sha256:' + createHash('sha256').update(file, 'utf8').digest('hex');
   const auditMatched = calls.length === 1 && call.tool === 'read_file' && call.outcome === 'ok' &&
-    call.principal === 'openai-tunnel-stdio:openai-official-tunnel' && call.summary === file &&
-    file.length <= 120 && Number.isSafeInteger(call.durationMs) && call.durationMs >= 0 &&
+    call.principal === 'openai-tunnel-stdio:openai-official-tunnel' && call.summary === expectedSummary &&
+    Number.isSafeInteger(call.durationMs) && call.durationMs >= 0 &&
     Object.keys(call).every(key => ['at', 'tool', 'outcome', 'principal', 'summary', 'durationMs'].includes(key));
   const candidate = oneMarker(returnedText, surface);
   const markerMatched = Boolean(candidate && digest(candidate) === expected);
