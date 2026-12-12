@@ -229,7 +229,7 @@ test('unrelated clean exit or stale acceptance never authorizes replacement', as
   }
 });
 
-test('local supervised upgrade defers a busy listener then hands off the same port without killing it', async t => {
+for (const fail of [false, true]) test('local supervised upgrade preserves port: ' + (fail ? 'rollback' : 'handoff'), async t => {
   const root = makeTempDir('ac-idle-');
   const installDir = path.join(root, 'install');
   const children = [];
@@ -243,6 +243,8 @@ test('local supervised upgrade defers a busy listener then hands off the same po
   const stage = version => stageImmutableRelease({installDir, version,
     sourceBridgeDir:src.srcBridge, sourceMcpPath:src.mcpPath}).releaseId;
   const from = stage('5.6.0');
+  if (fail) fs.writeFileSync(path.join(src.srcBridge, 'windows-bridge-cli.mjs'),
+    'export async function runBridgeCli() { process.exitCode = 42; }');
   const to = stage('5.7.0');
   const wait = (emitter, event) => once(emitter, event, {signal: AbortSignal.timeout(8000)});
   async function launch(id) {
@@ -263,6 +265,8 @@ test('local supervised upgrade defers a busy listener then hands off the same po
   const old = await launch(from);
   const request = {type:'bridge-upgrade-if-idle',from,to,requestId:crypto.randomUUID()};
   await activateImmutableRelease({installDir,releaseId:to});
+  const blocked = await rollbackImmutableRelease({installDir,failedRelease:{current:to,previous:from}});
+  assert.equal(blocked.error, 'daemon_already_running');
   const socket = net.connect(port, '127.0.0.1');
   t.after(() => socket.destroy());
   await wait(socket,'connect');
@@ -275,14 +279,16 @@ test('local supervised upgrade defers a busy listener then hands off the same po
   const closed = wait(socket,'close');
   socket.destroy();
   await closed;
-  const result = await replaceLocalBridge(old, installDir, from, to, port);
+  const result = await replaceLocalBridge(old, installDir, from, to, port, rollbackImmutableRelease);
   if (result.child) children.push(result.child);
-  assert.equal(result.state, 'started');
+  assert.equal(result.state, fail ? 'recovered' : 'started');
   assert.equal(old.exitCode, 0);
   const {identity} = await waitForDaemonReady(installDir, port);
   assert.equal(identity.pid, result.child.pid);
   assert.equal(identity.port, port);
-  assert.equal(identity.releaseId, to);
+  assert.equal(identity.releaseId, fail ? from : to);
+  assert.equal(resolveLauncherTarget(installDir).releaseId, identity.releaseId);
+  assert.equal(readReleasePointer(installDir, PREVIOUS_RELEASE_FILENAME).pointer.releaseId, from);
 });
 
 test('failed cold launch rolls back to a serving Bridge on the original port', async () => {
@@ -586,6 +592,14 @@ test('failed activation preserves both pointers and refuses to overwrite a corru
   const current = path.join(installDir, CURRENT_RELEASE_FILENAME);
   const previous = path.join(installDir, PREVIOUS_RELEASE_FILENAME);
   const before = [current, previous].map(file => fs.readFileSync(file));
+  for (const failedRelease of [
+    {current:'stale', previous:'first'},
+    {current:'second', previous:'stale'},
+  ]) {
+    const result = await rollbackImmutableRelease({installDir, failedRelease});
+    assert.equal(result.error, 'stale_upgrade_pair');
+    assert.deepEqual([current, previous].map(file => fs.readFileSync(file)), before);
+  }
   const rename = fs.renameSync;
   const fault = t.mock.method(fs, 'renameSync', (src, dst) => {
     if (dst === current) throw new Error('blocked_current_switch');

@@ -741,6 +741,7 @@ export async function activateImmutableRelease({
 
 export async function rollbackImmutableRelease({
   installDir,
+  failedRelease = null,
   requiredFiles = REQUIRED_RELEASE_FILES,
   platform = process.platform,
   tmpDir = os.tmpdir(),
@@ -749,7 +750,12 @@ export async function rollbackImmutableRelease({
   if (!fence.acquired) {
     throw new Error('BRIDGE_UPGRADE_IN_PROGRESS: Another Bridge installer or release switch is already running.');
   }
+  let daemonFence;
   try {
+    if (failedRelease) {
+      daemonFence = await acquireSingleInstanceFence({ dataDir: installDir, scope: 'daemon', platform, tmpDir });
+      if (!daemonFence.acquired) return { ok:false, error:'daemon_already_running' };
+    }
     const prevRead = readReleasePointer(installDir, PREVIOUS_RELEASE_FILENAME);
     if (!prevRead.exists || !prevRead.valid) {
       return {
@@ -771,6 +777,10 @@ export async function rollbackImmutableRelease({
       };
     }
     const curRead = readReleasePointer(installDir, CURRENT_RELEASE_FILENAME);
+    if (failedRelease && (!curRead.valid || curRead.pointer.releaseId !== failedRelease.current ||
+        targetId !== failedRelease.previous || targetId === failedRelease.current)) {
+      return { ok:false, error:'stale_upgrade_pair' };
+    }
     const displaced = curRead.valid && curRead.pointer.releaseId !== targetId ? curRead.pointer : null;
     const currentPath = path.join(installDir, CURRENT_RELEASE_FILENAME);
     const previousPath = path.join(installDir, PREVIOUS_RELEASE_FILENAME);
@@ -779,7 +789,7 @@ export async function rollbackImmutableRelease({
       activatedAt: new Date().toISOString(),
     };
     writeJsonAtomic(currentPath, restoredPointer, { mode: 0o644 });
-    if (displaced) {
+    if (displaced && !failedRelease) {
       writeJsonAtomic(previousPath, displaced, { mode: 0o644 });
     }
     return {
@@ -790,7 +800,11 @@ export async function rollbackImmutableRelease({
       releaseDir: verified.releaseDir,
     };
   } finally {
-    await fence.release();
+    try {
+      if (daemonFence?.acquired) await daemonFence.release();
+    } finally {
+      await fence.release();
+    }
   }
 }
 

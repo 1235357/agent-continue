@@ -218,7 +218,7 @@ export async function requestIdleHandoff(child, from, to) {
   }
 }
 
-export async function replaceLocalBridge(child, installDir, from, to, port) {
+export async function replaceLocalBridge(child, installDir, from, to, port, restore = null) {
   const launcher = path.join(installDir, 'launcher', 'bridge-launcher.mjs');
   const [node, entry, ...args] = child.spawnargs;
   if (node !== process.execPath || entry !== launcher || args[0] !== 'start' ||
@@ -231,6 +231,16 @@ export async function replaceLocalBridge(child, installDir, from, to, port) {
       verifyUpgradePair(installDir, from).target.releaseId !== to) return {state:'refused'};
   const state = await requestIdleHandoff(child, from, to);
   if (state !== 'exited') return {state};
+  const result = await launchPinned(launcher, args, to, port);
+  if (result.state !== 'failed' || !Number.isInteger(result.child.exitCode) ||
+      result.child.exitCode === 0 || typeof restore !== 'function') return result;
+  const rollback = await restore({installDir, failedRelease: { current:to, previous:from }});
+  if (!rollback?.ok || rollback.activeReleaseId !== from) return {state:'rollback-refused'};
+  const retry = await launchPinned(launcher, args, from, port);
+  return { ...retry, state: retry.state === 'started' ? 'recovered' : retry.state };
+}
+
+function launchPinned(launcher, args, to, port) {
   const next = spawn(process.execPath, [launcher, ...args], {
     env: {...process.env, AC_BRIDGE_EXPECTED_RELEASE: to},
     windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
