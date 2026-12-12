@@ -231,6 +231,7 @@ export default {
   '检测到需要人工完成人机验证或密码/验证码；已暂停，请手动完成后再继续。': 'CAPTCHA, password, or verification code detected; paused until you complete it.',
   '已连续自动发送 3 次接管授权回复，请手动检查页面后再继续。': 'Sent 3 consecutive automatic takeover authorization replies; paused for manual inspection.',
   '检测到 Dot 请求接管或登录授权，准备自动发送授权回复。': 'Dot requested browser handover or login authorization; preparing automatic delegation reply.',
+  '已检测到手动发送的接管回复，等待 Dot 继续执行。': 'Detected a manually sent takeover reply; waiting for Dot to continue.',
   '已自动发送接管与登录授权回复，等待 Dot 继续执行。': 'Sent automatic takeover authorization reply; waiting for Dot to continue.',
   '正在发送接管与登录授权回复…': 'Sending automatic takeover authorization reply…',
   '接管回复提示词含 NUL 或无效 Unicode 代理项，已暂停，请先修正。': 'Takeover reply text contains NUL or invalid Unicode surrogates; paused until fixed.',

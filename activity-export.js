@@ -30,7 +30,7 @@ const SURFACES = new Set(['modal', 'inline-card', 'assistant-turn', 'page', 'com
 const OPTION_KINDS = new Set(['always-allow', 'allow-conversation', 'allow-once', 'allow', 'authorize', 'confirm', 'sign-in', 'close', 'give-control-back', 'return-control', 'done', 'other']);
 const EVIDENCE_FLAGS = new Set(['role-dialog', 'role-alertdialog', 'aria-modal', 'html-dialog', 'sign-in-card', 'approval-card', 'oauth-text', 'auth-form', 'external-oauth-link', 'session-expired-title', 'captcha-widget', 'turnstile-iframe', 'recaptcha-iframe', 'hcaptcha-iframe', 'no-composer', 'multiple-composers', 'composer-present', 'assistant-busy', 'agent-paused', 'dot-paused-badge', 'takeover-phrase', '2fa-text', 'allow-options', 'close-button', 'inline-oauth', 'popup-oauth', 'suppressed-modal']);
 const BOUNDED_DIAG_COUNTS = ['sentCount', 'manualSentCount', 'unknownCount', 'consecutiveTakeoverReplies', 'suppressedCount', 'domWrites', 'textChunks'];
-const BOUNDED_DIAG_FLAGS = ['enabled', 'autoAllow', 'autoAuthorizeTakeover', 'tabBound', 'composerPresent'];
+const BOUNDED_DIAG_FLAGS = ['enabled', 'autoAllow', 'autoAuthorizeTakeover', 'tabBound', 'composerPresent', 'manualReply'];
 
 const validTime = value => Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);

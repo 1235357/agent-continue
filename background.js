@@ -737,7 +737,7 @@ async function logEvent(event, message, diagnostic = null, epoch = activityEpoch
     if (typeof diagnostic.maxDomWriteMs === 'number' && Number.isFinite(diagnostic.maxDomWriteMs)) {
       detail.diagnostic.maxDomWriteMs = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, diagnostic.maxDomWriteMs));
     }
-    for (const key of ['enabled', 'autoAllow', 'autoAuthorizeTakeover', 'tabBound', 'composerPresent']) {
+    for (const key of ['enabled', 'autoAllow', 'autoAuthorizeTakeover', 'tabBound', 'composerPresent', 'manualReply']) {
       if (typeof diagnostic[key] === 'boolean') detail.diagnostic[key] = diagnostic[key];
     }
   }
@@ -2555,9 +2555,11 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
       job.assistantToken = result.assistantToken ?? job.assistantToken;
       job.assistantCount = result.assistantCount ?? job.assistantCount;
       job.nextAt = now + (job.awaitingReply ? RETRY_MS : job.intervalMinutes * 60_000);
-      job.statusText = t('已自动发送接管与登录授权回复，等待 Dot 继续执行。');
-      await recordActivityEvent('takeover-replied', t('已自动发送接管与登录授权回复，等待 Dot 继续执行。'),
-        buildRoundDiag('takeover-replied', job));
+      const manualReply = result.status === 'manual-sent';
+      job.statusText = manualReply ? t('已检测到手动发送的接管回复，等待 Dot 继续执行。')
+        : t('已自动发送接管与登录授权回复，等待 Dot 继续执行。');
+      await recordActivityEvent('takeover-replied', job.statusText,
+        { ...buildRoundDiag('takeover-replied', job), manualReply });
     } else if (['sent', 'manual-sent'].includes(result.status)) {
       if (result.status === 'sent') job.sentCount += 1;
       else job.manualSentCount = (job.manualSentCount || 0) + 1;
