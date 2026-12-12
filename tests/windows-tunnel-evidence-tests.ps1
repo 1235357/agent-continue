@@ -170,6 +170,12 @@ try {
     Assert-Fixture ((Get-DefaultInstallLabel '5.7.0' $root).PreviousComparison -eq 'NotObserved') 'missing previous'
     [IO.File]::WriteAllText($previousFile, '{"schemaVersion":1,"capability":"immutable-release-v1","version":"5.5.0"}')
     $labels = Get-DefaultInstallLabel '5.7.0' $root
+    Assert-Fixture ($labels.RuntimeLabelLocation -eq 'Neither') 'rollback would not restore runtime label'
+    Assert-Fixture ((Get-DefaultInstallLabel '5.6.0' $root).RuntimeLabelLocation -eq 'Current') 'selected runtime label'
+    Assert-Fixture ((Get-DefaultInstallLabel '5.5.0' $root).RuntimeLabelLocation -eq 'Previous') 'previous runtime label'
+    Assert-Fixture ((Get-DefaultInstallLabel '' $root).RuntimeLabelLocation -eq 'NotObserved') 'unknown runtime is not drift'
+    [IO.File]::Copy($previousFile, $file, $true)
+    Assert-Fixture ((Get-DefaultInstallLabel '5.5.0' $root).RuntimeLabelLocation -eq 'Both') 'duplicate fallback label'
     Assert-Fixture ($labels.PreviousPointerVersion -eq '5.5.0' -and $labels.PreviousComparison -eq 'LabelsDiffer' -and $labels.PointerVersion -eq '5.6.0') 'three distinct versions'
     [IO.File]::WriteAllText($file, '{"schemaVersion":1,"capability":"immutable-release-v1","version":"fixture_private_marker"}')
     Assert-Fixture (-not (Get-DefaultInstallLabel '5.7.0' $root).PointerVersion) 'invalid version redacted'

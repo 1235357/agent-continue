@@ -91,6 +91,14 @@ function Get-DefaultInstallLabel([string]$RuntimeVersion, [string]$Root) {
   $previous = Get-ReleaseLabel $RuntimeVersion $Root -Previous
   $current.PreviousPointerVersion = $previous.PointerVersion
   $current.PreviousComparison = $previous.Comparison
+  # Version labels alone cannot establish build identity or safe restart.
+  $current.RuntimeLabelLocation = if ($current.Comparison -eq 'LabelsMatch') {
+    if ($previous.Comparison -eq 'LabelsMatch') { 'Both' } else { 'Current' }
+  } elseif ($previous.Comparison -eq 'LabelsMatch') {
+    'Previous'
+  } elseif ($current.Comparison -eq 'LabelsDiffer' -and $previous.Comparison -eq 'LabelsDiffer') {
+    'Neither'
+  } else { 'NotObserved' }
   return $current
 }
 
