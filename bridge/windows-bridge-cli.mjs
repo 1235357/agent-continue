@@ -226,7 +226,7 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
   const stale = observed && now - at > 35000;
   const paused = status.security?.paused === true || health?.paused === true;
   const ambiguous = health?.ambiguous === true;
-  const unavailable = hold || paused || ambiguous || health?.pollOverdue || health?.pollRetrying;
+  const unavailable = hold || health?.profileHold || paused || ambiguous || health?.pollOverdue || health?.pollRetrying;
   const validId = id => typeof id === 'string' && /^\d+\.\d+\.\d+-[a-f0-9]{12}$/.test(id) ? id : null;
   const runningReleaseId = validId(status.runningReleaseId);
   const selectedReleaseId = validId(selectedId);
@@ -255,6 +255,27 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
       mcpState: unavailable || stale ? 'not_observed' : health.mcpState ?? 'not_observed',
     } : null,
   };
+}
+
+export function setupGuidance(status, hold, now = Date.now()) {
+  if (status.security?.paused) return 'Bridge paused. Resume only when you intend to reconnect.';
+  if (status.tunnelMode !== 'openai') return 'Official tunnel not selected. Local availability does not verify client access.';
+  const t = bridgeRuntimeSnapshot(status, now, null, hold).tunnelObservation;
+  if (hold === 'profile_changed' || status.tunnelHealth?.profileHold === 'profile_changed') {
+    return 'Configuration changed. Review the official profile and account before reconnecting. Do not reset trust automatically.';
+  }
+  if (hold || status.tunnelHealth?.profileHold || status.tunnelHealth?.paused) return 'Check the official profile and pause state in the local panel before connecting.';
+  if (!t || t.stale) return 'No recent tunnel observation. Refresh status before testing.';
+  if (t.ambiguous) return 'Confirm which tunnel belongs to this account. Do not start a duplicate.';
+  if (t.pollOverdue || t.pollRetrying) return 'Control poll delayed. Check network and wait for a fresh poll before retrying.';
+  if (!t.ready || !t.healthy) return 'Tunnel not ready. Check diagnostics in the local panel.';
+  return 'Verify access with a read-only call from the intended client and match its local receipt.';
+}
+
+export async function inspectSetupStatus(raw, readHold = observeProfileHold, checkPoll = withLegacyPollCheck) {
+  const profileHold = observeOfficialHold(raw, readHold);
+  const status = profileHold || raw.tunnelHealth?.profileHold ? raw : await checkPoll(raw);
+  return { status, profileHold };
 }
 
 export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {}) {
@@ -300,8 +321,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
   }
 
   if (opts.command === 'status') {
-    const status = await withLegacyPollCheck(await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status'));
-    const profileHold = observeOfficialHold(status);
+    const { status, profileHold } = await inspectSetupStatus(await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status'));
     console.log(JSON.stringify({
       ok: true,
       profileHold,
@@ -328,11 +348,12 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
   }
 
   if (opts.command === 'print-setup') {
-    const status = await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status');
+    const { status, profileHold } = await inspectSetupStatus(await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status'));
     console.log('=== Agent Continue Windows Bridge Setup ===');
     console.log('Default Mode:        OpenAI Official Managed Tunnel (OS Watchdog Supervised)');
     console.log('Local Control Panel: http://127.0.0.1:' + status.port + '/ui');
     console.log('Tunnel Mode:         ' + status.tunnelMode);
+    console.log('Next step:           ' + setupGuidance(status, profileHold));
     console.log('MCP Endpoint URL:    ' + status.mcpUrl);
     console.log('Operator PIN file:   ' + path.join(opts.dataDir, 'operator-pin.txt'));
     return;

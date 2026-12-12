@@ -7,7 +7,32 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { observeProfileHold, discoverOfficialProfiles } from '../bridge/one-click-engine.mjs';
-import { bridgeRuntimeSnapshot, withLegacyPollCheck, observeOfficialHold } from '../bridge/windows-bridge-cli.mjs';
+import { bridgeRuntimeSnapshot, withLegacyPollCheck, observeOfficialHold, setupGuidance, inspectSetupStatus } from '../bridge/windows-bridge-cli.mjs';
+
+test('held profiles skip supplemental poll checks for setup and status', async () => {
+  const raw = { tunnelMode: 'openai', tunnelHealth: { profile: 'demo', ready: true } };
+  assert.equal((await inspectSetupStatus(raw, () => 'profile_changed', assert.fail)).profileHold, 'profile_changed');
+  assert.equal((await inspectSetupStatus(raw, () => null, () => 'checked')).status, 'checked');
+  raw.tunnelHealth.profileHold = 'profile_changed';
+  raw.tunnelHealth.checkedAt = 100;
+  assert.equal(bridgeRuntimeSnapshot(raw, 101).tunnelObservation.ready, false);
+  assert.equal((await inspectSetupStatus(raw, () => null, assert.fail)).status, raw);
+});
+
+test('setup guidance prioritizes user pause and trust before freshness or client checks', () => {
+  const status = { tunnelMode: 'openai', tunnelHealth: { checkedAt: 100, ready: true, healthy: true } };
+  const hint = (fields, hold = null) => setupGuidance({ ...status, tunnelHealth: { ...status.tunnelHealth, ...fields } }, hold, 101);
+  assert.match(setupGuidance({ ...status, security: { paused: true } }, 'profile_changed'), /Bridge paused/);
+  assert.match(hint({ ambiguous: true }, 'profile_changed'), /Configuration changed/);
+  assert.match(hint({ profileHold: 'profile_changed' }), /Configuration changed/);
+  assert.match(hint({ paused: true }), /pause state/);
+  assert.match(hint({ checkedAt: 102 }), /No recent/);
+  assert.match(hint({ ambiguous: true }), /duplicate/);
+  assert.match(hint({ pollOverdue: true }), /poll delayed/);
+  assert.match(hint({ healthy: false }), /not ready/);
+  assert.match(hint({}), /read-only call/);
+  assert.match(setupGuidance({ tunnelMode: 'local' }), /not selected/);
+});
 
 test('profile change overrides the last good poll before the supervisor pauses', () => {
   const health = {profile:'test', checkedAt:90, paused:false, ready:true, healthy:true, mcpState:'ready'};
