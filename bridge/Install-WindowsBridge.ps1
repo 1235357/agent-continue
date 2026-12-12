@@ -17,10 +17,12 @@ param(
   [switch]$NoOpenBrowser,
   [switch]$SkipOneClick,
   [switch]$NoPersist,
+  [switch]$PreflightOnly,
   [switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PreflightOnly -and $Uninstall) { throw 'BRIDGE_PREFLIGHT_CONFLICT: Preflight cannot uninstall.' }
 $ProgressPreference = 'SilentlyContinue'
 $taskName = 'AgentContinue Bridge Daemon'
 $startupDir = [Environment]::GetFolderPath('Startup')
@@ -392,6 +394,16 @@ $hiddenPsCmd = $startupActions.Interactive
 $launcherDaemonArgs = $startupActions.LauncherDaemon
 $launcherHiddenPsCmd = $startupActions.LauncherInteractive
 if (-not $Uninstall) { Assert-BridgePayloadUpdateAllowed }
+if ($PreflightOnly) {
+  # No downloads, pairing challenges, release changes or startup registration.
+  [pscustomobject]@{
+    State = 'UpgradeGuardsPassed'
+    LocalNodeAvailable = [bool]$nodeExe
+    StartupTargetChecked = !$NoPersist
+    ActivationTested = $false
+  } | ConvertTo-Json -Compress
+  return
+}
 
 if (-not $nodeExe) {
   Write-Host 'Node.js >= 22 not detected; downloading portable Node.js LTS (no admin prompt required)...'
