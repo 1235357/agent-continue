@@ -1,14 +1,15 @@
 [CmdletBinding()]
 param(
     [ValidateRange(2, 60)][int]$Samples = 4,
-    [ValidateRange(1, 60)][int]$IntervalSeconds = 5
+    [ValidateRange(1, 60)][int]$IntervalSeconds = 5,
+    [ValidateCount(0, 32)][int[]]$TrackProcessId = @()
 )
 $ErrorActionPreference = 'Stop'
 
 function Get-Snapshot {
     $memory = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
     $rows = @{}
-    $fields = 'Name','IDProcess','ElapsedTime','WorkingSetPrivate','PrivateBytes'
+    $fields = 'Name','IDProcess','ElapsedTime','WorkingSetPrivate','PrivateBytes','HandleCount'
     foreach ($p in (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Property $fields)) {
         if (!$p.IDProcess -or !$p.ElapsedTime) { continue }
         # Raw ElapsedTime is the counter's start tick, not the formatted duration.
@@ -93,7 +94,34 @@ $trends = foreach ($key in $stable.Keys) {
         Decreases = $point.Decreases
     }
 }
+$tracked = foreach ($id in ($TrackProcessId | Sort-Object -Unique)) {
+    $initialRows = @($first.Rows.Values | Where-Object IDProcess -eq $id)
+    if ($initialRows.Count -ne 1) {
+        [pscustomobject]@{ProcessId=$id; State='NotObservedAtStart'}
+        continue
+    }
+    $old = $initialRows[0]
+    $key = "${id}:$($old.ElapsedTime)"
+    if (!$stable.ContainsKey($key)) {
+        [pscustomobject]@{ProcessId=$id; State='ContinuityUnknown'; StartTick=[string]$old.ElapsedTime}
+        continue
+    }
+    $p = $last.Rows[$key]
+    [pscustomobject]@{
+        ProcessId = $id
+        State = 'ObservedThroughout'
+        Name = $p.Name -replace '#\d+$',''
+        StartTick = [string]$p.ElapsedTime
+        PrivateResidentMiB = [math]::Round($p.WorkingSetPrivate / 1MB, 1)
+        PrivateCommitMiB = [math]::Round($p.PrivateBytes / 1MB, 1)
+        PeakCommitMiB = [math]::Round($growth[$key].Peak / 1MB, 1)
+        CommitDeltaMiB = [math]::Round(([long]$p.PrivateBytes - [long]$old.PrivateBytes) / 1MB, 1)
+        Handles = $p.HandleCount
+        HandleDelta = [long]$p.HandleCount - [long]$old.HandleCount
+    }
+}
 [ordered]@{
+    TrackedProcesses = @($tracked)
     System = $timeline
     TopProcessGrowth = @($trends | Sort-Object CommitDeltaMiB -Descending | Select-Object -First 10)
     TopResident = @($groups | Sort-Object PrivateResidentMiB -Descending | Select-Object -First 10)
