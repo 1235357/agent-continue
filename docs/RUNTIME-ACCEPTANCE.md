@@ -4638,6 +4638,20 @@ an instruction to reinstall the Windows device.
    and success on just one surface are not end-to-end acceptance. Record each
    surface separately. Pause the test owner afterwards and verify status.
 
+The current Windows hosted read fixture reports two **local** checks.
+`transport` accepts a matching provider result for the expected tool, even
+when repeated or caused by a preview. The default `single` gate also requires
+exactly one matching read, valid origin counts and no explicit UI preview.
+Both reject alternate reads of that probe. A standalone `history` result
+checks the marker and call counts, not the single-read gate.
+
+An ordinary request can omit the optional origin (`origin-unconfirmed`).
+An explicit `llm` argument (`llm-tagged`) is a caller label, not proof of
+identity. Neither gate verifies a specific client: the fixture reports
+`toolInvocationVerified: false`. Pair the fresh local receipt with the
+named app's actual tool record and returned marker in step 4. Do not treat
+historical transport results as new end-to-end evidence.
+
 ## Signing eligibility and Microsoft readback (November 5, Chicago)
 
 In-app browser readback of the existing Microsoft submission again showed

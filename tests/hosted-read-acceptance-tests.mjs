@@ -115,6 +115,7 @@ function fixture(t) {
     assert.equal(result.status, expected.markerMatched ? 0 : 1);
     assert.deepEqual(JSON.parse(result.stdout), { surface, otherReadCalls: 0, providerErrors: 0,
       origins: {ui: 0, llm: 0, unattributed: expected.exactCalls}, ...expected });
+    return JSON.parse(result.stdout);
   }
 
   return {prepare, compare, challenges, history};
@@ -217,6 +218,30 @@ test('comparison separates preview attribution and catches alternate-tool reads 
     {exactCalls: 0, otherReadCalls: 1, matchingCalls: 0, markerMatched: false});
 });
 
+test('a UI preview is transport evidence, never a passing single read', t => {
+  const {prepare, history} = fixture(t);
+  const run = prepare();
+  for (const surface of surfaces) {
+    const {file, raw} = run.probes[surface];
+    const selected = new Set([surface]);
+    for (const [origin, diagnostic] of [['ui', 'ui-preview'], [undefined, 'origin-unconfirmed'], ['llm', 'llm-tagged']]) {
+      const receipt = history(run, surface, [{
+        timestamp: new Date(1500).toISOString(), toolName: 'read_file', arguments: {path: file, origin},
+        output: {content: [{type: 'text', text: raw}]} },
+      ], {exactCalls: 1, matchingCalls: 1, markerMatched: true,
+        origins: {ui: Number(origin === 'ui'), llm: Number(origin === 'llm'), unattributed: Number(!origin)}});
+      const evidence = summarizeHostedReadEvidence([receipt], selected);
+      assert.equal(hostedReadGate(evidence, selected, {requireSingle: false}), true);
+      assert.equal(hostedReadGate(evidence, selected), origin !== 'ui');
+      assert.equal(evidence[0].diagnostic, diagnostic);
+      assert.equal(evidence[0].singleRead, origin === 'ui' ? 'failed' : 'verified');
+      if (origin === 'ui') {
+        assert.equal(hostedReadGate([{...evidence[0], singleRead: 'verified'}], selected), false);
+      }
+    }
+  }
+});
+
 test('hosted evidence separates working transport from repeated reads and untested surfaces', () => {
   const regular = {surface: 'chatgpt', exactCalls: 3, otherReadCalls: 0, matchingCalls: 3, markerMatched: false};
   const dot = {surface: 'dot', exactCalls: 0, otherReadCalls: 0, matchingCalls: 0, markerMatched: false};
@@ -228,7 +253,8 @@ test('hosted evidence separates working transport from repeated reads and untest
   assert.equal(summarizeHostedReadEvidence([dot], new Set(['dot']))[0].readPath, 'not-observed');
   assert.equal(summarizeHostedReadEvidence([{...dot, otherReadCalls: 1}], new Set())[0].readPath, 'unexpected-traffic');
   assert.equal(summarizeHostedReadEvidence([{...dot, exactCalls: 1}], new Set(['dot']))[0].readPath, 'unverified');
-  assert.equal(summarizeHostedReadEvidence([{...regular, exactCalls: 1, matchingCalls: 1, markerMatched: true}],
+  assert.equal(summarizeHostedReadEvidence([{...regular, exactCalls: 1, matchingCalls: 1, markerMatched: true,
+    origins: {ui: 0, llm: 0, unattributed: 1}}],
     new Set(['chatgpt']))[0].singleRead, 'verified');
   const [unobserved, error, mismatch, duplicate, alternate] = summarizeHostedReadEvidence([
     dot, {...dot, exactCalls: 1, providerErrors: 1}, {...dot, exactCalls: 1}, regular,
@@ -240,18 +266,23 @@ test('hosted evidence separates working transport from repeated reads and untest
 });
 
 test('hosted release gate cannot pass missing, repeated, or out-of-scope reads', () => {
-  const one = surface => ({surface, exactCalls: 1, matchingCalls: 1, otherReadCalls: 0, markerMatched: true});
+  const one = surface => ({surface, exactCalls: 1, matchingCalls: 1, otherReadCalls: 0, markerMatched: true,
+    origins: {ui: 0, llm: 1, unattributed: 0}});
   const selected = new Set(['chatgpt', 'dot']);
   const summarize = values => summarizeHostedReadEvidence(values, selected);
   assert.equal(hostedReadGate(summarize([one('chatgpt'), one('dot')]), selected), true);
   assert.equal(hostedReadGate(summarize([one('chatgpt')]), selected), false);
   assert.equal(hostedReadGate(summarize([one('chatgpt'), one('dot'), one('dot')]), selected), false);
-  const repeated = {...one('chatgpt'), exactCalls: 3, matchingCalls: 3, markerMatched: false};
+  const repeated = {...one('chatgpt'), exactCalls: 3, matchingCalls: 3, markerMatched: false,
+    origins: {ui: 1, llm: 0, unattributed: 2}};
   const receipts = summarize([repeated, one('dot')]);
   assert.equal(hostedReadGate(receipts, selected), false);
   assert.equal(hostedReadGate(receipts, selected, {requireSingle: false}), true);
   assert.equal(hostedReadGate(summarize([one('chatgpt'), one('dot'), one('chatgpt-control')]), selected), false);
   const verified = summarize([one('chatgpt'), one('dot')]);
+  for (const origins of [undefined, {}, {ui: 0, llm: 1, unattributed: 1}, {ui: 0, llm: '1', unattributed: 0}]) {
+    assert.equal(hostedReadGate([{...verified[0], origins}, verified[1]], selected), false);
+  }
   for (const inconsistent of [{exactCalls: 0}, {matchingCalls: 0}, {exactCalls: 2}, {matchingCalls: 2}, {markerMatched: false}]) {
     assert.equal(hostedReadGate([{...verified[0], ...inconsistent}, verified[1]], selected), false);
   }

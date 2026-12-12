@@ -199,6 +199,24 @@ export function verifyHostedReadHistory(runDir, surface, logFile, { openedAt, cl
   return result;
 }
 
+// The provider accepts a bare path. An absent origin is not an explicit UI
+// preview, and neither a missing nor a caller-supplied label proves identity.
+function singleReadDiagnostic(receipt) {
+  if (receipt.otherReadCalls > 0) return 'unexpected-read';
+  if (receipt.exactCalls > 1) return 'repeated-read';
+  if (receipt.providerErrors > 0) return 'provider-error';
+  if (receipt.matchingCalls !== 1 || receipt.markerMatched !== true) return 'marker-unconfirmed';
+  const { ui, llm, unattributed } = receipt.origins ?? {};
+  if (receipt.exactCalls !== 1 || ![ui, llm, unattributed].every(n => n === 0 || n === 1) ||
+      ui + llm + unattributed !== 1) return 'invalid-origin-counts';
+  if (ui) return 'ui-preview';
+  return llm ? 'llm-tagged' : 'origin-unconfirmed';
+}
+
+function singleNonPreview(diagnostic) {
+  return diagnostic === 'llm-tagged' || diagnostic === 'origin-unconfirmed';
+}
+
 export function summarizeHostedReadEvidence(receipts, selected) {
   return receipts.map(receipt => {
     const observed = receipt.exactCalls + receipt.otherReadCalls > 0;
@@ -207,11 +225,9 @@ export function summarizeHostedReadEvidence(receipts, selected) {
       return { ...receipt, readPath: status, singleRead: status, diagnostic: status };
     }
     if (!observed) return { ...receipt, readPath: 'not-observed', singleRead: 'not-observed', diagnostic: 'not-observed' };
-    const diagnostic = receipt.otherReadCalls > 0 ? 'unexpected-read' :
-      receipt.exactCalls > 1 ? 'repeated-read' : receipt.providerErrors > 0 ? 'provider-error' :
-      receipt.matchingCalls === 0 ? 'marker-unconfirmed' : 'verified';
+    const diagnostic = singleReadDiagnostic(receipt);
     return { ...receipt, readPath: receipt.matchingCalls > 0 ? 'verified' : 'unverified',
-      singleRead: receipt.markerMatched ? 'verified' : 'failed', diagnostic };
+      singleRead: singleNonPreview(diagnostic) ? 'verified' : 'failed', diagnostic };
   });
 }
 
@@ -226,8 +242,8 @@ export function hostedReadGate(evidence, selected, { requireSingle = true } = {}
     if (!selected.has(receipt.surface)) {
       if (receipt.readPath !== 'not-tested' || exactCalls !== 0 || otherReadCalls !== 0) return false;
     } else if (receipt.readPath !== 'verified' || otherReadCalls !== 0 || matchingCalls === 0 ||
-        (requireSingle && (exactCalls !== 1 || matchingCalls !== 1 || receipt.markerMatched !== true ||
-          receipt.singleRead !== 'verified'))) return false;
+        (requireSingle && (receipt.singleRead !== 'verified' ||
+          !singleNonPreview(singleReadDiagnostic(receipt))))) return false;
   }
   return selected.size > 0 && [...selected].every(surface => seen.has(surface));
 }
