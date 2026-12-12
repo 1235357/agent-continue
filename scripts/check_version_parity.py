@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -23,11 +24,30 @@ def read_text(rel_path: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def sha256_file(rel_path: str) -> str:
-    path = ROOT / rel_path
-    if not path.is_file():
-        raise FileNotFoundError(f"Missing expected file: {rel_path}")
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def check_flat_mcp(root: Path) -> list[str]:
+    """Reconstruct the one permitted import rewrite independently of the builder."""
+    name = "windows-full-mcp.mjs"
+    bootstrap = root / "native/bootstrap"
+    try:
+        source = (root / "native/desktop-commander" / name).read_bytes()
+        guard = (root / "bridge/mcp-security.mjs").read_bytes()
+        payload = (bootstrap / "payload" / name).read_bytes()
+        manifest = json.loads((bootstrap / "payload-manifest.json").read_bytes())
+    except (OSError, ValueError):
+        return ["Missing or unreadable MCP inputs; run prepareCompatibilityPayload before checking parity"]
+    specifier = b"../../bridge/mcp-security.mjs"
+    if not guard or source.count(specifier) != 1 or b"\n} from '" + specifier + b"';" not in source:
+        return ["Unexpected Windows MCP guard import or empty guard"]
+    expected = source.replace(specifier, b"data:text/javascript;base64," + base64.b64encode(guard))
+    if payload != expected:
+        return ["Flat MCP bytes differ from the current source and embedded guard"]
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(files, list) or not all(isinstance(row, dict) for row in files):
+        return ["Invalid MCP payload manifest"]
+    rows = [row for row in files if row.get("path") == name]
+    if rows != [{"path": name, "bytes": len(expected), "sha256": hashlib.sha256(expected).hexdigest()}]:
+        return ["Missing, duplicate or mismatched Windows MCP manifest entry"]
+    return []
 
 
 def check_parity(expected: str | None = None) -> list[str]:
@@ -125,14 +145,7 @@ def check_parity(expected: str | None = None) -> list[str]:
         if stale_hits:
             errors.append(f"{stale_path}: contains retired version references {stale_hits!r}")
 
-    src_mcp = "native/desktop-commander/windows-full-mcp.mjs"
-    payload_mcp = "native/bootstrap/payload/windows-full-mcp.mjs"
-    src_hash = sha256_file(src_mcp)
-    payload_hash = sha256_file(payload_mcp)
-    if src_hash != payload_hash:
-        errors.append(
-            f"MCP SHA-256 mismatch: {src_mcp} ({src_hash[:12]}) != {payload_mcp} ({payload_hash[:12]})"
-        )
+    errors.extend(check_flat_mcp(ROOT))
 
     _ = ver_re
     return errors
