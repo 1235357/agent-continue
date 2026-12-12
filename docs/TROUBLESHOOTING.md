@@ -6,6 +6,13 @@ Use the built-in **6-Layer Diagnostic Strip** and **Run Bounded Self-Test (`POST
 
 ---
 
+## Before retrying setup
+
+- **Copy failed**: nothing was confirmed on the clipboard. Do not paste the previous clipboard contents. Check browser permissions and retry. **Download requested** means the browser received the request, not that a file was saved or installed.
+- **Version unknown**: the running connector did not report its version. Do not substitute the extension version or the version listed in Releases. A startup registration is not proof of recovery after the next login.
+- **Bridge Status Unverified**: the local connector responded, but its authenticated status was unavailable (for example, HTTP 503). Keep the existing pairing and check again. A temporary failure does not mean the key is missing or pairing expired.
+- **Hosted call unverified** or **Client call unverified**: a ready transport is not a client receipt. Check the intended client and workspace separately. Do not treat local diagnostics, a different client, or a relay as proof of an OpenAI call.
+
 ## 1. 6-Layer Diagnostic & Repair Matrix
 
 | Layer | Symptom | Read-Only Diagnostic Command | Single-Layer Repair |

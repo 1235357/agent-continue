@@ -1267,6 +1267,7 @@ export function createStreamableHttpBridge(options = {}) {
         checks.publicDiscovery = {
           ok: allPublicOk,
           skipped: false,
+          targetDigest: crypto.createHash('sha256').update(targetPublicUrl).digest('hex'),
           latencyMs: Math.max(0, now() - t3),
           endpoints,
         };
