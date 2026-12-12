@@ -118,8 +118,118 @@ function fixture(t) {
     return JSON.parse(result.stdout);
   }
 
-  return {prepare, compare, challenges, history};
+  return {prepare, compare, challenges, history, invoke, assertRedacted};
 }
+
+function auditFixture(t, surface = 'chatgpt') {
+  const {prepare, invoke, assertRedacted} = fixture(t);
+  const run = prepare();
+  const closedAt = Date.now();
+  const openedAt = closedAt - 2000;
+  const file = path.join(run.dir, 'audit.jsonl');
+  const probe = run.probes[surface];
+  const other = run.probes[surface === 'chatgpt' ? 'dot' : 'chatgpt'];
+  const entry = {
+    at: new Date(openedAt + 500).toISOString(), tool: 'read_file',
+    principal: 'openai-tunnel-stdio:openai-official-tunnel',
+    summary: probe.file, outcome: 'ok', durationMs: 2,
+  };
+
+  function check(entries, status, {input = probe.raw, name = surface, start = openedAt, end = closedAt,
+    markerMatched = true, callsInWindow = 1, auditMatched = false} = {}) {
+    if (entries !== null) {
+      writeFileSync(file, typeof entries === 'string' ? entries :
+        entries.map(row => JSON.stringify(row)).join('\n') + '\n');
+    }
+    const result = invoke(['audit', run.dir, name, String(start), String(end)], input);
+    assertRedacted(result);
+    for (const value of [run.dir, JSON.stringify(run.dir).slice(1, -1), entry.principal, entry.at, 'private-audit-data']) {
+      assert.ok(!result.stdout.includes(value) && !result.stderr.includes(value), 'raw audit data leaked');
+    }
+    assert.equal(result.status, status);
+    if (status === 2) {
+      const error = JSON.parse(result.stderr || result.stdout);
+      assert.match(error.error, /^[a-z][a-z0-9_-]*$/i);
+      assert.deepEqual(error, {ok: false, error: error.error});
+      return;
+    }
+    assert.equal(result.stderr, '');
+    assert.deepEqual(JSON.parse(result.stdout), {
+      surface, correlated: status === 0, toolInvocationVerified: false,
+      markerMatched, callsInWindow, auditMatched,
+    });
+  }
+  return {check, entry, other, openedAt, closedAt};
+}
+
+for (const surface of surfaces) {
+  test('audit correlates one official read without claiming invocation proof: ' + surface, t => {
+    const {check, entry, openedAt, closedAt} = auditFixture(t, surface);
+    check([{...entry, at: new Date(openedAt - 1).toISOString()}, entry], 0, {auditMatched: true});
+    check([entry], 0, {start: closedAt - 120000, auditMatched: true});
+  });
+}
+
+test('a real local runtime read can correlate without proving a hosted invocation', async t => {
+  const {createWindowsFullMcpRuntime} = await import('../native/desktop-commander/windows-full-mcp.mjs');
+  const {prepare, invoke, assertRedacted} = fixture(t);
+  const {dir, probes} = prepare();
+  const runtime = createWindowsFullMcpRuntime({
+    env: {}, homedir: dir, enforceSecurity: true, fullAccess: false, workspaceRoots: [dir],
+    policyFilePath: path.join(dir, 'test-policy.json'), auditLogPath: path.join(dir, 'audit.jsonl'),
+  });
+  const start = Date.now() - 1;
+  const {result} = await runtime.handleJsonRpcMessage({
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: {name: 'read_file', arguments: {path: probes.chatgpt.file}},
+  });
+  assert.equal(result.isError, false);
+  const receipt = invoke(['audit', dir, 'chatgpt', String(start), String(Date.now())], result.content[0].text);
+  assertRedacted(receipt);
+  const fullPathFits = probes.chatgpt.file.length <= 120;
+  assert.equal(receipt.status, fullPathFits ? 0 : 1);
+  assert.deepEqual(JSON.parse(receipt.stdout), {
+    surface: 'chatgpt', correlated: fullPathFits, toolInvocationVerified: false,
+    markerMatched: true, callsInWindow: 1, auditMatched: fullPathFits,
+  });
+});
+
+test('audit checks the returned marker independently of the selected probe path', t => {
+  const {check, entry, other} = auditFixture(t);
+  check([entry], 1, {input: other.raw, markerMatched: false, auditMatched: true});
+  check([{...entry, summary: other.file}], 1);
+});
+
+test('audit rejects unsuccessful, foreign and UI reads even with the right marker', t => {
+  const {check, entry} = auditFixture(t);
+  for (const patch of [{outcome: 'blocked'}, {outcome: 'error'}, {principal: 'ui'}, {origin: 'ui'}]) {
+    check([{...entry, ...patch}], 1);
+  }
+});
+
+test('audit counts all calls in the window and rejects ambiguous or absent reads', t => {
+  const {check, entry, openedAt, closedAt} = auditFixture(t);
+  check([entry, entry], 1, {callsInWindow: 2});
+  check([entry, {...entry, tool: 'list_directory', summary: 'private-audit-data'}], 1, {callsInWindow: 2});
+  check([{...entry, at: new Date(openedAt - 1).toISOString()},
+    {...entry, at: new Date(closedAt).toISOString()}], 1, {end: closedAt - 1, callsInWindow: 0});
+});
+
+test('audit refuses invalid surfaces and reversed, empty or overlong windows', t => {
+  const {check, entry, openedAt, closedAt} = auditFixture(t);
+  check([entry], 2, {name: 'invalid'});
+  check([entry], 2, {start: closedAt, end: openedAt});
+  check([entry], 2, {start: closedAt});
+  check([entry], 2, {start: closedAt - 120001});
+});
+
+test('audit fails closed on missing, malformed or oversized local JSONL', t => {
+  const {check, entry} = auditFixture(t);
+  check(null, 2);
+  const valid = JSON.stringify(entry);
+  check(valid + '\n{private-audit-data\n', 2);
+  check(valid + ' '.repeat(stdinLimit) + '\n', 2);
+});
 
 test('prepare isolates the surface probes and does not reveal either challenge', t => {
   const {prepare} = fixture(t);

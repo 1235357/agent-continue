@@ -164,6 +164,33 @@ async function compare(runDir, surface) {
   return { ok: true, match: Boolean(candidate && digest(candidate) === expected), surface, toolInvocationVerified: false };
 }
 
+// The installed stdio audit has no tool output or authenticated client identity.
+// Correlate a disposable audit and independent result without feeding the history gate.
+function correlateAudit(runDir, surface, returnedText, openedAt, closedAt) {
+  requireValid(Number.isSafeInteger(openedAt) && Number.isSafeInteger(closedAt) &&
+    openedAt > 0 && openedAt < closedAt && closedAt <= Date.now() && closedAt - openedAt <= 120_000);
+  const { file, expected, assertCurrent } = probe(runDir, surface);
+  const log = decoder.decode(readRegular(path.join(runDir, 'audit.jsonl'), stdinLimit));
+  const calls = [];
+  for (const line of log.split('\n')) {
+    if (!line.trim()) continue;
+    const row = JSON.parse(line);
+    const at = Date.parse(row?.at);
+    requireValid(Number.isFinite(at) && new Date(at).toISOString() === row.at);
+    if (at >= openedAt && at <= closedAt) calls.push(row);
+  }
+  assertCurrent();
+  const [call] = calls;
+  const auditMatched = calls.length === 1 && call.tool === 'read_file' && call.outcome === 'ok' &&
+    call.principal === 'openai-tunnel-stdio:openai-official-tunnel' && call.summary === file &&
+    file.length <= 120 && Number.isSafeInteger(call.durationMs) && call.durationMs >= 0 &&
+    Object.keys(call).every(key => ['at', 'tool', 'outcome', 'principal', 'summary', 'durationMs'].includes(key));
+  const candidate = oneMarker(returnedText, surface);
+  const markerMatched = Boolean(candidate && digest(candidate) === expected);
+  return { surface, callsInWindow: calls.length, auditMatched, markerMatched,
+    correlated: auditMatched && markerMatched, toolInvocationVerified: false };
+}
+
 export function verifyHostedReadHistory(runDir, surface, logFile, { openedAt, closedAt }) {
   const { file, expected, assertCurrent } = probe(runDir, surface);
   const result = { surface, exactCalls: 0, otherReadCalls: 0, matchingCalls: 0, markerMatched: false,
@@ -523,6 +550,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     result = checked('PREPARE_FAILED', () => prepare(probeNames));
   } else if (args.length === 3 && args[0] === 'compare' && probeNames.includes(args[2])) {
     result = await compare(args[1], args[2]);
+  } else if (args.length === 5 && args[0] === 'audit' && surfaces.includes(args[2]) &&
+      args.slice(3).every(value => /^\d{1,16}$/.test(value))) {
+    const returnedText = await readStdin();
+    result = checked('INVALID_AUDIT', () => correlateAudit(args[1], args[2], returnedText, Number(args[3]), Number(args[4])));
   } else if (args.length === 6 && args[0] === 'history' && probeNames.includes(args[2]) &&
       args.slice(4).every(value => /^\d{1,16}$/.test(value))) {
     result = checked('INVALID_HISTORY', () => verifyHostedReadHistory(args[1], args[2], args[3],
@@ -531,7 +562,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     throw new CanaryError('INVALID_ARGUMENTS');
   }
   console.log(JSON.stringify(result));
-  if (result.match === false || result.markerMatched === false) process.exitCode = 1;
+  if (result.match === false || result.markerMatched === false || result.correlated === false) process.exitCode = 1;
 } catch (error) {
   console.error(JSON.stringify({ ok: false, error: error instanceof CanaryError ? error.message : 'INTERNAL_ERROR' }));
   process.exitCode = 2;

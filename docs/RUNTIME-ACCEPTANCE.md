@@ -4638,6 +4638,21 @@ an instruction to reinstall the Windows device.
    and success on just one surface are not end-to-end acceptance. Record each
    surface separately. Pause the test owner afterwards and verify status.
 
+For the Windows stdio runtime with summary-only audit records, use a dedicated
+test profile with its own audit sink. Before starting that test client, direct
+its process-scoped `AC_BRIDGE_AUDIT_LOG` to `<runDir>/audit.jsonl` from step 3.
+Do not redirect an installed production client, copy its logs, or expand access
+to a workspace to run this test. Record local Unix milliseconds just before and
+after the one tool call (at most 120 seconds). Pipe only the actual tool result to
+`node scripts/hosted-read-acceptance.mjs audit <runDir> <chatgpt|dot> <startMs> <endMs>`.
+Use a fresh probe per attempt. The isolated audit must be at most 64 KiB and
+contain exactly one call in that window, a successful official stdio read of
+the exact path. A truncated path, extra call or mismatching marker cannot pass.
+Exit codes: 0 correlated, 1 mismatch, 2 unavailable or malformed input.
+The client label selects a challenge; it is not evidence of who issued the call.
+This check cannot distinguish a preview, prove delivery to the model or replace
+the named client tool record. It never sets `toolInvocationVerified` to true.
+
 The current Windows hosted read fixture reports two **local** checks.
 `transport` accepts a matching provider result for the expected tool, even
 when repeated or caused by a preview. The default `single` gate also requires
