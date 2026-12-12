@@ -124,6 +124,37 @@ test('startup chip requires explicit readback, not valid profile or legacy setup
   assert.equal(hasVerifiedStartupRegistration({ ...status, ok: false }), false);
 });
 
+test('diagnostic refresh shares a flight and discards stale Bridge responses', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const calls = [], rendered = [];
+  const ctx = { diagFlight: null, activeBridgeOrigin: 'first', extToken: 'fixture', lastStatus: {ok:true},
+    hasHostPermission: async () => true, renderDiagLogs: data => rendered.push(data),
+    fetchBridge: () => new Promise(resolve => calls.push(resolve)) };
+  const { refresh, select } = runInNewContext(source.slice(source.indexOf('function selectBridgeOrigin('),
+    source.indexOf('function buildDiagSummaryMarkdown()')) + ';({refresh:fetchDiagLogs,select:selectBridgeOrigin})', ctx);
+  const first = refresh();
+  assert.equal(refresh(), first);
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 1);
+  ctx.lastLogsData = {ok:true, id:0};
+  select('second');
+  assert.equal(ctx.lastLogsData, null);
+  assert.equal(rendered.shift(), null);
+  const second = refresh();
+  await new Promise(setImmediate);
+  calls[0]({ok:true, data:{ok:true, id:1}});
+  assert.equal(await first, null);
+  assert.equal(refresh(), second);
+  calls[1]({ok:true, data:{ok:true, id:2}});
+  assert.equal((await second).id, 2);
+  assert.deepEqual(rendered, [{ok:true, id:2}]);
+  assert.equal(ctx.diagFlight, null);
+  const pending = refresh();
+  ctx.extToken = 'changed';
+  assert.equal(await pending, null);
+  assert.equal(calls.length, 2);
+});
+
 test('empty repair stops before dispatch when profile changes during refresh', async () => {
   const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
   const fn = source.slice(source.indexOf('async function runConfigure(')).split('\n  }')[0] + '\n  }';

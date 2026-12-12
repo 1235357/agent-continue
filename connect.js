@@ -810,6 +810,7 @@ function initConnectPage() {
   let statusRevision = 0;
   let pollingRefresh = false;
   let diagPollTimer = null;
+  let diagFlight = null;
   let pollTimer = null;
   let pairingInFlight = false;
   let busy = false;
@@ -1799,23 +1800,37 @@ function initConnectPage() {
     }));
   }
 
-  async function fetchDiagLogs() {
-    if (!extToken || !lastStatus?.ok || !(await hasHostPermission())) {
+  function selectBridgeOrigin(origin) {
+    if (activeBridgeOrigin === origin) return;
+    activeBridgeOrigin = origin;
+    diagFlight = null;
+    lastLogsData = null;
+    renderDiagLogs(null);
+  }
+
+  function fetchDiagLogs() {
+    if (!extToken || !lastStatus?.ok) {
+      diagFlight = null;
       renderDiagLogs(null);
-      return null;
+      return Promise.resolve(null);
     }
-    try {
-      const res = await fetchBridge('/ext/logs?limit=150', { token: extToken });
-      if (!lastStatus?.ok) return null;
-      if (res.ok && res.data?.ok) {
-        renderDiagLogs(res.data);
-        return res.data;
-      }
-      renderDiagLogs(null);
-    } catch {
-      renderDiagLogs(null);
-    }
-    return null;
+    if (diagFlight?.origin === activeBridgeOrigin && diagFlight.token === extToken) return diagFlight.promise;
+    const flight = { origin: activeBridgeOrigin, token: extToken };
+    diagFlight = flight;
+    const current = () => diagFlight === flight && flight.origin === activeBridgeOrigin &&
+      flight.token === extToken && lastStatus?.ok;
+    flight.promise = Promise.resolve().then(async () => {
+      if (!current() || !(await hasHostPermission()) || !current()) return null;
+      const res = await fetchBridge('/ext/logs?limit=150', { token: flight.token });
+      return res.ok && res.data?.ok ? res.data : null;
+    }).catch(() => null).then(data => {
+      if (!current()) return null;
+      renderDiagLogs(data);
+      return data;
+    }).finally(() => {
+      if (diagFlight === flight) diagFlight = null;
+    });
+    return flight.promise;
   }
 
   function buildDiagSummaryMarkdown() {
@@ -1985,7 +2000,7 @@ function initConnectPage() {
       }
       return recoveryLadder;
     }
-    activeBridgeOrigin = readyOrigin;
+    selectBridgeOrigin(readyOrigin);
     activeBridgePort = readyPort;
     let statusHttp = 0;
     let statusData = null;
@@ -2030,7 +2045,7 @@ function initConnectPage() {
       const discovery = await discoverBridgeOrigin(activeBridgePort ? { cachedPort: activeBridgePort } : {});
       if (revision !== statusRevision) return;
       if (discovery.ok && discovery.origin) {
-        activeBridgeOrigin = discovery.origin;
+        selectBridgeOrigin(discovery.origin);
         activeBridgePort = discovery.port;
       }
       const helloRes = discovery.ok && discovery.data
@@ -2824,7 +2839,7 @@ function initConnectPage() {
       void fetchDiagLogs();
       if (!diagPollTimer) {
         diagPollTimer = setInterval(() => {
-          if ($('diagDrawer')?.open) void fetchDiagLogs();
+          if (!document.hidden && $('diagDrawer')?.open) void fetchDiagLogs();
         }, 5000);
       }
     } else if (diagPollTimer) {
@@ -2851,6 +2866,7 @@ function initConnectPage() {
   });
   $('exportDiagLogsBtn')?.addEventListener('click', () => { void exportDiagLogs(); });
   window.addEventListener('pagehide', () => {
+    diagFlight = null;
     stopPolling();
     if (diagPollTimer) {
       clearInterval(diagPollTimer);
