@@ -68,7 +68,8 @@ test('installed Bridge cold starts twice with the selected identity and isolated
   }
 });
 
-test('installed launchers agree and selected MCP answers an isolated handshake',
+for (const restricted of [false,true]) test('installed launcher delivery and restart: ' +
+  (restricted ? 'managed workspace' : 'legacy isolated policy'),
   {skip:!expected || process.platform !== 'win32', timeout:12000}, async t => {
   assert.match(expected, /^\d+\.\d+\.\d+-[a-f0-9]{12}$/);
   const root = path.join(process.env.LOCALAPPDATA, 'AgentContinueBridge');
@@ -82,6 +83,15 @@ test('installed launchers agree and selected MCP answers an isolated handshake',
   verifyPair();
   const {runDir:dir, probes} = prepareHostedRead();
   t.after(() => fs.promises.rm(dir, {recursive:true, force:true, maxRetries:5}));
+  let policy = path.join(dir,'policy.json');
+  if (restricted) {
+    const control = fs.mkdtempSync(path.join(os.tmpdir(),'ac-control-'));
+    t.after(() => fs.promises.rm(control,{recursive:true,force:true,maxRetries:5}));
+    policy = path.join(control,'bridge-policy.json');
+    fs.writeFileSync(path.join(control,'bridge-config.json'), JSON.stringify({
+      fullAccess:false, workspaceRoots:[dir],
+    }), {flag:'wx'});
+  }
   async function startClient() {
     verifyPair();
     const id = randomBytes(16).toString('hex');
@@ -90,7 +100,7 @@ test('installed launchers agree and selected MCP answers an isolated handshake',
       env:{SystemRoot:process.env.SystemRoot, PATH:process.env.PATH,
         HOME:dir, USERPROFILE:dir, TEMP:dir, TMP:dir, LOCALAPPDATA:dir, APPDATA:dir,
         AC_BRIDGE_INSTALL_DIR:root, AC_STDIO_OBSERVATION_ID:id,
-        AC_BRIDGE_POLICY_FILE:path.join(dir,'policy.json'),
+        AC_BRIDGE_POLICY_FILE:policy,
         AC_BRIDGE_AUDIT_LOG:path.join(dir,'audit.jsonl')}
     });
     const closed = once(child,'close');
@@ -114,7 +124,8 @@ test('installed launchers agree and selected MCP answers an isolated handshake',
     assert.equal(init.serverInfo.version,expected.split('-')[0]);
     await rpc('notifications/initialized',{});
     const {tools} = await rpc('tools/list',{},2);
-    assert.ok(tools.some(tool => tool.name === 'windows_status'));
+    if (restricted) assert.deepEqual(tools.map(tool => tool.name).sort(), ['read_file','write_file']);
+    else assert.ok(tools.some(tool => tool.name === 'windows_status'));
     t.diagnostic('MCP version '+init.serverInfo.version+'; tools '+tools.length);
     return {rpc, async close() {
       assert.equal(await observeStdioActivity(id,process.pid),'idle');
