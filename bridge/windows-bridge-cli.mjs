@@ -169,6 +169,20 @@ export function resolveStartupScope(opts, saved) {
   return { fullAccess, workspaceRoots };
 }
 
+// Compare the reported configuration, not filesystem reachability or tool authorization.
+export function workspaceSnapshot(security, expected = []) {
+  const roots = security?.workspaceRoots;
+  const valid = Array.isArray(roots) && roots.every(root =>
+    typeof root === 'string' && path.isAbsolute(root) && !root.includes('\0'));
+  const mode = security?.fullAccess === true ? 'full-access' :
+    security?.fullAccess === false && valid && roots.length ? 'restricted' : 'unconfirmed';
+  const actual = mode === 'restricted' ? new Set(roots.map(root => path.resolve(root))) : null;
+  const wanted = new Set(expected.map(root => path.resolve(root)));
+  return { mode, rootCount: valid ? roots.length : null,
+    matchesRequested: wanted.size === 0 ? null : actual !== null && actual.size === wanted.size &&
+      [...wanted].every(root => actual.has(root)) };
+}
+
 async function localControlRequest(dataDir, port, method, apiPath, bodyObj = null) {
   const tokenFile = path.join(dataDir, 'local-control-token.txt');
   const token = fs.readFileSync(tokenFile, 'utf8').trim();
@@ -359,10 +373,17 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
 
   if (opts.command === 'status') {
     const { status, profileHold } = await inspectSetupStatus(await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status'));
+    const workspace = workspaceSnapshot(status.security, opts.workspaceRoots);
+    const mismatch = workspace.matchesRequested === false || (!opts.fullAccess && workspace.mode !== 'restricted');
+    const next = setupDecision(status, profileHold);
+    if (mismatch) process.exitCode = 1;
     console.log(JSON.stringify({
-      ok: true,
+      ok: !mismatch,
+      workspace,
       profileHold,
-      nextStep: setupDecision(status, profileHold),
+      nextStep: mismatch && next.code === 'verify-client-read'
+        ? { code:'review-workspace', guidance:'Confirm the requested workspace scope before testing client access.' }
+        : next,
       profileAgreement: profileHold === 'profile_changed' ? observeProfileAgreement(status.tunnelHealth.profile) : null,
       managedCommandMatches: profileHold === 'profile_changed'
         ? observeManagedCommand(status.tunnelHealth.profile, opts.dataDir) : null,

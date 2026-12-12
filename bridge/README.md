@@ -89,6 +89,20 @@ Note on **Cloudflare Workers Relay & Zero-Quota Failover** (`cloudflare-worker` 
 
 ## Built-In Security Guardrails
 
+From the repository root, check the running Bridge before a scoped client test:
+
+```powershell
+node bridge/windows-bridge-cli.mjs status --workspace "C:\Projects\Example"
+```
+
+Repeat `--workspace` for every expected root. This is read-only. Require exit code
+zero **and** `workspace.matchesRequested === true`; older CLIs may ignore this
+check. Full access, missing scope evidence, or extra roots do not match. The
+comparison uses resolved path strings, including case, not filesystem aliases.
+Without requested roots, `status --workspace-only` checks for restricted mode
+only. Neither check proves effective tool isolation, tunnel readiness or client
+authorization. Check `nextStep` separately before making a read-only call.
+
 - **OAuth 2.1 + PKCE (`S256`)** with RFC 9728 / 8414 / 7591 discovery, RFC 9207 `iss`, `client_secret_basic` support, null-prototype token maps (`Object.hasOwn`), 10-attempt PIN brute-force lockout (`429`), and Operator PIN consent gate.
 - **Strict Loopback Control Plane**: `/ui`, `/api/*`, and `/ext/*` reject any request carrying proxy headers (`Cf-Connecting-Ip`, `Cf-Ray`, `X-Forwarded-For`, `X-Forwarded-Host`, `Tailscale-User-Login`, `X-Agent-Continue-Relay`, etc.) or non-loopback `Host` with `403`. `/ext/reveal-secrets` requires paired extension origin/token, returns `Cache-Control: no-store`, and writes an audit record.
 - **Physical Kill Switch & Fail-Closed Revoke**: 1-click **Pause Remote Access** blocks all remote `tools/call` invocations; **Revoke All** revokes extension + OAuth tokens, rotates static Bearer, stops the public HTTPS endpoint, and deletes both `cloudflared-token.txt` and `worker-relay-secret.txt`.

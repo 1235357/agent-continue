@@ -1,4 +1,16 @@
-import { withLegacyRelease, parseBridgeCliArgs, resolveStartupScope } from '../bridge/windows-bridge-cli.mjs';
+import { withLegacyRelease, parseBridgeCliArgs, resolveStartupScope, workspaceSnapshot } from '../bridge/windows-bridge-cli.mjs';
+test('status requires exact restricted workspace sets and never prints their names', () => {
+  const root = process.cwd();
+  const scoped = { fullAccess:false, workspaceRoots:[root] };
+  assert.deepEqual(workspaceSnapshot(scoped, [root]), {mode:'restricted', rootCount:1, matchesRequested:true});
+  assert.equal(workspaceSnapshot(scoped).matchesRequested, null);
+  for (const state of [null, {...scoped,fullAccess:true}, {...scoped,workspaceRoots:[]},
+    {...scoped,workspaceRoots:[root, root + '/private-fixture']}, {...scoped,workspaceRoots:['relative']}]) {
+    const result = workspaceSnapshot(state, [root]);
+    assert.equal(result.matchesRequested, false);
+    assert.equal(JSON.stringify(result).includes('private-fixture'), false);
+  }
+});
 test('restart retains restricted roots unless access mode is explicitly changed', () => {
   const saved = { fullAccess:false, workspaceRoots:[process.cwd()] };
   const scope = (...args) => resolveStartupScope(parseBridgeCliArgs(args), saved);
