@@ -363,10 +363,15 @@ export function prepareHostedAppendProbe(state, { requireReadback = false } = {}
     const matchingWriteCalls = matching.length;
     let readEvidence;
     if (requireReadback) {
-      const reads = entries.filter(entry => entry.toolName === 'read_file' &&
-        touchesProbe(entry.arguments?.path, file));
+      const reads = entries.filter(entry => entry.toolName === 'read_file'
+        ? touchesProbe(entry.arguments?.path, file)
+        : entry.toolName === 'read_multiple_files' && Array.isArray(entry.arguments?.paths) &&
+          entry.arguments.paths.some(name => touchesProbe(name, file)));
       const matchingReads = reads.filter(entry => {
-        if (path.normalize(entry.arguments.path) !== file || matching.length !== 1 || entries.indexOf(entry) <= entries.indexOf(matching[0]) ||
+        if (entry.toolName !== 'read_file' || entry.arguments.origin === 'ui' ||
+            path.normalize(entry.arguments.path) !== file || matching.length !== 1 ||
+            entries.indexOf(entry) <= entries.indexOf(matching[0]) ||
+            Date.parse(entry.timestamp) < Date.parse(matching[0].timestamp) ||
             entry.arguments.isUrl === true || entry.output?.isError === true || !Array.isArray(entry.output?.content)) return false;
         const output = entry.output.content.filter(block => block?.type === 'text' && typeof block.text === 'string')
           .map(block => block.text).join('\n');

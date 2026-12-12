@@ -522,7 +522,14 @@ test('guarded append also requires an ordered provider read and independently ob
     output: {content: [{type: 'text', text: 'ok'}]}};
   const read = {timestamp: new Date(1600).toISOString(), toolName: 'read_file', arguments: readRequest,
     output: {content: [{type: 'text', text: 'header\n' + expected}]}};
-  for (const events of [[write], [read, write], [write, read, read], [write, {...read, output: write.output}]]) {
+  const batch = {...read, toolName: 'read_multiple_files', arguments: {paths: [request.path]}};
+  record(write, batch, read);
+  const duplicate = verify(window, {browserDigest});
+  assert.equal(duplicate.readCalls, 2);
+  assert.equal(duplicate.verified, false);
+  for (const events of [[write], [read, write], [write, read, read], [write, {...read, output: write.output}],
+    [write, batch], [write, {...read, timestamp: new Date(1400).toISOString()}],
+    [write, {...read, arguments: {...readRequest, origin: 'ui'}}]]) {
     record(...events);
     assert.equal(verify(window, {browserDigest}).verified, false);
   }
