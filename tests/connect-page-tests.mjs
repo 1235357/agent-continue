@@ -179,6 +179,30 @@ test('extension diagnostics separate native permission from Bridge health withou
   }
 });
 
+test('loopback revocation invalidates pending reads immediately and regrant wins a late snapshot', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const start = source.indexOf('let permissionRevision =');
+  const reads = [], states = [];
+  const ctx = { statusRevision: 5, diagFlight: {}, hostPermissionMissing: false,
+    renderState() { states.push(ctx.hostPermissionMissing); },
+    hasHostPermission: () => new Promise(resolve => reads.push(resolve)) };
+  const sync = runInNewContext(source.slice(start, source.indexOf("if (typeof chrome !== 'undefined')", start))
+    + ';syncHostPermission', ctx);
+  await sync({ origins: ['https://claude.ai/*'] }, true);
+  assert.equal(ctx.statusRevision, 5);
+  assert.equal(reads.length, 0);
+  const revoke = sync({ origins: ['http://127.0.0.1:39140/*'] }, true);
+  assert.equal(ctx.statusRevision, 6);
+  assert.equal(ctx.diagFlight, null);
+  assert.deepEqual(states, [true]);
+  const grant = sync({ origins: ['http://127.0.0.1/*'] }, false);
+  reads[1](true);
+  await grant;
+  reads[0](false);
+  await revoke;
+  assert.deepEqual(states, [true, false]);
+});
+
 test('identity hint does not suggest pairing without a reachable Bridge', () => {
   const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
   const start = source.indexOf('const identityHint =');

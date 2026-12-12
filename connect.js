@@ -1185,7 +1185,7 @@ function initConnectPage() {
 
   let hostPermissionMissing = false;
   function renderState({ hello = null, unreachable = false, permissionMissing = hostPermissionMissing } = {}) {
-    if (unreachable) {
+    if (unreachable || permissionMissing) {
       lastHello = null;
     } else if (hello !== null) {
       lastHello = hello;
@@ -2947,13 +2947,33 @@ function initConnectPage() {
   $('openChatGptBtn').href = CHATGPT_CONNECTORS_URL;
   $('copyDotPromptBtn').addEventListener('click', () => { void copyDotHandoffPrompt(); });
 
+  let permissionRevision = 0;
+  async function syncHostPermission(change, removed) {
+    if (!change?.origins?.some(origin => typeof origin === 'string' &&
+      /^(?:http|\*):\/\/127\.0\.0\.1(?::[0-9]+)?\/|^<all_urls>$/.test(origin))) return;
+    const permissionRead = ++permissionRevision;
+    // Invalidate in-flight reads before waiting for the browser's permission snapshot.
+    if (removed) {
+      ++statusRevision;
+      diagFlight = null;
+      hostPermissionMissing = true;
+      renderState();
+    }
+    const revision = statusRevision;
+    const permitted = await hasHostPermission();
+    if (permissionRead !== permissionRevision || revision !== statusRevision || hostPermissionMissing === !permitted) return;
+    hostPermissionMissing = !permitted;
+    renderState();
+  }
+
   if (typeof chrome !== 'undefined') {
-    const refreshPermissions = () => {
+    const refreshPermissions = (change, removed) => {
+      void syncHostPermission(change, removed);
       refreshVisibleExtensionLine();
       void refreshOptionalSitePermissions();
     };
-    chrome.permissions?.onAdded?.addListener?.(refreshPermissions);
-    chrome.permissions?.onRemoved?.addListener?.(refreshPermissions);
+    chrome.permissions?.onAdded?.addListener?.(change => refreshPermissions(change, false));
+    chrome.permissions?.onRemoved?.addListener?.(change => refreshPermissions(change, true));
     chrome.storage?.onChanged?.addListener?.((changes, area) => {
       if (area !== 'local') return;
       if (Object.hasOwn(changes, 'uiTheme')) {
