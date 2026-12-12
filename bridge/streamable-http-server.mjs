@@ -2738,12 +2738,23 @@ export function createStreamableHttpBridge(options = {}) {
       return [false, zh ? '等待客户端初始化' : 'Awaiting initialization'];
     }
 
+    function tunnelConflict(status) {
+      const profile = status.officialProfile;
+      const health = status.tunnelHealth;
+      if (health?.ambiguous || (health?.profile && health.profile !== profile?.alias)) return true;
+      const profiles = status.fleet?.profiles;
+      if (!Array.isArray(profiles)) return false;
+      const primary = profiles.filter(p => p && (p.isPrimary || p.alias === profile?.alias));
+      return primary.length !== 1 || primary[0].alias !== profile?.alias ||
+        primary[0].tunnelId !== profile?.tunnelId;
+    }
+
     function pluginCheckLabel(status, zh) {
       const profile = status.officialProfile;
       const health = status.tunnelHealth;
       if (status.tunnelMode !== 'openai' || status.security?.paused !== false ||
           !profile?.valid || !health?.ready || health.paused ||
-          (health.profile && health.profile !== profile.alias) ||
+          tunnelConflict(status) ||
           !['not_observed', 'unknown'].includes(health.mcpState)) return '';
       const id = profile.tunnelId;
       if (typeof id !== 'string' || !/^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$/.test(id)) return '';
@@ -2778,6 +2789,10 @@ export function createStreamableHttpBridge(options = {}) {
       } else if (!anyReady) {
         pill.className = 'pill warn';
         pillText.textContent = t('degradedPill');
+        pauseBtn.textContent = t('pauseBtn');
+      } else if (status.tunnelMode === 'openai' && tunnelConflict(status)) {
+        pill.className = 'pill warn';
+        pillText.textContent = lang === 'zh' ? '请核对隧道配置' : 'Check tunnel configuration';
         pauseBtn.textContent = t('pauseBtn');
       } else if (status.tunnelMode === 'openai') {
         const [discovered, label] = discoveryPill(status.tunnelHealth, lang === 'zh');
