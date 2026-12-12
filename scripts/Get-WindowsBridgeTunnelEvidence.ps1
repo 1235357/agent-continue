@@ -86,9 +86,34 @@ function Test-TunnelListenerOwner($Endpoint, $Original) {
   return (Get-TunnelListenerOwner $Endpoint.Address $Endpoint.Uri.Port $listeners) -eq $Endpoint.ProcessId
 }
 
-function Get-DefaultInstallLabel([string]$RuntimeVersion, [string]$Root) {
-  $current = Get-ReleaseLabel $RuntimeVersion $Root
-  $previous = Get-ReleaseLabel $RuntimeVersion $Root -Previous
+function Get-LaunchReceiptId($Root, $ProcessInfo, $Port) {
+  if (!$ProcessInfo.CreationDate) { return }
+  try {
+    $dir = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+    if (!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $file = Get-Item -LiteralPath (Join-Path $Root 'bridge-port.json') -Force -ErrorAction Stop
+    if ($file -isnot [IO.FileInfo] -or $file.Length -gt 16384 -or
+        ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    $row = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file.FullName)) -ErrorAction Stop
+    if ($row -isnot [pscustomobject] -or ($row.pid -isnot [long] -and $row.pid -isnot [int]) -or
+        ($row.port -isnot [long] -and $row.port -isnot [int]) -or
+        $row.pid -ne $ProcessInfo.ProcessId -or $row.port -ne $Port -or
+        $row.releaseId -isnot [string] -or $row.releaseId -cnotmatch '\A\d{1,6}\.\d{1,6}\.\d{1,6}-[a-f0-9]{12}\z') { return }
+    $age = ([datetimeoffset]$row.updatedAt - [datetimeoffset]$ProcessInfo.CreationDate).TotalSeconds
+    if ($age -ge 0 -and $age -le 120) { return $row.releaseId }
+  } catch { return }
+}
+
+function Get-DefaultInstallLabel([string]$RuntimeVersion, [string]$Root, $ProcessInfo, $Port) {
+  $id = Get-LaunchReceiptId $Root $ProcessInfo $Port
+  $current = Get-ReleaseLabel $RuntimeVersion $Root -LaunchId $id
+  $previous = Get-ReleaseLabel $RuntimeVersion $Root -Previous -LaunchId $id
+  $current.LaunchReceiptLocation = if ($current.IdMatch -and $previous.IdMatch) { 'Both' }
+    elseif ($current.IdMatch) { 'Current' }
+    elseif ($previous.IdMatch) { 'Previous' }
+    elseif ($null -ne $current.IdMatch -and $null -ne $previous.IdMatch) { 'Neither' }
+    else { 'NotObserved' }
+  $current.Remove('IdMatch')
   $current.PreviousPointerVersion = $previous.PointerVersion
   $current.PreviousComparison = $previous.Comparison
   # Version labels alone cannot establish build identity or safe restart.
@@ -102,9 +127,9 @@ function Get-DefaultInstallLabel([string]$RuntimeVersion, [string]$Root) {
   return $current
 }
 
-function Get-ReleaseLabel([string]$RuntimeVersion, [string]$Root, [switch]$Previous) {
+function Get-ReleaseLabel([string]$RuntimeVersion, [string]$Root, [switch]$Previous, [string]$LaunchId) {
   # A pointer is metadata, not proof of which code owns the listening socket.
-  $label = [ordered]@{ PointerVersion = $null; Comparison = 'NotObserved' }
+  $label = [ordered]@{ PointerVersion = $null; Comparison = 'NotObserved'; IdMatch = $null }
   try {
     $dir = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
     if (!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $label }
@@ -116,6 +141,10 @@ function Get-ReleaseLabel([string]$RuntimeVersion, [string]$Root, [switch]$Previ
     if ($pointer.schemaVersion -ne 1 -or $pointer.capability -cne 'immutable-release-v1' -or
         $pointer.version -isnot [string] -or $pointer.version -cnotmatch '\A[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\z') { return $label }
     $label.PointerVersion = $pointer.version
+    if ($LaunchId -and $pointer.releaseId -is [string] -and
+        $pointer.releaseId -cmatch ('\A' + [regex]::Escape($pointer.version) + '-[a-f0-9]{12}\z')) {
+      $label.IdMatch = $LaunchId -ceq $pointer.releaseId
+    }
     if ($RuntimeVersion) {
       $label.Comparison = if ($RuntimeVersion -ceq $pointer.version) { 'LabelsMatch' } else { 'LabelsDiffer' }
     }
@@ -123,7 +152,7 @@ function Get-ReleaseLabel([string]$RuntimeVersion, [string]$Root, [switch]$Previ
   return $label
 }
 
-function Get-WindowsBridgeTunnelEvidence([int]$Port) {
+function Get-WindowsBridgeTunnelEvidence([int]$Port, [switch]$CompareInstall) {
   $result = [ordered]@{
     ObservedAt = [DateTimeOffset]::UtcNow.ToString('o')
     Bridge = [ordered]@{ Port = $Port; Ready = $false; Mode = $null; Version = $null }
@@ -165,6 +194,9 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port) {
     if ($bridge.tunnelMode -in @('local', 'openai', 'tailscale', 'cloudflare')) { $result.Bridge.Mode = $bridge.tunnelMode }
     if ($bridge.version -is [string] -and $bridge.version -match '\A[0-9]+\.[0-9]+\.[0-9]+\z') {
       $result.Bridge.Version = $bridge.version
+    }
+    if ($CompareInstall) {
+      $result.DefaultInstall = Get-DefaultInstallLabel $result.Bridge.Version (Join-Path $env:LOCALAPPDATA 'AgentContinueBridge') $bridgeProc $Port
     }
     if ($result.Bridge.Mode -ne 'openai' -or $result.Bridge.Paused) { return [pscustomobject]$result }
 
@@ -214,8 +246,8 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port) {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-  $report = Get-WindowsBridgeTunnelEvidence -Port $BridgePort
-  if ($CompareDefaultInstall) {
+  $report = Get-WindowsBridgeTunnelEvidence -Port $BridgePort -CompareInstall:$CompareDefaultInstall
+  if ($CompareDefaultInstall -and !$report.DefaultInstall) {
     $label = Get-DefaultInstallLabel $report.Bridge.Version (Join-Path $env:LOCALAPPDATA 'AgentContinueBridge')
     $report | Add-Member -NotePropertyName DefaultInstall -NotePropertyValue $label
   }

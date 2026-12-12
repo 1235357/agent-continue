@@ -170,7 +170,19 @@ try {
     Assert-Fixture ((Get-DefaultInstallLabel '5.7.0' $root).PreviousComparison -eq 'NotObserved') 'missing previous'
     [IO.File]::WriteAllText($previousFile, '{"schemaVersion":1,"capability":"immutable-release-v1","version":"5.5.0"}')
     $labels = Get-DefaultInstallLabel '5.7.0' $root
-    Assert-Fixture ($labels.RuntimeLabelLocation -eq 'Neither') 'rollback would not restore runtime label'
+    Assert-Fixture ($labels.RuntimeLabelLocation -eq 'Neither') 'runtime text differs from both package labels'
+    $receipt = Join-Path $root 'bridge-port.json'
+    $proc = [pscustomobject]@{ProcessId=123; CreationDate=[datetime]'2026-12-11T00:00:00Z'}
+    [IO.File]::WriteAllText($receipt, '{"pid":123,"port":39140,"releaseId":"5.5.0-123456789abc","updatedAt":"2026-12-11T00:00:03Z"}')
+    [IO.File]::WriteAllText($previousFile, '{"schemaVersion":1,"capability":"immutable-release-v1","version":"5.5.0","releaseId":"5.5.0-123456789abc"}')
+    $match = Get-DefaultInstallLabel '5.7.0' $root $proc 39140
+    Assert-Fixture ($match.LaunchReceiptLocation -eq 'Previous' -and $match.RuntimeLabelLocation -eq 'Neither') 'launch id independent of server label'
+    Assert-Fixture (-not (Get-LaunchReceiptId $root $proc 39141)) 'wrong port'
+    $proc.ProcessId = 124
+    Assert-Fixture (-not (Get-LaunchReceiptId $root $proc 39140)) 'wrong pid'
+    $proc.ProcessId = 123
+    $proc.CreationDate = $proc.CreationDate.AddMinutes(1)
+    Assert-Fixture (-not (Get-LaunchReceiptId $root $proc 39140)) 'reused pid'
     Assert-Fixture ((Get-DefaultInstallLabel '5.6.0' $root).RuntimeLabelLocation -eq 'Current') 'selected runtime label'
     Assert-Fixture ((Get-DefaultInstallLabel '5.5.0' $root).RuntimeLabelLocation -eq 'Previous') 'previous runtime label'
     Assert-Fixture ((Get-DefaultInstallLabel '' $root).RuntimeLabelLocation -eq 'NotObserved') 'unknown runtime is not drift'
@@ -182,6 +194,7 @@ try {
     Assert-Fixture ((Get-DefaultInstallLabel '5.5.0' $root).PreviousComparison -eq 'LabelsMatch') 'previous independent of invalid current'
 } finally {
     [IO.File]::Delete($previousFile)
+    [IO.File]::Delete((Join-Path $root 'bridge-port.json'))
     [IO.File]::Delete($file)
     [IO.Directory]::Delete($root)
 }
