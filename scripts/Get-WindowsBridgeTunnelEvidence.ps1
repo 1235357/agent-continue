@@ -40,6 +40,16 @@ function Select-TunnelEvidenceEndpoint {
   return $null
 }
 
+function Get-ControlPlaneReadiness($Http, $Control) {
+  if ($Control.PollOverdue -eq $true -or ($null -ne $Http -and $Http -ne 200) -or
+      $Control.State -cin @('paused','disabled','failed','backoff') -or
+      $Control.Status -cin @('degraded','disabled')) { return $false }
+  if ($Http -eq 200 -and $Control.ComponentVerified -eq $true -and
+      $Control.Status -ceq 'ok' -and $Control.State -ceq 'polling' -and
+      $Control.PollOverdue -is [bool]) { return $true }
+  return $null
+}
+
 function ConvertTo-TunnelComponentEvidence($Http, [string]$Body, [string]$Component) {
   $out = [ordered]@{ Http = $Http }
   if ($Http -ne 200 -or $Body.Length -gt 65536 -or -not $Body.TrimStart().StartsWith('{')) {
@@ -254,7 +264,8 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port, [switch]$CompareInstall) {
       return [pscustomobject]$result
     }
     $result.Tunnel.Attribution = 'BridgeChildVerified'
-    $result.Tunnel.Ready = if ($null -ne $ready.Http) { $ready.Http -eq 200 } else { $null }
+    $result.Tunnel.ReadyHttp = $ready.Http
+    $result.Tunnel.Ready = Get-ControlPlaneReadiness $ready.Http $result.Tunnel.ControlPlane
     return [pscustomobject]$result
   } finally { $client.Dispose() }
 }

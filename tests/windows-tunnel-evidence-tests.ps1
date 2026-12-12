@@ -210,6 +210,15 @@ try {
     [IO.Directory]::Delete($root)
 }
 
+$plane = [pscustomobject]@{ComponentVerified=$true;Status='ok';State='polling';PollOverdue=$true}
+Assert-Fixture ($false -eq (Get-ControlPlaneReadiness 200 $plane)) 'overdue poll overrides HTTP success'
+$plane.PollOverdue = $null
+Assert-Fixture ($null -eq (Get-ControlPlaneReadiness 200 $plane)) 'missing timing is unknown'
+$plane.PollOverdue = $false
+Assert-Fixture ($true -eq (Get-ControlPlaneReadiness 200 $plane)) 'fresh poll and ready endpoint'
+Assert-Fixture ($false -eq (Get-ControlPlaneReadiness 503 $plane)) 'unready HTTP overrides fresh poll'
+Assert-Fixture ($null -eq (Get-ControlPlaneReadiness $null $plane)) 'no HTTP observation'
+
 if ($fixtureFailures.Count -gt 0) {
     throw ("Tunnel evidence fixture failures ({0}):{1}{2}" -f $fixtureFailures.Count,
         [Environment]::NewLine, ($fixtureFailures -join [Environment]::NewLine))

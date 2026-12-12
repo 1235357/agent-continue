@@ -192,9 +192,10 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
     tunnelObservation: observed ? {
       checkedAt: at,
       ageMs: now - at,
-      ready: health.ready ?? null,
+      pollOverdue: health.pollOverdue ?? null,
+      ready: health.pollOverdue === true ? false : health.ready ?? null,
       reachable: health.reachable ?? null,
-      healthy: health.healthy ?? null,
+      healthy: health.pollOverdue === true ? false : health.healthy ?? null,
       mcpState: health.mcpState ?? 'not_observed',
     } : null,
   };

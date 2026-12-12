@@ -20,9 +20,18 @@ test('report server version, elapsed time and negative health without copying pr
     runningVersion: '5.7.0', startupRegistrationVerified: false,
     runningReleaseId: null, selectedReleaseId: null, releaseMatches: null,
     upgradeBlockers: null,
-    tunnelObservation: { checkedAt: 25, ageMs: 75, ready: false, healthy: false,
+    tunnelObservation: { checkedAt: 25, ageMs: 75, pollOverdue: null, ready: false, healthy: false,
       reachable: null, mcpState: 'not_observed' },
   });
+});
+
+test('an overdue poll overrides stale healthy flags without denying HTTP reachability', () => {
+  const {tunnelObservation: t} = bridgeRuntimeSnapshot({tunnelHealth:{
+    checkedAt:40, pollOverdue:true, ready:true, healthy:true, reachable:true,
+  }}, 50);
+  assert.equal(t.ready, false);
+  assert.equal(t.healthy, false);
+  assert.equal(t.reachable, true);
 });
 
 test('same-version rebuilds compare by release identity, not version or missing data', () => {
