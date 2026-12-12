@@ -405,7 +405,8 @@ export function verifyBootReadiness(value, startupObservation = undefined) {
   const split = value.LatestReconcileReceipt;
   const splitAt = validOffsetTime(split?.At) ? Date.parse(split.At) : NaN;
   add('split-verified', split?.State === 'VerifiedSplit' &&
-    split.RolledBack === false && splitAt > boot && splitAt <= observed,
+    split.RolledBack === false && split.CampusDnsVerified === true &&
+    splitAt > boot && splitAt >= autoLoginObserved && splitAt <= observed,
     'acceptance_boot_split');
   const health = Date.parse(value.TunnelHealthFile?.LastWriteTime);
   const audit = Date.parse(value.McpAuditFile?.LastWriteTime);

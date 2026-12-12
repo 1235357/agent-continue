@@ -104,7 +104,7 @@ const bootReadiness = () => ({
     { TaskName: 'Private Research MCP Login Resume', State: 'Ready' },
   ],
   NetworkProfileEvents: [],
-  LatestReconcileReceipt: { State: 'VerifiedSplit', RolledBack: false, At: '2026-11-29T00:59:15.0000000-06:00' },
+  LatestReconcileReceipt: { State: 'VerifiedSplit', RolledBack: false, CampusDnsVerified: true, At: '2026-11-29T00:59:15.0000000-06:00' },
   ActionsTaken: [],
 });
 const requirements = [
@@ -343,6 +343,9 @@ test('boot readiness rejects disabled autostart, missing tunnel, stale evidence 
     ['future auto login marker', value => { value.EasyConnectAutoLoginObservedAt = '2026-11-29T07:00:01.000Z'; }, 'acceptance_boot_auto_login'],
     ['auto login after online', value => { value.EasyConnectAutoLoginObservedAt = '2026-11-29T06:59:01.000Z'; }, 'acceptance_boot_auto_login'],
     ['split drift', value => { value.LatestReconcileReceipt.State = 'AwaitingApprovedNetwork'; }, 'acceptance_boot_split'],
+    ['campus DNS failed', value => { value.LatestReconcileReceipt.CampusDnsVerified = false; }, 'acceptance_boot_split'],
+    ['campus DNS missing', value => { delete value.LatestReconcileReceipt.CampusDnsVerified; }, 'acceptance_boot_split'],
+    ['campus DNS string', value => { value.LatestReconcileReceipt.CampusDnsVerified = 'false'; }, 'acceptance_boot_split'],
     ['stale audit', value => { value.McpAuditFile.LastWriteTime = '2026-11-28T22:00:00.000Z'; }, 'acceptance_boot_audit'],
     ['actions taken', value => { value.ActionsTaken = ['reconnect']; }, 'acceptance_boot_actions'],
   ]) {
@@ -379,6 +382,7 @@ test('boot readiness distinguishes absent observations from malformed snapshot f
 
 for (const [label, at] of [
   ['previous boot', '2026-11-28T22:05:02.4990000-06:00'],
+  ['receipt before automatic login', '2026-11-29T06:57:59.999Z'],
   ['after observation', '2026-11-29T07:00:00.001Z'],
   ['missing clock offset', '2026-11-29T06:59:15.000'],
   ['missing timestamp', undefined],

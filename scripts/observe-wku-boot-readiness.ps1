@@ -14,7 +14,7 @@ function Get-LatestReconcileReceipt {
                 if (-not $lines[$i]) { continue }
                 try {
                     $row = $lines[$i] | ConvertFrom-Json -ErrorAction Stop
-                    if ($row.Apply -eq $true -and $row.Result.State) {
+                    if ($row.Apply -is [bool] -and $row.Apply -and $row.Result.State) {
                         return [pscustomobject]@{
                             Source = $name
                             StartedAt = $row.StartedAt
@@ -23,8 +23,8 @@ function Get-LatestReconcileReceipt {
                             InitialPlan = $row.Result.InitialPlan
                             Added = @($row.Result.Added).Count
                             Removed = @($row.Result.Removed).Count
-                            CampusDnsVerified = [bool]$row.Result.CampusDnsVerified
-                            RolledBack = [bool]$row.Result.RolledBack
+                            CampusDnsVerified = ($row.Result.CampusDnsVerified -is [bool] -and $row.Result.CampusDnsVerified)
+                            RolledBack = if ($row.Result.RolledBack -is [bool]) { $row.Result.RolledBack } else { $null }
                         }
                     }
                 } catch { }
