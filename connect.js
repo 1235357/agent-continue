@@ -201,6 +201,7 @@ const I18N = {
     offlineL4Desc: port => `本机连接器仍在 127.0.0.1:${port} 运行中（/readyz 正常），但浏览器配对令牌已失效。点击下方按钮获取 3 分钟配对码即可直接恢复。`,
     offlineL3Title: 'L3 官方隧道离线',
     profileReviewTitle: '官方隧道配置已变化',
+    reviewProfileLink: '打开本机 Bridge 核对',
     profileReviewDesc: '请在本机 Bridge 中核对目标账户和隧道配置。确认前不会自动重连。',
     offlineL3Desc: port => `已配对本机连接器 127.0.0.1:${port}，但官方隧道未就绪。可重新检查并修复配置，无需重装连接器。`,
     offlineStatusUnverifiedTitle: '连接器可达，但状态未确认',
@@ -501,6 +502,7 @@ const I18N = {
     offlineL4Desc: port => `Local bridge is still running on 127.0.0.1:${port} (/readyz 200), but this browser pairing token expired. Pair with a 3-minute code below instead of reinstalling.`,
     offlineL3Title: 'L3 Tunnel Down',
     profileReviewTitle: 'Official tunnel configuration changed',
+    reviewProfileLink: 'Review in Local Bridge',
     profileReviewDesc: 'Review the target account and tunnel configuration in the local Bridge. Automatic reconnect is on hold.',
     offlineL3Desc: port => `The bridge at 127.0.0.1:${port} is paired, but the official tunnel is not ready. Check and repair setup without reinstalling.`,
     offlineStatusUnverifiedTitle: 'Bridge Status Unverified',
@@ -876,7 +878,7 @@ function initConnectPage() {
     const textIds = [
       'connectEyebrow', 'layerMatrixTitle', 'layerCodeL1', 'layerCodeL2', 'layerCodeL3', 'layerCodeL4', 'layerCodeL5', 'layerCodeL6', 'runSelfTestBtn',
       'pageSubtitle', 'langToggle', 'lblConnector', 'lblTunnel', 'lblTools', 'lblPersist',
-      'repairBtn', 'ladderStep1', 'ladderStep2', 'ladderStep3',
+      'repairBtn', 'reviewProfileLink', 'ladderStep1', 'ladderStep2', 'ladderStep3',
       'ladderRePairBtn', 'ladderHealTunnelBtn', 'ladderProbeBtn', 'ladderOpenLogsBtn', 'repairCopyCmdBtn',
       'step1Title', 'step1Desc',
       'copyInstallBtn', 'detectBridgeBtn', 'cmdFallbackLink', 'zipFallbackLink', 'kbd1Label', 'kbd2Label', 'kbd3Label',
@@ -1392,6 +1394,10 @@ function initConnectPage() {
       || showOpenAiRecovery || reviewProfile
     );
     $('offlineNotice').hidden = !showOfflineBanner;
+    const reviewLink = $('reviewProfileLink');
+    reviewLink.hidden = !reviewProfile;
+    if (reviewProfile) reviewLink.href = `${activeBridgeOrigin}/ui`;
+    else reviewLink.removeAttribute('href');
     $('repairCopyCmdBtn').hidden = ladderMode !== 'offline';
     if (showOfflineBanner) {
       const ladderPort = recoveryLadder.port || activeBridgePort || 39140;
@@ -1472,7 +1478,7 @@ function initConnectPage() {
       ? (activeStep2Channel === 'openai' ? t('badgeDone') : t('badgeChannelReady'))
       : t(statusUnverified ? 'channelUnknown' : (isPaused ? 'statusPaused' : 'badgeNeedConfig'));
     $('configureBtn').disabled = !connected || isPaused || busy;
-    $('repairBtn').disabled = !connected || isPaused || busy;
+    $('repairBtn').disabled = !connected || isPaused || busy || officialHold(lastStatus);
 
     // Step 3 Tabs & Multi-Assistant Hub
     const tabMap = {
@@ -2220,6 +2226,7 @@ function initConnectPage() {
 
   async function runConfigure(useEmptyRepair = false, requireTunnelDown = false) {
     const canConfigure = () => Boolean(extToken && lastStatus?.ok === true
+      && !(useEmptyRepair && officialHold(lastStatus))
       && activeStep2Channel === 'openai' && !isBridgePaused(lastStatus));
     if (busy || !canConfigure()) return;
     const apiKey = useEmptyRepair ? '' : $('apiKeyInput').value.trim();

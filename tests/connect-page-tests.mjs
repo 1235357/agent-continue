@@ -124,14 +124,35 @@ test('startup chip requires explicit readback, not valid profile or legacy setup
   assert.equal(hasVerifiedStartupRegistration({ ...status, ok: false }), false);
 });
 
+test('empty repair stops before dispatch when profile changes during refresh', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const fn = source.slice(source.indexOf('async function runConfigure(')).split('\n  }')[0] + '\n  }';
+  const holds = source.slice(source.indexOf('function officialHold('), source.indexOf('export function isBridgeStatusReady'));
+  for (const initiallyHeld of [true, false]) {
+    const status = { ok: true, tunnelMode: 'openai', tunnelHealth: {} };
+    const hold = () => { status.tunnelHealth.profileHold = 'profile_changed'; };
+    if (initiallyHeld) hold();
+    let dispatched = 0;
+    let refreshed = 0;
+    await runInNewContext(holds + fn + '; runConfigure(true)', {
+      lastStatus: status, extToken: 'fixture', activeStep2Channel: 'openai', busy: false,
+      isBridgePaused: () => false, renderState() {}, showToast() {}, t: k => k,
+      refreshBridgeState() { refreshed++; hold(); }, fetchBridge() { dispatched++; }
+    });
+    assert.equal(refreshed, initiallyHeld ? 0 : 1);
+    assert.equal(dispatched, 0);
+  }
+});
+
 test('profile review banner distinguishes a held connection from an offline tunnel', () => {
   const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
   const start = source.indexOf('const reviewProfile =');
   const end = source.indexOf('// Step 1', start);
   assert.ok(start >= 0 && end > start);
   function render(overrides) {
-    const elements = {};
+    const elements = { reviewProfileLink: { removeAttribute(key) { delete this[key]; } } };
     runInNewContext(source.slice(start, end), {
+      activeBridgeOrigin: 'http://127.0.0.1:39142',
       $: id => elements[id] ??= {}, t: key => key, connected: true, isPaused: false,
       activeStep2Channel: 'openai', openaiReadiness: null, unreachable: false,
       recoveryLadder: { mode: 'l3-tunnel-down', port: 39140 }, busy: false, openaiConfigured: true,
@@ -143,6 +164,9 @@ test('profile review banner distinguishes a held connection from an offline tunn
   const held = render({});
   assert.equal(held.offlineNotice.hidden, false);
   assert.equal(held.offlineTitle.textContent, 'profileReviewTitle');
+  assert.equal(held.reviewProfileLink.href, 'http://127.0.0.1:39142/ui');
+  assert.equal(held.reviewProfileLink.hidden, false);
+  assert.equal(render({ isPaused: true }).reviewProfileLink.href, undefined);
   for (const key of ['repairCopyCmdBtn', 'ladderRePairBtn', 'ladderHealTunnelBtn']) assert.equal(held[key].hidden, true);
   assert.equal(render({ isPaused: true }).offlineNotice.hidden, true);
   assert.equal(render({ activeStep2Channel: 'public' }).offlineNotice.hidden, true);
