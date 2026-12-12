@@ -1,5 +1,27 @@
 import { withLegacyRelease } from '../bridge/windows-bridge-cli.mjs';
 import { configureOrUpgradeOfficialProfile } from '../bridge/one-click-engine.mjs';
+test('console labels historical setup and prefers current holds without erasing action feedback', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const src = fs.readFileSync(new URL('../bridge/streamable-http-server.mjs', import.meta.url), 'utf8');
+  const render = runInNewContext(src.slice(src.indexOf('function profileHoldLabel('),
+    src.indexOf('function renderStatus(')) + 'renderSetupNotice');
+  const el = { textContent: '', dataset: {} };
+  const status = { tunnelMode: 'openai', oneClick: {summary:'Passed', summaryZh:'通过'} };
+  render(status, true, el);
+  assert.equal(el.textContent, '上次自检：通过');
+  status.tunnelHealth = {paused:true, profileHold:'profile_changed'};
+  render(status, true, el);
+  assert.match(el.textContent, /配置已变化/);
+  status.security = {paused:true};
+  render(status, false, el);
+  assert.equal(el.textContent, 'Bridge paused');
+  render({oneClick:status.oneClick}, false, el);
+  assert.equal(el.textContent, 'Last check: Passed');
+  el.textContent = 'Action failed';
+  render(status, true, el);
+  assert.equal(el.textContent, 'Action failed');
+});
+
 test('legacy status distinguishes selected and observed releases without changing readiness', async () => {
   const status = { tunnelMode: 'openai', security: { paused: false }, pid: 42 };
   const identity = { state: 'ReleaseObserved', pid: 42, port: 39140, releaseId: '5.6.0-abcdef123456' };

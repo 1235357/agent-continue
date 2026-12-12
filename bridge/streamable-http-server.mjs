@@ -2731,12 +2731,6 @@ export function createStreamableHttpBridge(options = {}) {
       if (oc.needsInput) {
         document.getElementById('credBox').hidden = false;
       }
-      if (oc.summary || oc.summaryZh) {
-        const cur = document.getElementById('feedback').textContent;
-        if (!cur || cur.includes('All green') || cur.includes('全部就绪') || cur.includes('One-click')) {
-          setFeedback(lang === 'zh' ? (oc.summaryZh || oc.summary) : (oc.summary || oc.summaryZh));
-        }
-      }
     }
 
     function discoveryPill(health, zh) {
@@ -2789,6 +2783,19 @@ export function createStreamableHttpBridge(options = {}) {
         case 'pause_recorded': return zh ? '隧道已手动暂停' : 'Tunnel manually paused';
         default: return zh ? '隧道已暂停' : 'Tunnel paused';
       }
+    }
+
+    function renderSetupNotice(status, zh, el) {
+      // Only replace our own notice, never a newer action result.
+      if (el.textContent && el.textContent !== el.dataset.setupNotice) return;
+      const oc = status.oneClick;
+      const summary = zh ? oc?.summaryZh || oc?.summary : oc?.summary || oc?.summaryZh;
+      const hold = status.security?.paused ? (zh ? '本机连接器已暂停' : 'Bridge paused')
+        : profileHoldLabel(status, zh);
+      const notice = hold || (summary ? (zh ? '上次自检：' : 'Last check: ') + summary : '');
+      if (el.textContent === notice) return;
+      el.dataset.setupNotice = notice;
+      el.textContent = notice;
     }
 
     function renderStatus(status) {
@@ -2896,6 +2903,7 @@ export function createStreamableHttpBridge(options = {}) {
         }
       }
       if (status.oneClick) renderOneClick(status.oneClick);
+      renderSetupNotice(status, lang === 'zh', document.getElementById('feedback'));
       const peTitleEl = document.getElementById('publicTitleHeading');
       if (peTitleEl) peTitleEl.textContent = t('publicTitle');
       const peStatusEl = document.getElementById('publicEndpointStatus');
