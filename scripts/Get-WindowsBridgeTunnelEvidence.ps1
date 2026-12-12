@@ -60,6 +60,20 @@ function ConvertTo-TunnelComponentEvidence($Http, [string]$Body, [string]$Compon
   if ($data.state -is [string] -and $data.state -cin $states) {
     $out.State = $data.state
   }
+  # A wedged long poll can keep reporting ok with zero completed failures.
+  if ($Component -ceq 'control-plane' -and $out.State -ceq 'polling' -and
+      $data.details -is [pscustomobject]) {
+    $age = $data.details.current_poll_age_seconds
+    $deadline = $data.details.deadline_seconds
+    if (($age -is [int] -or $age -is [long] -or $age -is [double] -or $age -is [decimal]) -and
+        ($deadline -is [int] -or $deadline -is [long] -or $deadline -is [double] -or $deadline -is [decimal]) -and
+        $age -ge 0 -and [double]$age -le [double]::MaxValue -and
+        $deadline -gt 0 -and [double]$deadline -le [double]::MaxValue) {
+      $out.PollAgeSeconds = $age
+      $out.DeadlineSeconds = $deadline
+      $out.PollOverdue = $age -gt $deadline
+    }
+  }
   return [pscustomobject]$out
 }
 

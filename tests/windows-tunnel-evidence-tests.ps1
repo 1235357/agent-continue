@@ -155,6 +155,17 @@ foreach ($body in @(
     Assert-Fixture ($projected.ComponentVerified -and -not $projected.State -and -not $projected.Status) 'unknown state or status is not copied to output'
 }
 $nonJson = ConvertTo-TunnelComponentEvidence -Http 200 -Component mcp -Body '<html>fixture_private_marker</html>'
+foreach ($age in @(94043.36, 35, 0, -1, '94043', $null)) {
+    $sample = @{schema_version=1; component='control-plane'; status='ok'; state='polling'
+        details=@{current_poll_age_seconds=$age; deadline_seconds=35; private='fixture_private_marker'}}
+    $poll = ConvertTo-TunnelComponentEvidence 200 ($sample | ConvertTo-Json -Compress) 'control-plane'
+    Assert-Fixture (($poll | ConvertTo-Json) -notmatch 'fixture_private_marker') 'poll details remain private'
+    if ($null -eq $age -or $age -is [string] -or $age -lt 0) {
+        Assert-Fixture ($null -eq $poll.PSObject.Properties['PollOverdue']) 'invalid poll age stays unknown'
+    } else {
+        Assert-Fixture ($poll.PollOverdue -is [bool] -and $poll.PollOverdue -eq ($age -gt 35)) 'poll deadline checked independently of ok'
+    }
+}
 Assert-ComponentProjection $nonJson 200
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
