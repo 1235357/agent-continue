@@ -84,6 +84,8 @@ test('manual pause and exact workspace survive a fresh local Bridge process with
         done.then(() => reject(new Error('Bridge exited before ready')), reject);
       });
       const status = command('status', '--workspace', dir);
+      assert.equal(status.scopeCheck, 'matched');
+      assert.equal(command('status').scopeCheck, 'request-required');
       assert.equal(status.paused, !fresh);
       assert.equal(status.workspace.matchesRequested, true);
       assert.equal(status.startupWorkspace.matchesRequested, true);
@@ -237,6 +239,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { observeProfileHold, discoverOfficialProfiles } from '../bridge/one-click-engine.mjs';
+import { workspaceCheck } from '../bridge/windows-bridge-cli.mjs';
+test('workspace check requires explicit agreement on both sides regardless of legacy ok', () => {
+  const match = { mode: 'restricted', matchesRequested: true };
+  for (const [scope, expected] of [
+    [{ mode: 'full-access', matchesRequested: null }, 'unrestricted'],
+    [null, 'unconfirmed'],
+    [{ ...match, matchesRequested: false }, 'mismatch'],
+    [{ ...match, matchesRequested: null }, 'request-required'],
+    [match, 'matched'],
+  ]) {
+    assert.equal(workspaceCheck(match, scope), expected);
+    assert.equal(workspaceCheck(scope, match), expected);
+  }
+});
+
 import { bridgeRuntimeSnapshot, withLegacyPollCheck, observeOfficialHold, setupDecision, setupGuidance, inspectSetupStatus } from '../bridge/windows-bridge-cli.mjs';
 
 test('machine-readable setup decision does not equate reachability with client acceptance', () => {

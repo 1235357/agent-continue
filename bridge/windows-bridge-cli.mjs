@@ -184,6 +184,15 @@ export function workspaceSnapshot(security, expected = []) {
       [...wanted].every(root => actual.has(root)) };
 }
 
+// Scope evidence only. Even an exact match is not a client receipt.
+export function workspaceCheck(current, startup) {
+  if ([current, startup].some(s => s?.mode === 'full-access')) return 'unrestricted';
+  if ([current, startup].some(s => s?.mode !== 'restricted')) return 'unconfirmed';
+  if ([current, startup].some(s => s.matchesRequested === false)) return 'mismatch';
+  return current.matchesRequested === true && startup.matchesRequested === true
+    ? 'matched' : 'request-required';
+}
+
 export function persistStartupConfig(file, config, io = fs) {
   const tmp = file + '.' + process.pid + '.' + crypto.randomUUID() + '.tmp';
   let created = false;
@@ -414,6 +423,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     const { status, profileHold } = await inspectSetupStatus(await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status'));
     const workspace = workspaceSnapshot(status.security, opts.workspaceRoots);
     const startupWorkspace = defaultStartupWorkspace(configFile, opts.workspaceRoots);
+    const scopeCheck = workspaceCheck(workspace, startupWorkspace);
     const mismatch = [workspace, startupWorkspace].some(scope =>
       scope.matchesRequested === false || (!opts.fullAccess && scope.mode !== 'restricted'));
     const next = setupDecision(status, profileHold);
@@ -423,8 +433,9 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
       workspace,
       startupWorkspace,
       profileHold,
-      nextStep: mismatch && next.code === 'verify-client-read'
-        ? { code:'review-workspace', guidance:'Confirm the requested workspace scope before testing client access.' }
+      scopeCheck,
+      nextStep: scopeCheck !== 'matched' && next.code === 'verify-client-read'
+        ? { code:'review-workspace', guidance:'Check both running and startup restrictions with status --workspace <directory> before testing client access.' }
         : next,
       profileAgreement: profileHold === 'profile_changed' ? observeProfileAgreement(status.tunnelHealth.profile) : null,
       managedCommandMatches: profileHold === 'profile_changed'
