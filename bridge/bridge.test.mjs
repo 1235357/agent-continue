@@ -1932,6 +1932,7 @@ test('YAML 1.2 profile parsing, dual health paths, OS process fence, fail-closed
       profileDir,
       profile: 'private-research',
       mcpCommand: `node "${fakeMcp}"`,
+      env: { LOCALAPPDATA: localAppData, APPDATA: fakeHome, USERPROFILE: fakeHome },
     });
     const upgraded = inspectOfficialProfile({
       profile: 'private-research',
@@ -2037,10 +2038,10 @@ test('YAML 1.2 profile parsing, dual health paths, OS process fence, fail-closed
     // 6. v5.0.1 fail-closed syncNativeProfileShaIfUnpaused on upgrade/verify & tamper/pause safety
     const syncRoot = makeTempDir('ac-v501-sha-sync-');
     try {
-      const syncEnv = { LOCALAPPDATA: syncRoot, USERPROFILE: syncRoot };
+      const syncEnv = { LOCALAPPDATA: syncRoot, USERPROFILE: syncRoot, APPDATA: syncRoot };
       const syncDataDir = path.join(syncRoot, 'AgentContinueBridge');
       const syncAcDir = path.join(syncRoot, 'AgentContinue');
-      const syncProfiles = path.join(syncRoot, 'tunnel-profiles');
+      const syncProfiles = path.join(syncRoot, 'tunnel-client');
       const syncMcpScript = path.join(syncDataDir, 'app', 'native', 'desktop-commander', 'windows-full-mcp.mjs');
       fs.mkdirSync(path.dirname(syncMcpScript), { recursive: true });
       fs.mkdirSync(syncAcDir, { recursive: true });
@@ -2535,7 +2536,7 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
     const env = { LOCALAPPDATA: tmpRoot, USERPROFILE: tmpRoot, APPDATA: tmpRoot };
     const dataDir = path.join(tmpRoot, 'AgentContinueBridge');
     const acDir = path.join(tmpRoot, 'AgentContinue');
-    const profileDir = path.join(tmpRoot, 'tunnel-profiles');
+    const profileDir = path.join(tmpRoot, 'tunnel-client');
     fs.mkdirSync(dataDir, { recursive: true });
     fs.mkdirSync(acDir, { recursive: true });
     fs.mkdirSync(profileDir, { recursive: true });
@@ -2587,6 +2588,21 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
     const startupPath = path.join(acDir, 'official-runtime-startup.json');
     const zeroSha = '0'.repeat(64);
     const otherSha = 'd'.repeat(64);
+
+    // A scratch installation must never update the registered alias, even with a valid command.
+    const scratch = path.join(tmpRoot, 'scratch');
+    fs.mkdirSync(scratch);
+    const scratchPath = path.join(scratch, 'active-rel.yaml');
+    fs.copyFileSync(makeProfile('active-rel', activeRelMcp), scratchPath);
+    const record = { alias:'active-rel', paused:false, profileSha256:zeroSha };
+    fs.writeFileSync(rtPath, JSON.stringify(record));
+    fs.writeFileSync(ftPath, JSON.stringify({ entries:{ 'active-rel':record } }));
+    syncNativeProfileShaIfUnpaused({
+      alias:'active-rel', profilePath:scratchPath, mcpScript:launcherMcp, dataDir, env,
+      platform:'win32', runSpawnSync: () => ({ status:1, stdout:'' }),
+    });
+    assert.equal(JSON.parse(fs.readFileSync(rtPath)).profileSha256, zeroSha);
+    assert.equal(JSON.parse(fs.readFileSync(ftPath)).entries['active-rel'].profileSha256, zeroSha);
 
     // 1. Active immutable release command is accepted even when mcpScript arg points to launcher\windows-full-mcp.mjs
     const activeProfilePath = makeProfile('active-rel', activeRelMcp);

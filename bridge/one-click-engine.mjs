@@ -1410,7 +1410,12 @@ export function syncNativeProfileShaIfUnpaused({
   runSpawnSync = spawnSync,
 } = {}) {
   try {
-    if (platform !== 'win32' || !env?.LOCALAPPDATA || !alias || !profilePath || !mcpScript) return false;
+    if (platform !== 'win32' || !env?.LOCALAPPDATA || !env.APPDATA || !alias || !profilePath || !mcpScript) return false;
+    // Native registration belongs to the user's canonical profile, not a same-name staging copy.
+    if (!/^[a-z0-9][a-z0-9_-]{0,48}$/i.test(alias) || !path.isAbsolute(env.APPDATA)) return false;
+    const registeredDir = resolveProfileDir(env, platform);
+    if (path.relative(path.join(registeredDir, alias + '.yaml'), profilePath) !== '' ||
+        !fs.lstatSync(registeredDir).isDirectory()) return false;
     if (dataDir && readBridgePausedFailClosed(dataDir)) return false;
     if (!isRegularNonSymlinkFile(profilePath)) return false;
     const inspected = inspectOfficialProfile({
