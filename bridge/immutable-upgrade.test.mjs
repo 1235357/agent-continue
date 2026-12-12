@@ -229,6 +229,42 @@ test('unrelated clean exit or stale acceptance never authorizes replacement', as
   }
 });
 
+test('pinned handoff refuses an occupied port without disturbing ordinary startup fallback', async t => {
+  const root = makeTempDir('ac-pin-port-');
+  const installDir = path.join(root, 'install');
+  const children = [];
+  const blocker = net.createServer(socket => socket.destroy());
+  t.after(async () => {
+    for (const child of children) await stopChild(child);
+    blocker.close();
+    fs.rmSync(root, {recursive:true, force:true});
+  });
+  const port = await findAdjacentFreePorts(2);
+  blocker.listen(port, '127.0.0.1');
+  await once(blocker, 'listening');
+  const src = makeBridgeSourceCopy(path.join(root, 'src'));
+  const {installed} = installLauncherShims({installDir, sourceBridgeDir:src.srcBridge});
+  const {releaseId} = stageImmutableRelease({installDir, version:'5.7.0',
+    sourceBridgeDir:src.srcBridge, sourceMcpPath:src.mcpPath});
+  await activateImmutableRelease({installDir, releaseId});
+  const launch = expected => {
+    const child = spawn(process.execPath, [installed['bridge-launcher.mjs'], 'start',
+      '--mode','local','--port',String(port),'--data-dir',installDir], {
+      env:{...process.env, AC_DISABLE_BOOT_HEAL:'1', AC_BRIDGE_INSTALL_DIR:installDir,
+        AC_BRIDGE_EXPECTED_RELEASE:expected},
+      windowsHide:true, stdio:'ignore', timeout:12000,
+    });
+    children.push(child);
+    return child;
+  };
+  assert.deepEqual(await once(launch(releaseId), 'exit'), [75, null]);
+  assert.equal(fs.existsSync(path.join(installDir, 'bridge-port.json')), false);
+  const ordinary = launch('');
+  const {identity} = await waitForDaemonReady(installDir, port + 1);
+  assert.equal(identity.pid, ordinary.pid);
+  assert.equal(identity.port, port + 1);
+});
+
 for (const fail of [false, true]) test('local supervised upgrade preserves port: ' + (fail ? 'rollback' : 'handoff'), async t => {
   const root = makeTempDir('ac-idle-');
   const installDir = path.join(root, 'install');

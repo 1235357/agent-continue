@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const CURRENT_RELEASE_FILENAME = 'current-release.json';
+const PORT_UNAVAILABLE_EXIT = 75;
 const RELEASE_MANIFEST_FILENAME = 'release-manifest.json';
 const RELEASES_DIRNAME = 'releases';
 const RELEASE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -258,7 +259,7 @@ function launchPinned(launcher, args, to, port) {
         finish(msg.releaseId === to && msg.port === port ? 'started' : 'unknown');
       }
     };
-    const failed = () => finish('failed');
+    const failed = () => finish(next.exitCode === PORT_UNAVAILABLE_EXIT ? 'port-unavailable' : 'failed');
     const timer = setTimeout(() => finish('unknown'), 10000);
     next.on('message', ready);
     next.once('error', failed);
@@ -277,7 +278,8 @@ export async function launchBridgeCli(argv = process.argv.slice(2), { installDir
     return;
   }
   const target = resolveLauncherTarget(resolvedInstallDir, { verifyIntegrity: true });
-  if (process.env.AC_BRIDGE_EXPECTED_RELEASE && process.env.AC_BRIDGE_EXPECTED_RELEASE !== target.releaseId) {
+  const expectedRelease = process.env.AC_BRIDGE_EXPECTED_RELEASE;
+  if (expectedRelease && expectedRelease !== target.releaseId) {
     throw new Error('launcher_handoff_target_changed');
   }
   delete process.env.AC_BRIDGE_EXPECTED_RELEASE;
@@ -292,14 +294,22 @@ export async function launchBridgeCli(argv = process.argv.slice(2), { installDir
   if (typeof mod.runBridgeCli !== 'function') {
     throw new Error('launcher_target_missing_runBridgeCli');
   }
-  return await mod.runBridgeCli(argv, {
-    verifyHandoff: nextId => verifyUpgradePair(resolvedInstallDir, target.releaseId).target.releaseId === nextId,
-  });
+  try {
+    return await mod.runBridgeCli(argv, {
+      requireExactPort: Boolean(expectedRelease),
+      verifyHandoff: nextId => verifyUpgradePair(resolvedInstallDir, target.releaseId).target.releaseId === nextId,
+    });
+  } catch (err) {
+    if (expectedRelease && err?.syscall === 'listen' && ['EADDRINUSE', 'EACCES'].includes(err.code)) {
+      throw new Error('launcher_handoff_port_unavailable', { cause: err });
+    }
+    throw err;
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   launchBridgeCli(process.argv.slice(2)).catch(err => {
     console.error(JSON.stringify({ ok: false, error: String(err?.message || err).slice(0, 180) }));
-    process.exit(1);
+    process.exit(err?.message === 'launcher_handoff_port_unavailable' ? PORT_UNAVAILABLE_EXIT : 1);
   });
 }

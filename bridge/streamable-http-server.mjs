@@ -3907,7 +3907,7 @@ export function createStreamableHttpBridge(options = {}) {
     },
     async start() {
       const requestedPort = Number(port);
-      const maxAttempts = Number.isInteger(requestedPort) && requestedPort > 0 ? 11 : 1;
+      const maxAttempts = !options.requireExactPort && Number.isInteger(requestedPort) && requestedPort > 0 ? 11 : 1;
       let attempt = 0;
       while (attempt < maxAttempts) {
         const candidatePort = Number.isInteger(requestedPort) && requestedPort > 0 ? requestedPort + attempt : port;

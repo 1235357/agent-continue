@@ -480,6 +480,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     host: opts.host,
     port: effectivePort,
     deferLocalTokenWrite: true,
+    requireExactPort: runtimeOpts.requireExactPort === true,
     releaseId: activeReleaseId,
     publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
     tunnelMode: effectiveMode,
