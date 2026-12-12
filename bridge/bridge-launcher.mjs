@@ -7,6 +7,7 @@
  * the pinned immutable windows-bridge-cli.mjs for the lifetime of the process.
  */
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -189,6 +190,7 @@ export async function requestIdleHandoff(child, from, to) {
   for (let attempt = 0; attempt < 5; attempt++) {
     if (!child.connected || child.exitCode !== null) return 'unknown';
     const requestId = crypto.randomUUID();
+    let accepted = false;
     const outcome = await new Promise(resolve => {
       const finish = value => {
         clearTimeout(timer);
@@ -197,11 +199,13 @@ export async function requestIdleHandoff(child, from, to) {
         resolve(value);
       };
       const reply = msg => {
+        if (msg?.type === 'bridge-upgrade-accepted' && msg.requestId === requestId &&
+            msg.from === from && msg.to === to) accepted = true;
         if (msg?.type === 'bridge-upgrade-deferred' && msg.requestId === requestId) {
           finish(msg.reason === 'busy' ? 'busy' : 'refused');
         }
       };
-      const exit = (code, signal) => finish(code === 0 && !signal ? 'exited' : 'unknown');
+      const exit = (code, signal) => finish(accepted && code === 0 && !signal ? 'exited' : 'unknown');
       const timer = setTimeout(() => finish('unknown'), 8000);
       child.on('message', reply);
       child.once('exit', exit);
@@ -212,6 +216,44 @@ export async function requestIdleHandoff(child, from, to) {
     if (outcome !== 'busy' || attempt === 4) return outcome;
     await new Promise(resolve => setTimeout(resolve, 400 * 2 ** attempt));
   }
+}
+
+export async function replaceLocalBridge(child, installDir, from, to, port) {
+  const launcher = path.join(installDir, 'launcher', 'bridge-launcher.mjs');
+  const [node, entry, ...args] = child.spawnargs;
+  if (node !== process.execPath || entry !== launcher || args[0] !== 'start' ||
+      !Number.isInteger(port) || port < 1 || port > 65535 ||
+      ['--mode', '--port', '--data-dir'].some(flag => args.filter(arg => arg === flag).length !== 1) ||
+      args.some(arg => arg.startsWith('--data-dir=')) ||
+      args[args.indexOf('--mode') + 1] !== 'local' ||
+      args[args.indexOf('--port') + 1] !== String(port) ||
+      path.resolve(resolveInstallDirFromArgs(args)) !== path.resolve(installDir) ||
+      verifyUpgradePair(installDir, from).target.releaseId !== to) return {state:'refused'};
+  const state = await requestIdleHandoff(child, from, to);
+  if (state !== 'exited') return {state};
+  const next = spawn(process.execPath, [launcher, ...args], {
+    env: {...process.env, AC_BRIDGE_EXPECTED_RELEASE: to},
+    windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  return new Promise(resolve => {
+    const finish = state => {
+      clearTimeout(timer);
+      next.off('message', ready);
+      next.off('exit', failed);
+      next.off('error', failed);
+      resolve({state, child:next});
+    };
+    const ready = msg => {
+      if (msg?.type === 'bridge-upgrade-capable') {
+        finish(msg.releaseId === to && msg.port === port ? 'started' : 'unknown');
+      }
+    };
+    const failed = () => finish('failed');
+    const timer = setTimeout(() => finish('unknown'), 10000);
+    next.on('message', ready);
+    next.once('error', failed);
+    next.once('exit', failed);
+  });
 }
 
 export async function launchBridgeCli(argv = process.argv.slice(2), { installDir = null } = {}) {
@@ -225,6 +267,10 @@ export async function launchBridgeCli(argv = process.argv.slice(2), { installDir
     return;
   }
   const target = resolveLauncherTarget(resolvedInstallDir, { verifyIntegrity: true });
+  if (process.env.AC_BRIDGE_EXPECTED_RELEASE && process.env.AC_BRIDGE_EXPECTED_RELEASE !== target.releaseId) {
+    throw new Error('launcher_handoff_target_changed');
+  }
+  delete process.env.AC_BRIDGE_EXPECTED_RELEASE;
   if (target.releaseId) {
     process.env.AC_BRIDGE_ACTIVE_RELEASE_ID = target.releaseId;
     process.env.AC_BRIDGE_ACTIVE_RELEASE_DIR = target.releaseDir;

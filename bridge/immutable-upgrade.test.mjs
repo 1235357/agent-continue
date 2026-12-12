@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -22,7 +22,7 @@ import {
   stageImmutableRelease,
   verifyImmutableReleaseDir,
 } from './release-manager.mjs';
-import { resolveLauncherTarget, requestIdleHandoff } from './bridge-launcher.mjs';
+import { resolveLauncherTarget, replaceLocalBridge, requestIdleHandoff } from './bridge-launcher.mjs';
 import { resolveMcpLauncherTarget } from './mcp-stdio-launcher.mjs';
 import { ensureWindowsPersistenceTask } from './one-click-engine.mjs';
 
@@ -216,6 +216,19 @@ test('immutable releases stage versioned directories, switch atomically, preserv
   }
 });
 
+test('unrelated clean exit or stale acceptance never authorizes replacement', async () => {
+  for (const stale of [false, true]) {
+    const child = Object.assign(new EventEmitter(), {connected:true, exitCode:null});
+    child.send = request => {
+      if (stale) child.emit('message', {...request, type:'bridge-upgrade-accepted', requestId:'old'});
+      child.emit('exit', 0, null);
+    };
+    assert.equal(await requestIdleHandoff(child, 'a', 'b'), 'unknown');
+    assert.equal(child.listenerCount('message'), 0);
+    assert.equal(child.listenerCount('exit'), 0);
+  }
+});
+
 test('local supervised upgrade defers a busy listener then hands off the same port without killing it', async t => {
   const root = makeTempDir('ac-idle-');
   const installDir = path.join(root, 'install');
@@ -239,7 +252,7 @@ test('local supervised upgrade defers a busy listener then hands off the same po
       windowsHide:true, stdio:['ignore','ignore','ignore','ipc'], timeout:25000,
     });
     children.push(child);
-    assert.deepEqual((await wait(child, 'message'))[0], {type:'bridge-upgrade-capable',releaseId:id});
+    assert.deepEqual((await wait(child, 'message'))[0], {type:'bridge-upgrade-capable',releaseId:id,port});
     const {identity} = await waitForDaemonReady(installDir, port);
     assert.equal(identity.pid, child.pid);
     assert.equal(identity.port, port);
@@ -262,9 +275,14 @@ test('local supervised upgrade defers a busy listener then hands off the same po
   const closed = wait(socket,'close');
   socket.destroy();
   await closed;
-  assert.equal(await requestIdleHandoff(old, from, to), 'exited');
+  const result = await replaceLocalBridge(old, installDir, from, to, port);
+  if (result.child) children.push(result.child);
+  assert.equal(result.state, 'started');
   assert.equal(old.exitCode, 0);
-  await launch(to);
+  const {identity} = await waitForDaemonReady(installDir, port);
+  assert.equal(identity.pid, result.child.pid);
+  assert.equal(identity.port, port);
+  assert.equal(identity.releaseId, to);
 });
 
 test('failed cold launch rolls back to a serving Bridge on the original port', async () => {

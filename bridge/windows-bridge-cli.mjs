@@ -852,9 +852,13 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
         transferring = false;
         return defer('busy');
       }
+      if (process.connected) {
+        await new Promise(resolve => process.send({type:'bridge-upgrade-accepted',
+          from:activeReleaseId, to:message.to, requestId:message.requestId}, resolve));
+      }
       await shutdown('idle-upgrade');
     });
-    process.send({ type: 'bridge-upgrade-capable', releaseId: activeReleaseId }, () => {});
+    process.send({ type: 'bridge-upgrade-capable', releaseId: activeReleaseId, port:started.port }, () => {});
   }
   } catch (startupErr) {
     try { await instanceFence.release(); } catch { /* ignore */ }
