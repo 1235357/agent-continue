@@ -223,6 +223,7 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
     let queued = 0, child, childExited, controller, owner, packageBin, installerOperation, browser;
     let forwardedNotifications = 0, mockRequests = 0, mockConnections = 0;
     let ownedStarts = 0, controllerReady = false, pauseCycleVerified = false;
+    let operationRecovered = false;
     const cores = [];
     const sockets = new Set();
     const guidedAudit = path.join(scratch, 'guided-processes.jsonl');
@@ -778,6 +779,33 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
       assert.equal(fs.readFileSync(ownedFile, 'utf8'), observedFile,
         'pause and retrying the installer must leave the delivered file unchanged');
       assert.deepEqual(guidedProcesses().map(row => row.kind), browserRoundtrip ? ['owner', 'tunnel', 'tunnel'] : ['owner', 'tunnel']);
+      if (replayedWrite) {
+        // Resume with fresh transport IDs and only the original status and read calls.
+        const first = requests.length;
+        assert.equal(queued, null);
+        assert.equal((await control('reconnect')).connection, 'ready');
+        const launches = guidedProcesses();
+        assert.deepEqual(launches.map(row => row.kind), ['owner', 'tunnel', 'tunnel']);
+        ownedStarts = launches.length - 1;
+        const resumedCore = await observeCore(launches.at(-1).pid, runtimeNode);
+        assert.ok(resumedCore);
+        assert.equal(replies.length, first);
+        requests.push(requests[0], requests[1], requests[2], requests[7], requests[6]);
+        for (let i = first; i < requests.length; i++) requestIds.add(requestIdAt(i));
+        queued = first;
+        const deadline = Date.now() + 15000;
+        while (replies.length < requests.length && !errors.length && Date.now() < deadline) await delay(25);
+        assert.equal(errors.length, 0);
+        assert.equal(replies.length, requests.length);
+        assert.deepEqual(replies[first + 3].resp_json.result.structuredContent, { status: 'provider-reported-result' });
+        const read = replies[first + 4].resp_json.result;
+        assert.notEqual(read.isError, true);
+        assert.equal(JSON.stringify(read.content).match(/AGENT_CONTINUE_TUNNEL_OK/g)?.length, 2);
+        assert.equal(fs.readFileSync(ownedFile, 'utf8'), observedFile);
+        assert.equal((await control('disconnect-and-pause')).paused, true);
+        assert.equal(await hasExited(resumedCore), true);
+        operationRecovered = true;
+      }
       if (provisionNode) {
         await stopGuidedOwner();
         fs.unlinkSync(path.join(scratch, 'guided-stop'));
@@ -971,7 +999,7 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
       hostGuardInstrumented: mode === 'arguments', ownedStarts, pauseCycleVerified, packagedManagerIPC: installed,
       installerConnectAndReconcile: installed, packagedBrowserControl: installed && !guidedInstall, actualGuidedPowerShell: guidedInstall,
       guidedPairing, guidedPairingSkipped: guidedInstall && !guidedPairing, actualPackagedChromiumControl: browserRoundtrip,
-      guidedCmd, setupFromPreviewKit: fromPreview, writeReplayRejected: replayedWrite,
+      guidedCmd, setupFromPreviewKit: fromPreview, writeReplayRejected: replayedWrite, operationRecovered,
       portableNodeProvisioned: provisionNode, harmlessShellRoundtrip: provisionNode || exactShell,
       exactShellReceiptVerified: exactShell,
       pathDriftRestartVerified: provisionNode,
