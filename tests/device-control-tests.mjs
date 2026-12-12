@@ -1,7 +1,17 @@
-import { officialStartupReady } from '../device-control.js';
+import { officialStartupReady, hasOrphanedStartupRegistration } from '../device-control.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+test('only confirmed missing sign-in entries permit orphan cleanup for the current user', () => {
+  const state = {enabled:'enabled', user:'current', helper:'valid', profile:'drift',
+    mechanism:'none', task:'not-observed', entry:'not-observed'};
+  assert.equal(hasOrphanedStartupRegistration(state), true);
+  for (const change of [{user:'mismatch'}, {user:'unknown'}, {task:'unknown'}, {entry:'unknown'},
+    {entry:'conflict'}, {task:'disabled'}, {mechanism:'unknown'}, {enabled:'disabled'}]) {
+    assert.equal(hasOrphanedStartupRegistration({...state,...change}), false);
+  }
+});
+
 test('sign-in recovery requires the matching live mechanism and current binding', () => {
   const base = {enabled:'enabled', user:'current', helper:'valid', profile:'bound',
     mechanism:'task-scheduler', task:'ready', entry:'not-observed'};

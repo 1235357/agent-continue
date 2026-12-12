@@ -583,6 +583,11 @@ function hasReadyStartupEntry(state) {
     state.mechanism === 'startup-folder' && ['disabled', 'not-observed'].includes(state.task) && state.entry === 'ready';
 }
 
+export function hasOrphanedStartupRegistration(state) {
+  return validOfficialStartupState(state) && state.enabled === 'enabled' && state.user === 'current' &&
+    state.mechanism === 'none' && state.task === 'not-observed' && state.entry === 'not-observed';
+}
+
 export function officialStartupReady(state) {
   return Boolean(state && state.enabled === 'enabled' && state.user === 'current' &&
     state.helper === 'valid' && state.profile === 'bound' && hasReadyStartupEntry(state));
