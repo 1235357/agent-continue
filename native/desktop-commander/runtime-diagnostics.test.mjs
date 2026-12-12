@@ -1531,6 +1531,29 @@ test('official runtime heals broken/mojibake clientPath on adopt, repair, and re
   assert.equal(healed.clientPath, path.resolve(f.clientPath));
 });
 
+test('MCP tools require an unpaused, ready tunnel and a readable MCP response', { skip: !api }, async t => {
+  const f = officialRepairFixture(t);
+  const file = writeOfficialProfile(f, 'private-research');
+  fs.writeFileSync(file, 'http://127.0.0.1:32123/\n');
+  const profileSha256 = createHash('sha256').update(fs.readFileSync(path.join(f.profiles, 'private-research.yaml'))).digest('hex');
+  fs.mkdirSync(f.stateRoot, { recursive: true });
+  for (const [paused, status, expected] of [[true, 200, []], [false, 503, ['/readyz']], [false, 200, ['/readyz', '/health/mcp']]]) {
+    fs.writeFileSync(f.repairState, JSON.stringify({ format: 'agent-continue-official-runtime', version: 1,
+      paused, alias: 'private-research', profileSha256, clientPath: f.clientPath }));
+    const calls = [];
+    const result = await api.readOfficialMcpTools({ platform: 'win32', env: {}, profiles: f.profiles,
+      health: f.health, repairState: f.repairState, uptimeSeconds: () => 120,
+      fetch: async url => {
+        calls.push(url.pathname);
+        if (url.pathname === '/health/mcp') throw new Error('offline');
+        return new Response(null, { status });
+      } });
+    assert.deepEqual(calls, expected);
+    assert.equal(result.available, false);
+    assert.deepEqual(result.toolNames, []);
+  }
+});
+
 test('readOfficialMcpTools extracts sanitized MCP state, 409 init flag, and bounded tool names', { skip: !api }, async t => {
   const f = officialRepairFixture(t);
   const healthFile = writeOfficialProfile(f, 'private-research', {
