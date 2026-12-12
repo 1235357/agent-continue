@@ -98,7 +98,8 @@ function assertRuntimeImportClosure(payload) {
   let protectedImports = 0;
   for (const name of names.filter(name => name.endsWith('.mjs'))) {
     const text = fs.readFileSync(path.join(payload, name), 'utf8');
-    for (const match of text.matchAll(/(?:from\s*|import\s*\()(['"])(\.\/[^'"\n]+\.mjs)\1/g)) {
+    for (const match of text.matchAll(/(?:from\s*|import\s*(?:\(\s*)?)(['"])(\.\.?\/[^'"\n]+\.mjs)\1/g)) {
+      assert.ok(match[2].startsWith('./'), 'import leaves flat payload: ' + match[2]);
       if (name === 'host.mjs' && match[0].startsWith('import') && match[2] === './windows-admin-owner.mjs') {
         assert.match(text, /const administratorOwner = process\.argv\.length === 5 && process\.argv\[4\] === '--administrator-owner';/);
         assert.match(text, /const administratorAdmission = administratorOwner\s*\?\s*await \(await import\('\.\/windows-admin-owner\.mjs'\)\)\.openWindowsAdministratorAdmission\(root\)\s*:\s*null;/);
@@ -183,13 +184,75 @@ check('built payload includes the native bridge dependency closure but never a d
   }
 });
 
+check('flat Windows MCP starts over stdio and enforces the packaged guard without a sibling bridge', t => {
+  const { root, packaged } = fixture(t);
+  const script = path.join(packaged, 'payload', 'windows-full-mcp.mjs');
+  const policy = path.join(root, 'policy.json'), audit = path.join(root, 'audit.jsonl');
+  assert.equal(fs.existsSync(path.join(root, 'bridge')), false);
+  const env = { HOME: root, USERPROFILE: root, TEMP: root, TMP: root, TMPDIR: root,
+    AC_BRIDGE_POLICY_FILE: policy, AC_BRIDGE_AUDIT_LOG: audit };
+  if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
+  const input = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'echo', arguments: { message: 'fixture' } } },
+  ].map(request => JSON.stringify(request) + '\n').join('');
+  for (const paused of [true, false]) {
+    fs.writeFileSync(policy, JSON.stringify({ paused }));
+    const result = childProcess.spawnSync(process.execPath, [script], {
+      cwd: root, env, input, encoding: 'utf8', windowsHide: true, timeout: 10000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const replies = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    assert.equal(replies.find(row => row.id === 1).result.serverInfo.name, 'agent-continue-windows-full-mcp');
+    const call = replies.find(row => row.id === 2).result;
+    assert.equal(call.isError, paused);
+    if (!paused) assert.equal(call.structuredContent.echoed, 'fixture');
+  }
+  const rows = fs.readFileSync(audit, 'utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.deepEqual(rows.map(row => [row.tool, row.outcome, row.reason]),
+    [['echo', 'blocked', 'bridge_paused'], ['echo', 'ok', undefined]]);
+});
+
+check('flat Windows MCP binds the exact guard and transformed entry to the payload manifest', t => {
+  const { packaged } = fixture(t), name = 'windows-full-mcp.mjs';
+  const source = fs.readFileSync(path.resolve(here, '../desktop-commander', name), 'utf8');
+  const guard = fs.readFileSync(path.resolve(here, '../../bridge/mcp-security.mjs'));
+  const file = path.join(packaged, 'payload', name), bytes = fs.readFileSync(file);
+  const encoded = guard.toString('base64');
+  const expected = source.replace("'../../bridge/mcp-security.mjs'", "'data:text/javascript;base64," + encoded + "'");
+  assert.ok(bytes.equals(Buffer.from(expected)), 'only the security import may change');
+  const manifest = JSON.parse(fs.readFileSync(path.join(packaged, 'payload-manifest.json')));
+  assert.deepEqual(manifest.files.find(row => row.path === name), {
+    path: name, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+  });
+  const offset = bytes.indexOf(encoded);
+  assert.ok(offset > 0);
+  bytes[offset] ^= 1;
+  fs.writeFileSync(file, bytes);
+  assert.throws(() => api.verifyPayload(packaged), /payload_invalid/);
+});
+
+check('flat Windows MCP refuses a changed or duplicated guard import before writing a package', t => {
+  const { root, packaged } = fixture(t), runtimeRoot = path.join(packaged, 'payload');
+  const name = 'windows-full-mcp.mjs', destination = path.join(root, 'refused');
+  const source = fs.readFileSync(path.resolve(here, '../desktop-commander', name), 'utf8');
+  const specifier = '../../bridge/mcp-security.mjs';
+  for (const changed of [source.replace(specifier, './other.mjs'), source + "\nimport '" + specifier + "';\n"]) {
+    fs.writeFileSync(path.join(runtimeRoot, name), changed);
+    assert.throws(() => builder.buildPackage(destination, { runtimeRoot }), /build_failed/);
+    assert.equal(fs.existsSync(destination), false);
+  }
+});
+
 check('ordinary closure rejects missing imports outside the exact guarded protected sidecar edge', t => {
-  for (const change of ['missing-source', 'wrong-importer', 'static-sidecar', 'duplicate-sidecar', 'unguarded-sidecar', 'wrong-flag']) {
+  for (const change of ['missing-source', 'parent-import', 'wrong-importer', 'static-sidecar', 'duplicate-sidecar', 'unguarded-sidecar', 'wrong-flag']) {
     const { packaged } = fixture(t), payload = path.join(packaged, 'payload');
     const name = change === 'wrong-importer' ? 'device-owner.mjs' : 'host.mjs';
     const file = path.join(payload, name);
     let text = fs.readFileSync(file, 'utf8');
     if (change === 'missing-source') text += "\nawait import('./missing-runtime.mjs');\n";
+    if (change === 'parent-import') text += "\nimport '../bridge/mcp-security.mjs';\n";
     if (change === 'wrong-importer') text += "\nawait import('./windows-admin-owner.mjs');\n";
     if (change === 'static-sidecar') text += "\nimport { openWindowsAdministratorAdmission } from './windows-admin-owner.mjs';\n";
     if (change === 'duplicate-sidecar') text += "\nawait import('./windows-admin-owner.mjs');\n";
