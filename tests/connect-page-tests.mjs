@@ -179,6 +179,27 @@ test('extension diagnostics separate native permission from Bridge health withou
   }
 });
 
+test('permission and locale refresh only query the visible diagnostics drawer', () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const drawer = {open:false};
+  let queries = 0;
+  const ctx = { document:{hidden:false}, pageSuspended:false, $: () => drawer,
+    refreshExtensionLine() { queries++; } };
+  const refresh = runInNewContext(source.slice(source.indexOf('function refreshVisibleExtensionLine()'),
+    source.indexOf('async function refreshExtensionLine()')) + ';refreshVisibleExtensionLine', ctx);
+  refresh();
+  drawer.open = true;
+  ctx.document.hidden = true;
+  refresh();
+  ctx.document.hidden = false;
+  ctx.pageSuspended = true;
+  refresh();
+  assert.equal(queries, 0);
+  ctx.pageSuspended = false;
+  refresh();
+  assert.equal(queries, 1);
+});
+
 test('offline extension line ignores stale permission reads and clears old grants on error', async () => {
   const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
   const line = {}, reads = [];

@@ -878,6 +878,7 @@ function initConnectPage() {
 
   function applyStaticCopy() {
     document.documentElement.lang = lang === 'zh_CN' ? 'zh-CN' : 'en';
+    refreshVisibleExtensionLine();
     const textIds = [
       'connectEyebrow', 'layerMatrixTitle', 'layerCodeL1', 'layerCodeL2', 'layerCodeL3', 'layerCodeL4', 'layerCodeL5', 'layerCodeL6', 'runSelfTestBtn',
       'pageSubtitle', 'langToggle', 'lblConnector', 'lblTunnel', 'lblTools', 'lblPersist',
@@ -1906,6 +1907,9 @@ function initConnectPage() {
   }
 
   let extensionRevision = 0;
+  function refreshVisibleExtensionLine() {
+    if (!pageSuspended && !document.hidden && $('diagDrawer')?.open) void refreshExtensionLine();
+  }
   async function refreshExtensionLine() {
     const line = $('diagExtension');
     if (!line) return;
@@ -2936,8 +2940,12 @@ function initConnectPage() {
   $('copyDotPromptBtn').addEventListener('click', () => { void copyDotHandoffPrompt(); });
 
   if (typeof chrome !== 'undefined') {
-    chrome.permissions?.onAdded?.addListener?.(() => { void refreshOptionalSitePermissions(); });
-    chrome.permissions?.onRemoved?.addListener?.(() => { void refreshOptionalSitePermissions(); });
+    const refreshPermissions = () => {
+      refreshVisibleExtensionLine();
+      void refreshOptionalSitePermissions();
+    };
+    chrome.permissions?.onAdded?.addListener?.(refreshPermissions);
+    chrome.permissions?.onRemoved?.addListener?.(refreshPermissions);
     chrome.storage?.onChanged?.addListener?.((changes, area) => {
       if (area !== 'local') return;
       if (Object.hasOwn(changes, 'uiTheme')) {
