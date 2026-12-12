@@ -2310,6 +2310,7 @@ test('overdue control poll invalidates readiness without killing a reachable tun
   const exe = path.join(dir, 'tunnel-client.exe');
   fs.writeFileSync(exe, 'stub');
   let tick, age = 94207, paused = false, holdPoll;
+  let success = '2026-01-01T00:00:00.504496Z', failures = 0;
   const changes = [], events = [];
   t.mock.method(globalThis, 'setInterval', fn => { tick = fn; return { unref() {} }; });
   const sup = await startTunnelSupervisor({
@@ -2321,7 +2322,9 @@ test('overdue control poll invalidates readiness without killing a reachable tun
     onEvent: ev => events.push(ev.code), onUpdate: () => {},
     fetch: async url => ({ ok: true, status: 200, json: async () =>
       url.endsWith('/control-plane') ? { schema_version: 1, component: 'control-plane',
-        status: 'ok', state: 'polling', details: { current_poll_age_seconds: holdPoll ? await holdPoll : age, deadline_seconds: 35 } }
+        status: 'ok', state: 'polling', snapshot_at: new Date().toISOString(),
+        details: { current_poll_age_seconds: holdPoll ? await holdPoll : age, deadline_seconds: 35,
+          last_success: success, consecutive_failures: failures } }
         : { status: 'ok' } }),
   });
   try {
@@ -2333,6 +2336,20 @@ test('overdue control poll invalidates readiness without killing a reachable tun
     assert.equal(sup.getHealth().healthy, false);
     assert.equal(events.filter(x => x === 'tunnel_poll_overdue').length, 1);
     age = 2;
+    await tick();
+    assert.equal(sup.getHealth().ready, false, 'retry alone is not a successful poll');
+    success = null;
+    await tick();
+    assert.equal(sup.getHealth().ready, false);
+    success = '2099-01-01T00:00:00Z';
+    await tick();
+    assert.equal(sup.getHealth().ready, false);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    success = new Date().toISOString();
+    failures = 1;
+    await tick();
+    assert.equal(sup.getHealth().ready, false);
+    failures = 0;
     await tick();
     assert.equal(sup.getHealth().ready, true);
     assert.equal(sup.getHealth().pollOverdue, false);

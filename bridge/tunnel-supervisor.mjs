@@ -509,6 +509,11 @@ export async function startTunnelSupervisor(options = {}) {
       });
     }
 
+    function controlTime(value) {
+      return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value)
+        ? Date.parse(value) : NaN;
+    }
+
     async function probeSlot(slot) {
       const h = await probeTunnelLoopbackHealth(slot.healthUrlCandidates, fetchImpl);
       if (!h.ready || stopped || checkPaused() || slot.paused) return h;
@@ -518,12 +523,24 @@ export async function startTunnelSupervisor(options = {}) {
           signal: AbortSignal.timeout(1500), redirect: 'error',
         });
         const data = res.status === 200 ? await res.json() : null;
+        if (stopped || checkPaused() || slot.paused) return h;
         const { current_poll_age_seconds: age, deadline_seconds: deadline } = data?.details ?? {};
         if (data?.schema_version === 1 && data.component === 'control-plane' &&
             data.state === 'polling' && Number.isFinite(age) && age >= 0 &&
             Number.isFinite(deadline) && deadline > 0) {
-          if (age > deadline) slot.pollOverdue = true;
-          else if (data.status === 'ok') slot.pollOverdue = false;
+          if (age > deadline) {
+            if (!slot.pollOverdue) slot.stallObservedAt = Date.now();
+            slot.pollOverdue = true;
+          } else if (data.status === 'ok') {
+            // A retry resets the poll age even when the previous request failed.
+            const success = controlTime(data.details.last_success);
+            const snapshot = controlTime(data.snapshot_at);
+            if (!slot.pollOverdue || (data.details.consecutive_failures === 0 &&
+                success > slot.stallObservedAt && success <= snapshot && snapshot <= Date.now())) {
+              slot.pollOverdue = false;
+              slot.stallObservedAt = null;
+            }
+          }
         }
       } catch { /* retain previous observation */ }
       // Do not feed a control-plane delay into the process termination path.
