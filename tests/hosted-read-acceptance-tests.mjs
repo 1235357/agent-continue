@@ -335,18 +335,21 @@ test('a UI preview is transport evidence, never a passing single read', t => {
     const {file, raw} = run.probes[surface];
     const selected = new Set([surface]);
     for (const [origin, diagnostic] of [['ui', 'ui-preview'], [undefined, 'origin-unconfirmed'], ['llm', 'llm-tagged']]) {
-      const receipt = history(run, surface, [{
+      const entries = [{
         timestamp: new Date(1500).toISOString(), toolName: 'read_file', arguments: {path: file, origin},
         output: {content: [{type: 'text', text: raw}]} },
-      ], {exactCalls: 1, matchingCalls: 1, markerMatched: true,
+      ];
+      const receipt = history(run, surface, entries, {exactCalls: 1, matchingCalls: 1, markerMatched: true,
         origins: {ui: Number(origin === 'ui'), llm: Number(origin === 'llm'), unattributed: Number(!origin)}});
-      const evidence = summarizeHostedReadEvidence([receipt], selected);
+      const idle = history(run, surfaces.find(name => name !== surface), entries,
+        {exactCalls: 0, matchingCalls: 0, markerMatched: false});
+      const evidence = summarizeHostedReadEvidence([receipt, idle], selected);
       assert.equal(hostedReadGate(evidence, selected, {requireSingle: false}), true);
       assert.equal(hostedReadGate(evidence, selected), origin !== 'ui');
       assert.equal(evidence[0].diagnostic, diagnostic);
       assert.equal(evidence[0].singleRead, origin === 'ui' ? 'failed' : 'verified');
       if (origin === 'ui') {
-        assert.equal(hostedReadGate([{...evidence[0], singleRead: 'verified'}], selected), false);
+        assert.equal(hostedReadGate([{...evidence[0], singleRead: 'verified'}, evidence[1]], selected), false);
       }
     }
   }
@@ -380,6 +383,18 @@ test('hosted release gate cannot pass missing, repeated, or out-of-scope reads',
     origins: {ui: 0, llm: 1, unattributed: 0}});
   const selected = new Set(['chatgpt', 'dot']);
   const summarize = values => summarizeHostedReadEvidence(values, selected);
+  for (const [active, idle] of [['chatgpt', 'dot'], ['dot', 'chatgpt']]) {
+    const single = new Set([active]);
+    const quiet = surface => ({surface, exactCalls: 0, otherReadCalls: 0, matchingCalls: 0, markerMatched: false});
+    const pair = summarizeHostedReadEvidence([one(active), quiet(idle)], single);
+    for (const requireSingle of [true, false]) {
+      assert.equal(hostedReadGate(pair, single, {requireSingle}), true);
+      assert.equal(hostedReadGate(pair.slice(0, 1), single, {requireSingle}), false);
+      assert.equal(hostedReadGate([...pair, {...quiet('chatgpt-control'), readPath: 'not-tested'}],
+        single, {requireSingle, comparisonEnabled: true}), true);
+      assert.equal(hostedReadGate(pair, single, {requireSingle, comparisonEnabled: true}), false);
+    }
+  }
   assert.equal(hostedReadGate(summarize([one('chatgpt'), one('dot')]), selected), true);
   assert.equal(hostedReadGate(summarize([one('chatgpt')]), selected), false);
   assert.equal(hostedReadGate(summarize([one('chatgpt'), one('dot'), one('dot')]), selected), false);

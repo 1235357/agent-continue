@@ -258,7 +258,7 @@ export function summarizeHostedReadEvidence(receipts, selected) {
   });
 }
 
-export function hostedReadGate(evidence, selected, { requireSingle = true } = {}) {
+export function hostedReadGate(evidence, selected, { requireSingle = true, comparisonEnabled = false } = {}) {
   const seen = new Set();
   for (const receipt of evidence) {
     const { exactCalls, otherReadCalls, matchingCalls, providerErrors = 0 } = receipt;
@@ -272,7 +272,10 @@ export function hostedReadGate(evidence, selected, { requireSingle = true } = {}
         (requireSingle && (receipt.singleRead !== 'verified' ||
           !singleNonPreview(singleReadDiagnostic(receipt))))) return false;
   }
-  return selected.size > 0 && [...selected].every(surface => seen.has(surface));
+  // An omitted observation cannot establish that an unselected client stayed quiet.
+  const expected = comparisonEnabled ? probeNames : surfaces;
+  return selected.size > 0 && expected.every(surface => seen.has(surface)) &&
+    [...selected].every(surface => seen.has(surface));
 }
 
 function prepareHostedMutationProbe(state) {
