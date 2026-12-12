@@ -140,7 +140,7 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
     const browserRoundtrip = mode === 'guided-installer-chromium';
     const browserManaged = mode === 'guided-installer-browser-managed';
     const fromPreview = browserRoundtrip || browserManaged || (guidedInstall && Boolean(previewKit));
-    const replayedWrite = mode === 'replayed-write';
+    const replayedWrite = mode === 'replayed-write' || mode === 'guided-installer-paired';
     const sealed = mode === 'sealed-profile';
     const guardedAcceptance = sealed && process.env.AC_SEALED_HOSTED_ADMISSION === '1';
     const bundle = sealed ? process.env.AC_WINDOWS_ADMIN_BUNDLE_SMOKE_ROOT : null;
@@ -775,6 +775,8 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
         return true;
       });
       assert.equal(mockRequests, count, 'readback and installer retry must not resume polling');
+      assert.equal(fs.readFileSync(ownedFile, 'utf8'), observedFile,
+        'pause and retrying the installer must leave the delivered file unchanged');
       assert.deepEqual(guidedProcesses().map(row => row.kind), browserRoundtrip ? ['owner', 'tunnel', 'tunnel'] : ['owner', 'tunnel']);
       if (provisionNode) {
         await stopGuidedOwner();
@@ -969,7 +971,8 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
       hostGuardInstrumented: mode === 'arguments', ownedStarts, pauseCycleVerified, packagedManagerIPC: installed,
       installerConnectAndReconcile: installed, packagedBrowserControl: installed && !guidedInstall, actualGuidedPowerShell: guidedInstall,
       guidedPairing, guidedPairingSkipped: guidedInstall && !guidedPairing, actualPackagedChromiumControl: browserRoundtrip,
-      guidedCmd, setupFromPreviewKit: fromPreview, portableNodeProvisioned: provisionNode, harmlessShellRoundtrip: provisionNode || exactShell,
+      guidedCmd, setupFromPreviewKit: fromPreview, writeReplayRejected: replayedWrite,
+      portableNodeProvisioned: provisionNode, harmlessShellRoundtrip: provisionNode || exactShell,
       exactShellReceiptVerified: exactShell,
       pathDriftRestartVerified: provisionNode,
       realOpenAITunnelTested: false, realChatGrantTested: false, stderrBytes }));
