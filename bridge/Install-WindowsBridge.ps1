@@ -23,6 +23,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($PreflightOnly -and $Uninstall) { throw 'BRIDGE_PREFLIGHT_CONFLICT: Preflight cannot uninstall.' }
+if (!$Uninstall -and $PSBoundParameters.ContainsKey('Workspace')) {
+  if (!$Workspace.Count) { throw 'BRIDGE_WORKSPACE_REQUIRED' }
+  # Resolve once so a sign-in task cannot reinterpret a relative workspace.
+  $Workspace = @(foreach ($root in $Workspace) {
+    if ([string]::IsNullOrWhiteSpace($root)) { throw 'BRIDGE_WORKSPACE_REQUIRED' }
+    $folder = Get-Item -LiteralPath $root -Force -ErrorAction Stop
+    if ($folder -isnot [IO.DirectoryInfo]) { throw 'BRIDGE_WORKSPACE_DIRECTORY_REQUIRED' }
+    $folder.FullName
+  })
+  $WorkspaceOnly = $true
+}
 $ProgressPreference = 'SilentlyContinue'
 $taskName = 'AgentContinue Bridge Daemon'
 $startupDir = [Environment]::GetFolderPath('Startup')

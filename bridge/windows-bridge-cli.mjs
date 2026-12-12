@@ -160,7 +160,8 @@ export function resolveStartupScope(opts, saved) {
     throw new Error('invalid_bridge_config');
   }
   const workspaceRoots = opts.workspaceRoots.length ? opts.workspaceRoots : (saved.workspaceRoots ?? []);
-  const fullAccess = opts.accessExplicit ? opts.fullAccess : (saved.fullAccess ?? true);
+  const fullAccess = opts.accessExplicit ? opts.fullAccess :
+    (opts.workspaceRoots.length ? false : (saved.fullAccess ?? true));
   if (!Array.isArray(workspaceRoots) || (!fullAccess && !workspaceRoots.length) ||
       workspaceRoots.some(root => typeof root !== 'string' || !path.isAbsolute(root) || root.includes('\0'))) {
     throw new Error('invalid_workspace_scope');

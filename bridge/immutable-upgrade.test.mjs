@@ -322,7 +322,7 @@ for (const fail of [false, true]) test('local supervised upgrade preserves port:
     return child;
   }
   await activateImmutableRelease({installDir,releaseId:from});
-  const old = await launch(from, ['--workspace-only', '--workspace', workspace]);
+  const old = await launch(from, ['--workspace', workspace]);
   await verifyScope();
   const observeDaemon = async () => {
     const {identity} = await waitForDaemonReady(installDir, port);

@@ -5,6 +5,10 @@ test('restart retains restricted roots unless access mode is explicitly changed'
   assert.deepEqual(scope(), saved);
   assert.equal(scope('--full-access').fullAccess, true);
   assert.equal(scope('--workspace', 'other').fullAccess, false);
+  const scoped = parseBridgeCliArgs(['--workspace', 'other']);
+  assert.equal(resolveStartupScope(scoped, {}).fullAccess, false);
+  assert.equal(resolveStartupScope(scoped, {fullAccess:true}).fullAccess, false);
+  assert.equal(resolveStartupScope(parseBridgeCliArgs(['--workspace','other','--full-access']), {}).fullAccess, true);
   assert.notDeepEqual(scope('--workspace', 'other').workspaceRoots, saved.workspaceRoots);
   assert.throws(() => scope('--workspace', '--full-access'), /workspace_path_required/);
   assert.throws(() => scope('--workspace'), /workspace_path_required/);
