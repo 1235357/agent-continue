@@ -576,11 +576,30 @@ function renderBridgeLogPanels() {
 
 let heroArt = null;
 
+function bridgeChannelState(data) {
+  const pe = data.publicEndpoint;
+  const publicOk = Boolean(
+    pe && typeof pe === 'object'
+    && (String(pe.mcpUrl || pe.url || '').trim() || (pe.backup?.activeFailover === true && String(pe.backup?.mcpUrl || pe.backup?.url || '').trim()))
+    && (['running', 'failover_active'].includes(String(pe.state || pe.status || '').toLowerCase()) || pe.backup?.activeFailover === true)
+  );
+  const transport = data.layers?.L3_transport;
+  const legacyReady = (data.tunnelHealth?.ready ?? data.tunnelHealth?.healthy) === true;
+  const official = data.tunnelMode === 'openai' && (transport?.openaiTunnel?.ready ??
+    (data.officialProfile?.valid === true && legacyReady)) === true;
+  const tunnelOk = official || publicOk || (data.tunnelMode !== 'openai' &&
+    (transport?.anyChannelReady ?? legacyReady) === true);
+  const paused = data.security?.paused === true || data.capabilities?.paused === true ||
+    data.layers?.L6_revocation?.paused === true;
+  const liveState = paused ? 'paused' : (tunnelOk ? 'ok' : 'degraded');
+  return { liveState, official, paused };
+}
+
 function buildBridgeSummaryMarkdown(data) {
   const d = data || {};
   const lines = [
-    `Agent Continue Bridge v${String(d.version || '5.9.1')} (${String(d.tunnelMode || '--')})`,
-    `Ready: ${Boolean(d.tunnelHealth?.ready || d.tunnelHealth?.healthy)} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
+    `Agent Continue Bridge${d.version ? ' v' + String(d.version) : ''} (${String(d.tunnelMode || '--')})`,
+    `Ready: ${bridgeChannelState(d).liveState === 'ok'} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
   ];
   if (d.summary) {
     lines.push(`Alerts: warn=${d.summary.warnCount || 0}, error=${d.summary.errorCount || 0}, events=${d.summary.eventTotal || 0}`);
@@ -709,21 +728,7 @@ async function refreshBridgeSummaryAndLogs() {
     const data = await res.json().catch(() => null);
     if (refreshId !== bridgeRefreshId || !data || data.ok !== true) return;
 
-    const pe = data.publicEndpoint;
-    const publicOk = Boolean(
-      pe && typeof pe === 'object'
-      && (String(pe.mcpUrl || pe.url || '').trim() || (pe.backup?.activeFailover === true && String(pe.backup?.mcpUrl || pe.backup?.url || '').trim()))
-      && (['running', 'failover_active'].includes(String(pe.state || pe.status || '').toLowerCase()) || pe.backup?.activeFailover === true)
-    );
-    const transport = data.layers?.L3_transport;
-    const legacyReady = (data.tunnelHealth?.ready ?? data.tunnelHealth?.healthy) === true;
-    const official = data.tunnelMode === 'openai' && (transport?.openaiTunnel?.ready ??
-      (data.officialProfile?.valid === true && legacyReady)) === true;
-    const tunnelOk = official || publicOk || (data.tunnelMode !== 'openai' &&
-      (transport?.anyChannelReady ?? legacyReady) === true);
-    const paused = data.security?.paused === true || data.capabilities?.paused === true ||
-      data.layers?.L6_revocation?.paused === true;
-    const liveState = paused ? 'paused' : (tunnelOk ? 'ok' : 'degraded');
+    const { liveState, official, paused } = bridgeChannelState(data);
     const tunnelId = data.oneClick?.tunnelId || data.officialProfile?.tunnelId;
     setBridgeSetupAction(!paused && official && typeof tunnelId === 'string' && Boolean(tunnelId.trim()));
     setConnectStatusDot(liveState);

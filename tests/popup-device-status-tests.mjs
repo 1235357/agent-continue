@@ -213,6 +213,17 @@ function openaiLogs(pausedBy) {
   return { ok: true, status: 200, json: async () => data };
 }
 
+test('diagnostic export respects explicit not-ready, pauses and unknown version', () => {
+  const source = read('popup.js');
+  const summary = runInContext(source.slice(source.indexOf('function bridgeChannelState'), source.indexOf('let bridgeRefreshId')) + '\nbuildBridgeSummaryMarkdown', createContext({}));
+  const data = { tunnelHealth: { ready: false, healthy: true } };
+  assert.match(summary(data), /Ready: false/);
+  assert.doesNotMatch(summary(data), /Bridge v/);
+  delete data.tunnelHealth.ready;
+  assert.match(summary(data), /Ready: true/);
+  assert.match(summary({ ...data, security: { paused: true } }), /Ready: false/);
+});
+
 test('popup distinguishes local OpenAI tunnel readiness from a verified ChatGPT call', async () => {
   const ui = popupBridgeFixture();
   await ui.render(openaiLogs());

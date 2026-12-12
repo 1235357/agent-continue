@@ -1907,8 +1907,6 @@ function initConnectPage() {
         await chrome.storage.local.remove(['acPairCode', 'acPairCreatedAt']);
         try { await chrome.alarms?.create?.('ac-bridge-heal', { periodInMinutes: 5 }); } catch { /* ignore */ }
         setInstallPreview();
-        showToast(t('pairingSuccess'));
-        void recordProbeEvent('info', 'pair.auto_ok', 'Auto-paired extension with local Windows Bridge.');
         // The enclosing refresh owns the post-pair status read.
         return true;
       }
@@ -1976,7 +1974,7 @@ function initConnectPage() {
     return recoveryLadder;
   }
 
-  async function refreshBridgeState() {
+  async function refreshBridgeState(manualPairToken = null) {
     // A delayed response must not undo a newer refresh, pause, or revocation.
     const revision = ++statusRevision;
     const permitted = await hasHostPermission();
@@ -2025,11 +2023,11 @@ function initConnectPage() {
       if (revision !== statusRevision) return;
       if (pairedNow) stopPolling();
       if (extToken) {
-        const statusRes = await fetchBridge('/ext/status', { token: extToken });
-        if (revision !== statusRevision) return;
+        const checkedToken = extToken;
+        const statusRes = await fetchBridge('/ext/status', { token: checkedToken });
+        if (revision !== statusRevision || checkedToken !== extToken) return;
         if (statusRes.ok && statusRes.data?.ok === true) {
           lastStatus = statusRes.data;
-          if (pairedNow) void fetchDiagLogs();
           const configuredChannelDown = Boolean(
             (lastStatus.officialProfile?.valid || lastStatus.publicEndpoint?.enabled || lastStatus.layers?.L3_transport?.openaiTunnel?.configured)
             && !isBridgeStatusReady(lastStatus)
@@ -2038,7 +2036,12 @@ function initConnectPage() {
             ? { mode: null, port: activeBridgePort, origin: activeBridgeOrigin }
             : (configuredChannelDown ? { mode: 'l3-tunnel-down', port: activeBridgePort, origin: activeBridgeOrigin } : recoveryLadder);
           await persistBridgeHealthFromStatus(lastStatus);
-          if (revision !== statusRevision) return;
+          if (revision !== statusRevision || checkedToken !== extToken) return;
+          if (pairedNow || manualPairToken === checkedToken) {
+            showToast(t('pairingSuccess'));
+            void recordProbeEvent('info', pairedNow ? 'pair.auto_ok' : 'pair.manual_ok', 'Pairing verified by local Bridge status.');
+            void fetchDiagLogs();
+          }
           const pe = statusRes.data.publicEndpoint;
           if (pe?.enabled && pe.state === 'starting') {
             startPolling();
@@ -2128,10 +2131,7 @@ function initConnectPage() {
         await chrome.storage.local.set({ acExtToken: extToken });
         try { await chrome.alarms?.create?.('ac-bridge-heal', { periodInMinutes: 5 }); } catch { /* ignore */ }
         setInstallPreview();
-        await refreshBridgeState();
-        await fetchDiagLogs();
-        void recordProbeEvent('info', 'pair.manual_ok', 'Manually paired browser extension via one-time code.');
-        showToast(t('pairingSuccess'));
+        await refreshBridgeState(res.data.token);
         return;
       }
       const errMsg = res.data?.error || `HTTP ${res.status}`;

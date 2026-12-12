@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { runInNewContext } from 'node:vm';
 import {
   BRIDGE_ORIGIN,
   buildInstallCommand,
@@ -21,6 +22,34 @@ import {
 } from '../connect.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('pairing success requires a current authenticated status for both entry points', async () => {
+  const source = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
+  const refresh = source.slice(source.indexOf('async function refreshBridgeState'), source.indexOf('async function detectExistingBridge'));
+  assert.equal(source.split("showToast(t('pairingSuccess'))").length, 2);
+  for (const automatic of [true, false]) {
+    for (const status of [200, 401, 403, 503, 'changed']) {
+      const events = [];
+      const ctx = {
+        recoveryLadder: null, lastStatus: null, lastHello: null, revealedSecrets: null, lastLogsData: null,
+        statusRevision: 0, activeBridgePort: 39140, activeBridgeOrigin: 'mock', lastReachableState: true,
+        extToken: 'fixture', hasHostPermission: () => true, tryAutoPair: () => automatic,
+        discoverBridgeOrigin: () => ({ ok: true, data: { bridge: true, ok: true, pairingOpen: automatic } }),
+        fetchBridge: () => {
+          if (status === 'changed') ctx.extToken = 'replacement';
+          return { status, ok: status === 200 || status === 'changed', data: { ok: true } };
+        },
+        chrome: { storage: { local: { remove: async () => {} } } },
+        renderState() {}, stopPolling() {}, persistBridgeHealthFromStatus() {}, isBridgeStatusReady: () => false,
+        t: key => key, showToast: key => events.push(key), recordProbeEvent: (_, code) => events.push(code),
+        fetchDiagLogs: () => events.push('logs'),
+      };
+      await runInNewContext(refresh + '\nrefreshBridgeState', ctx)(automatic ? null : 'fixture');
+      assert.deepEqual(events, status === 200 ? ['pairingSuccess', automatic ? 'pair.auto_ok' : 'pair.manual_ok', 'logs'] : [], String(status));
+      if (status === 401 || status === 403) assert.equal(ctx.extToken, '');
+    }
+  }
+});
 
 test('the Bridge version is a runtime observation, never a bundled release fallback', () => {
   assert.equal(reportedBridgeVersion(null), null);
@@ -445,7 +474,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
 
     // Simulate Win+R script having written extension-pairing.json -> poll auto-pairs!
     pairingOpen = true;
-    await page.waitForFunction(() => document.getElementById('cardStep1')?.classList.contains('is-done'), { timeout: 10000 });
+    await page.waitForFunction(() => document.getElementById('cardStep1')?.classList.contains('is-done'), null, { timeout: 10000 });
     assert.ok(await page.locator('#installGuide').isHidden());
     assert.equal(await page.locator('#cmdPreviewCode').textContent(), '');
 
@@ -457,7 +486,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     // Step 2b: Fill Tunnel ID, observe live tunnel readiness, and clear the API key.
     await page.fill('#tunnelIdInput', 'tunnel_e2e_12345678');
     await page.click('#configureBtn');
-    await page.waitForFunction(() => document.getElementById('cardStep2')?.classList.contains('is-done'), { timeout: 5000 });
+    await page.waitForFunction(() => document.getElementById('cardStep2')?.classList.contains('is-done'), null, { timeout: 5000 });
 
     assert.equal(await page.inputValue('#apiKeyInput'), '', 'API key input must clear on success');
     assert.equal(await page.locator('#step3TunnelId').textContent(), 'tunnel_e2e_12345678');
@@ -561,13 +590,13 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.waitForSelector('#scopePanel:not([hidden])', { timeout: 5000 });
     assert.ok((await page.locator('#valTools').textContent()).includes('26'));
     await page.click('#toggleComputerUseBtn');
-    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), { timeout: 5000 });
+    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), null, { timeout: 5000 });
     await page.click('#togglePauseBtn');
-    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('0'), { timeout: 5000 });
+    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('0'), null, { timeout: 5000 });
     await page.click('#togglePauseBtn');
-    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), { timeout: 5000 });
+    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), null, { timeout: 5000 });
     await page.click('#revokeBtn');
-    await page.waitForFunction(() => document.getElementById('scopePanel')?.hidden === true, { timeout: 5000 });
+    await page.waitForFunction(() => document.getElementById('scopePanel')?.hidden === true, null, { timeout: 5000 });
     const afterRevoke = await page.evaluate(() => chrome.storage.local.get(['acExtToken']));
     assert.equal(afterRevoke.acExtToken, undefined, 'Revoke must clear acExtToken');
     assert.deepEqual(errors, []);
