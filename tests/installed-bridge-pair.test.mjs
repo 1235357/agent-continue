@@ -25,37 +25,48 @@ test('installed launchers agree and selected MCP answers an isolated handshake',
   verifyPair();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-installed-'));
   t.after(() => fs.promises.rm(dir, {recursive:true, force:true, maxRetries:5}));
-  const id = randomBytes(16).toString('hex');
-  const child = spawn(process.execPath, [launcher('windows-full-mcp')], {
-    windowsHide:true, cwd:dir, timeout:8000, stdio:['pipe','pipe','ignore'],
-    env:{SystemRoot:process.env.SystemRoot, PATH:process.env.PATH,
-      HOME:dir, USERPROFILE:dir, TEMP:dir, TMP:dir, LOCALAPPDATA:dir, APPDATA:dir,
-      AC_BRIDGE_INSTALL_DIR:root, AC_STDIO_OBSERVATION_ID:id,
-      AC_BRIDGE_POLICY_FILE:path.join(dir,'policy.json'),
-      AC_BRIDGE_AUDIT_LOG:path.join(dir,'audit.jsonl')}
-  });
-  const closed = once(child,'close');
-  t.after(async () => {
-    if (child.exitCode === null && !child.signalCode) child.kill();
-    await closed;
-  });
-  const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
-  async function rpc(method, params, requestId) {
-    child.stdin.write(JSON.stringify({jsonrpc:'2.0',method,params,id:requestId})+'\n');
-    if (requestId === undefined) return;
-    const line = await lines.next();
-    assert.equal(line.done,false);
-    const reply = JSON.parse(line.value);
-    assert.equal(reply.id,requestId);
-    assert.equal(reply.error,undefined);
-    return reply.result;
+  async function startClient() {
+    verifyPair();
+    const id = randomBytes(16).toString('hex');
+    const child = spawn(process.execPath, [launcher('windows-full-mcp')], {
+      windowsHide:true, cwd:dir, timeout:8000, stdio:['pipe','pipe','ignore'],
+      env:{SystemRoot:process.env.SystemRoot, PATH:process.env.PATH,
+        HOME:dir, USERPROFILE:dir, TEMP:dir, TMP:dir, LOCALAPPDATA:dir, APPDATA:dir,
+        AC_BRIDGE_INSTALL_DIR:root, AC_STDIO_OBSERVATION_ID:id,
+        AC_BRIDGE_POLICY_FILE:path.join(dir,'policy.json'),
+        AC_BRIDGE_AUDIT_LOG:path.join(dir,'audit.jsonl')}
+    });
+    const closed = once(child,'close');
+    t.after(async () => {
+      if (child.exitCode === null && !child.signalCode) child.kill();
+      await closed;
+    });
+    const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+    async function rpc(method, params, requestId) {
+      child.stdin.write(JSON.stringify({jsonrpc:'2.0',method,params,id:requestId})+'\n');
+      if (requestId === undefined) return;
+      const line = await lines.next();
+      assert.equal(line.done,false);
+      const reply = JSON.parse(line.value);
+      assert.equal(reply.id,requestId);
+      assert.equal(reply.error,undefined);
+      return reply.result;
+    }
+    const init = await rpc('initialize', {protocolVersion:'2025-03-26',capabilities:{},
+      clientInfo:{name:'installed-smoke',version:'1'}},1);
+    assert.equal(init.serverInfo.version,expected.split('-')[0]);
+    await rpc('notifications/initialized',{});
+    const {tools} = await rpc('tools/list',{},2);
+    assert.ok(tools.some(tool => tool.name === 'windows_status'));
+    t.diagnostic('MCP version '+init.serverInfo.version+'; tools '+tools.length);
+    return {rpc, async close() {
+      assert.equal(await observeStdioActivity(id,process.pid),'idle');
+      child.stdin.end();
+      assert.deepEqual(await closed,[0,null]);
+    }};
   }
-  const init = await rpc('initialize', {protocolVersion:'2025-03-26',capabilities:{},
-    clientInfo:{name:'installed-smoke',version:'1'}},1);
-  assert.equal(init.serverInfo.version,expected.split('-')[0]);
-  await rpc('notifications/initialized',{});
-  const {tools} = await rpc('tools/list',{},2);
-  assert.ok(tools.some(tool => tool.name === 'windows_status'));
+  const first = await startClient();
+  const {rpc} = first;
   const source = path.join(dir,'input.txt');
   const target = path.join(dir,'result.txt');
   const marker = randomBytes(16).toString('hex');
@@ -67,15 +78,23 @@ test('installed launchers agree and selected MCP answers an isolated handshake',
     path:target,content:read.structuredContent.content+'-delivered'}},4);
   assert.equal(write.isError,false);
   assert.equal(fs.readFileSync(target,'utf8'),marker+'-delivered');
+  await first.close();
+  const auditPath = path.join(dir,'audit.jsonl');
+  const beforeRestart = fs.readFileSync(auditPath,'utf8');
+  const second = await startClient();
+  const recovered = await second.rpc('tools/call',{name:'read_file',arguments:{path:target}},3);
+  assert.equal(recovered.isError,false);
+  assert.equal(recovered.structuredContent.content,marker+'-delivered');
+  await second.close();
+  assert.equal(fs.readFileSync(target,'utf8'),marker+'-delivered');
   fs.unlinkSync(target);
   assert.equal(fs.existsSync(target),false);
   assert.equal(fs.readFileSync(source,'utf8'),marker);
-  const audit = fs.readFileSync(path.join(dir,'audit.jsonl'),'utf8');
+  const audit = fs.readFileSync(auditPath,'utf8');
+  assert.ok(audit.startsWith(beforeRestart));
+  const resumedAudit = audit.slice(beforeRestart.length);
+  assert.ok(resumedAudit.includes('read_file') && !resumedAudit.includes('write_file'));
   assert.ok(!audit.includes(marker));
   assert.ok(audit.includes('read_file') && audit.includes('write_file'));
-  assert.equal(await observeStdioActivity(id,process.pid),'idle');
-  t.diagnostic('MCP version '+init.serverInfo.version+'; tools '+tools.length);
-  child.stdin.end();
-  assert.deepEqual(await closed,[0,null]);
   verifyPair();
 });
