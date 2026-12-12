@@ -118,8 +118,27 @@ function fixture(t) {
     return JSON.parse(result.stdout);
   }
 
-  return {prepare, compare, challenges, history, invoke, assertRedacted};
+  return {prepare, compare, challenges, history, invoke, assertRedacted, env};
 }
+
+test('compare rejects a local marker changed while awaiting the client', t => {
+  const {prepare, env, assertRedacted} = fixture(t);
+  const run = prepare();
+  const result = spawnSync(process.execPath, ['-e', `
+    process.stdin[Symbol.asyncIterator] = async function* () {
+      const file = require('node:path').join(process.argv[3], 'dot.txt');
+      const fs = require('node:fs');
+      const original = fs.readFileSync(file);
+      fs.writeFileSync(file, 'changed');
+      yield original;
+    };
+    import(require('node:url').pathToFileURL(process.argv[1]).href);
+  `, cli, 'compare', run.dir, 'dot'], {env, encoding: 'utf8', windowsHide: true, timeout: 10000});
+  assert.ifError(result.error);
+  assertRedacted(result);
+  assert.equal(result.status, 2);
+  assert.equal(JSON.parse(result.stderr).error, 'INVALID_MARKER_FILE');
+});
 
 function auditFixture(t, surface = 'chatgpt') {
   const {prepare, invoke, assertRedacted} = fixture(t);

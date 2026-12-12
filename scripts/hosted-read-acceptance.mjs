@@ -160,6 +160,9 @@ async function compare(runDir, surface) {
   const { expected, assertCurrent } = probe(runDir, surface);
   const text = await readStdin();
   assertCurrent();
+  // Client input can arrive long after the initial local read.
+  if (probe(runDir, surface).expected !== expected) throw new CanaryError('PROBE_CHANGED');
+  assertCurrent();
   const candidate = oneMarker(text, surface);
   return { ok: true, match: Boolean(candidate && digest(candidate) === expected), surface, toolInvocationVerified: false };
 }
