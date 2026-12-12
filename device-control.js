@@ -588,6 +588,22 @@ export function hasOrphanedStartupRegistration(state) {
     state.mechanism === 'none' && state.task === 'not-observed' && state.entry === 'not-observed';
 }
 
+export async function confirmOrphanedStartup(runtime, host, original) {
+  if (!hasOrphanedStartupRegistration(original) || ![HOST, 'com.agentcontinue.device_wake'].includes(host)) return false;
+  try {
+    const latest = await readOfficialStartupStatus(runtime, undefined, 5000, host);
+    return latest.kind === 'observed' && hasOrphanedStartupRegistration(latest.state) &&
+      latest.state.profile === original.profile && latest.state.helper === original.helper;
+  } catch { return false; }
+}
+
+export function startupChangeConfirmed(action, state) {
+  if (action === 'enable') return officialStartupReady(state);
+  return action === 'disable' && validOfficialStartupState(state) && state.user === 'current' &&
+    state.enabled === 'disabled' && state.mechanism === 'none' &&
+    ['disabled', 'not-observed'].includes(state.task) && state.entry === 'not-observed';
+}
+
 export function officialStartupReady(state) {
   return Boolean(state && state.enabled === 'enabled' && state.user === 'current' &&
     state.helper === 'valid' && state.profile === 'bound' && hasReadyStartupEntry(state));

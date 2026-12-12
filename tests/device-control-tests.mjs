@@ -1,7 +1,28 @@
-import { officialStartupReady, hasOrphanedStartupRegistration } from '../device-control.js';
+import { officialStartupReady, hasOrphanedStartupRegistration, confirmOrphanedStartup, startupChangeConfirmed } from '../device-control.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+test('orphan recheck is read-only, pinned and rejects stale registration or lost transport', async () => {
+  const original = {enabled:'enabled', user:'current', helper:'valid', profile:'drift',
+    mechanism:'none', task:'not-observed', entry:'not-observed'};
+  const host = 'com.agentcontinue.device_wake';
+  for (const change of [{}, {task:'ready'}, {profile:'bound'}, {helper:'missing'}, null]) {
+    const calls = [];
+    const runtime = {async sendNativeMessage(target, request) {
+      calls.push([target,request.action]);
+      if (!change) throw new Error('offline');
+      return {...request,ok:true,state:{...original,...change}};
+    }};
+    assert.equal(await confirmOrphanedStartup(runtime,host,original), !!change && !Object.keys(change).length);
+    assert.deepEqual(calls, [[host,'official-startup-status']]);
+  }
+  assert.equal(startupChangeConfirmed('enable', original), false);
+  assert.equal(startupChangeConfirmed('disable', original), false);
+  const disabled = {...original,enabled:'disabled'};
+  assert.equal(startupChangeConfirmed('disable', disabled), true);
+  assert.equal(startupChangeConfirmed('disable', {...disabled,entry:'ready'}), false);
+});
+
 test('only confirmed missing sign-in entries permit orphan cleanup for the current user', () => {
   const state = {enabled:'enabled', user:'current', helper:'valid', profile:'drift',
     mechanism:'none', task:'not-observed', entry:'not-observed'};

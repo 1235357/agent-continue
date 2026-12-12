@@ -1,4 +1,4 @@
-import { officialStartupReady, hasOrphanedStartupRegistration } from './device-control.js';
+import { officialStartupReady, hasOrphanedStartupRegistration, confirmOrphanedStartup, startupChangeConfirmed } from './device-control.js';
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
 import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, readOfficialTunnelFleet, controlOfficialTunnelAlias, provisionOfficialTunnelAlias, recoverOfficialTunnelFleet, controlOfficialRuntime, upgradeOfficialRuntimeMcp, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, hasOwnedStartupDuplicate, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
@@ -238,6 +238,8 @@ const catalog = {
   '登录恢复诊断不可用；未创建、启用或停用计划任务。':
     'Sign-in recovery diagnostics are unavailable; no scheduled task or Startup entry was created, enabled or disabled.',
   '已停用残留登记，未观测到计划任务或启动快捷方式。': 'Registration disabled. No scheduled task or Startup shortcut was observed.',
+  '启动登记已变化或无法复查，未发送停用请求。': 'Registration changed or could not be checked. No disable request was sent.',
+  '操作已返回，但登录恢复状态未核实，请重新检查。': 'The operation returned but sign-in recovery is unverified. Check again.',
   '已登记，恢复未就绪': 'Registered, recovery not ready',
   '正在启用登录恢复。': 'Enabling sign-in recovery.',
   '正在停用登录恢复。': 'Disabling sign-in recovery.',
@@ -1789,7 +1791,8 @@ async function checkOfficialStartupStatus({ preferredFallbackHost = null, automa
 
 async function executeOfficialStartupControl(action) {
   if (!officialStartupActionPermitted(action)) return;
-  const orphaned = action === 'disable' && hasOrphanedStartupRegistration(officialStartupDiagnostic.state);
+  const original = officialStartupDiagnostic.state;
+  const orphaned = action === 'disable' && hasOrphanedStartupRegistration(original);
   const revision = ++officialStartupControlSequence, id = crypto.randomUUID();
   const { host, journalReceipt } = officialStartupDiagnostic;
   officialStartupControlBusy = true;
@@ -1816,6 +1819,16 @@ async function executeOfficialStartupControl(action) {
       await refreshOfficialStartupJournal();
       return;
     }
+    if (orphaned && (!await confirmOrphanedStartup(globalThis.chrome?.runtime, host, original) ||
+        !stillEligible() || !await permit().catch(() => false))) {
+      await officialStartupJournal.cancelUnsent(pending);
+      await refreshOfficialStartupJournal();
+      if (stillEligible()) {
+        officialStartupDiagnosticStale = true;
+        officialStartupControlFeedback = '启动登记已变化或无法复查，未发送停用请求。';
+      }
+      return;
+    }
     const result = await controlOfficialStartup(globalThis.chrome?.runtime, action, id, 45000, host);
     const saved = result.kind === 'observed' ? await officialStartupJournal.recordReply(pending, result.operation) : null;
     await refreshOfficialStartupJournal();
@@ -1824,6 +1837,7 @@ async function executeOfficialStartupControl(action) {
       officialStartupDiagnostic = { ...result, host, journalReceipt: saved };
       officialStartupControlFeedback = result.operation.status === 'unknown' ? '登录恢复操作结果未知；不会自动重试。' :
         result.operation.status === 'not-executed' ? '未执行登录恢复变更。' :
+        !startupChangeConfirmed(action, result.state) ? '操作已返回，但登录恢复状态未核实，请重新检查。' :
         action === 'enable' ? '登录恢复已启用；需在一次自然登录后验证，不代表隧道或调用已成功。' :
         orphaned && result.state?.enabled === 'disabled' && result.state.mechanism === 'none' ?
           '已停用残留登记，未观测到计划任务或启动快捷方式。' :
