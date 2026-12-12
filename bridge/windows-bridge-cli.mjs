@@ -11,6 +11,7 @@ import {
   checkSetupControlPlane,
   createStartupRegistrationObserver,
   inspectOfficialProfile,
+  observeProfileHold,
   probeTunnelLoopbackHealth,
   readBridgePausedFailClosed,
   resolveHealthUrlCandidates,
@@ -231,6 +232,8 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
       ageMs: now - at,
       paused,
       ambiguous,
+      ...(ambiguous ? { sameProfileMultiple: Number.isSafeInteger(health.sameAliasProcessCount)
+        && health.sameAliasProcessCount >= 0 ? health.sameAliasProcessCount > 1 : null } : {}),
       pollOverdue: health.pollOverdue ?? null,
       pollRetrying: health.pollRetrying ?? null,
       stdioActivity: health.stdioActivity ?? null,
@@ -287,8 +290,11 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
 
   if (opts.command === 'status') {
     const status = await withLegacyPollCheck(await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status'));
+    const profileHold = status.tunnelMode === 'openai' && status.tunnelHealth?.paused === true
+      ? observeProfileHold(status.tunnelHealth.profile) : null;
     console.log(JSON.stringify({
       ok: true,
+      profileHold,
       mcpUrl: status.mcpUrl,
       tunnelMode: status.tunnelMode,
       tunnelDetail: status.tunnelDetail,

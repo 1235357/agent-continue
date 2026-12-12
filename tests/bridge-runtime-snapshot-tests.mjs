@@ -1,6 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { observeProfileHold, discoverOfficialProfiles } from '../bridge/one-click-engine.mjs';
 import { bridgeRuntimeSnapshot, withLegacyPollCheck } from '../bridge/windows-bridge-cli.mjs';
+
+test('profile diagnostics agree with discovery without updating trust', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-hold-'));
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }));
+  const env = { LOCALAPPDATA:root, APPDATA:root };
+  const dir = path.join(root, 'tunnel-client');
+  fs.mkdirSync(dir);
+  fs.mkdirSync(path.join(root, 'AgentContinue'));
+  const file = path.join(dir, 'test.yaml');
+  const runtime = path.join(root, 'AgentContinue', 'official-runtime.json');
+  const original = 'tunnel_id: synthetic\n';
+  const entry = { alias:'test', paused:false, profileSha256:createHash('sha256').update(original).digest('hex') };
+  const check = expected => {
+    assert.equal(observeProfileHold('test', env, 'win32'), expected);
+    assert.equal(discoverOfficialProfiles({env, platform:'win32'})[0].paused, Boolean(expected));
+  };
+  fs.writeFileSync(file, original);
+  fs.writeFileSync(runtime, JSON.stringify(entry));
+  check(null);
+  fs.appendFileSync(file, '# changed\n');
+  check('profile_changed');
+  assert.deepEqual(JSON.parse(fs.readFileSync(runtime)), entry);
+  fs.writeFileSync(runtime, JSON.stringify({...entry, paused:true}));
+  check('pause_recorded');
+  fs.writeFileSync(runtime, '{');
+  check('registry_invalid');
+  assert.equal(observeProfileHold('../other', env, 'win32'), 'unknown');
+});
+
+test('multiple processes are not necessarily duplicates of this profile', () => {
+  for (const count of [undefined, 1, 2]) {
+    const snapshot = bridgeRuntimeSnapshot({tunnelHealth:{checkedAt:1, ambiguous:true, sameAliasProcessCount:count}});
+    assert.equal(snapshot.tunnelObservation.sameProfileMultiple, count === undefined ? null : count > 1);
+  }
+});
 
 test('pause or ambiguous ownership overrides green flags without probing', async () => {
   let probes = 0;

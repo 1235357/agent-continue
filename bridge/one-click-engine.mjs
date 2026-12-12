@@ -1093,12 +1093,31 @@ function readLocalPausedAliasesFailClosed(env = process.env, platform = process.
   return { pausedSet, shaByAlias, corruptAllPaused };
 }
 
+function profileHold(alias, fullPath, registry) {
+  if (registry.corruptAllPaused) return 'registry_invalid';
+  if (registry.pausedSet.has(alias)) return 'pause_recorded';
+  const expected = registry.shaByAlias.get(alias);
+  if (!expected) return null;
+  try {
+    if (!fs.lstatSync(fullPath).isFile()) return 'profile_unreadable';
+    const actual = crypto.createHash('sha256').update(fs.readFileSync(fullPath)).digest('hex');
+    return actual === expected ? null : 'profile_changed';
+  } catch { return 'profile_unreadable'; }
+}
+
+export function observeProfileHold(alias, env = process.env, platform = process.platform) {
+  if (typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,48}$/i.test(alias)) return 'unknown';
+  const dir = resolveProfileDir(env, platform);
+  if (!dir) return 'unknown';
+  return profileHold(alias, path.join(dir, alias + '.yaml'), readLocalPausedAliasesFailClosed(env, platform));
+}
+
 export function discoverOfficialProfiles(options = {}) {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const profileDir = options.profileDir ?? resolveProfileDir(env, platform);
   if (!profileDir || !fs.existsSync(profileDir)) return [];
-  const { pausedSet, shaByAlias, corruptAllPaused } = readLocalPausedAliasesFailClosed(env, platform);
+  const registry = readLocalPausedAliasesFailClosed(env, platform);
   const profiles = [];
   let dirEntries = [];
   try {
@@ -1113,17 +1132,7 @@ export function discoverOfficialProfiles(options = {}) {
     const alias = fname.slice(0, -5);
     if (!/^[a-z0-9][a-z0-9_-]{0,48}$/i.test(alias)) continue;
     const fullPath = path.join(profileDir, fname);
-    let shaDrift = false;
-    const expectedSha = shaByAlias.get(alias);
-    if (expectedSha) {
-      try {
-        const rawBytes = fs.readFileSync(fullPath);
-        const actualSha = crypto.createHash('sha256').update(rawBytes).digest('hex').toLowerCase();
-        if (actualSha !== expectedSha) shaDrift = true;
-      } catch {
-        shaDrift = true;
-      }
-    }
+    const hold = profileHold(alias, fullPath, registry);
     const inspected = inspectOfficialProfile({ profile: alias, profileDir, env, platform });
     if (!inspected.exists) continue;
     profiles.push({
@@ -1136,7 +1145,7 @@ export function discoverOfficialProfiles(options = {}) {
       initGateEnabled: Boolean(inspected.initGateEnabled),
       healthUrlFile: inspected.healthUrlFile || null,
       healthUrlCandidates: inspected.healthUrlCandidates || [],
-      paused: Boolean(corruptAllPaused || pausedSet.has(alias) || shaDrift),
+      paused: Boolean(hold),
     });
   }
   return profiles;
