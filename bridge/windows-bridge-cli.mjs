@@ -168,6 +168,7 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
   const selectedReleaseId = validId(selectedId);
   return {
     runningReleaseId,
+    upgradeBlockers: Array.isArray(status.upgradeBlockers) ? status.upgradeBlockers : null,
     selectedReleaseId,
     releaseMatches: runningReleaseId && selectedReleaseId ? runningReleaseId === selectedReleaseId : null,
     runningVersion: status.version ?? null,

@@ -3323,6 +3323,20 @@ export function createStreamableHttpBridge(options = {}) {
 
   let activeHandlers = 0;
   let connectedSockets = 0;
+  // The local status observer owns one socket and handler. Only the stop path
+  // may expire sessions or decide whether to close admission.
+  function upgradeBlockers(observer = 0) {
+    const reasons = [];
+    if (!server.listening) reasons.push('not-listening');
+    if (connectedSockets > observer) reasons.push('connections');
+    if (activeHandlers > observer) reasons.push('requests');
+    if (selfTestInFlight) reasons.push('self-test');
+    if (oneClickInFlight) reasons.push('setup');
+    if (security.isPaused() !== false) reasons.push('paused-or-unknown');
+    if (mcpRuntime.hasRunningChildren?.() !== false) reasons.push('children-or-unknown');
+    if (sessions.size) reasons.push('sessions');
+    return reasons;
+  }
   const server = http.createServer(async (req, res) => {
     activeHandlers++;
     try {
@@ -3567,7 +3581,10 @@ export function createStreamableHttpBridge(options = {}) {
           });
         }
         if (req.method === 'GET' && pathname === '/api/status') {
-          return sendJson(res, 200, buildStatusPayload({ includeSecrets: true }));
+          return sendJson(res, 200, {
+            ...buildStatusPayload({ includeSecrets: true }),
+            upgradeBlockers: upgradeBlockers(1),
+          });
         }
         if (req.method === 'GET' && pathname === '/api/logs') {
           return sendJson(res, 200, buildLogsPayload(url.searchParams.get('limit'), {
@@ -3925,9 +3942,7 @@ export function createStreamableHttpBridge(options = {}) {
     },
     async stopForUpgradeIfIdle() {
       // No await between the last activity check and closing admission.
-      if (!server.listening || connectedSockets || activeHandlers || selfTestInFlight ||
-          oneClickInFlight || security.isPaused() !== false ||
-          mcpRuntime.hasRunningChildren?.() !== false) return false;
+      if (upgradeBlockers().some(reason => reason !== 'sessions')) return false;
       expireIdleSessions();
       if (sessions.size) return false;
       await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));

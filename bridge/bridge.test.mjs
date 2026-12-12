@@ -405,6 +405,17 @@ test('upgrade stop preserves a real waiting child until its original session del
     });
     assert.equal(task.running, true);
     assert.match(task.stdout, /waiting/);
+    const base = 'http://127.0.0.1:' + bridge.getPort();
+    const readBlockers = async () => {
+      const closed = once(bridge.server, 'connection').then(([peer]) => once(peer, 'close'));
+      const response = await fetch(base + '/api/status', {
+        headers: { Origin: base, 'X-Bridge-Local-Token': bridge.localControlToken, Connection: 'close' },
+      });
+      const status = await response.json();
+      await closed;
+      return status.upgradeBlockers;
+    };
+    assert.deepEqual(await readBlockers(), ['children-or-unknown']);
     assert.equal(await bridge.stopForUpgradeIfIdle(), false);
     assert.equal(bridge.server.listening, true);
     const result = await callTool('interact_with_process', {
@@ -414,6 +425,7 @@ test('upgrade stop preserves a real waiting child until its original session del
     assert.equal(result.running, false);
     assert.equal(result.exitCode, 0);
     assert.equal(fs.readFileSync(path.join(dir, 'delivery.txt'), 'utf8'), String(task.pid));
+    assert.deepEqual(await readBlockers(), []);
     assert.equal(await bridge.stopForUpgradeIfIdle(), true);
   } finally {
     if (bridge.server.listening) await bridge.stop();

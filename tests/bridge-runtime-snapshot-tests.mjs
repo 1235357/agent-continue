@@ -19,6 +19,7 @@ test('report server version, elapsed time and negative health without copying pr
   }, 100), {
     runningVersion: '5.7.0', startupRegistrationVerified: false,
     runningReleaseId: null, selectedReleaseId: null, releaseMatches: null,
+    upgradeBlockers: null,
     tunnelObservation: { checkedAt: 25, ageMs: 75, ready: false, healthy: false,
       reachable: null, mcpState: 'not_observed' },
   });
