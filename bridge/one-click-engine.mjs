@@ -1854,6 +1854,24 @@ export async function probeTunnelLoopbackHealth(healthUrlOrCandidates, fetchImpl
   return { reachable: false, ready: false, mcpState: sawUnreachableUrl ? 'unreachable' : 'not_observed' };
 }
 
+export async function checkSetupControlPlane(health, fetchImpl = globalThis.fetch) {
+  if (!health.ready || !/^http:\/\/127\.0\.0\.1:\d+$/.test(health.healthUrl)) return health;
+  try {
+    const res = await fetchImpl(health.healthUrl + '/health/control-plane', {
+      signal: AbortSignal.timeout(1500), redirect: 'error',
+    });
+    if (res.status !== 200) return health;
+    const data = await res.json();
+    const {current_poll_age_seconds: age, deadline_seconds: deadline} = data?.details ?? {};
+    if (data?.schema_version === 1 && data.component === 'control-plane' &&
+        data.state === 'polling' && Number.isFinite(age) && Number.isFinite(deadline) &&
+        deadline > 0 && age > deadline) {
+      return {...health, ready:false, pollOverdue:true, mcpState:'not_observed', mcpObservation:null};
+    }
+  } catch { /* Older clients may not expose control-plane timing. */ }
+  return health;
+}
+
 export function verifyMcpToolsHandshake(options = {}) {
   const dataDir = options.dataDir;
   const mcpScript = options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir);
@@ -2499,6 +2517,8 @@ export async function runOneClickSetupAndHeal(options = {}) {
         profile,
       });
 
+  // Only affect the reported outcome, never authorize termination from a slow poll.
+  health = await checkSetupControlPlane(health, options.fetch ?? globalThis.fetch);
   const isAuthFailureWithAdminKey = isAdminKey
     && !doctorRes.ok
     && ((doctorRes.failedIds || []).some(id => /auth|key|control|permission|tunnel/i.test(id))
@@ -2542,8 +2562,9 @@ export async function runOneClickSetupAndHeal(options = {}) {
     id: 'doctor',
     title: 'Integrated Official Doctor & Live Tunnel',
     titleZh: '集成官方 Doctor 与实时隧道健康',
-    status: doctorRes.ok ? (healed ? 'fixed' : 'pass') : (health.ready ? 'warn' : 'fail'),
-    detail: sanitizeAuditString(`${doctorRes.detail}${health.ready ? ' · Loopback /readyz OK' : ''}`, 180),
+    status: health.pollOverdue ? 'fail' : doctorRes.ok ? (healed ? 'fixed' : 'pass') : (health.ready ? 'warn' : 'fail'),
+    detail: health.pollOverdue ? 'Control-plane poll exceeded its deadline; local HTTP is reachable.'
+      : sanitizeAuditString(`${doctorRes.detail}${health.ready ? ' · Loopback /readyz OK' : ''}`, 180),
     passed: doctorRes.passed,
     failed: doctorRes.failed,
     skipped: doctorRes.skipped,
@@ -2554,7 +2575,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     binaryRes.ok &&
     profileRes.ok &&
     mcpCheck.ok &&
-    (doctorRes.ok || health.ready)
+    !health.pollOverdue && (doctorRes.ok || health.ready)
   );
 
   const sanitizedSteps = steps.map(s => ({
@@ -2574,6 +2595,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     tunnelClientVersion: binaryRes.version || null,
     mcpTools: mcpCheck.tools,
     tunnelReady: health.ready,
+    pollOverdue: health.pollOverdue ?? null,
     reachable: health.reachable,
     mcpHealth: health.mcpState,
     tunnelProcesses: {
