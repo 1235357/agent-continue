@@ -142,6 +142,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
   let expectedCode = '';
   let pairedToken = '';
   let statusState = null;
+  let selfTestBusy = false;
 
   try {
     context = await chromium.launchPersistentContext(userDataDir, {
@@ -369,6 +370,8 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
         });
       }
       if (pathname === '/ext/self-test') {
+        if (selfTestBusy) return route.fulfill({status:409, headers:corsHeaders,
+          contentType:'application/json', body:JSON.stringify({ok:false, error:'self_test_already_running'})});
         const body = JSON.parse(req.postData() || '{}');
         const selfTestReceipt = {
           ok: true,
@@ -498,6 +501,12 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     assert.equal(await page.locator('#selfTestStatusPill').textContent(), 'PASS');
     assert.match(await page.locator('#selfTestSummaryText').textContent(), /Hosted client calls not tested|未测试外部客户端调用/);
     assert.ok((await page.locator('#selfTestChecks').textContent()).includes('echo+windows_status: ok 14ms'));
+    selfTestBusy = true;
+    await page.click('#runSelfTestBtn');
+    await page.waitForFunction(() => !document.getElementById('runSelfTestBtn').disabled);
+    assert.equal(await page.locator('#selfTestResult').isVisible(), true);
+    assert.equal(await page.locator('#selfTestStatusPill').textContent(), 'PASS');
+    selfTestBusy = false;
     assert.ok((await page.locator('#layerValL4').textContent()).includes('OAuth 2'));
 
     await page.click('#chanRelayBtn');
@@ -532,6 +541,8 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.waitForFunction(() => document.getElementById('publicDiscoveryStatus')?.textContent
       === 'The probed public address was not confirmed.', null, { timeout: 5000 });
     publicProbeWrongTarget = false;
+    assert.equal(await page.locator('#selfTestResult').getAttribute('hidden') !== null, true,
+      'a replacement status without a Bridge receipt must clear the old PASS');
     await page.click('#verifyPublicDiscoveryBtn');
     await page.waitForFunction(() => (document.getElementById('publicDiscoveryStatus')?.textContent || '').includes('verified'), null, { timeout: 5000 });
     assert.equal(await page.locator('#publicDiscoveryStatus').isVisible(), true);

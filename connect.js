@@ -171,7 +171,9 @@ const I18N = {
     layerCodeL6: 'L6 · 急停与吊销',
     runSelfTestBtn: '运行 Bridge 自检',
     selfTestScope: 'Bridge 自检 · 未测试外部客户端调用',
-    runningSelfTestToast: '正在运行 6 层有界闭环自检（401/404/echo/windows_status/423）…',
+    runningSelfTestToast: '正在检查 Bridge…',
+    selfTestBusyToast: 'Bridge 自检正在运行。',
+    selfTestInvalidToast: '未收到有效的 Bridge 自检结果。',
     selfTestPassedToast: 'Bridge 自检通过，未测试外部客户端调用',
     selfTestFailedToast: '自检发现异常，请查看上方标红层级回执。',
     themeToDark: '深色',
@@ -465,7 +467,9 @@ const I18N = {
     layerCodeL6: 'L6 · Safety',
     runSelfTestBtn: 'Test Bridge',
     selfTestScope: 'Bridge check · Hosted client calls not tested',
-    runningSelfTestToast: 'Running bounded 6-layer self-test (401/404/echo/windows_status/423)...',
+    runningSelfTestToast: 'Testing Bridge…',
+    selfTestBusyToast: 'Bridge check already in progress.',
+    selfTestInvalidToast: 'No valid Bridge check result received.',
     selfTestPassedToast: 'Bridge passed. Hosted client calls not tested.',
     selfTestFailedToast: 'Bounded self-test found a failing layer; see receipt above.',
     themeToDark: 'Dark',
@@ -792,7 +796,6 @@ function initConnectPage() {
   let activeAssistant = 'chatgpt';
   let activeStep2Channel = 'openai';
   let revealedSecrets = null;
-  let lastSelfTest = null;
   let recoveryLadder = { mode: null, port: null, origin: null };
   let lastPublicError = '';
   let publicDiscoveryEndpoint = null;
@@ -1165,7 +1168,6 @@ function initConnectPage() {
     const connected = Boolean(extToken && lastStatus?.ok);
     const statusUnverified = !connected && !permissionMissing && effectiveHello?.bridge && recoveryLadder.mode === 'status-unverified';
     if (!connected || isBridgePaused(lastStatus)) {
-      lastSelfTest = null;
       revealedSecrets = null;
     }
     if (!connected && lastLogsData) {
@@ -1306,7 +1308,7 @@ function initConnectPage() {
             ? (lang === 'zh_CN' ? 'PIN 冷却锁定中' : 'PIN locked temporarily')
             : (oauthCnt > 0 ? `${oauthNames || 'OAuth'} (${activeTokCnt})` : (l4?.openaiKeyStored || prof?.hasApiKeyRef ? 'OpenAI Key · PIN ready' : 'Bearer / PIN ready')))
     );
-    const activeSelfTest = connected && !isPaused && (lastSelfTest || l5?.lastSelfTest);
+    const activeSelfTest = connected && !isPaused && l5?.lastSelfTest;
     setLayerCell(
       5,
       !connected ? 'muted' : (isPaused ? 'paused' : (activeSelfTest ? (activeSelfTest.ok ? 'ok' : 'error') : (toolsCount >= 18 ? 'ok' : 'warn'))),
@@ -2471,6 +2473,9 @@ function initConnectPage() {
     busy = true;
     renderState();
     showToast(t('runningSelfTestToast'));
+    const requestedStatus = lastStatus;
+    const requestedOrigin = activeBridgeOrigin;
+    const requestedToken = extToken;
     try {
       const res = await fetchBridge('/ext/self-test', {
         method: 'POST',
@@ -2480,14 +2485,21 @@ function initConnectPage() {
           verifyPauseGate: true,
         },
       });
-      if (!res.data || typeof res.data !== 'object') {
-        showToast(`HTTP ${res.status}`, true);
+      if (!requestedStatus || requestedStatus !== lastStatus ||
+          requestedOrigin !== activeBridgeOrigin || requestedToken !== extToken) return;
+      if (res.status === 409 && res.data?.error === 'self_test_already_running') {
+        showToast(t('selfTestBusyToast'));
         return;
       }
-      lastSelfTest = res.data;
-      if (res.data.layers && lastStatus) {
-        lastStatus = { ...lastStatus, layers: res.data.layers };
+      if (!res.ok || typeof res.data?.ok !== 'boolean' || !res.data.checks?.loopbackToolRoundTrip) {
+        showToast(res.ok ? t('selfTestInvalidToast') : `HTTP ${res.status}`, true);
+        return;
       }
+      // Keep the receipt on this snapshot only. The next status poll owns its replacement.
+      const { layers = lastStatus.layers, ...receipt } = res.data;
+      lastStatus = { ...lastStatus, layers: {
+        ...layers, L5_tools: { ...layers?.L5_tools, lastSelfTest: receipt },
+      } };
       void recordProbeEvent(res.data.ok ? 'info' : 'warn', 'self_test', `Self-test ${res.data.ok ? 'passed' : 'failed'} (${res.data.totalLatencyMs ?? '--'}ms).`);
       showToast(res.data.ok ? t('selfTestPassedToast') : t('selfTestFailedToast'), !res.data.ok);
     } catch (err) {
