@@ -418,6 +418,20 @@ test('atomic pointer swap rolls back cleanly when new release fails preflight an
     // 6. GC preserves current, previous, and keepReleaseIds, pruning only stale unpinned releases
     const oldMtime = new Date(Date.now() - 48 * 60 * 60 * 1000);
     fs.utimesSync(stagedV2.releaseDir, oldMtime, oldMtime);
+    const live = await acquireSingleInstanceFence({dataDir:installDir, scope:'daemon'});
+    assert.equal(live.acquired, true);
+    try {
+      assert.equal((await pruneInactiveReleases({installDir})).reason, 'daemon_in_use');
+      assert.ok(fs.existsSync(stagedV2.releaseDir));
+    } finally {
+      await live.release();
+    }
+    const fallbackFile = path.join(installDir, PREVIOUS_RELEASE_FILENAME);
+    const saved = fs.readFileSync(fallbackFile);
+    fs.writeFileSync(fallbackFile, '{');
+    assert.equal((await pruneInactiveReleases({installDir})).reason, 'invalid_pointer');
+    assert.ok(fs.existsSync(stagedV2.releaseDir));
+    fs.writeFileSync(fallbackFile, saved);
     const pruned = await pruneInactiveReleases({ installDir, keepReleaseIds: [] });
     assert.equal(pruned.ok, true);
     assert.deepEqual(pruned.removed, [stagedV2.releaseId]);
@@ -563,6 +577,7 @@ test('concurrent second daemon startup fails closed without clobbering local-con
     assert.equal(ready1.identity.pid, daemon1.pid);
     assert.equal(ready1.identity.port, basePort);
     assert.equal(ready1.identity.releaseId, stagedV1.releaseId);
+    assert.equal((await pruneInactiveReleases({installDir})).reason, 'daemon_in_use');
     const tokenBefore = fs.readFileSync(path.join(installDir, 'local-control-token.txt'), 'utf8');
     const portJsonBefore = fs.readFileSync(path.join(installDir, 'bridge-port.json'), 'utf8');
 

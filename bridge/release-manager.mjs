@@ -870,10 +870,19 @@ export async function pruneInactiveReleases({
   if (!fence.acquired) {
     return { ok: false, skipped: true, reason: 'upgrade_in_progress', removed: [] };
   }
+  let daemonFence;
   try {
+    // A live daemon may predate both pointers. Hold its fence throughout collection.
+    daemonFence = await acquireSingleInstanceFence({ dataDir: installDir, scope: 'daemon', platform, tmpDir });
+    if (!daemonFence.acquired) {
+      return { ok: false, skipped: true, reason: 'daemon_in_use', removed: [] };
+    }
     const pinned = new Set((keepReleaseIds || []).filter(id => typeof id === 'string' && RELEASE_ID_RE.test(id)));
     for (const file of [CURRENT_RELEASE_FILENAME, PREVIOUS_RELEASE_FILENAME]) {
       const read = readReleasePointer(installDir, file);
+      if (read.exists && !read.valid) {
+        return { ok: false, skipped: true, reason: 'invalid_pointer', removed: [] };
+      }
       if (read.valid && read.pointer?.releaseId) pinned.add(read.pointer.releaseId);
     }
     const releasesRoot = path.join(installDir, RELEASES_DIRNAME);
@@ -892,6 +901,10 @@ export async function pruneInactiveReleases({
     }
     return { ok: true, removed };
   } finally {
-    await fence.release();
+    try {
+      if (daemonFence?.acquired) await daemonFence.release();
+    } finally {
+      await fence.release();
+    }
   }
 }
