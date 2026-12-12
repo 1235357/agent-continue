@@ -2728,6 +2728,29 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     assert.ok(uiHtml.includes('degradedPill'));
     assert.ok(!uiHtml.includes('Online · 26 Tools'));
     const {runInNewContext} = await import('node:vm');
+    const controls = {};
+    const posted = [];
+    const document = {getElementById(id) {
+      return controls[id] ??= {value: '', addEventListener(_, fn) { this.click = fn; }};
+    }};
+    runInNewContext(uiHtml.slice(uiHtml.indexOf('async function runBridgeCheck('),
+      uiHtml.indexOf("document.getElementById('toggleCredBtn').addEventListener")), {
+      document, lang: 'en', t: x => x, renderOneClick() {}, setFeedback() {}, refresh() {},
+      api: async (_, url, data) => { posted.push([url, {...data}]); return {ok: true}; },
+    });
+    document.getElementById('apiKeyInput').value = 'fixture';
+    document.getElementById('tunnelIdInput').value = 'tunnel_fixture';
+    document.getElementById('credBox').hidden = true;
+    const checking = controls.oneClickBtn.click();
+    await controls.saveCredBtn.click();
+    await checking;
+    assert.deepEqual(posted, [['/api/one-click', {}]]);
+    assert.equal(controls.apiKeyInput.value, 'fixture');
+    controls.credBox.hidden = false;
+    await controls.saveCredBtn.click();
+    assert.deepEqual(posted[1], ['/api/one-click', {apiKey: 'fixture', tunnelId: 'tunnel_fixture'}]);
+    assert.equal(controls.apiKeyInput.value, '');
+    assert.equal(controls.tunnelIdInput.value, '');
     const pill = runInNewContext('(' + uiHtml.slice(uiHtml.indexOf('function discoveryPill('),
       uiHtml.indexOf('function tunnelConflict(')) + ')');
     const pluginLabel = runInNewContext(uiHtml.slice(uiHtml.indexOf('function tunnelConflict('),

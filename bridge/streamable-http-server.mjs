@@ -3053,31 +3053,43 @@ export function createStreamableHttpBridge(options = {}) {
       }
     });
 
-    document.getElementById('oneClickBtn').addEventListener('click', async () => {
+    async function runBridgeCheck(saveDraft) {
       const btn = document.getElementById('oneClickBtn');
+      const save = document.getElementById('saveCredBtn');
+      if (btn.disabled || save.disabled) return;
+      save.disabled = true;
       btn.disabled = true;
       btn.textContent = t('oneClickBusy');
       setFeedback(t('oneClickBusy'));
       try {
-        const tunnelId = document.getElementById('tunnelIdInput').value.trim();
-        const apiKey = document.getElementById('apiKeyInput').value.trim();
-        const result = await api('POST', '/api/one-click', { tunnelId, apiKey });
-        document.getElementById('apiKeyInput').value = '';
+        const payload = {};
+        if (saveDraft) {
+          const key = document.getElementById('apiKeyInput');
+          payload.tunnelId = document.getElementById('tunnelIdInput').value.trim();
+          payload.apiKey = key.value.trim();
+          key.value = '';
+        }
+        const result = await api('POST', '/api/one-click', payload);
         renderOneClick(result);
         setFeedback((lang === 'zh' ? (result.summaryZh || result.summary) : result.summary) || (result.ok ? 'All green.' : 'Needs attention.'));
-        if (result.ok) document.getElementById('credBox').hidden = true;
+        if (saveDraft && result.ok) {
+          const input = document.getElementById('tunnelIdInput');
+          if (input.value.trim() === payload.tunnelId && !document.getElementById('apiKeyInput').value) {
+            input.value = '';
+            document.getElementById('credBox').hidden = true;
+          }
+        }
         await refresh();
       } catch (err) {
         setFeedback((lang === 'zh' ? '一键自愈出错：' : 'One-click error: ') + err.message);
       } finally {
+        save.disabled = false;
         btn.disabled = false;
         btn.textContent = t('oneClickBtn');
       }
-    });
-
-    document.getElementById('saveCredBtn').addEventListener('click', () => {
-      document.getElementById('oneClickBtn').click();
-    });
+    }
+    document.getElementById('oneClickBtn').addEventListener('click', () => runBridgeCheck(false));
+    document.getElementById('saveCredBtn').addEventListener('click', () => runBridgeCheck(true));
     document.getElementById('toggleCredBtn').addEventListener('click', () => {
       const box = document.getElementById('credBox');
       box.hidden = !box.hidden;
