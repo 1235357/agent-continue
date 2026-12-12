@@ -1,10 +1,14 @@
 // Run via stdin from an isolated, extracted Windows Bridge archive.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { activateImmutableRelease, resolveActiveRelease, rollbackImmutableRelease,
+  activateSupervisedLocalRelease, installLauncherShims,
   stageImmutableRelease } from './bridge/release-manager.mjs';
+import { observeLocalBridge } from './bridge/windows-bridge-cli.mjs';
 
 const installDir = mkdtempSync(path.resolve('smoke-install-'));
 const stage = version => stageImmutableRelease({
@@ -30,8 +34,10 @@ const { createStreamableHttpBridge } = await load('streamable-http-server.mjs');
 const { startTunnelSupervisor } = await load('tunnel-supervisor.mjs');
 assert.equal(typeof startTunnelSupervisor, 'function');
 const bridge = createStreamableHttpBridge({ dataDir: process.cwd() + '/state', port: 0, tunnelMode: 'local' });
+let testPort;
 try {
   const { port } = await bridge.start();
+  testPort = port;
   assert.ok(port > 0);
   for (const paused of [false, true, false]) {
     bridge.security.setPaused(paused);
@@ -52,3 +58,39 @@ try {
 }
 assert.equal((await rollbackImmutableRelease({ installDir })).ok, true);
 assert.equal(resolve().releaseId, prior.releaseId);
+
+const { installed } = installLauncherShims({ installDir, sourceBridgeDir:path.resolve('bridge') });
+const old = spawn(process.execPath, [installed['bridge-launcher.mjs'], 'start', '--mode', 'local',
+  '--port', String(testPort), '--data-dir', installDir], {
+  windowsHide:true, stdio:['ignore','ignore','ignore','ipc'], timeout:20000,
+  env:{...process.env, AC_DISABLE_BOOT_HEAL:'1'},
+});
+let next;
+try {
+  const [ready] = await once(old, 'message', {signal:AbortSignal.timeout(6000)});
+  assert.equal(ready.releaseId, prior.releaseId);
+  assert.equal(ready.port, testPort);
+  const observeDaemon = () => observeLocalBridge(installDir, testPort);
+  assert.deepEqual(await observeLocalBridge(installDir, 0), {state:'Unknown'});
+  assert.deepEqual(await observeLocalBridge(path.join(installDir, 'missing'), testPort), {state:'Unknown'});
+  assert.deepEqual(await observeDaemon(), {
+    state:'Authenticated', pid:old.pid, port:testPort, releaseId:prior.releaseId,
+  });
+  const result = await activateSupervisedLocalRelease({
+    installDir, releaseId:candidate.releaseId, child:old, observeDaemon,
+  });
+  next = result.child;
+  assert.equal(result.state, 'started');
+  assert.equal(old.exitCode, 0);
+  assert.notEqual(next.pid, old.pid);
+  assert.deepEqual(await observeDaemon(), {
+    state:'Authenticated', pid:next.pid, port:testPort, releaseId:candidate.releaseId,
+  });
+} finally {
+  for (const child of new Set([old, next])) {
+    if (!child || child.exitCode !== null || child.signalCode !== null) continue;
+    const exited = once(child, 'exit', {signal:AbortSignal.timeout(4000)});
+    child.kill('SIGTERM');
+    await exited;
+  }
+}

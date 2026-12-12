@@ -153,10 +153,26 @@ async function localControlRequest(dataDir, port, method, apiPath, bodyObj = nul
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(bodyObj);
   }
-  const res = await fetch(`http://127.0.0.1:${port}${apiPath}`, { method, headers, body });
+  const identity = apiPath === '/api/runtime-identity';
+  if (identity) headers.Connection = 'close';
+  const res = await fetch(`http://127.0.0.1:${port}${apiPath}`, { method, headers, body,
+    redirect: 'error', ...(identity ? {signal:AbortSignal.timeout(2000)} : {}) });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;
+}
+
+export async function observeLocalBridge(dataDir, port) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return {state:'Unknown'};
+  try {
+    const data = await localControlRequest(dataDir, port, 'GET', '/api/runtime-identity');
+    if (data.ok === true && data.mode === 'local' && data.port === port &&
+        data.dataDir === path.resolve(dataDir) && Number.isInteger(data.pid) && data.pid > 0 &&
+        typeof data.releaseId === 'string' && data.releaseId) {
+      return {state:'Authenticated', pid:data.pid, port, releaseId:data.releaseId};
+    }
+  } catch { /* A paused, missing or unverified listener cannot authorize a handoff. */ }
+  return {state:'Unknown'};
 }
 
 export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = null) {
