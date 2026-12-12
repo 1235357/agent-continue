@@ -710,6 +710,7 @@ async function refreshBridgeSummaryAndLogs() {
 
     if (refreshId !== bridgeRefreshId) return;
     if (!res) {
+      if ($('bridgeLogsEmptyText')) $('bridgeLogsEmptyText').textContent = t('本机连接器暂未启动或未响应');
       setConnectStatusDot('unreachable');
       if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = t('本机连接器暂未启动或未响应');
       if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = t('离线');
@@ -720,6 +721,7 @@ async function refreshBridgeSummaryAndLogs() {
     }
 
     if (res.status === 401 || res.status === 403) {
+      if ($('bridgeLogsEmptyText')) $('bridgeLogsEmptyText').textContent = t('连接器需要重新配对');
       setConnectStatusDot('needs-pair');
       if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = t('连接器需要重新配对');
       if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = t('需配对');
@@ -729,9 +731,14 @@ async function refreshBridgeSummaryAndLogs() {
       return;
     }
 
-    if (!res.ok) return;
-    const data = await res.json().catch(() => null);
-    if (refreshId !== bridgeRefreshId || !data || data.ok !== true) return;
+    const data = res.ok ? await res.json().catch(() => null) : null;
+    if (refreshId !== bridgeRefreshId) return;
+    if (data?.ok !== true) {
+      if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = t('日志暂不可用，请稍后刷新。');
+      if ($('bridgeLogsEmptyText')) $('bridgeLogsEmptyText').textContent = t('日志暂不可用，请稍后刷新。');
+      if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = false;
+      return;
+    }
 
     const { liveState, official, paused } = bridgeChannelState(data);
     const tunnelId = data.oneClick?.tunnelId || data.officialProfile?.tunnelId;
