@@ -3907,14 +3907,18 @@ export function createStreamableHttpBridge(options = {}) {
     },
     async start() {
       const requestedPort = Number(port);
-      const maxAttempts = !options.requireExactPort && Number.isInteger(requestedPort) && requestedPort > 0 ? 11 : 1;
+      const fixed = Number.isInteger(requestedPort) && requestedPort > 0;
+      const pinned = fixed && options.requireExactPort === true;
+      // Keep the daemon fence while waiting, well inside the launcher's 10s readiness deadline.
+      const retryDelays = [250, 500, 1000, 2000];
+      const maxAttempts = pinned ? retryDelays.length + 1 : fixed ? 11 : 1;
       let attempt = 0;
       while (attempt < maxAttempts) {
-        const candidatePort = Number.isInteger(requestedPort) && requestedPort > 0 ? requestedPort + attempt : port;
+        const candidatePort = fixed && !pinned ? requestedPort + attempt : port;
         const bound = await new Promise((resolve, reject) => {
           const onError = (err) => {
             server.off('listening', onListening);
-            if (err && (err.code === 'EADDRINUSE' || err.code === 'EACCES') && attempt < maxAttempts - 1) {
+            if (err && (err.code === 'EADDRINUSE' || (!pinned && err.code === 'EACCES')) && attempt < maxAttempts - 1) {
               resolve(false);
             } else {
               reject(err);
@@ -3936,6 +3940,7 @@ export function createStreamableHttpBridge(options = {}) {
           }
           return { host, port: boundPort, localControlToken };
         }
+        if (pinned) await new Promise(resolve => setTimeout(resolve, retryDelays[attempt]));
         attempt += 1;
       }
       throw new Error('bridge_port_exhausted');

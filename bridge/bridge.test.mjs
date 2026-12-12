@@ -346,6 +346,31 @@ test('Windows installer daemon reuse never attributes pre-existing readiness to 
   ]);
 });
 
+test('pinned handoff recovers on the original port after a transient bind conflict', async t => {
+  const dir = makeTempDir();
+  const blocker = net.createServer();
+  blocker.listen(0, '127.0.0.1');
+  await once(blocker, 'listening');
+  const port = blocker.address().port;
+  const bridge = createStreamableHttpBridge({dataDir:dir, port, requireExactPort:true, deferLocalTokenWrite:true});
+  t.after(async () => {
+    if (blocker.listening) blocker.close();
+    if (bridge.server.listening) await bridge.stop();
+    fs.rmSync(dir, {recursive:true, force:true});
+  });
+  const failures = [];
+  bridge.server.on('error', err => {
+    failures.push(err.code);
+    if (failures.length === 2) blocker.close();
+  });
+  const initial = ['listening', 'error'].map(event => bridge.server.listeners(event));
+  const started = await bridge.start();
+  assert.deepEqual(failures, ['EADDRINUSE', 'EADDRINUSE']);
+  assert.equal(started.port, port);
+  assert.equal(bridge.server.address().port, port);
+  assert.deepEqual(['listening', 'error'].map(event => bridge.server.listeners(event)), initial);
+});
+
 test('upgrade stop preserves full MCP capacity and expires only idle sessions without another request', async () => {
   const dir = makeTempDir();
   let clock = Date.now();
