@@ -308,6 +308,45 @@ test('Windows installer daemon reuse never attributes pre-existing readiness to 
   ]);
 });
 
+test('upgrade stop preserves full MCP capacity and expires only idle sessions without another request', async () => {
+  const dir = makeTempDir();
+  let clock = Date.now();
+  const bridge = createStreamableHttpBridge({dataDir:dir, port:0, now:() => clock});
+  try {
+    const {port} = await bridge.start();
+    const peers = [];
+    bridge.server.on('connection', socket => peers.push(once(socket, 'close')));
+    const headers = { 'Content-Type':'application/json', Authorization:'Bearer ' + bridge.oauth.getStaticBearerToken() };
+    async function request(method, session) {
+      const response = await fetch('http://127.0.0.1:' + port + '/mcp', {
+        method:'POST',
+        headers:session ? {...headers, 'mcp-session-id':session} : headers,
+        body:JSON.stringify({jsonrpc:'2.0', id:1, method, params:{}}),
+      });
+      await response.text();
+      assert.equal(response.status, 200);
+      return response.headers.get('mcp-session-id');
+    }
+    const first = await request('initialize');
+    assert.ok(first);
+    for (let i = 1; i < 256; i++) {
+      clock += 10000;
+      await request('initialize');
+    }
+    clock += 10000;
+    await request('ping', first);
+    bridge.server.closeIdleConnections();
+    await Promise.all(peers);
+    clock += 2 * 60 * 60 * 1000;
+    assert.equal(await bridge.stopForUpgradeIfIdle(), false);
+    clock++;
+    assert.equal(await bridge.stopForUpgradeIfIdle(), true);
+  } finally {
+    if (bridge.server.listening) await bridge.stop();
+    fs.rmSync(dir, {recursive:true, force:true});
+  }
+});
+
 test('upgrade stop refuses partial sockets, unknown and busy runtimes without cleanup', async () => {
   const dir = makeTempDir();
   const bridge = createStreamableHttpBridge({dataDir:dir, port:0});

@@ -280,13 +280,16 @@ export function createStreamableHttpBridge(options = {}) {
   let lastRevokeAt = null;
   let boundPort = port;
 
-  function pruneSessions(ts = now()) {
+  function expireIdleSessions(ts = now()) {
     for (const [sid, rec] of sessions.entries()) {
       const lastActive = rec?.lastAccessedAt ?? rec?.createdAt ?? 0;
       if (ts - lastActive > SESSION_IDLE_TTL_MS) {
         sessions.delete(sid);
       }
     }
+  }
+
+  function reserveSessionSlot() {
     while (sessions.size >= MAX_MCP_SESSIONS) {
       let oldestKey = null;
       let oldestTime = Infinity;
@@ -1503,7 +1506,7 @@ export function createStreamableHttpBridge(options = {}) {
       return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, cors);
     }
 
-    pruneSessions();
+    expireIdleSessions();
     let sessionId = typeof req.headers['mcp-session-id'] === 'string' ? req.headers['mcp-session-id'].trim() : '';
     const isBatch = Array.isArray(parsed);
     const items = isBatch ? parsed : [parsed];
@@ -1520,6 +1523,7 @@ export function createStreamableHttpBridge(options = {}) {
       existingSession.lastAccessedAt = now();
     }
     if (hasInitialize) {
+      reserveSessionSlot();
       sessionId = crypto.randomUUID();
       const ts = now();
       sessions.set(sessionId, { createdAt: ts, lastAccessedAt: ts, principal: auth.principal });
@@ -3838,8 +3842,10 @@ export function createStreamableHttpBridge(options = {}) {
     },
     async stopForUpgradeIfIdle() {
       // No await between the last activity check and closing admission.
-      if (!server.listening || connectedSockets || activeHandlers || sessions.size ||
+      if (!server.listening || connectedSockets || activeHandlers || selfTestInFlight ||
           mcpRuntime.hasRunningChildren?.() !== false) return false;
+      expireIdleSessions();
+      if (sessions.size) return false;
       await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
       return true;
     },
