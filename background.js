@@ -10,7 +10,7 @@ import { editorCommit } from './editor-commit.js';
 import { createDeliveryTrace, updateDeliveryTrace, sanitizeDeliveryDiagnostics, evictionCounts } from './delivery-diagnostics.js';
 import { BUNDLED_PROMPT } from './preset.js';
 /* @cws-device-start */
-import { sanitizeNativeBridgeDiagnostic, nativeBridgeEvent, nativeBridgeDedupKey } from './native-bridge-diagnostics.js';
+import { sanitizeNativeBridgeDiagnostic, nativeBridgeEvent, nativeBridgeDedupKey, isDuplicateBridgeDiagnostic } from './native-bridge-diagnostics.js';
 import { bindBrowserWake, BROWSER_DEVICE_MESSAGE } from './browser-wake.js';
 import { bindAdministratorBrowser, ADMIN_BROWSER_MESSAGE, ADMIN_BROWSER_PAUSE, ADMIN_BROWSER_PAUSE_RECONCILE,
   ADMIN_BROWSER_PAUSE_STATUS, ADMIN_BROWSER_RESTORE } from './admin-browser.js';
@@ -3483,12 +3483,7 @@ async function dispatch(message, sender, version) {
     if (!diagnostic) throw fail(t('无效诊断。'));
     const now = Date.now();
     const key = nativeBridgeDedupKey(diagnostic);
-    const previous = nativeBridgeDiagnosticTimes.get(key) ?? 0;
-    if (now - previous < 300000) return { ok: true, deduped: true };
-    nativeBridgeDiagnosticTimes.set(key, now);
-    if (nativeBridgeDiagnosticTimes.size > 128) {
-      for (const [entry, at] of nativeBridgeDiagnosticTimes) if (now - at >= 300000) nativeBridgeDiagnosticTimes.delete(entry);
-    }
+    if (isDuplicateBridgeDiagnostic(nativeBridgeDiagnosticTimes, key, now)) return { ok: true, deduped: true };
     const observed = nativeBridgeEvent(diagnostic) === 'ready';
     await recordActivityEvent(observed ? 'ready' : 'error',
       observed ? t('本机控制桥调用完成。') : t('本机控制桥调用失败。'), diagnostic);
@@ -3585,6 +3580,9 @@ async function dispatch(message, sender, version) {
         }
         await setJob(null);
         verifiedTopDocuments.clear();
+        /* @cws-device-start */
+        nativeBridgeDiagnosticTimes.clear();
+        /* @cws-device-end */
         await chrome.storage?.session?.remove?.(VERIFIED_TOP_DOCS_KEY).catch(() => undefined);
         clearing = clearDeliveryDiagnostics();
         activityClearing = clearActivityLog();
