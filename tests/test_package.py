@@ -26,6 +26,16 @@ PUBLIC_DOCS = (
 
 
 class WindowsBridgeArchiveTests(unittest.TestCase):
+    def test_bridge_rejects_mislabeled_runtime(self):
+        payload = {name: (ROOT / src).read_bytes() for src, name in package.BRIDGE_PACKAGE_ENTRIES}
+        version = package.validate_bridge_labels(payload)
+        for name in ("bridge/streamable-http-server.mjs", "bridge/release-manager.mjs",
+                     "native/desktop-commander/windows-full-mcp.mjs"):
+            with self.subTest(name=name):
+                changed = payload[name].replace(version, b"0.0.0")
+                with self.assertRaises(package.PackageError):
+                    package.validate_bridge_labels({**payload, name: changed})
+
     def test_extracted_bridge_starts_and_honors_pause(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
