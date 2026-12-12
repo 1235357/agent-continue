@@ -163,10 +163,24 @@ async function localControlRequest(dataDir, port, method, apiPath, bodyObj = nul
 }
 
 export async function observeLocalBridge(dataDir, port) {
+  return observeBridgeIdentity(dataDir, port, 'local');
+}
+
+// Only for preserving the live rollback target during next-start selection.
+// Never use this observation as an idle or handoff authorization.
+export async function observeOpenAIRelease(dataDir, port) {
+  const result = await observeBridgeIdentity(dataDir, port, 'openai');
+  if (result.state !== 'Authenticated' || !/^\d+\.\d+\.\d+-[a-f0-9]{12}$/.test(result.releaseId)) {
+    return {state:'Unknown'};
+  }
+  return {...result, state:'ReleaseObserved'};
+}
+
+async function observeBridgeIdentity(dataDir, port, mode) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) return {state:'Unknown'};
   try {
     const data = await localControlRequest(dataDir, port, 'GET', '/api/runtime-identity');
-    if (data.ok === true && data.mode === 'local' && data.port === port &&
+    if (data.ok === true && data.mode === mode && data.port === port &&
         data.dataDir === path.resolve(dataDir) && Number.isInteger(data.pid) && data.pid > 0 &&
         typeof data.releaseId === 'string' && data.releaseId) {
       return {state:'Authenticated', pid:data.pid, port, releaseId:data.releaseId};
