@@ -157,6 +157,22 @@ foreach ($body in @(
 $nonJson = ConvertTo-TunnelComponentEvidence -Http 200 -Component mcp -Body '<html>fixture_private_marker</html>'
 Assert-ComponentProjection $nonJson 200
 
+$root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+$file = Join-Path $root 'current-release.json'
+[void][IO.Directory]::CreateDirectory($root)
+try {
+    Assert-Fixture ((Get-DefaultInstallLabel '5.7.0' $root).Comparison -eq 'NotObserved') 'absent pointer'
+    [IO.File]::WriteAllText($file, '{"schemaVersion":1,"capability":"immutable-release-v1","version":"5.6.0"}')
+    Assert-Fixture ((Get-DefaultInstallLabel '5.7.0' $root).Comparison -eq 'LabelsDiffer') 'different labels'
+    Assert-Fixture ((Get-DefaultInstallLabel '5.6.0' $root).Comparison -eq 'LabelsMatch') 'matching labels'
+    Assert-Fixture ((Get-DefaultInstallLabel '' $root).Comparison -eq 'NotObserved') 'missing runtime'
+    [IO.File]::WriteAllText($file, '{"schemaVersion":1,"capability":"immutable-release-v1","version":"fixture_private_marker"}')
+    Assert-Fixture (-not (Get-DefaultInstallLabel '5.7.0' $root).PointerVersion) 'invalid version redacted'
+} finally {
+    [IO.File]::Delete($file)
+    [IO.Directory]::Delete($root)
+}
+
 if ($fixtureFailures.Count -gt 0) {
     throw ("Tunnel evidence fixture failures ({0}):{1}{2}" -f $fixtureFailures.Count,
         [Environment]::NewLine, ($fixtureFailures -join [Environment]::NewLine))

@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-  [ValidateRange(39140, 39150)][int]$BridgePort = 39140
+  [ValidateRange(39140, 39150)][int]$BridgePort = 39140,
+  [switch]$CompareDefaultInstall
 )
 
 function ConvertTo-TunnelLoopbackUri([string]$Value) {
@@ -83,6 +84,26 @@ function Test-TunnelListenerOwner($Endpoint, $Original) {
       $now.ParentProcessId -ne $Original.ParentProcessId) { return $false }
   $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Endpoint.Uri.Port -ErrorAction SilentlyContinue)
   return (Get-TunnelListenerOwner $Endpoint.Address $Endpoint.Uri.Port $listeners) -eq $Endpoint.ProcessId
+}
+
+function Get-DefaultInstallLabel([string]$RuntimeVersion, [string]$Root) {
+  # A pointer is metadata, not proof of which code owns the listening socket.
+  $label = [ordered]@{ PointerVersion = $null; Comparison = 'NotObserved' }
+  try {
+    $dir = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+    if (!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $label }
+    $file = Get-Item -LiteralPath (Join-Path $Root 'current-release.json') -Force -ErrorAction Stop
+    if ($file -isnot [IO.FileInfo] -or $file.Length -gt 16384 -or
+        ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $label }
+    $pointer = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file.FullName)) -ErrorAction Stop
+    if ($pointer.schemaVersion -ne 1 -or $pointer.capability -cne 'immutable-release-v1' -or
+        $pointer.version -isnot [string] -or $pointer.version -cnotmatch '\A[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\z') { return $label }
+    $label.PointerVersion = $pointer.version
+    if ($RuntimeVersion) {
+      $label.Comparison = if ($RuntimeVersion -ceq $pointer.version) { 'LabelsMatch' } else { 'LabelsDiffer' }
+    }
+  } catch { return $label }
+  return $label
 }
 
 function Get-WindowsBridgeTunnelEvidence([int]$Port) {
@@ -176,5 +197,10 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port) {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-  Get-WindowsBridgeTunnelEvidence -Port $BridgePort | ConvertTo-Json -Depth 6
+  $report = Get-WindowsBridgeTunnelEvidence -Port $BridgePort
+  if ($CompareDefaultInstall) {
+    $label = Get-DefaultInstallLabel $report.Bridge.Version (Join-Path $env:LOCALAPPDATA 'AgentContinueBridge')
+    $report | Add-Member -NotePropertyName DefaultInstall -NotePropertyValue $label
+  }
+  $report | ConvertTo-Json -Depth 6
 }
