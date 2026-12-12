@@ -85,6 +85,13 @@ export async function main(args) {
         const audit = runPayloadAudit(args.slice(1), { includeBaseline: true });
         if (audit.ok && audit.status === 'upgrade-required') {
           const payloadStatus = audit.installedFilesMatchManifest ? audit.status : 'installed-baseline-unverified';
+          // Mirror the installer's connection-state veto without reading saved configuration.
+          const protectedRoot = ['official-runtime.json', 'official-runtime-startup.json'].some(name => {
+            try { fs.lstatSync(path.join(args[2], name)); return true; }
+            catch (cause) { return cause.code !== 'ENOENT'; }
+          });
+          if (protectedRoot) return { ok: false, error: error.message, payloadStatus,
+            replacementBlocked: 'existing_install_connection_state', changed: false };
           return { ok: false, error: error.message, payloadStatus, changed: false };
         }
       } catch { /* Preserve the original error for unverified installations. */ }
