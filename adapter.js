@@ -1156,7 +1156,11 @@ export async function pageAction(args) {
     if (errorRetryBtn) {
       const turnKey = messageKey(lastMessageNode('assistant', scope)) || 'no-turn';
       const turnState = errorTurnCounts.get(turnKey) || { count: 0, lastAt: 0 };
-      if (turnState.count < 5) {
+      // Never evict an exhausted turn: a remount must not reset its retry budget.
+      if (turnState.count >= 5 || (!errorTurnCounts.has(turnKey) && errorTurnCounts.size >= 256)) {
+        metrics.observations.busy = true;
+        return result('busy', '自动重试已达上限，请先处理页面上的生成错误。', 'agent-busy');
+      } else {
         if (turnState.lastAt > 0 && nowMs - turnState.lastAt < 15_000) {
           metrics.observations.busy = true;
           return result('busy', '检测到瞬时生成错误，已自动点击重试继续推进。', 'auto-retried-error', { surface: 'assistant-turn', evidenceFlags: ['generation-error-retry'] });

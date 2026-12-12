@@ -7,6 +7,30 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(process.env.EXTENSION_ROOT || fileURLToPath(new URL('..', import.meta.url)));
 const { pageAction, pageInvocationState } = await import(pathToFileURL(path.join(root, 'adapter.js')));
 
+test('generation errors never fall through to send or reset exhausted budgets under pressure', () => {
+  const source = pageAction.toString();
+  const start = source.indexOf('if (errorRetryBtn) {');
+  const end = source.indexOf('const pausedResult =', start);
+  assert.ok(start > 0 && end > start);
+  const counts = new Map();
+  let clicks = 0;
+  const retry = vm.runInNewContext('(turn, nowMs) => { const errorRetryBtn = {}, messageKey = () => turn; ' +
+    source.slice(start, end).trim().replace(/;$/, ''), {
+    errorTurnCounts: counts, retryMap: new WeakMap(), metrics: { observations: {} },
+    scope: {}, lastMessageNode: () => null,
+    clickTargetDom: () => clicks++, result: (status, message, code) => ({status, code}),
+  });
+  for (let i = 1; i <= 5; i++) retry('old', i * 16000);
+  assert.equal(clicks, 5);
+  assert.equal(retry('old', 96000)?.code, 'agent-busy');
+  for (let i = 1; i < 256; i++) retry('turn-' + i, 100000);
+  assert.equal(counts.size, 256);
+  for (let i = 0; i < 100; i++) assert.equal(retry('extra-' + i, 120000).status, 'busy');
+  assert.equal(retry('old', 140000).code, 'agent-busy');
+  assert.equal(counts.size, 256);
+  assert.equal(clicks, 260);
+});
+
 function harness(pending = new Map()) {
   const listeners = new Set();
   const context = vm.createContext({ URL, __agentContinuePageInvocationsV1: pending, chrome: { runtime: { id: 'synthetic-extension',
