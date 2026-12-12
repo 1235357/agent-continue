@@ -1324,8 +1324,8 @@ export function createStreamableHttpBridge(options = {}) {
         };
       } else {
         const wasPaused = security.isPaused();
+        const releaseProbe = security.holdProbePause();
         try {
-          if (!wasPaused) security.setPaused(true);
           const idRes = await fetch(`${localBase}/api/runtime-identity`, {
             method: 'GET',
             headers: { 'X-Bridge-Local-Token': localControlToken },
@@ -1370,7 +1370,7 @@ export function createStreamableHttpBridge(options = {}) {
             error: sanitizeAuditString(err?.message || err || 'pause_probe_failed', 120),
           };
         } finally {
-          if (!wasPaused) security.setPaused(false);
+          releaseProbe();
         }
       }
     } finally {
@@ -3843,6 +3843,7 @@ export function createStreamableHttpBridge(options = {}) {
     async stopForUpgradeIfIdle() {
       // No await between the last activity check and closing admission.
       if (!server.listening || connectedSockets || activeHandlers || selfTestInFlight ||
+          oneClickInFlight || security.isPaused() !== false ||
           mcpRuntime.hasRunningChildren?.() !== false) return false;
       expireIdleSessions();
       if (sessions.size) return false;

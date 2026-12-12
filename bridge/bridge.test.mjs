@@ -383,6 +383,33 @@ test('upgrade stop preserves a real waiting child until its original session del
   }
 });
 
+test('operator pause during self-test survives probe cleanup', async () => {
+  const dataDir = makeTempDir();
+  const bridge = createStreamableHttpBridge({dataDir, port:0});
+  try {
+    const {port, localControlToken} = await bridge.start();
+    const base = `http://127.0.0.1:${port}`;
+    const localHeaders = {Origin:base, 'X-Bridge-Local-Token':localControlToken, 'Content-Type':'application/json'};
+    // Inject an operator pause precisely during the asynchronous pause probe.
+    let interrupted = false;
+    const interrupt = req => {
+      if (req.url !== '/api/runtime-identity') return;
+      interrupted = true;
+      bridge.security.setPaused(true);
+      bridge.server.off('request', interrupt);
+    };
+    bridge.server.prependListener('request', interrupt);
+    await (await fetch(`${base}/api/self-test`, {
+      method:'POST', headers:localHeaders, body:'{}',
+    })).json();
+    assert.equal(interrupted, true);
+    assert.equal(bridge.security.isPaused(), true, 'self-test must not undo operator pause');
+  } finally {
+    await bridge.stop();
+    fs.rmSync(dataDir, {recursive:true, force:true});
+  }
+});
+
 test('upgrade stop refuses partial sockets, unknown and busy runtimes without cleanup', async () => {
   const dir = makeTempDir();
   const bridge = createStreamableHttpBridge({dataDir:dir, port:0});
@@ -406,6 +433,10 @@ test('upgrade stop refuses partial sockets, unknown and busy runtimes without cl
     socket.destroy();
     peer.destroy();
     await closed;
+    bridge.security.setPaused(true);
+    assert.equal(await bridge.stopForUpgradeIfIdle(), false);
+    assert.equal(bridge.server.listening, true);
+    bridge.security.setPaused(false);
     // Simulate a handler outliving its socket, then failing while reading the body.
     const req = Object.assign(new EventEmitter(), {
       method:'POST', url:'/api/one-click', socket:{ remoteAddress:'127.0.0.1' },
