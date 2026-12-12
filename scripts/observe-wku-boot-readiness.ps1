@@ -145,8 +145,31 @@ $tunnelClients = @(Get-CimInstance Win32_Process -Filter "Name='tunnel-client.ex
 }})
 $healthFile = Join-Path $env:USERPROFILE '.local\state\tunnel-client\health\private-research.url'
 $auditFile = if ($McpAuditPath) { $McpAuditPath } else { $env:AGENT_CONTINUE_MCP_AUDIT_PATH }
+function Get-HealthOwner($file, $clients) {
+    try {
+        if ($file.Length -gt 128 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+        $url = (Get-Content -LiteralPath $file.FullName -Raw -ErrorAction Stop).Trim()
+        if ($url -cnotmatch '^http://127\.0\.0\.1:([1-9][0-9]{0,4})(?:/healthz?|/)?$') { return }
+        $port = [int]$Matches[1]
+        if ($port -gt 65535) { return }
+        $listeners = @(Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort $port -State Listen -ErrorAction Stop)
+        if ($listeners.Count -ne 1) { return }
+        $owner = $listeners[0].OwningProcess
+        $matchesById = @($clients | Where-Object { $_.ProcessId -eq $owner })
+        if ($matchesById.Count -ne 1) { return }
+        $live = Get-CimInstance Win32_Process -Filter "ProcessId=$owner" -Property Name,CreationDate -ErrorAction Stop
+        if ($live.Name -ne 'tunnel-client.exe' -or
+            $live.CreationDate.ToUniversalTime().ToString('o') -ne $matchesById[0].CreationDate -or
+            $live.CreationDate.ToUniversalTime() -gt $file.LastWriteTimeUtc) { return }
+        $current = Get-Item -LiteralPath $file.FullName -ErrorAction Stop
+        if ($current.LastWriteTimeUtc -eq $file.LastWriteTimeUtc -and $current.Length -eq $file.Length) { return $owner }
+    } catch { return }
+}
 $healthInfo = if (Test-Path -LiteralPath $healthFile -PathType Leaf) {
-    Get-Item -LiteralPath $healthFile | Select-Object FullName, Length, @{Name='LastWriteTime';Expression={$_.LastWriteTime.ToString('o')}}
+    $file = Get-Item -LiteralPath $healthFile
+    $ownerId = Get-HealthOwner $file $tunnelClients
+    $file | Select-Object FullName, Length, @{Name='LastWriteTime';Expression={$_.LastWriteTime.ToString('o')}},
+        @{Name='ListenerProcessId';Expression={$ownerId}}
 } else { $null }
 $auditInfo = if ($auditFile -and (Test-Path -LiteralPath $auditFile -PathType Leaf)) {
     Get-Item -LiteralPath $auditFile | Select-Object FullName, Length, @{Name='LastWriteTime';Expression={$_.LastWriteTime.ToString('o')}}

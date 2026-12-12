@@ -370,6 +370,18 @@ for (const [field, name, reason] of [
   assert.deepEqual(result.checks.find(check => check.name === 'tunnel-process'), { name: 'tunnel-process', ok: true });
 });
 
+test('current health files require a live matching listener from before the file write', () => {
+  const snapshot = bootReadiness();
+  snapshot.TunnelClientProcesses[0].ProcessId = 42;
+  const check = () => verifyBootReadiness(snapshot).checks.find(c => c.name === 'health-fresh').ok;
+  for (const id of [null, 0, 43, '42', 42]) {
+    snapshot.TunnelHealthFile.ListenerProcessId = id;
+    assert.equal(check(), id === 42);
+  }
+  snapshot.TunnelHealthFile.LastWriteTime = '2026-11-29T06:56:59.000Z';
+  assert.equal(check(), false);
+});
+
 test('boot readiness distinguishes absent observations from malformed snapshot fields', () => {
   const omitted = bootReadiness();
   delete omitted.McpAuditFile;

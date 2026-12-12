@@ -414,7 +414,13 @@ export function verifyBootReadiness(value, startupObservation = undefined) {
     'acceptance_boot_split');
   const health = Date.parse(value.TunnelHealthFile?.LastWriteTime);
   const audit = Date.parse(value.McpAuditFile?.LastWriteTime);
-  add('health-fresh', health > boot && health <= observed, 'acceptance_boot_health');
+  // Older v5 observations had no listener field. Explicit null is an unsuccessful lookup.
+  const owner = value.TunnelHealthFile?.ListenerProcessId;
+  const ownerMatches = owner === undefined || (Number.isSafeInteger(owner) && owner > 0 &&
+    value.TunnelClientProcesses.filter(p => p?.ProcessId === owner &&
+      validOffsetTime(p.CreationDate) && Date.parse(p.CreationDate) <= health &&
+      Date.parse(p.CreationDate) > boot).length === 1);
+  add('health-fresh', ownerMatches && health > boot && health <= observed, 'acceptance_boot_health');
   add('audit-fresh', audit > boot && audit <= observed, 'acceptance_boot_audit');
   const startup = startupObservation === undefined ? value : startupObservation.snapshot;
   const startupTime = Date.parse(startup?.ObservedAt);
