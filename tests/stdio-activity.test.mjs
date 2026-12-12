@@ -61,17 +61,23 @@ test('expired hold cannot release a later hold or accept a partial frame', async
   assert.equal(tryHoldIdle(), null);
 });
 
-test('real stdio child buffers a racing ping and dispatches once on release', {timeout:8000}, async t => {
+for (const delay of [0, 150]) test(`real stdio child buffers one racing ping after ${delay}ms`, {timeout:8000}, async t => {
   const url = new URL('../native/desktop-commander/windows-full-mcp.mjs', import.meta.url);
   const child = spawn(process.execPath, ['--input-type=module', '-e', `
     import { startStdioServer } from '${url.href}';
     const server = startStdioServer();
+    if (${delay}) await new Promise(resolve => setTimeout(resolve, ${delay}));
     const lease = server.tryHoldIdle();
-    process.stdin.once('readable', () => {
+    const started = performance.now();
+    function observe() {
+      if (!server.getActivity().buffered && performance.now() - started < 1200) {
+        return setTimeout(observe, 10);
+      }
       process.send({ buffered: server.getActivity().buffered, valid: lease.valid() });
-    });
+    }
     process.once('message', () => lease.release());
     process.send({held: lease.valid()});
+    observe();
   `], {windowsHide:true, stdio:['pipe','pipe','ignore','ipc']});
   t.after(() => { if (child.exitCode === null) child.kill(); });
   let output = '';
@@ -86,6 +92,25 @@ test('real stdio child buffers a racing ping and dispatches once on release', {t
   child.stdin.end();
   assert.deepEqual(await closed, [0,null]);
   assert.deepEqual(JSON.parse(output), {jsonrpc:'2.0', id:42, result:{}});
+});
+
+test('expiry dispatches a split request once in wire order', async t => {
+  const {input, callbacks, runtime, tryHoldIdle, getActivity} = fixture(t);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const dispatch = t.mock.method(runtime, 'handleParsedPayload');
+  const lease = tryHoldIdle();
+  input.write('{"jsonrpc":"2.0","id":');
+  input.write('57,"method":"ping"}\n');
+  assert.equal(lease.valid(), false);
+  assert.equal(dispatch.mock.callCount(), 0);
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.equal(dispatch.mock.callCount(), 1);
+  assert.equal(dispatch.mock.calls[0].arguments[0].id, 57);
+  assert.equal(lease.release(), false);
+  callbacks.shift()();
+  await tick();
+  assert.equal(getActivity().idle, true);
 });
 
 test('stalled output cannot hold shutdown indefinitely or report idle', async t => {

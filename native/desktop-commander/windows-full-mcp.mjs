@@ -2571,6 +2571,7 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
   const drainAndShutdown = () => {
     if (closed || draining) return;
     draining = true;
+    hold?.release();
     drainTimer = setTimeout(() => shutdown(1), 2000);
     finishDrain();
   };
@@ -2597,7 +2598,13 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
   });
 
   output.once('error', () => shutdown(1));
-  input.on('data', chunk => { if (!closed && !draining) parser.push(chunk); });
+  input.on('data', chunk => {
+    if (closed || draining) return;
+    if (!hold) return parser.push(chunk);
+    // Keep Windows stdin reading until the first chunk invalidates the hold.
+    hold.chunk = chunk;
+    input.pause();
+  });
   input.once('end', drainAndShutdown);
   input.once('close', drainAndShutdown);
   if (exitOnClose) {
@@ -2609,7 +2616,7 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
     const partial = parser.hasPartialFrame();
     const children = runtime.hasRunningChildren();
     const dispatches = pendingDispatches.size;
-    const buffered = input.readableLength !== 0;
+    const buffered = !!hold?.chunk || input.readableLength !== 0;
     return { closed, draining, partial, dispatches, writes, children, buffered, held: !!hold,
       idle: !closed && !draining && !hold && !partial && !dispatches && !writes &&
         !buffered && input.readable === true && children === false };
@@ -2621,19 +2628,24 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
     const expires = performance.now() + 2000;
     const lease = {};
     hold = lease;
-    input.pause();
     function release() {
       if (hold !== lease) return false;
       clearTimeout(lease.timer);
       hold = null;
-      if (!closed && !draining) input.resume();
+      if (lease.chunk) {
+        const chunk = lease.chunk;
+        delete lease.chunk;
+        parser.push(chunk);
+        if (!closed && !draining) input.resume();
+      }
       return true;
     }
     function valid() {
-      return hold === lease && performance.now() < expires && !closed && !draining && input.isPaused() &&
+      return hold === lease && !lease.chunk && performance.now() < expires && !closed && !draining && input.readableFlowing === true &&
         input.readable && input.readableLength === 0 && !parser.hasPartialFrame() &&
         !pendingDispatches.size && !writes && runtime.hasRunningChildren() === false;
     }
+    lease.release = release;
     lease.timer = setTimeout(release, 2000);
     if (!valid()) {
       release();
