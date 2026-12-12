@@ -373,9 +373,14 @@ test('startup staging collision preserves all native snapshots and the foreign t
   // Isolate native disk writes from Windows command validation on non-Windows CI.
   const source = fs.readFileSync(new URL('../bridge/one-click-engine.mjs', import.meta.url), 'utf8');
   const {runInNewContext} = await import('node:vm');
+  let afterStage;
+  const disk = {...fs, closeSync(fd) {
+    fs.closeSync(fd);
+    if (afterStage && fs.existsSync(collision)) afterStage();
+  }};
   const sync = runInNewContext('(' + source.slice(source.indexOf('function syncNativeProfileShaIfUnpaused'),
     source.indexOf('function changesTunnelBinding')) + ')', {
-    fs, path, crypto:{createHash}, process:{pid:process.pid}, spawnSync:assert.fail,
+    fs:disk, path, crypto:{createHash}, process:{pid:process.pid}, spawnSync:assert.fail,
     resolveProfileDir:()=>root, isRegularNonSymlinkFile:()=>true, isSafeRegularFile:()=>true,
     inspectOfficialProfile:()=>({}), isStrictBridgeManagedProfile:()=>true
   });
@@ -387,6 +392,24 @@ test('startup staging collision preserves all native snapshots and the foreign t
   assert.deepEqual(read(), initial);
   assert.equal(fs.readFileSync(collision, 'utf8'), 'occupied');
   fs.unlinkSync(collision);
+  const paused = {entries:{test:{...entry, paused:true}}};
+  afterStage = () => fs.writeFileSync(files[1], JSON.stringify(paused));
+  assert.equal(run(), false);
+  assert.deepEqual(read(), [entry, paused, initial[2]]);
+  assert.equal(fs.readdirSync(dir).length, 3);
+  afterStage = null;
+  fs.writeFileSync(files[1], JSON.stringify(initial[1]));
+  disk.renameSync = (from, to) => {
+    fs.renameSync(from, to);
+    if (to === files[0]) fs.writeFileSync(files[1], JSON.stringify(paused));
+  };
+  assert.equal(run(), false);
+  const partial = read();
+  assert.notEqual(partial[0].profileSha256, entry.profileSha256);
+  assert.deepEqual(partial.slice(1), [paused, initial[2]]);
+  assert.equal(fs.readdirSync(dir).length, 3);
+  disk.renameSync = fs.renameSync;
+  files.forEach((file,i) => fs.writeFileSync(file, JSON.stringify(initial[i])));
   assert.equal(run(), true);
   const [runtime, registry, startup] = read();
   for (const record of [runtime, registry.entries.test, startup])

@@ -1495,12 +1495,19 @@ export function syncNativeProfileShaIfUnpaused({
     const shaHexRe = /^[a-f0-9]{64}$/i;
 
     const rtPath = path.join(acDir, 'official-runtime.json');
+    const originals = new Map();
+    const readSnapshot = file => {
+      const raw = fs.readFileSync(file, 'utf8');
+      const parsed = JSON.parse(raw);
+      originals.set(file, raw);
+      return parsed;
+    };
     let rt = null;
     let preSyncRtSha = null;
     if (fs.existsSync(rtPath)) {
       if (!isRegularNonSymlinkFile(rtPath)) return false;
       try {
-        rt = JSON.parse(fs.readFileSync(rtPath, 'utf8'));
+        rt = readSnapshot(rtPath);
       } catch {
         return false;
       }
@@ -1520,7 +1527,7 @@ export function syncNativeProfileShaIfUnpaused({
     if (fs.existsSync(tunnelsPath)) {
       if (!isRegularNonSymlinkFile(tunnelsPath)) return false;
       try {
-        tunnelsData = JSON.parse(fs.readFileSync(tunnelsPath, 'utf8'));
+        tunnelsData = readSnapshot(tunnelsPath);
       } catch {
         return false;
       }
@@ -1574,7 +1581,7 @@ export function syncNativeProfileShaIfUnpaused({
     const startupPath = path.join(acDir, 'official-runtime-startup.json');
     if (expectedStartupPrevSha && isSafeRegularFile(startupPath, 4096)) {
       try {
-        const startup = JSON.parse(fs.readFileSync(startupPath, 'utf8'));
+        const startup = readSnapshot(startupPath);
         if (
           startup
           && typeof startup === 'object'
@@ -1598,12 +1605,24 @@ export function syncNativeProfileShaIfUnpaused({
       for (const [dest, data] of pending) {
         const temp = `${dest}.tmp.${process.pid}`;
         const fd = fs.openSync(temp, 'wx', 0o600);
-        staged.set(temp, dest);
-        try { fs.writeFileSync(fd, JSON.stringify(data) + '\n', 'utf8'); }
+        const published = JSON.stringify(data) + '\n';
+        staged.set(temp, {dest, published});
+        try { fs.writeFileSync(fd, published, 'utf8'); }
         finally { fs.closeSync(fd); }
       }
-      for (const [temp, dest] of staged) {
+      for (const [temp, {dest, published}] of staged) {
+        // A pause or reconfiguration can arrive during staging or between renames.
+        if (dataDir && readBridgePausedFailClosed(dataDir)) return false;
+        for (const file of [rtPath, tunnelsPath, startupPath]) {
+          if (!originals.has(file)) {
+            if (file !== startupPath && fs.existsSync(file)) return false;
+          } else if (!isRegularNonSymlinkFile(file) || fs.readFileSync(file, 'utf8') !== originals.get(file)) {
+            return false;
+          }
+        }
+        if (!isRegularNonSymlinkFile(temp) || fs.readFileSync(temp, 'utf8') !== published) return false;
         fs.renameSync(temp, dest);
+        originals.set(dest, published);
         staged.delete(temp);
         updated = true;
       }
