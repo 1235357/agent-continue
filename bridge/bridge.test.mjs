@@ -347,6 +347,42 @@ test('upgrade stop preserves full MCP capacity and expires only idle sessions wi
   }
 });
 
+test('upgrade stop preserves a real waiting child until its original session delivers and exits', async () => {
+  const dir = makeTempDir();
+  const bridge = createStreamableHttpBridge({dataDir:dir, port:0, workspaceRoots:[dir]});
+  const {callTool} = bridge.mcpRuntime;
+  try {
+    await bridge.start();
+    const task = await callTool('start_process', {
+      command:process.execPath, cwd:dir, initialWaitMs:5000,
+      args:['-e', `
+        const watchdog = setTimeout(() => process.exit(2), 15000);
+        process.stdin.once('data', () => {
+          require('node:fs').writeFileSync('delivery.txt', String(process.pid));
+          clearTimeout(watchdog);
+          process.exit(0);
+        });
+        console.log('waiting');
+      `],
+    });
+    assert.equal(task.running, true);
+    assert.match(task.stdout, /waiting/);
+    assert.equal(await bridge.stopForUpgradeIfIdle(), false);
+    assert.equal(bridge.server.listening, true);
+    const result = await callTool('interact_with_process', {
+      sessionId:task.sessionId, input:'finish', waitMs:5000,
+    });
+    assert.equal(result.pid, task.pid);
+    assert.equal(result.running, false);
+    assert.equal(result.exitCode, 0);
+    assert.equal(fs.readFileSync(path.join(dir, 'delivery.txt'), 'utf8'), String(task.pid));
+    assert.equal(await bridge.stopForUpgradeIfIdle(), true);
+  } finally {
+    if (bridge.server.listening) await bridge.stop();
+    fs.rmSync(dir, {recursive:true, force:true});
+  }
+});
+
 test('upgrade stop refuses partial sockets, unknown and busy runtimes without cleanup', async () => {
   const dir = makeTempDir();
   const bridge = createStreamableHttpBridge({dataDir:dir, port:0});
