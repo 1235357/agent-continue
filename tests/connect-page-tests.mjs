@@ -124,6 +124,44 @@ test('startup chip requires explicit readback, not valid profile or legacy setup
   assert.equal(hasVerifiedStartupRegistration({ ...status, ok: false }), false);
 });
 
+test('cached page resumes requested polling once and respects cancellation', () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const section = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
+  const timers = new Map(), events = {};
+  let id = 0;
+  const target = { addEventListener(name, handler) { events[name] = handler; }, open: true };
+  const ctx = { window: target, document: target, $: () => target,
+    setInterval(fn, ms) { timers.set(id, ms); return id++; }, clearInterval(key) { timers.delete(key); },
+    pageSuspended: false, pollingRequested: false, pollTimer: null, diagPollTimer: null,
+    diagFlight: {}, statusRevision: 0, lastLogsData: null, renderDiagLogs() {}, fetchDiagLogs() {} };
+  runInNewContext([
+    section('function startPolling()', 'async function copyPairInstallCommand'),
+    section('function syncDiagnosticPolling()', 'for (const [btnId, mode]'),
+    section("window.addEventListener('pagehide'", "$('copyTunnelIdBtn').addEventListener")
+  ].join('\n'), ctx);
+  ctx.startPolling();
+  events.toggle();
+  for (let i = 0; i < 100; i++) {
+    target.hidden = true;
+    events.visibilitychange();
+    assert.deepEqual([...timers.values()], [2000]);
+    events.pagehide();
+    assert.equal(timers.size, 0);
+    target.hidden = false;
+    events.visibilitychange();
+    assert.equal(timers.size, 0);
+    events.pageshow({persisted:true});
+    events.pageshow({persisted:true});
+    assert.deepEqual([...timers.values()], [2000, 5000]);
+  }
+  events.pagehide();
+  ctx.stopPolling();
+  target.open = false;
+  events.pageshow({persisted:true});
+  assert.equal(timers.size, 0);
+  assert.equal(ctx.diagFlight, null);
+});
+
 test('diagnostic refresh shares a flight and discards stale Bridge responses', async () => {
   const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
   const calls = [], rendered = [];

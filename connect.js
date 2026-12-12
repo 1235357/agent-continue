@@ -812,6 +812,8 @@ function initConnectPage() {
   let diagPollTimer = null;
   let diagFlight = null;
   let pollTimer = null;
+  let pageSuspended = false;
+  let pollingRequested = false;
   let pairingInFlight = false;
   let busy = false;
   let activeAssistant = 'chatgpt';
@@ -2204,7 +2206,8 @@ function initConnectPage() {
   }
 
   function startPolling() {
-    if (pollTimer) return;
+    pollingRequested = true;
+    if (pageSuspended || pollTimer !== null) return;
     pollTimer = setInterval(async () => {
       if (pollingRefresh || busy || pairingInFlight) return;
       pollingRefresh = true;
@@ -2212,7 +2215,11 @@ function initConnectPage() {
     }, 2000);
   }
   function stopPolling() {
-    if (!pollTimer) return;
+    pollingRequested = false;
+    clearPollingTimer();
+  }
+  function clearPollingTimer() {
+    if (pollTimer === null) return;
     clearInterval(pollTimer);
     pollTimer = null;
   }
@@ -2832,21 +2839,22 @@ function initConnectPage() {
   });
   $('configureBtn').addEventListener('click', () => { void runConfigure(false); });
   $('repairBtn').addEventListener('click', () => { void runConfigure(true); });
-  $('diagDrawer')?.addEventListener('toggle', () => {
-    const isOpen = Boolean($('diagDrawer')?.open);
+  function syncDiagnosticPolling() {
+    const isOpen = !pageSuspended && !document.hidden && $('diagDrawer')?.open;
     if (isOpen) {
+      if (diagPollTimer !== null) return;
       renderDiagLogs(lastLogsData);
       void fetchDiagLogs();
-      if (!diagPollTimer) {
-        diagPollTimer = setInterval(() => {
-          if (!document.hidden && $('diagDrawer')?.open) void fetchDiagLogs();
-        }, 5000);
-      }
-    } else if (diagPollTimer) {
+      diagPollTimer = setInterval(() => {
+        if (!pageSuspended && !document.hidden && $('diagDrawer')?.open) void fetchDiagLogs();
+      }, 5000);
+    } else if (diagPollTimer !== null) {
       clearInterval(diagPollTimer);
       diagPollTimer = null;
     }
-  });
+  }
+  $('diagDrawer')?.addEventListener('toggle', syncDiagnosticPolling);
+  document.addEventListener('visibilitychange', syncDiagnosticPolling);
   for (const [btnId, mode] of [['diagFilterAll', 'all'], ['diagFilterWarn', 'warn'], ['diagFilterSystem', 'system']]) {
     $(btnId)?.addEventListener('click', () => {
       diagFilterMode = mode;
@@ -2866,12 +2874,17 @@ function initConnectPage() {
   });
   $('exportDiagLogsBtn')?.addEventListener('click', () => { void exportDiagLogs(); });
   window.addEventListener('pagehide', () => {
+    pageSuspended = true;
+    ++statusRevision;
     diagFlight = null;
-    stopPolling();
-    if (diagPollTimer) {
-      clearInterval(diagPollTimer);
-      diagPollTimer = null;
-    }
+    clearPollingTimer();
+    syncDiagnosticPolling();
+  });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted || !pageSuspended) return;
+    pageSuspended = false;
+    if (pollingRequested) startPolling();
+    syncDiagnosticPolling();
   });
   $('copyTunnelIdBtn').addEventListener('click', async () => {
     const tid = $('step3TunnelId').textContent.trim();
