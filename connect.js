@@ -72,8 +72,16 @@ export function isBridgeStatusReady(status) {
   return status.oneClick?.tunnelReady === true;
 }
 
-function readOpenAiTunnelReadiness(status) {
+export function resolveTunnelId(status) {
+  const profile = status?.officialProfile?.tunnelId;
+  const runtime = status?.oneClick?.tunnelId;
+  if (profile && runtime && profile !== runtime) return null;
+  return profile || runtime || '';
+}
+
+export function readOpenAiTunnelReadiness(status) {
   if (status?.tunnelMode !== 'openai') return null;
+  if (resolveTunnelId(status) === null) return null;
   const observed = status?.layers?.L3_transport?.openaiTunnel?.ready;
   if (typeof observed === 'boolean') return observed;
   if (status.officialProfile?.valid !== true) return null;
@@ -382,6 +390,7 @@ const I18N = {
     repairing: '正在执行一键自检与修复…',
     configuring: '正在全自动安装隧道客户端、配置 26 工具 MCP（含 Computer Use）并运行官方 Doctor…',
     copiedTunnelId: '已复制 Tunnel ID。',
+    conflictingTunnelId: 'Tunnel ID 不一致，请刷新状态。',
     copiedPrompt: '已复制交接提示词，可直接粘贴发送给 Dot / ChatGPT 验证 26 个 Windows + Computer Use 工具。',
     statusPaused: '已急停暂停',
     scopeTitle: '授权范围与本机安全控制',
@@ -675,6 +684,7 @@ const I18N = {
     repairing: 'Running one-click self-check and repair...',
     configuring: 'Installing tunnel-client, configuring 26-tool MCP (with Computer Use), and running official doctor...',
     copiedTunnelId: 'Tunnel ID copied.',
+    conflictingTunnelId: 'Tunnel IDs differ. Refresh status.',
     copiedPrompt: 'Handoff prompt copied — paste into Dot or ChatGPT to verify Windows + Computer Use control.',
     statusPaused: 'Paused',
     scopeTitle: 'Authorized Scope & Local Safety Controls',
@@ -1175,7 +1185,7 @@ function initConnectPage() {
     const l6 = layers?.L6_revocation || null;
     const isPaused = isBridgePaused(lastStatus);
     const cuEnabled = cap ? cap.computerUseEnabled !== false : (sec ? sec.computerUseEnabled !== false : (l5?.computerUseEnabled !== false));
-    const tunnelId = oc?.tunnelId || prof?.tunnelId || '';
+    const tunnelId = resolveTunnelId(lastStatus);
     const toolsCount = isPaused ? 0 : [cap?.activeTools, l5?.activeToolCount, oc?.mcpTools]
       .find(count => Number.isInteger(count) && count >= 0);
     const pe = lastStatus?.publicEndpoint || {};
@@ -1560,7 +1570,7 @@ function initConnectPage() {
     }
 
     // Step 3 ChatGPT panel & badge
-    $('step3TunnelId').textContent = tunnelId || '--';
+    $('step3TunnelId').textContent = tunnelId === null ? t('conflictingTunnelId') : tunnelId || '--';
     $('copyTunnelIdBtn').disabled = !tunnelId;
     if (connected && isPaused) {
       $('badgeStep3').className = 'step-badge warn';
@@ -1624,7 +1634,7 @@ function initConnectPage() {
       acBridgeHealth: {
         state,
         checkedAt: Date.now(),
-        tunnelId: statusData.officialProfile?.tunnelId || statusData.oneClick?.tunnelId || null,
+        tunnelId: resolveTunnelId(statusData) || null,
         activeTools: state === 'paused' ? 0 : (statusData.capabilities?.activeTools ?? null),
       },
     }).catch(() => undefined);
