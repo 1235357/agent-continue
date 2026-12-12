@@ -158,9 +158,19 @@ export function resolveMcpLauncherTarget(installDir = defaultInstallDir(), { ver
   };
 }
 
+// The old stdio process ignores saved roots even when the daemon is restricted.
+// Also cover identical copies under a different release label or the legacy path.
+export function assertMcpScopeCompatibility(releaseId, digest) {
+  if (releaseId?.startsWith('5.6.0-') ||
+      digest === 'e6bc9a359f2ce6bfd93f212003904f6b287080df170f6d26db7834f6082bd60d') {
+    throw new Error('mcp_launcher_workspace_upgrade_required');
+  }
+}
+
 export async function launchMcpStdio({ installDir = null } = {}) {
   const resolvedInstallDir = installDir ? path.resolve(installDir) : defaultInstallDir();
   const target = resolveMcpLauncherTarget(resolvedInstallDir, { verifyIntegrity: true });
+  assertMcpScopeCompatibility(target.releaseId, sha256File(target.mcpEntry));
   if (!process.env.AC_BRIDGE_POLICY_FILE || !process.env.AC_BRIDGE_POLICY_FILE.trim()) {
     process.env.AC_BRIDGE_POLICY_FILE = path.join(resolvedInstallDir, 'bridge-policy.json');
   }

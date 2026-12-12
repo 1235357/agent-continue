@@ -7,6 +7,15 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { legacyStartArgs, verifyUpgradePair } from '../bridge/bridge-launcher.mjs';
+import { assertMcpScopeCompatibility } from '../bridge/mcp-stdio-launcher.mjs';
+
+test('stdio refuses incompatible rollback before loading the old server', () => {
+  const old = 'e6bc9a359f2ce6bfd93f212003904f6b287080df170f6d26db7834f6082bd60d';
+  for (const [id, digest] of [['5.6.0-aaaaaaaaaaaa', 'b'.repeat(64)], ['', old], ['5.9.2-aaaaaaaaaaaa', old]]) {
+    assert.throws(() => assertMcpScopeCompatibility(id, digest), /workspace_upgrade_required/);
+  }
+  assert.doesNotThrow(() => assertMcpScopeCompatibility('5.9.2-aaaaaaaaaaaa', 'b'.repeat(64)));
+});
 
 test('legacy rollback keeps explicit and persisted workspace restrictions', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-legacy-'));
