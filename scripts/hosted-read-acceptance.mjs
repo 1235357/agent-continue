@@ -259,10 +259,11 @@ export function summarizeHostedReadEvidence(receipts, selected) {
 }
 
 export function hostedReadGate(evidence, selected, { requireSingle = true, comparisonEnabled = false } = {}) {
+  const expected = comparisonEnabled ? probeNames : surfaces;
   const seen = new Set();
   for (const receipt of evidence) {
     const { exactCalls, otherReadCalls, matchingCalls, providerErrors = 0 } = receipt;
-    if (!probeNames.includes(receipt.surface) || seen.has(receipt.surface) ||
+    if (!expected.includes(receipt.surface) || seen.has(receipt.surface) ||
         ![exactCalls, otherReadCalls, matchingCalls, providerErrors].every(value => Number.isSafeInteger(value) && value >= 0) ||
         matchingCalls > exactCalls - providerErrors) return false;
     seen.add(receipt.surface);
@@ -273,7 +274,6 @@ export function hostedReadGate(evidence, selected, { requireSingle = true, compa
           !singleNonPreview(singleReadDiagnostic(receipt))))) return false;
   }
   // An omitted observation cannot establish that an unselected client stayed quiet.
-  const expected = comparisonEnabled ? probeNames : surfaces;
   return selected.size > 0 && expected.every(surface => seen.has(surface)) &&
     [...selected].every(surface => seen.has(surface));
 }

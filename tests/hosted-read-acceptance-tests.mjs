@@ -393,6 +393,10 @@ test('hosted release gate cannot pass missing, repeated, or out-of-scope reads',
       assert.equal(hostedReadGate([...pair, {...quiet('chatgpt-control'), readPath: 'not-tested'}],
         single, {requireSingle, comparisonEnabled: true}), true);
       assert.equal(hostedReadGate(pair, single, {requireSingle, comparisonEnabled: true}), false);
+      const control = new Set(['chatgpt-control']);
+      const controlOnly = summarizeHostedReadEvidence([quiet(active), quiet(idle), one('chatgpt-control')], control);
+      assert.equal(hostedReadGate(controlOnly, control, {requireSingle}), false);
+      assert.equal(hostedReadGate(controlOnly, control, {requireSingle, comparisonEnabled: true}), true);
     }
   }
   assert.equal(hostedReadGate(summarize([one('chatgpt'), one('dot')]), selected), true);
