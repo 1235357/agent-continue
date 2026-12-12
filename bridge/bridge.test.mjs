@@ -571,7 +571,9 @@ test('upgrade stop refuses partial sockets, unknown and busy runtimes without cl
 test('Bridge runtime identity is secret-free and uses the existing local authentication gate without a listener', async () => {
   const dir = makeTempDir();
   try {
-    const bridge = createStreamableHttpBridge({dataDir:dir, port:39140, tunnelMode:'openai', openaiProfile:'fixture-profile'});
+    const receipt = {profile:'fixture-profile', tunnelReady:true, mcpHealth:'discovered', summary:'previous'};
+    const bridge = createStreamableHttpBridge({dataDir:dir, profileDir:dir, port:39140, tunnelMode:'openai',
+      openaiProfile:'fixture-profile', getLastOneClick:() => receipt});
     const handler = bridge.server.listeners('request')[0];
     async function request({address = '127.0.0.1', headers = {}, url = '/api/runtime-identity', method = 'GET'} = {}) {
       const out = {};
@@ -582,6 +584,16 @@ test('Bridge runtime identity is secret-free and uses the existing local authent
       return out;
     }
     const local = {'x-bridge-local-token':bridge.localControlToken};
+    const readStatus = async () => (await request({url:'/api/status', headers:local})).body;
+    const historical = await readStatus();
+    assert.equal(historical.oneClick.summary, 'previous');
+    assert.equal(historical.tunnelHealth.ready, false);
+    assert.equal(historical.tunnelHealth.mcpState, 'not_observed');
+    receipt.profile = 'other-profile';
+    assert.equal((await readStatus()).oneClick, null);
+    receipt.profile = 'fixture-profile';
+    receipt.tunnelId = 'tunnel_other_123456';
+    assert.equal((await readStatus()).oneClick, null);
     assert.equal((await request()).status, 403);
     assert.equal((await request({headers:{'x-bridge-local-token':'9'.repeat(48)}})).status, 403);
     assert.equal((await request({headers:{'x-bridge-local-token':'\u00e9'.repeat(48)}})).status, 403);
@@ -2748,17 +2760,19 @@ test('Phase 6 D1: managed upgrades sync matching records but boot and watchdog p
 
     // Now test mismatch guard: if startup JSON had an unrelated SHA, profile rewrite leaves startup JSON untouched
     fs.writeFileSync(startupPath, JSON.stringify({ ...startupBase, profileSha256: otherSha }), 'utf8');
+    fs.appendFileSync(upgradeProfilePath, '\n');
+    const beforeRewrite = shaFile(upgradeProfilePath);
     configureOrUpgradeOfficialProfile({
       dataDir,
       profileDir,
       profile: 'startup-sync',
       apiKey: 'sk-proj-synthetic-d1-boot-verify',
-      tunnelId: 'tunnel_d1startup2',
       mcpScriptPath: launcherMcp,
       env,
       platform: 'win32',
       spawnSync: () => ({ status: 1, stdout: '' }),
     });
+    assert.notEqual(shaFile(upgradeProfilePath), beforeRewrite);
     assert.equal(JSON.parse(fs.readFileSync(startupPath, 'utf8')).profileSha256, otherSha, 'mismatched startup SHA must not be overwritten');
 
     // 4. A recognized command does not authorize accepting an unrelated profile fingerprint.

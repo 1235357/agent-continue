@@ -578,22 +578,16 @@ export function createStreamableHttpBridge(options = {}) {
       initGateEnabled: Boolean(prof.initGateEnabled),
     };
     const rawLatestOc = typeof options.getLastOneClick === 'function' ? (options.getLastOneClick() || lastOneClick) : lastOneClick;
-    const latestOc = sanitizeOneClickForPayload(rawLatestOc);
+    const mismatchedCheck = tunnelMode === 'openai' && rawLatestOc && (
+      (rawLatestOc.profile && rawLatestOc.profile !== safeProfile.alias) ||
+      (rawLatestOc.tunnelId && rawLatestOc.tunnelId !== safeProfile.tunnelId)
+    );
+    const latestOc = mismatchedCheck ? null : sanitizeOneClickForPayload(rawLatestOc);
     const startupRegistration = options.getStartupRegistrationVerified?.();
     const endpointActive = isPublicEndpointActive(endpoint);
     const liveHealth = typeof options.getTunnelHealth === 'function' ? options.getTunnelHealth() : null;
-    const tunnelHealth = liveHealth || (latestOc
-      ? {
-          ready: Boolean(latestOc.tunnelReady),
-          reachable: Boolean(latestOc.reachable ?? latestOc.tunnelReady),
-          mcpState: String(latestOc.mcpHealth || 'not_observed'),
-          healthy: Boolean(latestOc.tunnelReady),
-          managed: false,
-          restarts: 0,
-          profile: safeProfile.alias,
-          checkedAt: null,
-        }
-      : {
+    // A setup receipt can outlive its tunnel and is never a live sample.
+    const tunnelHealth = liveHealth || {
           ready: tunnelMode === 'local' || (tunnelMode !== 'openai' && endpointActive),
           reachable: tunnelMode === 'local' || (tunnelMode !== 'openai' && endpointActive),
           mcpState: tunnelMode === 'openai'
@@ -604,7 +598,7 @@ export function createStreamableHttpBridge(options = {}) {
           restarts: 0,
           profile: tunnelMode === 'openai' ? safeProfile.alias : null,
           checkedAt: null,
-        });
+        };
     let fleet = typeof options.getFleetStatus === 'function' ? options.getFleetStatus() : null;
     if (!fleet) {
       const discovered = discoverOfficialProfiles({ profileDir: options.profileDir });
@@ -2903,6 +2897,11 @@ export function createStreamableHttpBridge(options = {}) {
         }
       }
       if (status.oneClick) renderOneClick(status.oneClick);
+      else {
+        const list = document.getElementById('pipelineList');
+        list.replaceChildren();
+        list.hidden = true;
+      }
       renderSetupNotice(status, lang === 'zh', document.getElementById('feedback'));
       const peTitleEl = document.getElementById('publicTitleHeading');
       if (peTitleEl) peTitleEl.textContent = t('publicTitle');

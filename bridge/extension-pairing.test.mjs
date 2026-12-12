@@ -47,12 +47,17 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
   const bridge = createStreamableHttpBridge({
     dataDir,
     profileDir,
+    openaiProfile: 'pairing-test',
     port: 0,
     now: () => clock,
     getStartupRegistrationVerified: () => startupRegistration,
     onRunOneClick: async opts => {
       runnerCalls.push(opts);
       if (holdRunner) await holdRunner;
+      fs.writeFileSync(path.join(profileDir, 'pairing-test.yaml'), JSON.stringify({
+        config_version: 1,
+        control_plane: { tunnel_id: opts.tunnelId || 'tunnel_mocked_12345', api_key: 'env:PAIRING_TEST' },
+      }));
       return {
         ok: true,
         needsInput: false,
