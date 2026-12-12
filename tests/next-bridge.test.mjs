@@ -14,7 +14,8 @@ test('OpenAI next-start selection preserves actual fallback without enabling loc
   const stage = version => stageImmutableRelease({installDir, version,
     sourceBridgeDir:path.resolve('bridge'),
     sourceMcpPath:path.resolve('native/desktop-commander/windows-full-mcp.mjs')}).releaseId;
-  const live = stage('0.0.1'), current = stage('0.0.2'), next = stage('0.0.3');
+  const live = stage('0.0.1'), current = stage('0.0.2'), mixed = stage('0.0.3');
+  const next = stage(JSON.parse(fs.readFileSync('package.json', 'utf8')).version);
   for (const releaseId of [live,current]) await activateImmutableRelease({installDir,releaseId});
   const server = createStreamableHttpBridge({dataDir:installDir,port:0,tunnelMode:'openai',releaseId:live});
   const {port} = await server.start();
@@ -23,6 +24,11 @@ test('OpenAI next-start selection preserves actual fallback without enabling loc
   assert.equal((await observeLocalBridge(installDir,port)).state,'Unknown');
   await assert.rejects(selectNextBridge({...args,expectedPid:process.pid+1}),/Unverified/);
   await assert.rejects(selectNextBridge({...args,expectedCurrent:live}),/changed/);
+  const pointers = () => ['current', 'previous'].map(slot =>
+    fs.readFileSync(path.join(installDir, slot + '-release.json'), 'utf8'));
+  const before = pointers();
+  await assert.rejects(selectNextBridge({...args,releaseId:mixed}),/BRIDGE_VERSION_MISMATCH/);
+  assert.deepEqual(pointers(), before);
   const result = await selectNextBridge(args);
   assert.equal(result.ok,true);
   assert.equal(result.previousReleaseId,live);

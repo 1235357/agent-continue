@@ -649,9 +649,27 @@ export async function activateSupervisedLocalRelease({ child, observeDaemon, ...
   return { ...result, ok:result.state === 'started', servingReleaseId:expected };
 }
 
+function label(file, pattern) {
+  const hits = [...fs.readFileSync(file, 'utf8').matchAll(pattern)];
+  return hits.length === 1 ? hits[0][2] : null;
+}
+
+export function inspectReleaseLabels(verified, version = verified.manifest.version) {
+  const bridge = label(path.join(verified.releaseDir, 'bridge', 'streamable-http-server.mjs'),
+    /^const BRIDGE_VERSION\s*=\s*(['"])(\d+\.\d+\.\d+)\1[ \t]*;?[ \t]*\r?$/gm);
+  const mcp = label(verified.mcpEntry, /^export const SERVER_VERSION\s*=\s*(['"])(\d+\.\d+\.\d+)\1[ \t]*;?[ \t]*\r?$/gm);
+  const manifest = verified.manifest.version;
+  if (![version, manifest, bridge, mcp].every(v => typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v))) {
+    return { state: 'LabelsUnavailable' };
+  }
+  const match = [bridge, mcp, manifest].every(v => v === version) && verified.releaseId.startsWith(version + '-');
+  return { state: match ? 'LabelsMatch' : 'LabelsDiffer', version, manifest, bridge, mcp };
+}
+
 export async function activateImmutableRelease({
   installDir,
   releaseId,
+  requireMatchingLabels = false,
   observeDaemon = null,
   preflightCheck = null,
   rollbackOnFailure = true,
@@ -667,6 +685,9 @@ export async function activateImmutableRelease({
     const verified = verifyImmutableReleaseDir(installDir, releaseId, { requiredFiles, platform });
     if (!verified.ok) {
       throw new Error(`BRIDGE_RELEASE_INVALID: Cannot activate '${releaseId}' (${verified.error}: ${verified.detail})`);
+    }
+    if (requireMatchingLabels && inspectReleaseLabels(verified).state !== 'LabelsMatch') {
+      throw new Error('BRIDGE_VERSION_MISMATCH: staged Bridge and MCP must match the release version');
     }
     const priorRead = readReleasePointer(installDir, CURRENT_RELEASE_FILENAME);
     if (priorRead.exists && !priorRead.valid) {

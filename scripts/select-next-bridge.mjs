@@ -15,7 +15,7 @@ export async function selectNextBridge({installDir, port, expectedPid, expectedC
   };
   const selected = () => resolveActiveRelease({installDir, allowLegacyFallback:false}).releaseId;
   return activateImmutableRelease({
-    installDir, releaseId,
+    installDir, releaseId, requireMatchingLabels:true,
     async observeDaemon() {
       if (selected() !== expectedCurrent || !(await matches())) throw new Error('Bridge changed during selection');
       return {state:'Authenticated', releaseId:live.releaseId, pid:live.pid, port};
