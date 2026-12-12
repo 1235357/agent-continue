@@ -381,7 +381,22 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   const connectHtml = fs.readFileSync(path.join(root, 'connect.html'), 'utf8');
   assert.equal(/window\.open\s*\(|windows\.create/.test(connectJs + connectHtml), false, 'connect page must never open popups');
   assert.equal(/chrome\.storage\.(?:local|session)\.set\([^)]*(?:apiKey|cloudflareToken|operatorPin|staticBearerToken|relaySecret)/.test(connectJs), false, 'Secrets must never be stored in extension storage');
-  for (const banned of ['nativeMessaging', 'install.ps1', 'install-administrator.ps1', 'devices.html', 'setup.html']) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  assert.ok(manifest.optional_permissions.includes('nativeMessaging'));
+  assert.ok(!manifest.permissions.includes('nativeMessaging'));
+  const diagnostics = connectJs.match(/async function extensionDiagnostics\(\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(diagnostics);
+  assert.deepEqual(diagnostics.match(/nativeMessaging/g), ['nativeMessaging']);
+  assert.match(diagnostics, /chrome\.permissions\.contains\(\{ permissions: \[permission\] \}\)/);
+  assert.doesNotMatch(diagnostics, /permissions\.request/);
+  assert.doesNotMatch(connectJs.replace(diagnostics, '') + connectHtml, /nativeMessaging/);
+  assert.doesNotMatch(connectJs + connectHtml, /\b(?:connectNative|sendNativeMessage)\b/);
+  for (const request of connectJs.matchAll(/chrome\.permissions\.request\(([^)]*)\)/g)) {
+    assert.match(request[1], /^\{ origins: (?:patterns|\[origin\]) \}$/);
+  }
+  const storeJs = connectJs.replace(/\/\*\s*@cws-device-start\s*\*\/.*?\/\*\s*@cws-device-end\s*\*\//gs, '');
+  assert.doesNotMatch(storeJs, /nativeMessaging/);
+  for (const banned of ['install.ps1', 'install-administrator.ps1', 'devices.html', 'setup.html']) {
     if (banned === 'install.ps1') {
       // install-bridge.ps1 is allowed; bare install.ps1 is banned
       assert.equal(/(?<![\w-])install\.ps1/.test(connectJs + connectHtml), false);
