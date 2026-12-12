@@ -5473,6 +5473,71 @@ for (const type of ['CLEAR_LOGS', 'CLEAR_DATA']) {
     assert.equal(response.ok, false, 'The failed removal must not report a successful clear');
   });
 }
+for (const transition of ['tab close', 'URL redirect', 'cold restart from orphaned idle']) {
+  await scenario(`Unconfirmed manual submission: ${transition} prevents automatic resend`, async () => {
+    const orphaned = transition === 'cold restart from orphaned idle';
+    const resumeJob = {
+      ...DEFAULT_CONFIG, id: 'manual-pending', runId: 'successor', enabled: true,
+      url: originalUrl, tabId: null, phase: 'idle', runKind: null, runDeadline: null,
+      manualSubmissionPending: true, nextAt: Date.now() - 1,
+      prompt: 'SYNTHETIC_CONTINUE', sentCount: 2, unknownCount: 0, queueIndex: 0,
+    };
+    const h = await harness(orphaned ? { local: { resumeJob } } : {});
+    if (!orphaned) {
+      const started = await h.start();
+      // Seed the live successor after initialization so startup recovery cannot mask tab loss.
+      const sending = {
+        ...started, tabId: 7, phase: 'sending', runKind: 'send', preDispatch: true,
+        manualSubmissionPending: true, runDeadline: Date.now() + 60_000, sentCount: 2,
+      };
+      h.state.session.job = copy(sending);
+      h.state.local.resumeJob = copy(sending);
+      if (transition === 'tab close') await h.close();
+      else await h.navigate(otherUrl);
+      await h.message({ type: 'GET_STATE' });
+    }
+    for (const job of [h.state.session.job, h.state.local.resumeJob]) {
+      assert.equal(job.enabled, false, 'Unconfirmed manual submission must pause the job');
+      assert.equal(job.phase, 'idle');
+      assert.equal(job.nextAt, null);
+      assert.equal(job.needsAttention, true);
+      assert.equal(job.unknownCount, 1);
+      assert.equal(job.sentCount, 2);
+      assert.equal(job.queueIndex, 0);
+    }
+    assert.equal(h.state.alarms.has(alarmName), false);
+    h.state.tabs.set(7, { id: 7, url: originalUrl, status: 'complete', active: true });
+    await h.tick({ due: false });
+    assert.equal(h.sends().length, 0);
+  });
+}
+
+for (const runKind of ['send', 'takeover-reply']) for (const manualSubmissionPending of [false, true]) {
+  await scenario(`Cold restart of preDispatch ${runKind} with manualSubmissionPending=${manualSubmissionPending}`, async () => {
+    const resumeJob = {
+      ...DEFAULT_CONFIG, id: 'job-predispatch', runId: 'successor', enabled: true, tabId: 7,
+      url: originalUrl, phase: 'sending', runKind, preDispatch: true, manualSubmissionPending,
+      runDeadline: Date.now() + 60_000, nextAt: Date.now() - 1,
+      prompt: 'SYNTHETIC_CONTINUE', sentCount: 2, unknownCount: 0, queueIndex: 0,
+    };
+    const h = await harness({ local: { resumeJob } });
+    for (const job of [h.state.session.job, h.state.local.resumeJob]) {
+      assert.equal(job.enabled, !manualSubmissionPending);
+      assert.equal(job.phase, 'idle');
+      assert.equal(job.unknownCount, manualSubmissionPending ? 1 : 0);
+      assert.equal(job.sentCount, 2);
+      assert.equal(job.queueIndex, 0);
+      if (manualSubmissionPending) assert.equal(job.nextAt, null);
+      else assert.ok(job.nextAt > Date.now());
+    }
+    assert.equal(h.state.alarms.has(alarmName), !manualSubmissionPending);
+    if (manualSubmissionPending) {
+      await h.tick({ due: false });
+      assert.equal(h.sends().length, 0);
+    }
+  });
+}
+
 await scenario('initialize deduplicates browser-restored across worker wakes and preserves preDispatch interrupted runs', async () => {
   const preDispatchJob = {
     ...DEFAULT_CONFIG, id: 'job-predispatch-1', runId: 'run-pd-1', enabled: true, tabId: 7,

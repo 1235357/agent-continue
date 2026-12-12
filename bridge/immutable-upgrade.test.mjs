@@ -323,6 +323,65 @@ test('atomic pointer swap rolls back cleanly when new release fails preflight an
   }
 });
 
+for (const fault of ['EPERM', 'no-op']) {
+  test(`fresh-install rollback deletion failure: JS rejects on ${fault}`, async t => {
+    const tmpRoot = makeTempDir('ac-imm-unlink-');
+    t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    const installDir = path.join(tmpRoot, 'install');
+    const { srcBridge, mcpPath } = makeBridgeSourceCopy(path.join(tmpRoot, 'src'));
+    const { releaseId } = stageImmutableRelease({
+      installDir, sourceBridgeDir: srcBridge, sourceMcpPath: mcpPath, version: '5.6.0',
+    });
+    const currentPath = path.join(installDir, CURRENT_RELEASE_FILENAME);
+    const unlink = fs.unlinkSync;
+    let blocked = false;
+    t.mock.method(fs, 'unlinkSync', file => {
+      if (file !== currentPath) return unlink(file);
+      blocked = true;
+      if (fault === 'no-op') return;
+      throw Object.assign(new Error('EPERM: current pointer is locked'), { code: 'EPERM', path: file });
+    });
+
+    try {
+      await assert.rejects(activateImmutableRelease({
+        installDir, releaseId, preflightCheck: () => false,
+      }), /BRIDGE_RELEASE_ROLLBACK_FAILED/);
+    } finally {
+      assert.ok(blocked, 'Rollback did not attempt to delete the current pointer');
+      assert.equal(readReleasePointer(installDir).pointer?.releaseId, releaseId);
+      assert.equal(readReleasePointer(installDir, PREVIOUS_RELEASE_FILENAME).exists, false);
+    }
+  });
+}
+
+test('failed activation preserves both pointers and refuses to overwrite a corrupt fallback', async t => {
+  const tmpRoot = makeTempDir('ac-imm-switch-');
+  t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+  const installDir = path.join(tmpRoot, 'install');
+  const { srcBridge, mcpPath } = makeBridgeSourceCopy(path.join(tmpRoot, 'src'));
+  const activate = releaseId => {
+    stageImmutableRelease({ installDir, sourceBridgeDir: srcBridge, sourceMcpPath: mcpPath, releaseId });
+    return activateImmutableRelease({ installDir, releaseId });
+  };
+  await activate('first');
+  await activate('second');
+  const current = path.join(installDir, CURRENT_RELEASE_FILENAME);
+  const previous = path.join(installDir, PREVIOUS_RELEASE_FILENAME);
+  const before = [current, previous].map(file => fs.readFileSync(file));
+  const rename = fs.renameSync;
+  const fault = t.mock.method(fs, 'renameSync', (src, dst) => {
+    if (dst === current) throw new Error('blocked_current_switch');
+    return rename(src, dst);
+  });
+  await assert.rejects(activate('third'), /blocked_current_switch/);
+  fault.mock.restore();
+  assert.deepEqual([current, previous].map(file => fs.readFileSync(file)), before);
+  fs.writeFileSync(previous, '{invalid');
+  await assert.rejects(activate('third'), /BRIDGE_POINTER_CORRUPT/);
+  assert.equal(fs.readFileSync(previous, 'utf8'), '{invalid');
+  assert.equal(resolveLauncherTarget(installDir).releaseId, 'second');
+});
+
 test('frozen launchers fail closed on corrupt/traversing pointers and preserve legacy app/ fallback when pointer is absent', () => {
   const tmpRoot = makeTempDir('ac-imm-failclosed-');
   const installDir = path.join(tmpRoot, 'install');
@@ -597,22 +656,21 @@ test('Windows PowerShell 5.1 Publish-BridgeImmutableRelease performs atomic swit
   const srcV1 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v1'), 'ps-v1');
   const srcV2 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v2'), 'ps-v2');
   const srcV3 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v3'), 'ps-v3');
-  const installerPath = path.join(SOURCE_BRIDGE_DIR, 'Install-WindowsBridge.ps1');
-  const q = value => "'" + value.replaceAll("'", "''") + "'";
+  const { psExe, q, psLoader } = powerShellReleaseFixture();
 
   try {
     const psScript = [
-      "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $errors=$null;",
-      '$ast=[Management.Automation.Language.Parser]::ParseFile(' + q(installerPath) + ',[ref]$null,[ref]$errors);',
-      'if ($errors) { throw ($errors | Out-String) };',
-      "foreach ($name in 'Get-BridgeSha256','Move-BridgeFileAtomic','Assert-BridgeNonReparseDirectoryIfExists','Get-BridgeCanonicalDataDir','Get-BridgeInstanceFencePipeName','Enter-BridgeInstallFence','Exit-BridgeInstallFence','Write-BridgeFileAtomic','Read-BridgeReleasePointer','Test-BridgeImmutableRelease','Publish-BridgeImmutableRelease','Restore-BridgePreviousRelease') {",
-      "  $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true);",
-      "  if (-not $fn) { throw ('Missing PS immutable function: ' + $name) }; . ([scriptblock]::Create($fn.Extent.Text))",
-      '};',
+      psLoader,
       '$installDir=' + q(installDir) + ';',
       '$files=@(' + REQUIRED_BRIDGE_FILES.map(q).join(',') + ');',
       '$r1 = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV1.srcBridge) + ' -SourceMcpPath ' + q(srcV1.mcpPath) + ' -BridgeFiles $files -Version "5.6.0";',
       '$r2 = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV2.srcBridge) + ' -SourceMcpPath ' + q(srcV2.mcpPath) + ' -BridgeFiles $files -Version "5.7.0";',
+      '$lock = [IO.File]::Open((Join-Path $installDir "current-release.json"), "Open", "Read", "ReadWrite");',
+      'try {',
+      '  $null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV3.srcBridge) + ' -SourceMcpPath ' + q(srcV3.mcpPath) + ' -BridgeFiles $files -Version "5.8.0"',
+      '} catch { $switchFailed = $_.Exception.Message -match "MoveFileExW failed" } finally { $lock.Dispose() };',
+      'if (-not $switchFailed) { throw "Expected a blocked current pointer switch" };',
+      'if ((Read-BridgeReleasePointer $installDir).Pointer.releaseId -cne $r2.ReleaseId -or (Read-BridgeReleasePointer $installDir "previous-release.json").Pointer.releaseId -cne $r1.ReleaseId) { throw "Lost rollback path" };',
       '$failMsg = "";',
       'try {',
       '  $null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV3.srcBridge) + ' -SourceMcpPath ' + q(srcV3.mcpPath) + ' -BridgeFiles $files -Version "5.8.0" -PreflightCheck { param($ctx) throw "simulated_ps_preflight_error" }',
@@ -634,7 +692,6 @@ test('Windows PowerShell 5.1 Publish-BridgeImmutableRelease performs atomic swit
       '}',
     ].join('\n');
 
-    const psExe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const stdout = execFileSync(psExe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(psScript, 'utf16le').toString('base64')], {
       encoding: 'utf8',
       windowsHide: true,
@@ -762,11 +819,7 @@ test('launcher\\windows-full-mcp.mjs enforces Kill Switch without env overrides 
   }
 });
 
-test('Windows JS and PS 5.1 share identical releaseId, bidirectional install pipe fence, and reject pre-planted junctions', { skip: process.platform !== 'win32' }, async () => {
-  const tmpRoot = makeTempDir('ac-imm-interop-');
-  const installDir = path.join(tmpRoot, 'install');
-  const srcV1 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v1'), 'parity-v1');
-  const srcV2 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v2'), 'parity-v2');
+function powerShellReleaseFixture() {
   const installerPath = path.join(SOURCE_BRIDGE_DIR, 'Install-WindowsBridge.ps1');
   const psExe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const q = value => "'" + value.replaceAll("'", "''") + "'";
@@ -779,6 +832,45 @@ test('Windows JS and PS 5.1 share identical releaseId, bidirectional install pip
     "  . ([scriptblock]::Create($fn.Extent.Text))",
     '};',
   ].join('\n');
+  return { psExe, q, psLoader };
+}
+
+test('fresh-install rollback deletion failure: PowerShell throws on a locked pointer', { skip: process.platform !== 'win32' }, t => {
+  const tmpRoot = makeTempDir('ac-imm-ps-locked-');
+  t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+  const installDir = path.join(tmpRoot, 'install');
+  const { srcBridge, mcpPath } = makeBridgeSourceCopy(path.join(tmpRoot, 'src'));
+  const { psExe, q, psLoader } = powerShellReleaseFixture();
+  const script = [
+    psLoader,
+    '$files=@(' + REQUIRED_BRIDGE_FILES.map(q).join(',') + ');',
+    '$script:held = $null; $failMsg = "";',
+    'try {',
+    '  $null = Publish-BridgeImmutableRelease -TargetInstallDir ' + q(installDir) + ' -SourceBridgeDir ' + q(srcBridge) + ' -SourceMcpPath ' + q(mcpPath) + ' -BridgeFiles $files -ReleaseId "locked-fresh" -PreflightCheck {',
+    '    param($ctx)',
+    '    $current = Join-Path $ctx.InstallDir "current-release.json"',
+    '    $script:held = [IO.File]::Open($current, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)',
+    '    throw "simulated_ps_preflight_error"',
+    '  }',
+    '} catch { $failMsg = $_.Exception.Message } finally { if ($script:held) { $script:held.Dispose() } }',
+    'if ($null -eq $script:held) { throw "Pointer lock was not acquired: $failMsg" }',
+    '$failMsg',
+  ].join('\n');
+  const message = execFileSync(psExe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    encoding: 'utf8', windowsHide: true, timeout: 20_000,
+  }).trim();
+  assert.equal(readReleasePointer(installDir).pointer?.releaseId, 'locked-fresh');
+  assert.equal(readReleasePointer(installDir, PREVIOUS_RELEASE_FILENAME).exists, false);
+  assert.match(message, /BRIDGE_RELEASE_ROLLBACK_FAILED/);
+  assert.doesNotMatch(message, /rolled back current-release\.json to none/i);
+});
+
+test('Windows JS and PS 5.1 share identical releaseId, bidirectional install pipe fence, and reject pre-planted junctions', { skip: process.platform !== 'win32' }, async () => {
+  const tmpRoot = makeTempDir('ac-imm-interop-');
+  const installDir = path.join(tmpRoot, 'install');
+  const srcV1 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v1'), 'parity-v1');
+  const srcV2 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v2'), 'parity-v2');
+  const { psExe, q, psLoader } = powerShellReleaseFixture();
 
   let psHolder = null;
   try {

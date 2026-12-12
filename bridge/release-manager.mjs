@@ -593,6 +593,25 @@ export function stageImmutableRelease({
   }
 }
 
+function restoreReleasePointer(installDir, filename, expected) {
+  const target = path.join(installDir, filename);
+  try {
+    if (expected) {
+      writeJsonAtomic(target, expected, { mode: 0o644 });
+    } else {
+      try { fs.unlinkSync(target); } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
+    const observed = readReleasePointer(installDir, filename);
+    if (expected ? observed.valid && observed.pointer.releaseId === expected.releaseId &&
+        observed.pointer.manifestSha256 === expected.manifestSha256 : !observed.exists) return;
+  } catch {
+    // Keep filesystem paths out of the reported failure.
+  }
+  throw new Error(`BRIDGE_RELEASE_ROLLBACK_FAILED: Could not confirm restoration of ${filename}.`);
+}
+
 export async function activateImmutableRelease({
   installDir,
   releaseId,
@@ -623,6 +642,9 @@ export async function activateImmutableRelease({
     const previousPath = path.join(installDir, PREVIOUS_RELEASE_FILENAME);
     const previousUpdated = Boolean(priorPointer && priorPointer.releaseId !== releaseId);
     if (previousUpdated) {
+      if (priorPrevRead.exists && !priorPrevRead.valid) {
+        throw new Error(`BRIDGE_POINTER_CORRUPT: Existing ${PREVIOUS_RELEASE_FILENAME} is invalid; refusing to overwrite.`);
+      }
       writeJsonAtomic(previousPath, priorPointer, { mode: 0o644 });
     }
 
@@ -637,7 +659,12 @@ export async function activateImmutableRelease({
       minNodeMajor: 22,
       activatedAt: new Date().toISOString(),
     };
-    writeJsonAtomic(currentPath, nextPointer, { mode: 0o644 });
+    try {
+      writeJsonAtomic(currentPath, nextPointer, { mode: 0o644 });
+    } catch (error) {
+      if (previousUpdated) restoreReleasePointer(installDir, PREVIOUS_RELEASE_FILENAME, priorPreviousPointer);
+      throw error;
+    }
 
     if (typeof preflightCheck === 'function') {
       let checkError = null;
@@ -660,17 +687,10 @@ export async function activateImmutableRelease({
       if (checkError) {
         let rolledBack = false;
         if (rollbackOnFailure) {
-          if (priorPointer) {
-            writeJsonAtomic(currentPath, priorPointer, { mode: 0o644 });
-          } else {
-            try { fs.unlinkSync(currentPath); } catch { /* ignore */ }
-          }
+          // Preserve the last usable fallback until current is confirmed restored.
+          restoreReleasePointer(installDir, CURRENT_RELEASE_FILENAME, priorPointer);
           if (previousUpdated) {
-            if (priorPreviousPointer) {
-              writeJsonAtomic(previousPath, priorPreviousPointer, { mode: 0o644 });
-            } else {
-              try { fs.unlinkSync(previousPath); } catch { /* ignore */ }
-            }
+            restoreReleasePointer(installDir, PREVIOUS_RELEASE_FILENAME, priorPreviousPointer);
           }
           rolledBack = true;
         }

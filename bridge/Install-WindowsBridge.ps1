@@ -919,8 +919,31 @@ function Publish-BridgeImmutableRelease {
     $previousPath = Join-Path $TargetInstallDir 'previous-release.json'
     $previousUpdated = [bool]($priorPointer -and ([string]$priorPointer.releaseId -cne $effectiveReleaseId))
     if ($previousUpdated) {
+      if ($priorPrevRead.Exists -and -not $priorPrevRead.Valid) {
+        throw 'BRIDGE_POINTER_CORRUPT: Existing previous-release.json is invalid; refusing to overwrite.'
+      }
       $prevBytes = [Text.UTF8Encoding]::new($false).GetBytes((($priorPointer | ConvertTo-Json -Depth 5) + "`n"))
       Write-BridgeFileAtomic -DestinationPath $previousPath -Bytes $prevBytes
+    }
+
+    function Restore-PublishedPointer([string]$Filename, $Expected) {
+      try {
+        $target = Join-Path $TargetInstallDir $Filename
+        if ($Expected) {
+          $bytes = [Text.UTF8Encoding]::new($false).GetBytes((($Expected | ConvertTo-Json -Depth 5) + "`n"))
+          Write-BridgeFileAtomic -DestinationPath $target -Bytes $bytes
+        } else {
+          [IO.File]::Delete($target)
+        }
+        $observed = Read-BridgeReleasePointer -TargetInstallDir $TargetInstallDir -Filename $Filename
+        if ($Expected) {
+          if ($observed.Valid -and $observed.Pointer.releaseId -ceq $Expected.releaseId -and
+              $observed.Pointer.manifestSha256 -ceq $Expected.manifestSha256) { return }
+        } elseif (-not $observed.Exists) { return }
+      } catch {
+        # Keep filesystem paths out of the reported failure.
+      }
+      throw "BRIDGE_RELEASE_ROLLBACK_FAILED: Could not confirm restoration of $Filename."
     }
 
     $nextPointer = [ordered]@{
@@ -935,7 +958,12 @@ function Publish-BridgeImmutableRelease {
       activatedAt    = [DateTimeOffset]::UtcNow.ToString('o')
     }
     $nextBytes = [Text.UTF8Encoding]::new($false).GetBytes((($nextPointer | ConvertTo-Json -Depth 5) + "`n"))
-    Write-BridgeFileAtomic -DestinationPath $currentPath -Bytes $nextBytes
+    try {
+      Write-BridgeFileAtomic -DestinationPath $currentPath -Bytes $nextBytes
+    } catch {
+      if ($previousUpdated) { Restore-PublishedPointer 'previous-release.json' $priorPreviousPointer }
+      throw
+    }
 
     $preflightError = $null
     try {
@@ -960,19 +988,10 @@ function Publish-BridgeImmutableRelease {
     }
 
     if ($preflightError) {
-      if ($priorPointer) {
-        $restoreBytes = [Text.UTF8Encoding]::new($false).GetBytes((($priorPointer | ConvertTo-Json -Depth 5) + "`n"))
-        Write-BridgeFileAtomic -DestinationPath $currentPath -Bytes $restoreBytes
-      } elseif (Test-Path -LiteralPath $currentPath) {
-        Remove-Item -LiteralPath $currentPath -Force -ErrorAction SilentlyContinue
-      }
+      # Preserve the last usable fallback until current is confirmed restored.
+      Restore-PublishedPointer 'current-release.json' $priorPointer
       if ($previousUpdated) {
-        if ($priorPreviousPointer) {
-          $restorePrevBytes = [Text.UTF8Encoding]::new($false).GetBytes((($priorPreviousPointer | ConvertTo-Json -Depth 5) + "`n"))
-          Write-BridgeFileAtomic -DestinationPath $previousPath -Bytes $restorePrevBytes
-        } elseif (Test-Path -LiteralPath $previousPath) {
-          Remove-Item -LiteralPath $previousPath -Force -ErrorAction SilentlyContinue
-        }
+        Restore-PublishedPointer 'previous-release.json' $priorPreviousPointer
       }
       $rolledTarget = if ($priorPointer) { [string]$priorPointer.releaseId } else { 'none' }
       throw "BRIDGE_RELEASE_PREFLIGHT_FAILED: $preflightError (rolled back current-release.json to $rolledTarget)."

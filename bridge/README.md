@@ -45,6 +45,13 @@ An owned startup task or shortcut still pointing to the legacy `app\` tree
 is preserved; the installer refuses to report a persistent upgrade for that
 entry. A non-persistent installation does not migrate or certify the next logon.
 
+If a release fails preflight, the installer checks the restored launch pointers
+before reporting a rollback. `BRIDGE_RELEASE_ROLLBACK_FAILED` means restoration
+could not be confirmed, even on a first install. Keep the current session open,
+preserve both release directories and pointers, and check for file locks before
+retrying. A running process does not tell you which release the next logon will
+select. `BRIDGE_POINTER_CORRUPT` requires inspection, not deleting the fallback.
+
 For an installed OpenAI-mode Bridge, run
 `powershell.exe -NoProfile -File .\scripts\Get-WindowsBridgeTunnelEvidence.ps1`
 from the repository to distinguish loopback Bridge readiness, a
