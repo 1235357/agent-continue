@@ -210,6 +210,13 @@ try {
     [IO.Directory]::Delete($root)
 }
 
+$timing = '{"schema_version":1,"component":"control-plane","status":"ok","state":"polling","snapshot_at":"2026-12-12T11:00:00Z","details":{"last_attempt":"2026-12-12T10:59:55Z","last_success":"2026-12-11T02:00:00-06:00","consecutive_failures":2,"deadline_seconds":35,"current_poll_age_seconds":5}}'
+$stats = ConvertTo-TunnelComponentEvidence 200 $timing 'control-plane'
+Assert-Fixture ($stats.AttemptAgeSeconds -eq 5 -and $stats.SuccessAgeSeconds -eq 97200) 'timezone independent control ages'
+Assert-Fixture ($false -eq (Get-ControlPlaneReadiness 200 $stats)) 'failed retries do not prove recovery'
+$future = ConvertTo-TunnelComponentEvidence 200 ($timing.Replace('2026-12-11','2026-12-13')) 'control-plane'
+Assert-Fixture ($null -eq $future.SuccessAgeSeconds) 'discard future success timestamps'
+
 $plane = [pscustomobject]@{ComponentVerified=$true;Status='ok';State='polling';PollOverdue=$true}
 Assert-Fixture ($false -eq (Get-ControlPlaneReadiness 200 $plane)) 'overdue poll overrides HTTP success'
 $plane.PollOverdue = $null
@@ -218,6 +225,11 @@ $plane.PollOverdue = $false
 Assert-Fixture ($true -eq (Get-ControlPlaneReadiness 200 $plane)) 'fresh poll and ready endpoint'
 Assert-Fixture ($false -eq (Get-ControlPlaneReadiness 503 $plane)) 'unready HTTP overrides fresh poll'
 Assert-Fixture ($null -eq (Get-ControlPlaneReadiness $null $plane)) 'no HTTP observation'
+
+foreach ($address in '127.0.0.1','::1','::ffff:127.0.0.1') {
+    Assert-Fixture (!(Test-NonLoopbackAddress $address)) 'exclude local health checks'
+}
+Assert-Fixture (Test-NonLoopbackAddress '192.0.2.1') 'count non-loopback TCP'
 
 if ($fixtureFailures.Count -gt 0) {
     throw ("Tunnel evidence fixture failures ({0}):{1}{2}" -f $fixtureFailures.Count,

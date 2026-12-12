@@ -40,7 +40,23 @@ function Select-TunnelEvidenceEndpoint {
   return $null
 }
 
+function Test-NonLoopbackAddress([ipaddress]$Address) {
+  if ($Address.IsIPv4MappedToIPv6) { $Address = $Address.MapToIPv4() }
+  return ![Net.IPAddress]::IsLoopback($Address)
+}
+
+function Get-ControlTimestamp($Value) {
+  if ($Value -is [datetime] -and $Value.Kind -ne [DateTimeKind]::Unspecified) {
+    return [DateTimeOffset]$Value
+  }
+  if ($Value -isnot [string] -or $Value -cnotmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})$') { return }
+  $parsed = [DateTimeOffset]::MinValue
+  if ([DateTimeOffset]::TryParse($Value, [Globalization.CultureInfo]::InvariantCulture,
+      [Globalization.DateTimeStyles]::None, [ref]$parsed)) { return $parsed }
+}
+
 function Get-ControlPlaneReadiness($Http, $Control) {
+  if ($Control.ConsecutiveFailures -gt 0) { return $false }
   if ($Control.PollOverdue -eq $true -or ($null -ne $Http -and $Http -ne 200) -or
       $Control.State -cin @('paused','disabled','failed','backoff') -or
       $Control.Status -cin @('degraded','disabled')) { return $false }
@@ -74,6 +90,20 @@ function ConvertTo-TunnelComponentEvidence($Http, [string]$Body, [string]$Compon
   if ($Component -ceq 'control-plane' -and $out.State -ceq 'polling' -and
       $data.details -is [pscustomobject]) {
     $age = $data.details.current_poll_age_seconds
+    $failures = $data.details.consecutive_failures
+    if (($failures -is [int] -or $failures -is [long]) -and $failures -ge 0) {
+      $out.ConsecutiveFailures = $failures
+    }
+    $snapshot = Get-ControlTimestamp $data.snapshot_at
+    if ($snapshot) {
+      foreach ($field in 'last_attempt','last_success') {
+        $stamp = Get-ControlTimestamp $data.details.$field
+        if ($stamp -and $stamp -le $snapshot) {
+          $label = if ($field -eq 'last_attempt') { 'AttemptAgeSeconds' } else { 'SuccessAgeSeconds' }
+          $out[$label] = [math]::Round(($snapshot - $stamp).TotalSeconds, 1)
+        }
+      }
+    }
     $deadline = $data.details.deadline_seconds
     if (($age -is [int] -or $age -is [long] -or $age -is [double] -or $age -is [decimal]) -and
         ($deadline -is [int] -or $deadline -is [long] -or $deadline -is [double] -or $deadline -is [decimal]) -and
@@ -253,6 +283,13 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port, [switch]$CompareInstall) {
     $ready = Read-TunnelEvidenceHttp $client $endpoint.Uri '/readyz'
     $control = Read-TunnelEvidenceHttp $client $endpoint.Uri '/health/control-plane'
     $mcp = Read-TunnelEvidenceHttp $client $endpoint.Uri '/health/mcp'
+    $external = $null
+    try {
+      $connections = @(Get-NetTCPConnection -OwningProcess $child.ProcessId -ErrorAction Stop)
+      $external = @($connections | Where-Object {
+        $_.State -eq 'Established' -and (Test-NonLoopbackAddress $_.RemoteAddress)
+      }).Count
+    } catch { $external = $null }
     if (!(Test-TunnelListenerOwner $endpoint $child) -or !(Test-TunnelListenerOwner $bridgeEndpoint $bridgeProc)) {
       $result.Tunnel.Attribution = 'ChangedDuringObservation'
       return [pscustomobject]$result
@@ -264,6 +301,7 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port, [switch]$CompareInstall) {
       return [pscustomobject]$result
     }
     $result.Tunnel.Attribution = 'BridgeChildVerified'
+    $result.Tunnel.EstablishedNonLoopbackTcp = $external
     $result.Tunnel.ReadyHttp = $ready.Http
     $result.Tunnel.Ready = Get-ControlPlaneReadiness $ready.Http $result.Tunnel.ControlPlane
     return [pscustomobject]$result
