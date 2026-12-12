@@ -615,6 +615,7 @@ function restoreReleasePointer(installDir, filename, expected) {
 export async function activateImmutableRelease({
   installDir,
   releaseId,
+  observeDaemon = null,
   preflightCheck = null,
   rollbackOnFailure = true,
   requiredFiles = REQUIRED_RELEASE_FILES,
@@ -640,7 +641,17 @@ export async function activateImmutableRelease({
 
     const currentPath = path.join(installDir, CURRENT_RELEASE_FILENAME);
     const previousPath = path.join(installDir, PREVIOUS_RELEASE_FILENAME);
-    const previousUpdated = Boolean(priorPointer && priorPointer.releaseId !== releaseId);
+    let previousUpdated = Boolean(priorPointer && priorPointer.releaseId !== releaseId);
+    if (previousUpdated && observeDaemon !== null) {
+      const live = await observeDaemon();
+      if (live?.state !== 'Absent') {
+        if (live?.state !== 'Authenticated' || !live.releaseId ||
+            (live.releaseId !== priorPointer.releaseId && live.releaseId !== priorPreviousPointer?.releaseId)) {
+          throw new Error('BRIDGE_ROLLBACK_IDENTITY_UNVERIFIED');
+        }
+        previousUpdated = live.releaseId === priorPointer.releaseId;
+      }
+    }
     const fallback = previousUpdated ? priorPointer : priorPreviousPointer;
     if (fallback && fallback.releaseId !== releaseId) {
       const check = verifyImmutableReleaseDir(installDir, fallback.releaseId, {
@@ -709,7 +720,7 @@ export async function activateImmutableRelease({
           rolledBack,
           failedReleaseId: releaseId,
           activeReleaseId: rolledBack ? (priorPointer?.releaseId ?? null) : releaseId,
-          previousReleaseId: rolledBack ? (priorPreviousPointer?.releaseId ?? null) : (priorPointer?.releaseId ?? null),
+          previousReleaseId: (rolledBack ? priorPreviousPointer : fallback)?.releaseId ?? null,
           error: checkError.message,
         };
       }
@@ -719,7 +730,7 @@ export async function activateImmutableRelease({
       ok: true,
       rolledBack: false,
       activeReleaseId: releaseId,
-      previousReleaseId: priorPointer?.releaseId ?? null,
+      previousReleaseId: fallback?.releaseId ?? null,
       pointer: nextPointer,
       releaseDir: verified.releaseDir,
     };

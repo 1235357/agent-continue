@@ -938,11 +938,15 @@ function Publish-BridgeImmutableRelease {
     $previousPath = Join-Path $TargetInstallDir 'previous-release.json'
     $previousUpdated = [bool]($priorPointer -and ([string]$priorPointer.releaseId -cne $effectiveReleaseId))
     # A second staged upgrade must not displace the still-running fallback.
-    if ($previousUpdated -and $priorPreviousPointer -and $ObserveDaemon) {
+    if ($previousUpdated -and $ObserveDaemon) {
       $live = & $ObserveDaemon
-      if ($live.State -ne 'Absent' -and
-          ($live.State -ne 'Authenticated' -or $live.ReleaseId -cne $priorPointer.releaseId)) {
-        $previousUpdated = $false
+      if ($live.State -ne 'Absent') {
+        if ($live.State -ne 'Authenticated' -or -not $live.ReleaseId -or
+            ($live.ReleaseId -cne $priorPointer.releaseId -and
+              (-not $priorPreviousPointer -or $live.ReleaseId -cne $priorPreviousPointer.releaseId))) {
+          throw 'BRIDGE_ROLLBACK_IDENTITY_UNVERIFIED'
+        }
+        $previousUpdated = $live.ReleaseId -ceq $priorPointer.releaseId
       }
     }
     $fallback = if ($previousUpdated) { $priorPointer } else { $priorPreviousPointer }

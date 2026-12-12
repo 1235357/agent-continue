@@ -475,6 +475,33 @@ for (const fault of ['EPERM', 'no-op']) {
   });
 }
 
+test('repeated staging keeps the running fallback and reports the actual pointer', async t => {
+  const root = makeTempDir('ac-repeated-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const installDir = path.join(root, 'install');
+  const { srcBridge, mcpPath } = makeBridgeSourceCopy(path.join(root, 'src'));
+  const stage = releaseId => stageImmutableRelease({ installDir, releaseId,
+    sourceBridgeDir: srcBridge, sourceMcpPath: mcpPath });
+  const pointer = name => JSON.parse(fs.readFileSync(path.join(installDir, name))).releaseId;
+  for (const releaseId of ['first', 'second']) {
+    stage(releaseId);
+    await activateImmutableRelease({ installDir, releaseId });
+  }
+  stage('third');
+  const activate = live => activateImmutableRelease({ installDir, releaseId: 'third', observeDaemon: async () => live });
+  for (const live of [null, { state: 'Authenticated', releaseId: 'unrelated' }]) {
+    await assert.rejects(activate(live), /ROLLBACK_IDENTITY_UNVERIFIED/);
+    assert.equal(pointer(CURRENT_RELEASE_FILENAME), 'second');
+    assert.equal(pointer(PREVIOUS_RELEASE_FILENAME), 'first');
+  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await activate({ state: 'Authenticated', releaseId: 'first' });
+    assert.equal(result.previousReleaseId, 'first');
+    assert.equal(pointer(CURRENT_RELEASE_FILENAME), 'third');
+    assert.equal(pointer(PREVIOUS_RELEASE_FILENAME), 'first');
+  }
+});
+
 test('failed activation preserves both pointers and refuses to overwrite a corrupt fallback', async t => {
   const tmpRoot = makeTempDir('ac-imm-switch-');
   t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
@@ -812,6 +839,8 @@ test('Windows PowerShell 5.1 Publish-BridgeImmutableRelease performs atomic swit
       '$v1StillValid = (Test-BridgeImmutableRelease -TargetInstallDir $installDir -ReleaseId $r1.ReleaseId).Ok;',
       '$v2StillValid = (Test-BridgeImmutableRelease -TargetInstallDir $installDir -ReleaseId $r2.ReleaseId).Ok;',
       '$live = { @{State="Authenticated"; ReleaseId=$r1.ReleaseId} };',
+      'try { $null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV3.srcBridge) + ' -SourceMcpPath ' + q(srcV3.mcpPath) + ' -BridgeFiles $files -Version "5.8.0" -ObserveDaemon { @{State="Authenticated"; ReleaseId="unrelated"} }; throw "accepted unrelated daemon" }',
+      'catch { if ($_.Exception.Message -notlike "BRIDGE_ROLLBACK_IDENTITY_UNVERIFIED*") { throw } }',
       '$oldFile = Join-Path $installDir ("releases/" + $r1.ReleaseId + "/bridge/windows-bridge-cli.mjs");',
       '$saved = [IO.File]::ReadAllBytes($oldFile); [IO.File]::AppendAllText($oldFile, "modified");',
       'try { $null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV3.srcBridge) + ' -SourceMcpPath ' + q(srcV3.mcpPath) + ' -BridgeFiles $files -Version "5.8.0" -ObserveDaemon $live; throw "accepted corrupted fallback" }',
@@ -820,7 +849,10 @@ test('Windows PowerShell 5.1 Publish-BridgeImmutableRelease performs atomic swit
       'if ((Read-BridgeReleasePointer $installDir).Pointer.releaseId -cne $r2.ReleaseId -or (Read-BridgeReleasePointer $installDir "previous-release.json").Pointer.releaseId -cne $r1.ReleaseId) { throw "fallback failure changed pointers" }',
       '$r3 = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV3.srcBridge) + ' -SourceMcpPath ' + q(srcV3.mcpPath) + ' -BridgeFiles $files -Version "5.8.0" -ObserveDaemon $live -PreflightCheck { $true };',
       'if ($r3.PreviousReleaseId -cne $r1.ReleaseId -or (Read-BridgeReleasePointer $installDir "previous-release.json").Pointer.releaseId -cne $r1.ReleaseId) { throw "staged release displaced live fallback" };',
-      '$null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV2.srcBridge) + ' -SourceMcpPath ' + q(srcV2.mcpPath) + ' -BridgeFiles $files -Version "5.7.0" -ObserveDaemon { @{State="Unknown"} } -PreflightCheck { $true };',
+      'try { $null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV2.srcBridge) + ' -SourceMcpPath ' + q(srcV2.mcpPath) + ' -BridgeFiles $files -Version "5.7.0" -ObserveDaemon { @{State="Unknown"} }; throw "accepted unknown state" }',
+      'catch { if ($_.Exception.Message -notlike "BRIDGE_ROLLBACK_IDENTITY_UNVERIFIED*") { throw } }',
+      'if ((Read-BridgeReleasePointer $installDir).Pointer.releaseId -cne $r3.ReleaseId -or (Read-BridgeReleasePointer $installDir "previous-release.json").Pointer.releaseId -cne $r1.ReleaseId) { throw "unknown observation changed pointers" }',
+      '$null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV2.srcBridge) + ' -SourceMcpPath ' + q(srcV2.mcpPath) + ' -BridgeFiles $files -Version "5.7.0" -ObserveDaemon $live -PreflightCheck { $true };',
       'try { $null = Restore-BridgePreviousRelease -TargetInstallDir $installDir -ExpectedCurrent "stale" -ExpectedPrevious $r1.ReleaseId; throw "unexpected stale restore" }',
       'catch { if ($_.Exception.Message -notlike "BRIDGE_ROLLBACK_STALE:*") { throw } }',
       '$restored = Restore-BridgePreviousRelease -TargetInstallDir $installDir -ExpectedCurrent $r2.ReleaseId -ExpectedPrevious $r1.ReleaseId;',
