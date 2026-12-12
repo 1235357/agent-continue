@@ -439,13 +439,26 @@ export async function startTunnelSupervisor(options = {}) {
         ...(policyFilePath ? { AC_BRIDGE_POLICY_FILE: policyFilePath } : {}),
         ...(auditLogPath ? { AC_BRIDGE_AUDIT_LOG: auditLogPath } : {}),
       };
-      const proc = runSpawn(activeExe, ['run', '--profile-dir', profileDir, '--profile', slot.alias, '--log.file', ''], {
-        // No consumer for raw client logs: an unread pipe can block the poller.
-        stdio: 'ignore',
-        windowsHide: true,
-        env: spawnEnv,
-      });
+      let proc;
+      try {
+        proc = runSpawn(activeExe, ['run', '--profile-dir', profileDir, '--profile', slot.alias, '--log.file', ''], {
+          // No consumer for raw client logs: an unread pipe can block the poller.
+          stdio: 'ignore',
+          windowsHide: true,
+          env: spawnEnv,
+        });
+      } catch {
+        scheduleReconnect(slot, null, true);
+        return;
+      }
       slot.child = proc;
+      proc.once('exit', code => {
+        if (slot.child === proc) scheduleReconnect(slot, code, false);
+      });
+      proc.on('error', () => {
+        // A failed launch may never emit exit. Errors after launch do not prove death.
+        if (slot.child === proc && !proc.pid) scheduleReconnect(slot, null, true);
+      });
       slot.managed = true;
       slot.healthy = slot.ready = slot.reachable = false;
       slot.mcpState = 'not_observed';
@@ -459,8 +472,9 @@ export async function startTunnelSupervisor(options = {}) {
         code: slot.isPrimary ? 'tunnel_started' : 'fleet_tunnel_started',
         message: `Supervised OpenAI tunnel started for profile '${slot.alias}'.`,
       });
-      proc.once('exit', code => {
-        if (slot.child !== proc) return;
+    }
+
+    function scheduleReconnect(slot, code, launchFailed) {
         slot.child = null;
         slot.healthy = slot.ready = slot.reachable = slot.managed = false;
         slot.lastAnnouncedHealthy = null;
@@ -473,13 +487,15 @@ export async function startTunnelSupervisor(options = {}) {
         const delay = slot.backoffMs;
         slot.backoffMs = Math.min(maxBackoffMs, Math.round(slot.backoffMs * 1.8));
         if (slot.isPrimary) {
-          emitPrimaryState(`OpenAI tunnel-client exited (code ${code}); auto-reconnecting in ${Math.round(delay / 1000)}s (attempt #${slot.restarts}).`, { healthy: false });
+          const reason = launchFailed ? 'failed to launch' : `exited (code ${code})`;
+          emitPrimaryState(`OpenAI tunnel-client ${reason}; auto-reconnecting in ${Math.round(delay / 1000)}s (attempt #${slot.restarts}).`, { healthy: false });
         }
         onEvent({
           level: 'warn',
           category: slot.isPrimary ? 'tunnel' : 'fleet',
-          code: 'tunnel_exited',
-          message: `Tunnel '${slot.alias}' exited (code ${code}); scheduling reconnect in ${Math.round(delay / 1000)}s.`,
+          code: launchFailed ? 'tunnel_spawn_failed' : 'tunnel_exited',
+          message: launchFailed ? 'Tunnel launch failed; retry scheduled.' :
+            `Tunnel '${slot.alias}' exited (code ${code}); scheduling reconnect in ${Math.round(delay / 1000)}s.`,
         });
         if (slot.restartTimer) clearTimeout(slot.restartTimer);
         slot.restartTimer = setTimeout(async () => {
@@ -511,7 +527,6 @@ export async function startTunnelSupervisor(options = {}) {
           }
         }, delay);
         slot.restartTimer.unref?.();
-      });
     }
 
     function controlTime(value) {
