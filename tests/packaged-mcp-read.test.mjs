@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { buildPackage } from '../native/bootstrap/build-package.mjs';
 
-test('packaged MCP returns the independently read fixture after a fresh start', async t => {
+test('packaged MCP reads fresh fixtures and reverses one delivery across a restart', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-local-read-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const pkg = path.join(root, 'bootstrap');
@@ -21,6 +21,11 @@ test('packaged MCP returns the independently read fixture after a fresh start', 
   assert.equal(createHash('sha256').update(bytes).digest('hex'), manifest.files.find(f => f.path === name).sha256);
   fs.writeFileSync(entry, bytes, { flag: 'wx' });
   const file = path.join(root, 'probe.txt');
+  const task = randomUUID();
+  const artifact = path.join(root, task + '.txt');
+  const original = 'before\r\n' + task + ':pending\r\nafter';
+  const delivered = original.replace(':pending', ':delivered');
+  fs.writeFileSync(artifact, original, { flag: 'wx' });
   for (let attempt = 0; attempt < 2; attempt++) {
     const marker = randomUUID() + ' \u4e2d\u6587';
     fs.writeFileSync(file, marker);
@@ -52,9 +57,22 @@ test('packaged MCP returns the independently read fixture after a fresh start', 
       assert.equal(read.isError, false);
       assert.equal(read.structuredContent.content, marker);
       assert.equal(fs.readFileSync(file, 'utf8'), marker);
+      assert.ok(catalog.tools.some(tool => tool.name === 'edit_file'));
+      const before = attempt ? delivered : original;
+      const after = attempt ? original : delivered;
+      const observed = await call(4, 'tools/call', { name: 'read_file', arguments: { path: artifact } });
+      assert.equal(observed.isError, false);
+      assert.equal(observed.structuredContent.content.replace(/\r\n/g, '\n'), before.replace(/\r\n/g, '\n'));
+      assert.deepEqual(fs.readFileSync(artifact), Buffer.from(before));
+      const edited = await call(5, 'tools/call', { name: 'edit_file', arguments: {
+        path: artifact, edits: [{ target: before.split('\r\n')[1], replacement: after.split('\r\n')[1] }],
+      } });
+      assert.equal(edited.isError, false);
+      assert.deepEqual(fs.readFileSync(artifact), Buffer.from(after));
     } finally {
       child.stdin.end();
       assert.deepEqual(await closed, [0, null]);
     }
   }
+  assert.deepEqual(fs.readFileSync(artifact), Buffer.from(original));
 });
