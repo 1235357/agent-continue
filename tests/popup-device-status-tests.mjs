@@ -233,6 +233,19 @@ test('popup distinguishes local OpenAI tunnel readiness from a verified ChatGPT 
   assert.equal(ui.openConnectWizard.textContent, '继续配置 ChatGPT');
 });
 
+test('popup clears conflicting OpenAI identity and recovers when the IDs agree', async () => {
+  const ui = popupBridgeFixture();
+  const response = openaiLogs();
+  const data = await response.json();
+  await ui.render(response);
+  data.oneClick = { tunnelId: 'different' };
+  await ui.render(response);
+  ui.assertNotReady();
+  data.oneClick.tunnelId = data.officialProfile.tunnelId;
+  await ui.render(response);
+  assert.equal(ui.openConnectWizard.textContent, '继续配置 ChatGPT');
+});
+
 for (const source of ['security', 'capabilities', 'L6_revocation']) {
   test(`popup clears ChatGPT setup and readiness when ${source} reports a pause`, async () => {
     const ui = popupBridgeFixture();
