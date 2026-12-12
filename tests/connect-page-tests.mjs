@@ -14,6 +14,7 @@ import {
   generatePairCode,
   hasVerifiedStartupRegistration,
   reportedBridgeVersion,
+  reportedDesktopScope,
   isBridgeStatusReady,
   resolveConnectLocale,
   buildBearerMcpSnippet,
@@ -50,6 +51,38 @@ test('pairing success requires a current authenticated status for both entry poi
       if (status === 401 || status === 403) assert.equal(ctx.extToken, '');
     }
   }
+});
+
+test('desktop scope uses explicit consistent settings and never infers permission from counts', () => {
+  const off = { computerUseEnabled: false }, on = { computerUseEnabled: true };
+  assert.equal(reportedDesktopScope({ capabilities: { activeTools: 26 } }), null);
+  assert.equal(reportedDesktopScope({ capabilities: {}, security: off }), false);
+  assert.equal(reportedDesktopScope({ layers: { L5_tools: on } }), true);
+  assert.equal(reportedDesktopScope({ security: off, layers: { L5_tools: on } }), null);
+  assert.equal(reportedDesktopScope({ security: on, capabilities: { computerUseEnabled: 'false' } }), null);
+  assert.equal(reportedDesktopScope({ security: on, capabilities: on }), true);
+});
+
+test('desktop scope click does not dispatch for uncertain or busy states', () => {
+  const source = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
+  const handler = source.slice(source.indexOf("$('toggleComputerUseBtn')?.addEventListener"),
+    source.indexOf("$('togglePauseBtn')?.addEventListener"));
+  const calls = [];
+  const ctx = {
+    $: () => ({ addEventListener: (_, fn) => fn() }), reportedDesktopScope,
+    runControlAction: (url, body) => calls.push([url, body.computerUseEnabled]), t: s => s,
+    busy: false, lastStatus: {},
+  };
+  runInNewContext(handler, ctx);
+  ctx.lastStatus = { security: { computerUseEnabled: false }, layers: { L5_tools: { computerUseEnabled: true } } };
+  runInNewContext(handler, ctx);
+  delete ctx.lastStatus.security;
+  ctx.busy = true;
+  runInNewContext(handler, ctx);
+  assert.deepEqual(calls, []);
+  ctx.busy = false;
+  runInNewContext(handler, ctx);
+  assert.deepEqual(calls, [['/ext/scope', false]]);
 });
 
 test('popup Bridge version is independent of the extension release', () => {

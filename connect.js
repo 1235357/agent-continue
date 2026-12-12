@@ -10,6 +10,12 @@ import {
 import { reportedBridgeVersion } from './bridge-origin.mjs';
 export { reportedBridgeVersion };
 
+export function reportedDesktopScope(status) {
+  const flags = [status?.capabilities, status?.security, status?.layers?.L5_tools]
+    .map(source => source?.computerUseEnabled).filter(value => value !== undefined);
+  return typeof flags[0] === 'boolean' && flags.every(value => value === flags[0]) ? flags[0] : null;
+}
+
 export const BRIDGE_ORIGIN = DEFAULT_BRIDGE_ORIGIN;
 export const BRIDGE_HOST_PATTERN = DEFAULT_BRIDGE_HOST_PATTERN;
 export const BRIDGE_ZIP_URL = 'https://github.com/Spartina-Technology/agent-continue/releases/latest/download/agent-continue-windows-bridge.zip';
@@ -398,7 +404,9 @@ const I18N = {
     badgeScopePaused: '急停生效中',
     badgeScopeShell: 'PowerShell & 文件',
     badgeScopeSsh: 'SSH 跳板',
-    badgeScopeCuOn: '桌面 Computer Use (8 工具)',
+    badgeScopeCuOn: '桌面 Computer Use (已开启)',
+    badgeScopeCuUnknown: '桌面 Computer Use (未确认)',
+    cuUnknown: '权限未确认',
     badgeScopeCuOff: '桌面 Computer Use (已关闭)',
     badgeScopeHeal: '登录自启已注册',
     disableCuBtn: '关闭 Computer Use',
@@ -407,7 +415,7 @@ const I18N = {
     resumeBtn: '恢复远程访问',
     revokeBtn: '撤销全部授权',
     cuDisabledMsg: '已关闭桌面 Computer Use 工具（保留 PowerShell / 文件 / SSH）。',
-    cuEnabledMsg: '已开启桌面 Computer Use 工具（26 工具全部就绪）。',
+    cuEnabledMsg: '已开启桌面 Computer Use 工具。',
     pausedMsg: '已触发急停暂停：所有远程 MCP 调用均已被拦截。',
     resumedMsg: '已恢复远程 MCP 工具访问。',
     revokedMsg: '已撤销全部扩展与 OAuth 授权并触发急停暂停，如需使用请重新配对。',
@@ -694,7 +702,9 @@ const I18N = {
     badgeScopePaused: 'Kill Switch Active',
     badgeScopeShell: 'PowerShell & Files',
     badgeScopeSsh: 'SSH Jump Host',
-    badgeScopeCuOn: 'Desktop Computer Use (8 tools)',
+    badgeScopeCuOn: 'Desktop Computer Use (On)',
+    badgeScopeCuUnknown: 'Desktop Computer Use (Unverified)',
+    cuUnknown: 'Scope unverified',
     badgeScopeCuOff: 'Desktop Computer Use (Off)',
     badgeScopeHeal: 'Logon startup registered',
     disableCuBtn: 'Disable Computer Use',
@@ -703,7 +713,7 @@ const I18N = {
     resumeBtn: 'Resume Access',
     revokeBtn: 'Revoke All Access',
     cuDisabledMsg: 'Desktop Computer Use tools disabled (PowerShell, files & SSH stay active).',
-    cuEnabledMsg: 'Desktop Computer Use tools enabled (all 26 tools ready).',
+    cuEnabledMsg: 'Desktop Computer Use tools enabled.',
     pausedMsg: 'Kill Switch active: all remote MCP tool calls are blocked.',
     resumedMsg: 'Remote MCP tool access resumed.',
     revokedMsg: 'Revoked extension & OAuth tokens and engaged Kill Switch. Re-pair to reconnect.',
@@ -1183,7 +1193,7 @@ function initConnectPage() {
     const l5 = layers?.L5_tools || null;
     const l6 = layers?.L6_revocation || null;
     const isPaused = isBridgePaused(lastStatus);
-    const cuEnabled = cap ? cap.computerUseEnabled !== false : (sec ? sec.computerUseEnabled !== false : (l5?.computerUseEnabled !== false));
+    const cuEnabled = reportedDesktopScope(lastStatus);
     const tunnelId = resolveTunnelId(lastStatus);
     const toolsCount = isPaused ? 0 : [cap?.activeTools, l5?.activeToolCount, oc?.mcpTools]
       .find(count => Number.isInteger(count) && count >= 0);
@@ -1314,7 +1324,7 @@ function initConnectPage() {
         ? (activeSelfTest.ok
             ? `Self-Test ✓ ${activeSelfTest.checks?.loopbackToolRoundTrip?.latencyMs ?? activeSelfTest.totalLatencyMs ?? '--'}ms`
             : `Self-Test FAIL (${activeSelfTest.failingLayer || 'L5'})`)
-        : (Number.isInteger(l5?.coreTools) && Number.isInteger(l5?.computerUseTools) && !isPaused
+        : (cuEnabled !== null && Number.isInteger(l5?.coreTools) && Number.isInteger(l5?.computerUseTools) && !isPaused
             ? `${l5.coreTools} Core + ${cuEnabled ? l5.computerUseTools : 0} Computer Use` : '--')
     );
     const revCheck = activeSelfTest || l6?.lastRevocationCheck || null;
@@ -1608,13 +1618,13 @@ function initConnectPage() {
       $('badgeScopeShell').className = `scope-pill ${isPaused ? 'paused' : 'active'}`;
       $('badgeScopeSsh').className = `scope-pill ${isPaused ? 'paused' : 'active'}`;
       $('badgeScopeCu').className = `scope-pill ${isPaused ? 'paused' : (cuEnabled ? 'active' : 'off')}`;
-      $('badgeScopeCu').textContent = cuEnabled ? t('badgeScopeCuOn') : t('badgeScopeCuOff');
+      $('badgeScopeCu').textContent = cuEnabled === null ? t('badgeScopeCuUnknown') : cuEnabled ? t('badgeScopeCuOn') : t('badgeScopeCuOff');
       if ($('badgeScopePublic')) {
         $('badgeScopePublic').className = `scope-pill ${isPaused ? 'paused' : (peRunning ? 'active' : 'off')}`;
         $('badgeScopePublic').textContent = peRunning ? t('badgeScopePublicOn') : t('badgeScopePublicOff');
       }
-      $('toggleComputerUseBtn').textContent = cuEnabled ? t('disableCuBtn') : t('enableCuBtn');
-      $('toggleComputerUseBtn').disabled = !connected || busy;
+      $('toggleComputerUseBtn').textContent = cuEnabled === null ? t('cuUnknown') : cuEnabled ? t('disableCuBtn') : t('enableCuBtn');
+      $('toggleComputerUseBtn').disabled = !connected || busy || cuEnabled === null;
       $('togglePauseBtn').textContent = isPaused ? t('resumeBtn') : t('pauseBtn');
       $('togglePauseBtn').disabled = !connected || busy;
       $('revokeBtn').disabled = !connected || busy;
@@ -2692,7 +2702,8 @@ function initConnectPage() {
   });
 
   $('toggleComputerUseBtn')?.addEventListener('click', () => {
-    const cur = (lastStatus?.capabilities?.computerUseEnabled ?? lastStatus?.security?.computerUseEnabled) !== false;
+    const cur = reportedDesktopScope(lastStatus);
+    if (cur === null || busy) return;
     const next = !cur;
     void runControlAction('/ext/scope', { computerUseEnabled: next }, next ? t('cuEnabledMsg') : t('cuDisabledMsg'));
   });
