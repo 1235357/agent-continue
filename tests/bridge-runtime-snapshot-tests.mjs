@@ -124,6 +124,21 @@ test('report server version, elapsed time and negative health without copying pr
   });
 });
 
+test('wake does not reuse expired health before a fresh observation', () => {
+  const snapshot = (checkedAt, paused = false) => bridgeRuntimeSnapshot({
+    tunnelHealth: {checkedAt, paused, ready:true, healthy:true, reachable:true, mcpState:'ready'},
+  }, 40000).tunnelObservation;
+  assert.equal(snapshot(5000).ready, true);
+  const old = snapshot(4999);
+  assert.equal(old.stale, true);
+  assert.equal(old.ready, null);
+  assert.equal(old.healthy, null);
+  assert.equal(old.reachable, null);
+  assert.equal(old.mcpState, 'not_observed');
+  assert.equal(snapshot(4999, true).ready, false);
+  assert.equal(snapshot(40000).mcpState, 'ready');
+});
+
 test('an overdue poll overrides stale healthy flags without denying HTTP reachability', () => {
   const {tunnelObservation: t} = bridgeRuntimeSnapshot({tunnelHealth:{
     checkedAt:40, pollOverdue:true, ready:true, healthy:true, reachable:true,

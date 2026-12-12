@@ -216,6 +216,8 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
   const health = status.tunnelHealth;
   const at = health?.checkedAt;
   const observed = Number.isSafeInteger(at) && at > 0 && at <= now;
+  // Match the supervisor's 30s heartbeat plus 5s grace after sleep.
+  const stale = observed && now - at > 35000;
   const paused = status.security?.paused === true || health?.paused === true;
   const ambiguous = health?.ambiguous === true;
   const unavailable = paused || ambiguous || health?.pollOverdue || health?.pollRetrying;
@@ -232,6 +234,7 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
     tunnelObservation: observed ? {
       checkedAt: at,
       ageMs: now - at,
+      ...(stale ? { stale: true } : {}),
       paused,
       ambiguous,
       ...(ambiguous ? { sameProfileMultiple: Number.isSafeInteger(health.sameAliasProcessCount)
@@ -240,10 +243,10 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
       pollRetrying: health.pollRetrying ?? null,
       stdioActivity: health.stdioActivity ?? null,
       stdioObservedAt: health.stdioObservedAt ?? null,
-      ready: unavailable ? false : health.ready ?? null,
-      reachable: health.reachable ?? null,
-      healthy: unavailable ? false : health.healthy ?? null,
-      mcpState: unavailable ? 'not_observed' : health.mcpState ?? 'not_observed',
+      ready: unavailable ? false : stale ? null : health.ready ?? null,
+      reachable: stale ? null : health.reachable ?? null,
+      healthy: unavailable ? false : stale ? null : health.healthy ?? null,
+      mcpState: unavailable || stale ? 'not_observed' : health.mcpState ?? 'not_observed',
     } : null,
   };
 }
