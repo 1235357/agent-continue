@@ -149,14 +149,16 @@ export async function pageAction(args) {
   const yieldFrame = () => {
     if (document.visibilityState !== 'visible' || typeof requestAnimationFrame !== 'function') return Promise.resolve();
     return new Promise(resolve => {
-      let settled = false;
-      const done = () => { if (!settled) { settled = true; resolve(); } };
-      const timer = setTimeout(done, 32);
+      let frame;
+      const timer = setTimeout(() => {
+        resolve();
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+      }, 32);
       try {
-        requestAnimationFrame(() => { clearTimeout(timer); done(); });
+        frame = requestAnimationFrame(() => { clearTimeout(timer); resolve(); });
       } catch {
         clearTimeout(timer);
-        done();
+        resolve();
       }
     });
   };
@@ -2581,14 +2583,16 @@ export async function pageAction(args) {
         const chunk = logicalValue.slice(offset, end);
         let inputObserved = false;
         const observeInput = () => { inputObserved = true; };
-        editor.addEventListener('input', observeInput, { capture: true });
         let accepted;
         const chunkStarted = performance.now();
-        // Selection settling can collapse or narrow the initial replacement.
-        // Reassert it synchronously; later chunks keep their verified caret.
-        if (offset === 0 && args.persistentDelivery === true) selectContents();
-        try { accepted = write('domWrites', () => document.execCommand('insertText', false, chunk)); }
-        finally { editor.removeEventListener('input', observeInput, { capture: true }); }
+        editor.addEventListener('input', observeInput, { capture: true });
+        try {
+          // Reassert the initial replacement; later chunks keep their verified caret.
+          if (offset === 0 && args.persistentDelivery === true) selectContents();
+          accepted = write('domWrites', () => document.execCommand('insertText', false, chunk));
+        } finally {
+          editor.removeEventListener('input', observeInput, { capture: true });
+        }
         const chunkElapsed = performance.now() - chunkStarted;
         if (!accepted || !inputObserved) { metrics.counters.rejectedChunks++; throw unconfirmedChunk; }
         metrics.counters.textChunks++;

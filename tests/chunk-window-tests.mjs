@@ -61,3 +61,44 @@ function writes(recover) {
 }
 assert.equal(writes(false), 68);
 assert.equal(writes(true), 38);
+
+// A suspended renderer may never deliver frames before the fallback timer.
+const frames = new Map(), timers = new Map();
+let serial = 0;
+const document = { visibilityState: 'visible' };
+const yieldFrame = new Script(block('const yieldFrame =', '// In background tabs') + 'yieldFrame')
+  .runInNewContext({
+    document,
+    requestAnimationFrame(fn) { frames.set(serial, fn); return serial++; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    setTimeout(fn) { timers.set(serial, fn); return serial++; },
+    clearTimeout(id) { timers.delete(id); },
+  });
+function fire(queue) {
+  const [id, fn] = queue.entries().next().value;
+  queue.delete(id);
+  fn();
+}
+for (let i = 0; i < 500; i++) {
+  const pending = yieldFrame();
+  fire(i % 10 ? timers : frames);
+  await pending;
+  assert.equal(frames.size + timers.size, 0);
+}
+document.visibilityState = 'hidden';
+await yieldFrame();
+assert.equal(frames.size + timers.size, 0);
+
+const writeChunk = new Script('(editor, selectContents, write) => {' +
+  'const offset = 0, args = {persistentDelivery:true}, chunk = "sample";' +
+  block('let inputObserved = false;', 'const chunkElapsed =') + '}').runInNewContext({ performance });
+const listeners = new Set();
+const editor = {
+  addEventListener(_, callback) { listeners.add(callback); },
+  removeEventListener(_, callback) { listeners.delete(callback); },
+};
+const fail = () => { throw new Error('editor detached'); };
+for (const select of [fail, () => {}]) {
+  assert.throws(() => writeChunk(editor, select, fail), /editor detached/);
+  assert.equal(listeners.size, 0);
+}
