@@ -1552,11 +1552,22 @@ document.getElementById('card-always').addEventListener('click', () => {
     });
     assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'a still-open persistent grant must not be retried after cooldown');
     assert.equal(await page.evaluate(() => window.__modalClicks), 2);
-    const stickyKey = await page.locator('#sticky-confirmation').evaluate(dlg => {
+    const original = await page.locator('#sticky-confirmation').evaluateHandle(dlg => {
+      const replacement = dlg.cloneNode(true);
+      for (const el of replacement.querySelectorAll('[data-agent-continue-allowed]')) el.removeAttribute('data-agent-continue-allowed');
+      dlg.replaceWith(replacement);
+      return dlg;
+    });
+    const stickyKey = await original.evaluate(dlg =>
+      [...globalThis.__agentContinuePersistentModalState.values()].find(entry => entry.node === dlg).text);
+    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'a replacement without a request binding cannot reuse the old grant');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 2);
+
+    // Seed retention cases only after testing the real replacement guard.
+    await original.evaluate((dlg, key) => {
       const state = globalThis.__agentContinuePersistentModalState;
-      const sticky = [...state.values()].find(entry => entry.node === dlg);
-      // Earlier guards can return approval-required before the retry guard sets this flag.
-      sticky.stuckOpen = true;
+      const sticky = state.get(key);
+      state.set(key, { ...sticky, node: dlg, stuckOpen: true });
       // Only the replacement's text stays visible across the next scan.
       for (let i = 0; i < 500; i++) {
         const node = document.createElement('div');
@@ -1567,25 +1578,29 @@ document.getElementById('card-always').addEventListener('click', () => {
         state.set(text, { ...sticky, node, text });
         node.remove();
       }
-      const replacement = dlg.cloneNode(true);
-      for (const el of replacement.querySelectorAll('[data-agent-continue-allowed]')) el.removeAttribute('data-agent-continue-allowed');
-      dlg.replaceWith(replacement);
-      return sticky.text;
-    });
-    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'a replacement without a request binding cannot reuse the old grant');
-    assert.equal(await page.evaluate(() => window.__modalClicks), 2);
+    }, stickyKey);
+    await inspectApproval({ autoAllow: false });
     const modalState = await page.evaluate(key => {
       const state = globalThis.__agentContinuePersistentModalState;
       const guard = state.get(key);
       return {
         size: state.size,
-        retainsDetachedNode: [...state.values()].some(entry => entry.node?.isConnected === false),
+        released: guard?.node === null,
         stuckOpen: guard?.stuckOpen,
         sawClosed: guard?.sawClosed,
       };
     }, stickyKey);
-    assert.deepEqual(modalState, { size: 1, retainsDetachedNode: false, stuckOpen: true, sawClosed: false },
+    assert.deepEqual(modalState, { size: 1, released: true, stuckOpen: true, sawClosed: false },
       'the scan must release closed modals and retain only the uninterrupted same-text guard');
+    await original.evaluate((dlg, key) => {
+      globalThis.__agentContinuePersistentModalState.get(key).stuckOpen = false;
+      document.querySelector('#sticky-confirmation').replaceWith(dlg);
+    }, stickyKey);
+    await original.dispose();
+    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 2);
+    assert.equal(await page.evaluate(key => globalThis.__agentContinuePersistentModalState.get(key).stuckOpen, stickyKey),
+      true, 'reattaching the previously clicked node must restore the stuck guard');
     await page.locator('#sticky-confirmation').evaluate(dlg => {
       dlg.remove();
       window.__cleanupClicks = 0;
