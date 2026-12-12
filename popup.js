@@ -13,6 +13,7 @@ function t(key, ...values) {
 await initializeLanguage();
 
 import { DEFAULT_CONFIG, normalizeUrl, readConfig, validateTarget } from './config.js';
+import { reportedBridgeVersion } from './bridge-origin.mjs';
 import { DEFAULT_BRIDGE_ORIGIN, discoverBridgeOrigin, getDeclaredBridgeHostPattern, getDeclaredBridgeHostPatterns, getSupportedBridgePorts } from './bridge-origin.mjs';
 import { importPromptFile, SUPPORTED_ACCEPT } from './file-import.js';
 import { buildActivityExport } from './activity-export.js';
@@ -600,8 +601,9 @@ function bridgeChannelState(data) {
 
 function buildBridgeSummaryMarkdown(data) {
   const d = data || {};
+  const version = reportedBridgeVersion(d);
   const lines = [
-    `Agent Continue Bridge${d.version ? ' v' + String(d.version) : ''} (${String(d.tunnelMode || '--')})`,
+    `Agent Continue Bridge${version ? ' v' + version : ''} (${String(d.tunnelMode || '--')})`,
     `Ready: ${bridgeChannelState(d).liveState === 'ok'} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
   ];
   if (d.summary) {
@@ -741,7 +743,8 @@ async function refreshBridgeSummaryAndLogs() {
     const fleetTotal = Number(data.fleet?.totalProfiles || 0);
     const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
     const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
-    const metaParts = [data.version ? `Bridge v${String(data.version)}` : 'Bridge', docSummary];
+    const version = reportedBridgeVersion(data);
+    const metaParts = [version ? `Bridge v${version}` : 'Bridge', docSummary];
     if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
     const warnCnt = Number(data.summary?.warnCount || 0);
     const errCnt = Number(data.summary?.errorCount || 0);
@@ -1605,7 +1608,8 @@ $('exportBridgeDiagBtn')?.addEventListener('click', () => {
     format: 'agent-continue-bridge-diagnostics',
     exportedAt: new Date().toISOString(),
     online: true,
-    version: d.version || '5.9.2',
+    version: reportedBridgeVersion(d),
+    extensionVersion: chrome.runtime.getManifest?.()?.version ?? null,
     generatedAt: d.generatedAt || new Date().toISOString(),
     tunnelMode: d.tunnelMode || null,
     tunnelDetail: d.tunnelDetail || null,

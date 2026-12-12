@@ -52,6 +52,23 @@ test('pairing success requires a current authenticated status for both entry poi
   }
 });
 
+test('popup Bridge version is independent of the extension release', () => {
+  const source = fs.readFileSync(path.join(root, 'popup.js'), 'utf8');
+  const handler = source.slice(source.indexOf("$('exportBridgeDiagBtn')?.addEventListener"),
+    source.indexOf("$('clearLogs').addEventListener"));
+  for (const [data, expected] of [[{}, null], [{ version: 'invalid' }, null],
+    [{ version: '5.7.0', layers: { L2_device: { version: '5.8.0' } } }, '5.8.0']]) {
+    let report;
+    runInNewContext(handler, {
+      $: () => ({ addEventListener: (_, fn) => fn() }), lastBridgeLogsData: data,
+      reportedBridgeVersion, chrome: { runtime: { getManifest: () => ({ version: '9.0.0' }) } },
+      downloadJson: (_, value) => { report = value; }, tell() {}, t: s => s,
+    });
+    assert.equal(report.version, expected);
+    assert.equal(report.extensionVersion, '9.0.0');
+  }
+});
+
 test('the Bridge version is a runtime observation, never a bundled release fallback', () => {
   assert.equal(reportedBridgeVersion(null), null);
   assert.equal(reportedBridgeVersion({ ok: true, runtime: { nodeVersion: '22.5.0' } }), null);

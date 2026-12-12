@@ -7,6 +7,8 @@ import {
   getSupportedBridgePorts,
   originForPort,
 } from './bridge-origin.mjs';
+import { reportedBridgeVersion } from './bridge-origin.mjs';
+export { reportedBridgeVersion };
 
 export const BRIDGE_ORIGIN = DEFAULT_BRIDGE_ORIGIN;
 export const BRIDGE_HOST_PATTERN = DEFAULT_BRIDGE_HOST_PATTERN;
@@ -117,11 +119,6 @@ export function generateWorkerSecretString() {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-// Do not substitute the extension's own release number for a missing Bridge version.
-export function reportedBridgeVersion(status) {
-  const candidates = [status?.layers?.L2_device?.version, status?.version];
-  return candidates.find(v => typeof v === 'string' && /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(v)) ?? null;
-}
 
 export function hasVerifiedStartupRegistration(status) {
   if (status?.ok !== true) return false;
