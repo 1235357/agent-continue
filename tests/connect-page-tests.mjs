@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { runInNewContext } from 'node:vm';
 import {
   BRIDGE_ORIGIN,
   buildInstallCommand,
@@ -21,6 +22,34 @@ import {
 } from '../connect.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('pairing success requires a current authenticated status for both entry points', async () => {
+  const source = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
+  const refresh = source.slice(source.indexOf('async function refreshBridgeState'), source.indexOf('async function detectExistingBridge'));
+  assert.equal(source.split("showToast(t('pairingSuccess'))").length, 2);
+  for (const automatic of [true, false]) {
+    for (const status of [200, 401, 403, 503, 'changed']) {
+      const events = [];
+      const ctx = {
+        recoveryLadder: null, lastStatus: null, lastHello: null, revealedSecrets: null, lastLogsData: null,
+        statusRevision: 0, activeBridgePort: 39140, activeBridgeOrigin: 'mock', lastReachableState: true,
+        extToken: 'fixture', hasHostPermission: () => true, tryAutoPair: () => automatic,
+        discoverBridgeOrigin: () => ({ ok: true, data: { bridge: true, ok: true, pairingOpen: automatic } }),
+        fetchBridge: () => {
+          if (status === 'changed') ctx.extToken = 'replacement';
+          return { status, ok: status === 200 || status === 'changed', data: { ok: true } };
+        },
+        chrome: { storage: { local: { remove: async () => {} } } },
+        renderState() {}, stopPolling() {}, persistBridgeHealthFromStatus() {}, isBridgeStatusReady: () => false,
+        t: key => key, showToast: key => events.push(key), recordProbeEvent: (_, code) => events.push(code),
+        fetchDiagLogs: () => events.push('logs'),
+      };
+      await runInNewContext(refresh + '\nrefreshBridgeState', ctx)(automatic ? null : 'fixture');
+      assert.deepEqual(events, status === 200 ? ['pairingSuccess', automatic ? 'pair.auto_ok' : 'pair.manual_ok', 'logs'] : [], String(status));
+      if (status === 401 || status === 403) assert.equal(ctx.extToken, '');
+    }
+  }
+});
 
 test('the Bridge version is a runtime observation, never a bundled release fallback', () => {
   assert.equal(reportedBridgeVersion(null), null);
@@ -128,9 +157,10 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     const extId = new URL(sw.url()).host;
     const expectedOrigin = `chrome-extension://${extId}`;
 
-    // Route localhost bridge requests cleanly without colliding with any live bridge process
-    await context.route(`${BRIDGE_ORIGIN}/ext/**`, async route => {
+    // No Bridge until the simulated installer runs. Never probe real fallback ports.
+    await context.route(/^https?:\/\//, async route => {
       const req = route.request();
+      if (!expectedCode || !req.url().startsWith(`${BRIDGE_ORIGIN}/ext/`)) return route.abort();
       const pathname = new URL(req.url()).pathname;
       const originHeader = req.headers()['origin'] || '';
       const corsHeaders = {
@@ -404,13 +434,21 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
       });
     });
 
-    // Step 1: A rejected write must not tell the user to paste an uncopied command.
+    // An unreachable Bridge is not permission to copy or install anything.
     const toast = page.locator('#toast');
     const waitHint = page.locator('#step1WaitHint');
     const copied = /command copied|命令已复制/i;
+    await page.click('#detectBridgeBtn');
+    await page.waitForFunction(() => /unreachable|暂时无法连接/.test(document.getElementById('toast').textContent));
+    assert.equal(await page.evaluate(() => navigator.clipboard.attempts), 0);
+    assert.deepEqual(await page.evaluate(() => chrome.storage.local.get(['acPairCode', 'acPairCreatedAt'])), {});
+    assert.ok(await page.locator('#copyInstallBtn').isVisible());
+
+    // A rejected write must not tell the user to paste an uncopied command.
     await page.click('#copyInstallBtn');
-    await toast.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForFunction(() => /retry|again|重试|再试|重新复制/i.test(document.getElementById('step1WaitHint').textContent));
     assert.equal(await page.evaluate(() => navigator.clipboard.attempts), 1);
+    assert.ok(await page.locator('#installGuide').isHidden());
     assert.doesNotMatch(await toast.innerText(), copied);
     assert.doesNotMatch(await waitHint.textContent(), /command copied|命令已复制|Ctrl\+V/i);
     assert.doesNotMatch(await page.locator('#valConnector').innerText(), /Waiting for command|等待运行命令/i);
@@ -424,6 +462,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     assert.match(await toast.innerText(), copied);
     assert.match(await waitHint.innerText(), copied);
     await page.waitForSelector('#cmdPreviewCode', { state: 'visible' });
+    assert.ok(await page.locator('#installGuide').isVisible());
     const cmdText = await page.locator('#cmdPreviewCode').textContent();
     assert.equal(await page.evaluate(() => navigator.clipboard.attempts), 2);
     assert.equal(await page.evaluate(() => navigator.clipboard.lastWrite), cmdText);
@@ -435,7 +474,9 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
 
     // Simulate Win+R script having written extension-pairing.json -> poll auto-pairs!
     pairingOpen = true;
-    await page.waitForFunction(() => document.getElementById('cardStep1')?.classList.contains('is-done'), { timeout: 10000 });
+    await page.waitForFunction(() => document.getElementById('cardStep1')?.classList.contains('is-done'), null, { timeout: 10000 });
+    assert.ok(await page.locator('#installGuide').isHidden());
+    assert.equal(await page.locator('#cmdPreviewCode').textContent(), '');
 
     // Step 2a: Project key only -> reveals #tunnelIdRow
     await page.fill('#apiKeyInput', 'sk-proj-test-never-stored');
@@ -445,7 +486,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     // Step 2b: Fill Tunnel ID, observe live tunnel readiness, and clear the API key.
     await page.fill('#tunnelIdInput', 'tunnel_e2e_12345678');
     await page.click('#configureBtn');
-    await page.waitForFunction(() => document.getElementById('cardStep2')?.classList.contains('is-done'), { timeout: 5000 });
+    await page.waitForFunction(() => document.getElementById('cardStep2')?.classList.contains('is-done'), null, { timeout: 5000 });
 
     assert.equal(await page.inputValue('#apiKeyInput'), '', 'API key input must clear on success');
     assert.equal(await page.locator('#step3TunnelId').textContent(), 'tunnel_e2e_12345678');
@@ -549,13 +590,13 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.waitForSelector('#scopePanel:not([hidden])', { timeout: 5000 });
     assert.ok((await page.locator('#valTools').textContent()).includes('26'));
     await page.click('#toggleComputerUseBtn');
-    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), { timeout: 5000 });
+    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), null, { timeout: 5000 });
     await page.click('#togglePauseBtn');
-    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('0'), { timeout: 5000 });
+    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('0'), null, { timeout: 5000 });
     await page.click('#togglePauseBtn');
-    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), { timeout: 5000 });
+    await page.waitForFunction(() => (document.getElementById('valTools')?.textContent || '').includes('18'), null, { timeout: 5000 });
     await page.click('#revokeBtn');
-    await page.waitForFunction(() => document.getElementById('scopePanel')?.hidden === true, { timeout: 5000 });
+    await page.waitForFunction(() => document.getElementById('scopePanel')?.hidden === true, null, { timeout: 5000 });
     const afterRevoke = await page.evaluate(() => chrome.storage.local.get(['acExtToken']));
     assert.equal(afterRevoke.acExtToken, undefined, 'Revoke must clear acExtToken');
     assert.deepEqual(errors, []);
@@ -565,7 +606,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
   }
 });
 
-test('connect.html v5.0.0 detects running bridge, supports manual pair code, and loads/exports non-secret #diagDrawer logs on demand', async () => {
+test('connect.html checks an existing Bridge first, requires explicit pairing and exports non-secret diagnostics', async () => {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-connect-v5-e2e-'));
   let context = null;
   let extLogsHits = 0;
@@ -600,9 +641,12 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
     const extId = new URL(sw.url()).host;
     const expectedOrigin = `chrome-extension://${extId}`;
 
-    await context.route(`${BRIDGE_ORIGIN}/ext/**`, async route => {
+    const posts = [];
+    await context.route(/^https?:\/\//, async route => {
       const req = route.request();
       const pathname = new URL(req.url()).pathname;
+      if (req.method() === 'POST') posts.push(pathname);
+      if (!req.url().startsWith(`${BRIDGE_ORIGIN}/ext/`)) return route.abort();
       const corsHeaders = {
         'Access-Control-Allow-Origin': expectedOrigin,
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -614,7 +658,8 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
           status: 200,
           headers: corsHeaders,
           contentType: 'application/json',
-          body: JSON.stringify({ bridge: true, version: '5.9.0', paired: Boolean(pairedToken), pairingOpen: false, port: 39140 }),
+          // Another browser is paired. This browser has no token or matching installer challenge.
+          body: JSON.stringify({ bridge: true, version: '5.9.0', paired: true, pairingOpen: !pairedToken, port: 39140 }),
         });
       }
       if (pathname === '/ext/pair') {
@@ -688,15 +733,35 @@ test('connect.html v5.0.0 detects running bridge, supports manual pair code, and
     await page.click('#diagDrawer > summary');
     assert.equal(extLogsHits, 0);
 
-    // 2. Click #detectBridgeBtn -> recognizes running unpaired Bridge & shows #existingBridgeRepairBox
-    await page.click('#detectBridgeBtn');
-    await page.waitForSelector('#existingBridgeRepairBox:not([hidden])', { timeout: 5000 });
+    // 2. The first primary action must only discover, never install or authorize.
+    const downloads = [];
+    page.on('download', download => downloads.push(download.suggestedFilename()));
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { attempts: 0, async writeText() { ++this.attempts; } },
+      });
+    });
+    const firstAction = page.locator('#cardStep1 .cta-row button').first();
+    assert.equal(await firstAction.getAttribute('id'), 'detectBridgeBtn');
+    assert.match(await firstAction.getAttribute('class'), /\bprimary-btn\b/);
+    assert.match(await page.locator('#copyInstallBtn').getAttribute('class'), /\bsecondary-btn\b/);
+    await firstAction.click();
+    await page.waitForSelector('#manualPairCodeInput:focus', { timeout: 5000 });
+    assert.deepEqual(posts, []);
+    assert.deepEqual(downloads, []);
+    assert.equal(await page.evaluate(() => navigator.clipboard.attempts), 0);
+    assert.deepEqual(await page.evaluate(() => chrome.storage.local.get(['acPairCode', 'acPairCreatedAt', 'acExtToken'])), {});
+    assert.ok(await page.locator('#cmdPreviewWrap').isHidden());
+    assert.ok(await page.locator('#installGuide').isHidden());
+    assert.ok(await page.locator('#existingBridgeRepairBox').isVisible());
+    assert.doesNotMatch(await page.locator('#cardStep1').getAttribute('class'), /\bis-done\b/);
     assert.ok((await page.locator('#valConnector').textContent()).includes('Needs Pair') || (await page.locator('#valConnector').textContent()).includes('待配对'));
 
     // 3. Submit manual pair code -> connects, stores initial acBridgeHealth, hides repair box
     await page.fill('#manualPairCodeInput', issuedCode);
     await page.click('#submitManualPairBtn');
     await page.waitForFunction(() => document.getElementById('cardStep1')?.classList.contains('is-done'), null, { timeout: 5000 });
+    assert.deepEqual(posts, ['/ext/pair']);
     assert.equal(await page.locator('#existingBridgeRepairBox').isHidden(), true);
     const savedHealth = await page.evaluate(() => chrome.storage.local.get(['acBridgeHealth']));
     assert.equal(savedHealth.acBridgeHealth?.state, 'ok');

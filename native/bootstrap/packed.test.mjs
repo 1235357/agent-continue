@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildSetupRequest, serializeSetupRequest } from '../../setup-model.js';
 
@@ -342,6 +342,37 @@ async function command(f, args, expected, code = 0, timeout, env) {
     'installed_cli_not_one_json_line');
   sameJSON(parseJSON(result.stdout, 'invalid_installed_cli_json'), expected, 'installed_cli_contract_mismatch');
 }
+
+test('installed npm payload reads a workspace marker over stdio and audits without its content', async t => {
+  const f = await packAndInstall(t);
+  const work = fs.mkdtempSync(path.join(f.root, 'marker workspace '));
+  const file = path.join(work, 'probe.txt');
+  const policy = path.join(f.root, 'scope.json');
+  const audit = path.join(f.root, 'read-audit.jsonl');
+  fs.writeFileSync(file, crypto.randomUUID());
+  fs.writeFileSync(policy, JSON.stringify({ fullAccess: false, workspaceRoots: [work] }));
+  const env = { HOME: f.root, USERPROFILE: f.root, TEMP: f.root, TMP: f.root, TMPDIR: f.root,
+    AC_BRIDGE_POLICY_FILE: policy, AC_BRIDGE_AUDIT_LOG: audit };
+  if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
+  const input = [
+    { id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+    { method: 'notifications/initialized' },
+    { id: 2, method: 'tools/call', params: { name: 'read_file', arguments: { path: file } } },
+  ].map(request => JSON.stringify({ jsonrpc: '2.0', ...request }) + '\n').join('');
+  const result = spawnSync(process.execPath, [path.join(f.installed, 'payload', 'windows-full-mcp.mjs')],
+    { cwd: work, env, input, windowsHide: true, encoding: 'utf8', timeout: 10000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const replies = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  const call = replies.find(row => row.id === 2).result;
+  assert.equal(call.isError, false);
+  const marker = fs.readFileSync(file, 'utf8');
+  assert.equal(call.structuredContent.content, marker);
+  const raw = fs.readFileSync(audit, 'utf8');
+  assert.equal(raw.includes(marker), false);
+  const rows = raw.trim().split(/\r?\n/).map(line => JSON.parse(line));
+  assert.deepEqual(rows.map(row => [row.tool, row.outcome]), [['read_file', 'ok']]);
+});
 
 test('actual local npm tarball has exact closure and installed help/version/refusal are effect-free',
   { timeout: 300000 }, async t => {

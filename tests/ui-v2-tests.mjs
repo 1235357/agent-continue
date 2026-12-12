@@ -1973,9 +1973,10 @@ try {
       });
       await page.locator('#tab-logs').click();
       await page.waitForFunction(() => document.querySelector('#bridgeLogsBody')?.hidden === false, null, { timeout: 5000 });
-      assert.equal(await page.locator('#bridgeLogBadge').textContent(), 'Healthy', 'Active Workers endpoint must report Healthy, not Degraded');
+      await page.waitForFunction(() => document.querySelector('#bridgeSummaryState')?.textContent.includes('Client call unverified'), null, { timeout: 5000 });
+      assert.equal(await page.locator('#bridgeLogBadge').textContent(), 'Transport ready');
       assert.ok((await page.locator('#connectStatusDot').getAttribute('class')).includes('ok'));
-      pass('Popup keeps bridge state Healthy (never false Degraded) when Cloudflare Workers or L3_transport.anyChannelReady is active.');
+      pass('Popup reports Workers transport readiness without claiming a verified client call.');
     } finally { await workersFull.context.close(); }
   }
   console.log(`\n${checks.length}/${checks.length} UI v2 scenarios passed.`);

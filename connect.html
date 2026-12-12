@@ -140,21 +140,21 @@
       <div class="step-head">
         <span class="step-num">01</span>
         <div class="step-title-group">
-          <h2 id="step1Title">Install the local connector</h2>
-          <p id="step1Desc">Grant local connector access and copy the 1-line setup command (zero Git, portable Node, OS auto-start &amp; self-heal).</p>
+          <h2 id="step1Title">Connect to the local Bridge</h2>
+          <p id="step1Desc">Already installed? Check for the running Bridge and pair this browser. For a new installation, copy the install command.</p>
         </div>
         <span class="step-badge pending" id="badgeStep1">Pending</span>
       </div>
 
       <div class="step-body">
         <div class="cta-row">
-          <button id="copyInstallBtn" type="button" class="primary-btn">Copy Install Command</button>
-          <button id="detectBridgeBtn" type="button" class="secondary-btn">Detect / Connect Existing Connector</button>
+          <button id="detectBridgeBtn" type="button" class="primary-btn">Check for Bridge</button>
+          <button id="copyInstallBtn" type="button" class="secondary-btn">Copy Install Command</button>
           <a id="cmdFallbackLink" class="subtle-link" href="#cmd-installer" download="install-agent-continue-bridge.cmd">Download .cmd Installer</a>
           <a id="zipFallbackLink" class="subtle-link" href="https://github.com/Spartina-Technology/agent-continue/releases/latest/download/agent-continue-windows-bridge.zip" target="_blank" rel="noopener noreferrer">Download ZIP Installer</a>
         </div>
 
-        <div class="kbd-guide" aria-label="Keyboard setup steps">
+        <div id="installGuide" class="kbd-guide" aria-label="Keyboard setup steps" hidden>
           <div class="kbd-step">
             <div class="kbd-combo"><kbd>Win</kbd><span>+</span><kbd>R</kbd></div>
             <span class="kbd-caption" id="kbd1Label">Open Run box</span>
@@ -265,7 +265,7 @@
           <button id="tabChatgpt" type="button" role="tab" class="tab-btn banner active" data-assistant="chatgpt" data-banner-theme="ikb" aria-selected="true">
             <span class="b-text">
               <span class="b-title" id="tabChatgptTitle">ChatGPT / Dot</span>
-              <span class="b-desc" id="tabChatgptDesc">OpenAI Managed Tunnel · 26 Windows &amp; SSH tools</span>
+              <span class="b-desc" id="tabChatgptDesc">Connect to Windows via OpenAI Tunnel</span>
               <span class="b-cmd" id="tabChatgptCmd">OPENAI TUNNEL</span>
             </span>
             <span class="b-art">
@@ -316,14 +316,14 @@
           </div>
 
           <ol class="checklist" id="chatgptChecklist">
-            <li id="chk1">Open ChatGPT Settings → <strong>Connectors</strong> → enable <strong>Developer mode</strong></li>
-            <li id="chk2">Click <strong>Create</strong> → choose type <strong>Tunnel</strong></li>
-            <li id="chk3">Select the <strong>Tunnel ID</strong> shown above</li>
-            <li id="chk4">Click <strong>Save</strong> to finish authorization</li>
+            <li id="chk1">Open <strong>Plugins</strong> in the target workspace. If already set up, skip to verification.</li>
+            <li id="chk2">First setup: <strong>Add → Add custom MCP server → Tunnel</strong>.</li>
+            <li id="chk3">Match the <strong>Tunnel ID</strong> above, configure authentication and review access before choosing <strong>Create as a plugin</strong>.</li>
+            <li id="chk4">Run one read-only test in each client. Compare the tool result with the local record.</li>
           </ol>
 
           <div class="cta-row">
-            <button id="openChatGptBtn" type="button" class="primary-btn">Open ChatGPT Connector Settings</button>
+            <a id="openChatGptBtn" class="primary-btn link-btn" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT Plugins</a>
             <button id="copyDotPromptBtn" type="button" class="secondary-btn">Copy Handoff Prompt for Dot / ChatGPT</button>
           </div>
         </div>

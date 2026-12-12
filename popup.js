@@ -494,16 +494,21 @@ function renderBridgeListItems(listEl, items, emptyText, formatItem) {
     listEl.append(li);
   }
 }
-function bridgeSummaryTextForState(state, toolsCount = 26) {
-  if (state === 'ok') return `${t('已连接 · 26 工具就绪')}${toolsCount && toolsCount !== 26 ? ` (${toolsCount})` : ''}`;
+function bridgeSummaryTextForState(state, toolsCount, official) {
+  if (state === 'ok') {
+    const parts = [official ? t('官方隧道就绪') : t('传输通道就绪')];
+    if (Number.isSafeInteger(toolsCount) && toolsCount >= 0) parts.push(t`本机工具：${toolsCount}`);
+    parts.push(official ? t('ChatGPT 调用未验证') : t('客户端调用未验证'));
+    return parts.join(' · ');
+  }
   if (state === 'paused') return t('已暂停（可在向导中恢复）');
   if (state === 'needs-pair') return t('连接器需要重新配对');
-  if (state === 'degraded') return t('隧道降级 · 后台自愈中');
+  if (state === 'degraded') return t('传输通道尚未就绪');
   if (state === 'unreachable') return t('本机连接器暂未启动或未响应');
   return t('已配对 · 点击连接向导查看详细状态');
 }
 function bridgeBadgeTextForState(state) {
-  if (state === 'ok') return t('正常');
+  if (state === 'ok') return t('通道就绪');
   if (state === 'paused') return t('已暂停');
   if (state === 'needs-pair') return t('需配对');
   if (state === 'degraded') return t('降级');
@@ -571,11 +576,30 @@ function renderBridgeLogPanels() {
 
 let heroArt = null;
 
+function bridgeChannelState(data) {
+  const pe = data.publicEndpoint;
+  const publicOk = Boolean(
+    pe && typeof pe === 'object'
+    && (String(pe.mcpUrl || pe.url || '').trim() || (pe.backup?.activeFailover === true && String(pe.backup?.mcpUrl || pe.backup?.url || '').trim()))
+    && (['running', 'failover_active'].includes(String(pe.state || pe.status || '').toLowerCase()) || pe.backup?.activeFailover === true)
+  );
+  const transport = data.layers?.L3_transport;
+  const legacyReady = (data.tunnelHealth?.ready ?? data.tunnelHealth?.healthy) === true;
+  const official = data.tunnelMode === 'openai' && (transport?.openaiTunnel?.ready ??
+    (data.officialProfile?.valid === true && legacyReady)) === true;
+  const tunnelOk = official || publicOk || (data.tunnelMode !== 'openai' &&
+    (transport?.anyChannelReady ?? legacyReady) === true);
+  const paused = data.security?.paused === true || data.capabilities?.paused === true ||
+    data.layers?.L6_revocation?.paused === true;
+  const liveState = paused ? 'paused' : (tunnelOk ? 'ok' : 'degraded');
+  return { liveState, official, paused };
+}
+
 function buildBridgeSummaryMarkdown(data) {
   const d = data || {};
   const lines = [
-    `Agent Continue Bridge v${String(d.version || '5.9.1')} (${String(d.tunnelMode || '--')})`,
-    `Ready: ${Boolean(d.tunnelHealth?.ready || d.tunnelHealth?.healthy)} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
+    `Agent Continue Bridge${d.version ? ' v' + String(d.version) : ''} (${String(d.tunnelMode || '--')})`,
+    `Ready: ${bridgeChannelState(d).liveState === 'ok'} | Doctor: ${d.doctor ? (d.doctor.ok ? 'PASS' : 'FAIL') : '--'}`,
   ];
   if (d.summary) {
     lines.push(`Alerts: warn=${d.summary.warnCount || 0}, error=${d.summary.errorCount || 0}, events=${d.summary.eventTotal || 0}`);
@@ -591,8 +615,24 @@ function buildBridgeSummaryMarkdown(data) {
   }
   return lines.join('\n');
 }
+let bridgeRefreshId = 0;
+let continueChatGPTSetup = false;
+function setBridgeSetupAction(ready) {
+  continueChatGPTSetup = ready;
+  const button = $('openConnectWizard');
+  if (button) button.textContent = ready ? t('继续配置 ChatGPT') : t('打开连接向导');
+}
 async function refreshBridgeSummaryAndLogs() {
   if (!$('bridgeSummaryState') && !$('bridgeLogsCard')) return;
+  const refreshId = ++bridgeRefreshId;
+  setBridgeSetupAction(false);
+  setConnectStatusDot(null);
+  lastBridgeLogsData = null;
+  if ($('bridgeLogsBody')) $('bridgeLogsBody').hidden = true;
+  if ($('bridgeLogsUnpaired')) $('bridgeLogsUnpaired').hidden = true;
+  if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = t('连接状态未确认');
+  if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = t('连接状态未确认');
+  if ($('bridgeLogMeta')) $('bridgeLogMeta').textContent = '';
   try {
     const stored = await chrome.storage?.local?.get?.(['acExtToken', 'acBridgeHealth']).catch(() => null);
     const token = typeof stored?.acExtToken === 'string' ? stored.acExtToken.trim() : '';
@@ -606,6 +646,7 @@ async function refreshBridgeSummaryAndLogs() {
       permitted = false;
     }
 
+    if (refreshId !== bridgeRefreshId) return;
     if (!permitted) {
       setConnectStatusDot(null);
       if ($('bridgeSummaryState')) {
@@ -637,15 +678,17 @@ async function refreshBridgeSummaryAndLogs() {
       return;
     }
 
-    const fallbackState = cachedHealth?.state || 'paired';
-    setConnectStatusDot(fallbackState === 'paired' ? null : fallbackState);
-    if ($('bridgeSummaryState')) {
-      $('bridgeSummaryState').textContent = bridgeSummaryTextForState(fallbackState, cachedHealth?.activeTools || 26);
+    // Cached readiness is not evidence of a live channel. Preserve a known pause.
+    if (cachedHealth?.state === 'paused') {
+      setConnectStatusDot('paused');
+      if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = bridgeSummaryTextForState('paused');
+      if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = bridgeBadgeTextForState('paused');
     }
 
     let activeOrigin = BRIDGE_ORIGIN_POPUP;
     if (getSupportedBridgePorts().length > 1) {
       const discovery = await discoverBridgeOrigin();
+      if (refreshId !== bridgeRefreshId) return;
       activeOrigin = discovery.origin || BRIDGE_ORIGIN_POPUP;
     }
 
@@ -660,6 +703,7 @@ async function refreshBridgeSummaryAndLogs() {
       res = null;
     }
 
+    if (refreshId !== bridgeRefreshId) return;
     if (!res) {
       setConnectStatusDot('unreachable');
       if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = t('本机连接器暂未启动或未响应');
@@ -682,25 +726,19 @@ async function refreshBridgeSummaryAndLogs() {
 
     if (!res.ok) return;
     const data = await res.json().catch(() => null);
-    if (!data || data.ok !== true) return;
+    if (refreshId !== bridgeRefreshId || !data || data.ok !== true) return;
 
-    const pe = data.publicEndpoint;
-    const publicOk = Boolean(
-      pe && typeof pe === 'object'
-      && (String(pe.mcpUrl || pe.url || '').trim() || (pe.backup?.activeFailover === true && String(pe.backup?.mcpUrl || pe.backup?.url || '').trim()))
-      && (['running', 'failover_active'].includes(String(pe.state || pe.status || '').toLowerCase()) || pe.backup?.activeFailover === true)
-    );
-    const tunnelOk = Boolean(data.tunnelHealth?.ready || data.tunnelHealth?.healthy || publicOk || data.layers?.L3_transport?.anyChannelReady === true);
-    const liveState = data.security?.paused === true ? 'paused' : (tunnelOk ? 'ok' : 'degraded');
-    const toolsCount = Number(data.capabilities?.activeTools || 26);
+    const { liveState, official, paused } = bridgeChannelState(data);
+    const tunnelId = data.oneClick?.tunnelId || data.officialProfile?.tunnelId;
+    setBridgeSetupAction(!paused && official && typeof tunnelId === 'string' && Boolean(tunnelId.trim()));
     setConnectStatusDot(liveState);
-    if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = bridgeSummaryTextForState(liveState, toolsCount);
+    if ($('bridgeSummaryState')) $('bridgeSummaryState').textContent = bridgeSummaryTextForState(liveState, data.capabilities?.activeTools, official);
     if ($('bridgeLogBadge')) $('bridgeLogBadge').textContent = bridgeBadgeTextForState(liveState);
 
     const fleetTotal = Number(data.fleet?.totalProfiles || 0);
     const fleetHealthy = Number(data.fleet?.healthyProfiles || 0);
     const docSummary = data.doctor ? `Doctor: ${data.doctor.ok ? 'PASS' : 'FAIL'}` : 'Doctor: --';
-    const metaParts = [`Bridge v${String(data.version || '5.9.1')}`, docSummary];
+    const metaParts = [data.version ? `Bridge v${String(data.version)}` : 'Bridge', docSummary];
     if (fleetTotal > 0) metaParts.push(`Profiles: ${fleetHealthy}/${fleetTotal}`);
     const warnCnt = Number(data.summary?.warnCount || 0);
     const errCnt = Number(data.summary?.errorCount || 0);
@@ -1414,10 +1452,11 @@ async function openExtensionPage(url) {
   catch { /* Same-tab navigation is available when a new tab is not. */ }
   location.assign(url);
 }
-async function openConnectWizardPage() {
+async function openConnectWizardPage(event) {
   try {
+    const step3 = event?.currentTarget?.id === 'openConnectWizard' && continueChatGPTSetup;
     if (loaded) await persistDraftNow().catch(() => undefined);
-    await openExtensionPage(chrome.runtime.getURL('connect.html'));
+    await openExtensionPage(chrome.runtime.getURL(step3 && continueChatGPTSetup ? 'connect.html#cardStep3' : 'connect.html'));
   } catch { tell(t('无法打开电脑连接向导。'), true); }
 }
 $('connectComputer')?.addEventListener('click', openConnectWizardPage);

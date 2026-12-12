@@ -25,6 +25,33 @@ PUBLIC_DOCS = (
 )
 
 
+class FlatMcpParityTests(unittest.TestCase):
+    def test_derived_entry_must_match_both_sources_and_unique_manifest_record(self):
+        spec = importlib.util.spec_from_file_location("parity", ROOT / "scripts/check_version_parity.py")
+        parity = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(parity)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stage = root / "native/bootstrap"
+            for rel in ("bridge/mcp-security.mjs", "native/desktop-commander/windows-full-mcp.mjs"):
+                (root / rel).parent.mkdir(parents=True)
+                (root / rel).write_bytes((ROOT / rel).read_bytes())
+            subprocess.run(["node", str(ROOT / "native/bootstrap/build-package.mjs"), "--output", str(stage)],
+                           check=True, capture_output=True)
+            self.assertEqual(parity.check_flat_mcp(root), [])
+            for file in (root / "bridge/mcp-security.mjs", root / "native/desktop-commander/windows-full-mcp.mjs",
+                         stage / "payload/windows-full-mcp.mjs"):
+                original = file.read_bytes()
+                file.write_bytes(original + b"\n")
+                self.assertTrue(parity.check_flat_mcp(root))
+                file.write_bytes(original)
+            path = stage / "payload-manifest.json"
+            row = next(r for r in json.loads(path.read_bytes())["files"] if r["path"] == "windows-full-mcp.mjs")
+            for rows in ([], [row, row], [dict(row, sha256="0" * 64)], [dict(row, bytes=0)]):
+                path.write_text(json.dumps({"files": rows}), encoding="utf-8")
+                self.assertTrue(parity.check_flat_mcp(root))
+
+
 class PrivateChatGPTPackageTests(unittest.TestCase):
     app_id = "asdk_app_" + "a1" * 16
 

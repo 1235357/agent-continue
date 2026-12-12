@@ -75,11 +75,26 @@ export function readNativeReleaseAssets(sourceRoot, manifestBytes, policyFile=pu
   } catch {throw new Error('invalid_native_release_assets');}
 }
 
+// The flat payload has no bridge/ tree. Keep the builtins-only guard as a
+// separate ES module, with its exact bytes covered by the MCP manifest entry.
+function packageWindowsMcp(bytes) {
+  const specifier = '../../bridge/mcp-security.mjs';
+  const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  if (!source.includes("\n} from '" + specifier + "';") ||
+      source.indexOf(specifier) !== source.lastIndexOf(specifier)) throw new Error('invalid_source');
+  const guard = regular(checked(path.resolve(here, specifier)));
+  if (!guard.length) throw new Error('invalid_source');
+  return Buffer.from(source.replace(specifier, 'data:text/javascript;base64,' + guard.toString('base64')));
+}
+
 export function buildPackage(destination, options = {}) {
   try {
     destination = checked(destination);
     const runtime = checked(options.runtimeRoot || path.resolve(here, '../desktop-commander'));
-    const snapshot = RUNTIME_FILES.map(name => ({ name, bytes: regular(path.join(runtime, name)) }));
+    const snapshot = RUNTIME_FILES.map(name => {
+      const bytes = regular(path.join(runtime, name));
+      return { name, bytes: name === 'windows-full-mcp.mjs' ? packageWindowsMcp(bytes) : bytes };
+    });
     const manifest = { format: 'agent-continue-payload', version: 1, provider: { ...PROVIDER },
       files: snapshot.map(({ name, bytes }) => ({ path: name, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') })) };
     const manifestBytes=Buffer.from(JSON.stringify(manifest)+'\n');

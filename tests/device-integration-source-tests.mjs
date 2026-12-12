@@ -26,7 +26,12 @@ test('unified Connect wizard replaces legacy device buttons without changing the
   assert.match(html, /id="bridgeLogsCard"[\s\S]*?id="bridgeEventList"[\s\S]*?id="bridgeAuditList"/);
   const popup = read('popup.js');
   assert.doesNotMatch(popup, /setup\.html|devices\.html|popup-device-status\.js/);
-  assert.match(popup, /openExtensionPage\(chrome\.runtime\.getURL\('connect\.html'\)\)/);
+  assert.match(popup, /openExtensionPage\(chrome\.runtime\.getURL\(step3 && continueChatGPTSetup \? 'connect\.html#cardStep3' : 'connect\.html'\)\)/);
+  const wizard = read('connect.html');
+  assert.match(wizard, /id="cardStep3"/);
+  assert.match(wizard, /id="openChatGptBtn"[^>]+href="https:\/\/chatgpt\.com\/plugins"[^>]+rel="noopener noreferrer"/);
+  assert.match(wizard, /Add custom MCP server → Tunnel/);
+  assert.match(read('connect.js'), /CHATGPT_CONNECTORS_URL = 'https:\/\/chatgpt\.com\/plugins'/);
   assert.match(popup, /if \(loaded\) await persistDraftNow\(\)\.catch\(\(\) => undefined\);/);
   assert.equal((html.match(/role="tabpanel"/g) || []).length, 4);
   assert.equal((read('devices.html').match(/https:\/\/chatgpt\.com\//g) || []).length, 2);
