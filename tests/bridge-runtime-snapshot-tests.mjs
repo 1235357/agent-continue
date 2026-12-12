@@ -1,4 +1,19 @@
-import { withLegacyRelease } from '../bridge/windows-bridge-cli.mjs';
+import { withLegacyRelease, parseBridgeCliArgs, resolveStartupScope } from '../bridge/windows-bridge-cli.mjs';
+test('restart retains restricted roots unless access mode is explicitly changed', () => {
+  const saved = { fullAccess:false, workspaceRoots:[process.cwd()] };
+  const scope = (...args) => resolveStartupScope(parseBridgeCliArgs(args), saved);
+  assert.deepEqual(scope(), saved);
+  assert.equal(scope('--full-access').fullAccess, true);
+  assert.equal(scope('--workspace', 'other').fullAccess, false);
+  assert.notDeepEqual(scope('--workspace', 'other').workspaceRoots, saved.workspaceRoots);
+  assert.throws(() => scope('--workspace', '--full-access'), /workspace_path_required/);
+  assert.throws(() => scope('--workspace'), /workspace_path_required/);
+  for (const bad of [null, [], {fullAccess:'false'}, {fullAccess:false},
+    {fullAccess:false, workspaceRoots:['relative']}]) {
+    assert.throws(() => resolveStartupScope(parseBridgeCliArgs([]), bad), /invalid_/);
+  }
+  assert.throws(() => resolveStartupScope(parseBridgeCliArgs(['--workspace-only']), {}), /invalid_workspace_scope/);
+});
 import { configureOrUpgradeOfficialProfile } from '../bridge/one-click-engine.mjs';
 test('watchdog respects disabled and starting endpoints and drops stale restore results', async () => {
   const { runInNewContext } = await import('node:vm');

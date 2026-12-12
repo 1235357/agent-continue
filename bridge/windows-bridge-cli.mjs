@@ -137,15 +137,35 @@ export function parseBridgeCliArgs(argv) {
     else if (flag === '--pair-code-file') opts.pairCodeFile = String(args[++i] || '');
     else if (flag === '--no-download') opts.allowDownload = false;
     else if (flag === '--skip-persistence') opts.skipPersistence = true;
-    else if (flag === '--workspace') opts.workspaceRoots.push(path.resolve(String(args[++i] || '.')));
-    else if (flag === '--workspace-only') opts.fullAccess = false;
-    else if (flag === '--full-access') opts.fullAccess = true;
+    else if (flag === '--workspace') {
+      const root = args[++i];
+      if (!root?.trim() || root.startsWith('--')) throw new Error('workspace_path_required');
+      opts.workspaceRoots.push(path.resolve(root));
+    }
+    else if (flag === '--workspace-only' || flag === '--full-access') {
+      opts.fullAccess = flag === '--full-access';
+      opts.accessExplicit = true;
+    }
     else if (flag === '--disable-sensitive-guard') opts.protectSensitivePaths = false;
     else if (flag === '--paused') opts.paused = true;
     else if (flag === '--limit') opts.limit = Math.max(1, Math.min(300, Number(args[++i]) || 50));
     else if (flag === '--json') opts.json = true;
   }
   return opts;
+}
+
+export function resolveStartupScope(opts, saved) {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved) ||
+      (saved.fullAccess !== undefined && typeof saved.fullAccess !== 'boolean')) {
+    throw new Error('invalid_bridge_config');
+  }
+  const workspaceRoots = opts.workspaceRoots.length ? opts.workspaceRoots : (saved.workspaceRoots ?? []);
+  const fullAccess = opts.accessExplicit ? opts.fullAccess : (saved.fullAccess ?? true);
+  if (!Array.isArray(workspaceRoots) || (!fullAccess && !workspaceRoots.length) ||
+      workspaceRoots.some(root => typeof root !== 'string' || !path.isAbsolute(root) || root.includes('\0'))) {
+    throw new Error('invalid_workspace_scope');
+  }
+  return { fullAccess, workspaceRoots };
 }
 
 async function localControlRequest(dataDir, port, method, apiPath, bodyObj = null) {
@@ -425,6 +445,17 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     }
     process.exit(1);
   }
+  let savedConfig = {};
+  try {
+    try { savedConfig = JSON.parse(fs.readFileSync(configFile, 'utf8')); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw new Error('invalid_bridge_config');
+    }
+    Object.assign(opts, resolveStartupScope(opts, savedConfig));
+  } catch (error) {
+    await instanceFence.release();
+    throw error;
+  }
   const activeReleaseId = typeof process.env.AC_BRIDGE_ACTIVE_RELEASE_ID === 'string'
     ? process.env.AC_BRIDGE_ACTIVE_RELEASE_ID.trim()
     : '';
@@ -439,10 +470,6 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     }
   } else if (process.env.AC_PAIR && process.env.AC_PAIR.trim().length >= 16) {
     writePairCodeFile(opts.dataDir, process.env.AC_PAIR.trim());
-  }
-  let savedConfig = {};
-  if (fs.existsSync(configFile)) {
-    try { savedConfig = JSON.parse(fs.readFileSync(configFile, 'utf8')); } catch { savedConfig = {}; }
   }
 
   const effectivePort = Number.isInteger(opts.port) && opts.port > 0 ? opts.port : (savedConfig.port || 39140);
@@ -510,7 +537,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
       publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
       fullAccess: opts.fullAccess,
       protectSensitivePaths: opts.protectSensitivePaths,
-      workspaceRoots: opts.workspaceRoots.length ? opts.workspaceRoots : (savedConfig.workspaceRoots || []),
+      workspaceRoots: opts.workspaceRoots,
       publicEndpoint: {
         enabled: Boolean(pe.enabled),
         provider,
@@ -625,7 +652,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
       : undefined,
     fullAccess: opts.fullAccess,
     protectSensitivePaths: opts.protectSensitivePaths,
-    workspaceRoots: opts.workspaceRoots.length ? opts.workspaceRoots : (savedConfig.workspaceRoots || []),
+    workspaceRoots: opts.workspaceRoots,
     paused: initialPaused,
     onPauseChanged: async paused => {
       if (paused) {
@@ -992,6 +1019,10 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runBridgeCli(process.argv.slice(2)).catch(err => {
+    if (err?.message === 'workspace_path_required') {
+      console.error(JSON.stringify({ ok: false, error: 'workspace_path_required' }));
+      process.exit(1);
+    }
     const opts = parseBridgeCliArgs(process.argv.slice(2));
     const clean = sanitizeAuditString(err?.stack || err?.message || err, 220) || 'fatal_startup_error';
     appendSanitizedDaemonLog(opts.dataDir, 'ERROR', `Fatal CLI error: ${clean}`);
