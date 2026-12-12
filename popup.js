@@ -1643,11 +1643,15 @@ $('exportLogs').addEventListener('click', async () => {
     const extensionVersion = chrome.runtime.getManifest?.()?.version;
     const stored = await chrome.storage.local.get(['logs', 'deliveryDiagnostics', 'deliveryEvictions', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']);
     const health = await readExportHealth(chrome.storage.session, stored.diagnosticsHealth);
-    downloadJson('agent-continue-activity.json', buildActivityExport({ logs: stored.logs, deliveries: stored.deliveryDiagnostics,
+    const report = buildActivityExport({ logs: stored.logs, deliveries: stored.deliveryDiagnostics,
       deliveryEvictions: stored.deliveryEvictions,
       incidentLogs: stored.incidentLogs, incidentDeliveries: stored.incidentDeliveries, activityStats: stored.activityStats,
-      diagnosticsHealth: health, extensionVersion }));
-    tell(t('已请求下载诊断日志。分享前请检查文件。'));
+      diagnosticsHealth: health, extensionVersion });
+    downloadJson('agent-continue-activity.json', report);
+    const windowStats = report.coverage.deliveryWindow;
+    tell(windowStats.historyCoverage === 'insufficient-snapshots'
+      ? t`已请求下载。累计发送 ${windowStats.summarySentEvents} 次，仅保留 ${windowStats.retainedSentSnapshots} 条发送明细。分享前请检查文件。`
+      : t('已请求下载诊断日志。分享前请检查文件。'));
   } catch { tell(t('未能导出诊断日志。没有上传文件。'), true); }
 });
 $('diagnoseTiming')?.addEventListener('click', async () => {
