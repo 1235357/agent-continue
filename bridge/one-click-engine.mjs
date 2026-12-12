@@ -1606,6 +1606,10 @@ export function syncNativeProfileShaIfUnpaused({
   }
 }
 
+function changesTunnelBinding(existing, requested) {
+  return Boolean(existing.exists && requested && existing.tunnelId !== requested);
+}
+
 export function configureOrUpgradeOfficialProfile(options = {}) {
   const dataDir = options.dataDir;
   const alias = String(options.profile || DEFAULT_OPENAI_PROFILE).trim() || DEFAULT_OPENAI_PROFILE;
@@ -1635,6 +1639,9 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
     throw new Error('invalid_tunnel_id: Tunnel ID must start with tunnel_');
   }
 
+  if (changesTunnelBinding(existing, inputTunnelId)) {
+    throw new Error('tunnel_binding_requires_separate_profile');
+  }
   let effectiveTunnelId = inputTunnelId || existing.tunnelId || '';
   let effectiveApiKeyRef = existing.parsed?.control_plane?.api_key || '';
 
@@ -2390,9 +2397,6 @@ export async function runOneClickSetupAndHeal(options = {}) {
   const existingProfile = inspectOfficialProfile({ profile, profileDir, env: options.env, platform: options.platform });
   const inputTunnelId = typeof options.tunnelId === 'string' ? options.tunnelId.trim() : '';
   const inputApiKey = typeof options.apiKey === 'string' ? options.apiKey.trim() : '';
-  const effectiveKeyRef = inputApiKey || (existingProfile.parsed?.control_plane?.api_key || '');
-  const resolvedKeyLiteral = readSecretFromRefOrLiteral(effectiveKeyRef);
-  const isAdminKey = classifyOpenAIKey(resolvedKeyLiteral) === 'admin';
 
   if (inputTunnelId && !/^tunnel_[a-zA-Z0-9_-]{6,128}$/.test(inputTunnelId)) {
     steps.push({
@@ -2417,6 +2421,17 @@ export async function runOneClickSetupAndHeal(options = {}) {
     };
   }
 
+  if (changesTunnelBinding(existingProfile, inputTunnelId)) {
+    return {
+      ok: false, needsInput: true, needs: ['profile'], code: 'tunnel_binding_requires_separate_profile',
+      durationMs: Date.now() - startedAt, profile, mode, steps, doctor: null, mcpTools: 0,
+      summary: 'This profile belongs to another tunnel or its binding is unknown. Choose a separate profile.',
+      summaryZh: '当前配置已绑定其他隧道或绑定关系不明。请为目标隧道选择独立配置。',
+    };
+  }
+  const effectiveKeyRef = inputApiKey || (existingProfile.parsed?.control_plane?.api_key || '');
+  const resolvedKeyLiteral = readSecretFromRefOrLiteral(effectiveKeyRef);
+  const isAdminKey = classifyOpenAIKey(resolvedKeyLiteral) === 'admin';
   let tunnelRes = { ok: false, needsApiKey: true };
   if (!resolvedKeyLiteral) {
     steps.push({

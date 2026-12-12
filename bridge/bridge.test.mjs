@@ -1525,6 +1525,20 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
     assert.ok(savedEnvBody.includes('AC_BRIDGE_AUDIT_LOG='));
     assert.ok(savedProfile.control_plane.api_key.startsWith('file:'));
     assert.ok(!JSON.stringify(full).includes('sk-synthetic-demo-key-value'));
+    const switchOptions = {
+      dataDir, profileDir, profile: 'demo-workstation', tunnelId: 'tunnel_other_12345678',
+      allowDownload: false, skipPersistence: true, spawnSync: mockSpawnSync,
+    };
+    const originalFile = path.join(profileDir, 'demo-workstation.yaml');
+    const originalProfile = fs.readFileSync(originalFile);
+    for (const apiKey of ['', 'sk-synthetic-replacement']) {
+      const opts = {...switchOptions, apiKey};
+      const refused = await runOneClickSetupAndHeal(opts);
+      assert.equal(refused.code, 'tunnel_binding_requires_separate_profile');
+      assert.throws(() => configureOrUpgradeOfficialProfile(opts), /tunnel_binding_requires_separate_profile/);
+      assert.deepEqual(fs.readFileSync(originalFile), originalProfile);
+      assert.equal(fs.existsSync(originalFile + '.bak'), false);
+    }
 
     // 3. OpenAI watchdog automatically respawns tunnel-client on unexpected crash exit and passes AC_BRIDGE_POLICY_FILE & AC_BRIDGE_AUDIT_LOG
     let spawns = 0;
