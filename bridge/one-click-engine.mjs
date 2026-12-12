@@ -1117,7 +1117,24 @@ export function observeProfileAgreement(alias, env = process.env, platform = pro
     const file = path.join(resolveProfileDir(env, platform), alias + '.yaml');
     if (!fs.lstatSync(file).isFile()) return null;
     const actual = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-    return { recordsAgree: registered === runtime, matchesRegistry: actual === registered, matchesRuntime: actual === runtime };
+    const result = { recordsAgree: registered === runtime, matchesRegistry: actual === registered, matchesRuntime: actual === runtime };
+    // Startup is a separate snapshot without an alias. Never infer ownership or trust from it.
+    const startupPath = path.join(env.LOCALAPPDATA, 'AgentContinue', 'official-runtime-startup.json');
+    try {
+      const stat = fs.lstatSync(startupPath);
+      result.startup = null;
+      if (!stat.isFile() || stat.size > 4096) return result;
+      const snapshot = JSON.parse(fs.readFileSync(startupPath, 'utf8'));
+      if (snapshot?.format === 'agent-continue-official-startup' && snapshot.version === 1 &&
+          typeof snapshot.enabled === 'boolean' && typeof snapshot.profileSha256 === 'string' &&
+          /^[a-f0-9]{64}$/i.test(snapshot.profileSha256)) {
+        const digest = snapshot.profileSha256.toLowerCase();
+        result.startup = { enabled: snapshot.enabled, matchesRuntime: digest === runtime, matchesFile: digest === actual };
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') result.startup = null;
+    }
+    return result;
   } catch { return null; }
 }
 

@@ -383,6 +383,17 @@ test('profile diagnostics agree with discovery without updating trust', t => {
   const registry = path.join(root, 'AgentContinue', 'official-tunnels.json');
   fs.writeFileSync(registry, JSON.stringify({entries:{test:entry}}));
   assert.deepEqual(compare(), {recordsAgree:true, matchesRegistry:false, matchesRuntime:false});
+  const startupFile = path.join(root, 'AgentContinue', 'official-runtime-startup.json');
+  const snapshot = { format:'agent-continue-official-startup', version:1, enabled:true,
+    profileSha256:entry.profileSha256.toUpperCase(), userSid:'not-for-output' };
+  fs.writeFileSync(startupFile, JSON.stringify(snapshot));
+  assert.deepEqual(compare().startup, {enabled:true, matchesRuntime:true, matchesFile:false});
+  fs.writeFileSync(startupFile, JSON.stringify({...snapshot, profileSha256:'0'.repeat(64)}));
+  assert.deepEqual(compare().startup, {enabled:true, matchesRuntime:false, matchesFile:false});
+  fs.writeFileSync(startupFile, '{');
+  assert.equal(compare().startup, null);
+  check('profile_changed');
+  fs.unlinkSync(startupFile);
   fs.writeFileSync(runtime, JSON.stringify({...entry, profileSha256:createHash('sha256').update(fs.readFileSync(file)).digest('hex')}));
   assert.deepEqual(compare(), {recordsAgree:false, matchesRegistry:false, matchesRuntime:true});
   fs.writeFileSync(runtime, JSON.stringify(entry));
