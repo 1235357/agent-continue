@@ -74,8 +74,21 @@ export async function main(args) {
       throw new Error('invalid_arguments');
     }
     const { inspectBrowserWake, inspectExistingBrowserWake } = await import('./browser-wake-registration.mjs');
-    return args.length === 5 ? inspectExistingBrowserWake({ installDir: args[2], extensionId: args[4] })
-      : inspectBrowserWake({ installDir: args[2] });
+    if (args.length === 5) return inspectExistingBrowserWake({ installDir: args[2], extensionId: args[4] });
+    try {
+      return await inspectBrowserWake({ installDir: args[2] });
+    } catch (error) {
+      if (error.message !== 'browser_wake_invalid_install') throw error;
+      // Only distinguish verified payload drift. Never infer binding or startup readiness.
+      try {
+        const { runPayloadAudit } = await import('./payload-audit.mjs');
+        const audit = runPayloadAudit(args.slice(1));
+        if (audit.ok && audit.status === 'upgrade-required') {
+          return { ok: false, error: error.message, payloadStatus: audit.status, changed: false };
+        }
+      } catch { /* Preserve the original error for unverified installations. */ }
+      throw error;
+    }
   }
   if (args[0] === 'register-browser-wake') {
     if (args.length !== 7 || args[1] !== '--install-dir' || !args[2] || args[2].startsWith('--') ||

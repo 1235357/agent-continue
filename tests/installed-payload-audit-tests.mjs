@@ -34,6 +34,23 @@ function fixture(t) {
   return { root, packageRoot, installDir, current, manifest };
 }
 
+test('browser status distinguishes installed drift from an invalid installation without modifying it',
+  { skip: process.platform !== 'win32' }, t => {
+    const f = fixture(t);
+    const inspect = () => {
+      const result = spawnSync(process.execPath, [path.join(repo, 'cli.mjs'), 'browser-install-status',
+        '--install-dir', f.installDir], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
+      assert.equal(result.status, 1);
+      return JSON.parse(result.stdout);
+    };
+    const invalid = { ok: false, error: 'browser_wake_invalid_install' };
+    assert.deepEqual(inspect(), invalid);
+    install(f, f.current);
+    const file = path.join(f.installDir, 'app', f.current[0][0]);
+    assert.deepEqual(inspect(), { ...invalid, payloadStatus: 'upgrade-required', changed: false });
+    assert.deepEqual(fs.readFileSync(file), f.current[0][1]);
+  });
+
 function install(f, files, { extra = [] } = {}) {
   const manifest = {
     ...f.manifest,
