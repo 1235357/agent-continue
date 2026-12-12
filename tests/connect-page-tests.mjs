@@ -17,6 +17,7 @@ import {
   hasVerifiedStartupRegistration,
   reportedBridgeVersion,
   reportedDesktopScope,
+  scopeBadges,
   isBridgeStatusReady,
   readOpenAiTunnelReadiness,
   resolveConnectLocale,
@@ -162,6 +163,18 @@ test('cached page resumes requested polling once and respects cancellation', () 
   events.pageshow({persisted:true});
   assert.equal(timers.size, 0);
   assert.equal(ctx.diagFlight, null);
+});
+
+test('Bridge connectivity alone does not grant shell or SSH badges', () => {
+  const capabilities = {shellAndFiles:true,sshJumpHost:true,computerUseEnabled:true};
+  const restricted = {capabilities,security:{fullAccess:false,workspaceRoots:['fixture']}};
+  assert.equal(reportedDesktopScope(restricted), null);
+  assert.deepEqual(scopeBadges(restricted), {label:'badgeScopeWorkspace',shell:false,ssh:false});
+  assert.deepEqual(scopeBadges({capabilities}), {label:'cuUnknown',shell:false,ssh:false});
+  const full = {capabilities,security:{fullAccess:true}};
+  assert.deepEqual(scopeBadges(full), {label:'badgeScopeAuthorized',shell:true,ssh:true});
+  assert.deepEqual(scopeBadges({...full,paused:true}), {label:'badgeScopePaused',shell:false,ssh:false});
+  assert.equal(scopeBadges({security:full.security,capabilities:{shellAndFiles:true}}).ssh, false);
 });
 
 test('current tool count rejects historic, conflicting or out-of-scope counts', () => {

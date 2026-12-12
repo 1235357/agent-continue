@@ -11,6 +11,7 @@ import { reportedBridgeVersion } from './bridge-origin.mjs';
 export { reportedBridgeVersion };
 
 export function reportedDesktopScope(status) {
+  if (status?.security?.fullAccess === false || status?.security?.workspaceRoots?.length) return null;
   const flags = [status?.capabilities, status?.security, status?.layers?.L5_tools]
     .map(source => source?.computerUseEnabled).filter(value => value !== undefined);
   return typeof flags[0] === 'boolean' && flags.every(value => value === flags[0]) ? flags[0] : null;
@@ -410,7 +411,8 @@ const I18N = {
     statusPaused: '已急停暂停',
     scopeTitle: '授权范围与本机安全控制',
     scopeDesc: '严格以当前登录的 Windows 用户身份运行（无静默提权），可随时按类别关闭 Computer Use、急停暂停或立即撤销全部授权。',
-    badgeScopeAuthorized: '已授权',
+    badgeScopeAuthorized: '完整访问',
+    badgeScopeWorkspace: '工作区模式',
     badgeScopePaused: '急停生效中',
     badgeScopeShell: 'PowerShell & 文件',
     badgeScopeSsh: 'SSH 跳板',
@@ -712,7 +714,8 @@ const I18N = {
     statusPaused: 'Paused',
     scopeTitle: 'Authorized Scope & Local Safety Controls',
     scopeDesc: 'Runs strictly as the current logged-in Windows user (zero silent privilege elevation). Toggle Computer Use, engage Kill Switch pause, or revoke all access anytime.',
-    badgeScopeAuthorized: 'Authorized',
+    badgeScopeAuthorized: 'Full access',
+    badgeScopeWorkspace: 'Workspace mode',
     badgeScopePaused: 'Kill Switch Active',
     badgeScopeShell: 'PowerShell & Files',
     badgeScopeSsh: 'SSH Jump Host',
@@ -793,6 +796,18 @@ const DEFAULT_DOT_PROMPT = [
   '4. If any call hits a transport, 409 init-gate, or OAuth error: run non-destructive `tunnel-client doctor --json` or verify `.well-known` discovery, confirm `mcp.stdio_send_initialized_notification: true` and single client ownership; never overwrite profiles, alter active VPN / SSH jump-host routes, bypass the Kill Switch, or schedule tasks outside explicit user-approved scope (click Refresh in ChatGPT Plugins / Connectors after updates).',
   '5. Before claiming success, report observed core + Computer Use tool health and channel receipts concisely.',
 ].join('\n');
+
+export function scopeBadges(status) {
+  const sec = status?.security;
+  const full = sec?.fullAccess === true && !sec.workspaceRoots?.length;
+  const scoped = sec?.fullAccess === false && Array.isArray(sec.workspaceRoots) && sec.workspaceRoots.length > 0;
+  const paused = isBridgePaused(status) || status?.paused === true;
+  return {
+    label: paused ? 'badgeScopePaused' : full ? 'badgeScopeAuthorized' : scoped ? 'badgeScopeWorkspace' : 'cuUnknown',
+    shell: !paused && full && status.capabilities?.shellAndFiles === true,
+    ssh: !paused && full && status.capabilities?.sshJumpHost === true,
+  };
+}
 
 export function currentToolCount(status) {
   if (isBridgePaused(status) || status?.paused) return 0;
@@ -1667,10 +1682,11 @@ function initConnectPage() {
     const scopePanel = $('scopePanel');
     if (scopePanel) {
       scopePanel.hidden = !connected;
-      $('badgeScopeStatus').className = `step-badge ${isPaused ? 'warn' : 'done'}`;
-      $('badgeScopeStatus').textContent = isPaused ? t('badgeScopePaused') : t('badgeScopeAuthorized');
-      $('badgeScopeShell').className = `scope-pill ${isPaused ? 'paused' : 'active'}`;
-      $('badgeScopeSsh').className = `scope-pill ${isPaused ? 'paused' : 'active'}`;
+      const badges = scopeBadges(lastStatus);
+      $('badgeScopeStatus').className = `step-badge ${['badgeScopePaused','cuUnknown'].includes(badges.label) ? 'warn' : 'done'}`;
+      $('badgeScopeStatus').textContent = t(badges.label);
+      $('badgeScopeShell').className = `scope-pill ${isPaused ? 'paused' : badges.shell ? 'active' : 'off'}`;
+      $('badgeScopeSsh').className = `scope-pill ${isPaused ? 'paused' : badges.ssh ? 'active' : 'off'}`;
       $('badgeScopeCu').className = `scope-pill ${isPaused ? 'paused' : (cuEnabled ? 'active' : 'off')}`;
       $('badgeScopeCu').textContent = cuEnabled === null ? t('badgeScopeCuUnknown') : cuEnabled ? t('badgeScopeCuOn') : t('badgeScopeCuOff');
       if ($('badgeScopePublic')) {
