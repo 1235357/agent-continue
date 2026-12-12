@@ -159,11 +159,17 @@ async function localControlRequest(dataDir, port, method, apiPath, bodyObj = nul
   return data;
 }
 
-export function bridgeRuntimeSnapshot(status, now = Date.now()) {
+export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = null) {
   const health = status.tunnelHealth;
   const at = health?.checkedAt;
   const observed = Number.isSafeInteger(at) && at > 0 && at <= now;
+  const validId = id => typeof id === 'string' && /^\d+\.\d+\.\d+-[a-f0-9]{12}$/.test(id) ? id : null;
+  const runningReleaseId = validId(status.runningReleaseId);
+  const selectedReleaseId = validId(selectedId);
   return {
+    runningReleaseId,
+    selectedReleaseId,
+    releaseMatches: runningReleaseId && selectedReleaseId ? runningReleaseId === selectedReleaseId : null,
     runningVersion: status.version ?? null,
     startupRegistrationVerified: status.startupRegistrationVerified ?? null,
     tunnelObservation: observed ? {
@@ -230,7 +236,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
       clients: status.clients.length,
       totalCalls: status.security.totalCalls,
       blockedCalls: status.security.blockedCalls,
-      ...bridgeRuntimeSnapshot(status),
+      ...bridgeRuntimeSnapshot(status, Date.now(), process.env.AC_BRIDGE_ACTIVE_RELEASE_ID),
       oneClick: status.oneClick || null,
     }, null, 2));
     return;

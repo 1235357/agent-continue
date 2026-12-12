@@ -2716,6 +2716,7 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     port: 0,
     tunnelMode: 'cloudflare-worker',
     tunnelDetail: 'Worker relay disconnected',
+    releaseId: '5.9.2-aaaaaaaaaaaa',
     getStartupRegistrationVerified: () => true,
   });
 
@@ -2744,6 +2745,7 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     };
 
     const apiStatus = await (await fetch(`${base}/api/status`, { headers: localHeaders })).json();
+    assert.equal(apiStatus.runningReleaseId, '5.9.2-aaaaaaaaaaaa');
     const extStatus = await (await fetch(`${base}/ext/status`, { headers: extHeaders })).json();
     const extLogs = await (await fetch(`${base}/ext/logs?limit=25`, { headers: extHeaders })).json();
 

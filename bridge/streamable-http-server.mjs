@@ -725,6 +725,7 @@ export function createStreamableHttpBridge(options = {}) {
     const payload = {
       ok: true,
       version: options.version ?? BRIDGE_VERSION,
+      runningReleaseId: /^\d+\.\d+\.\d+-[a-f0-9]{12}$/.test(releaseId) ? releaseId : null,
       port: boundPort,
       publicBaseUrl: origin,
       mcpUrl: `${origin}/mcp`,

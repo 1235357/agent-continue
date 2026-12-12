@@ -18,7 +18,18 @@ test('report server version, elapsed time and negative health without copying pr
     tunnelHealth: { checkedAt: 25, ready: false, healthy: false, profile: 'private' },
   }, 100), {
     runningVersion: '5.7.0', startupRegistrationVerified: false,
+    runningReleaseId: null, selectedReleaseId: null, releaseMatches: null,
     tunnelObservation: { checkedAt: 25, ageMs: 75, ready: false, healthy: false,
       reachable: null, mcpState: 'not_observed' },
   });
+});
+
+test('same-version rebuilds compare by release identity, not version or missing data', () => {
+  const id = '5.9.2-aaaaaaaaaaaa';
+  const snapshot = other => bridgeRuntimeSnapshot({ runningReleaseId: id }, 100, other);
+  assert.equal(snapshot(id).releaseMatches, true);
+  assert.equal(snapshot('5.9.2-bbbbbbbbbbbb').releaseMatches, false);
+  assert.equal(snapshot('private/path').selectedReleaseId, null);
+  assert.equal(snapshot(null).releaseMatches, null);
+  assert.equal(bridgeRuntimeSnapshot({}, 100, id).releaseMatches, null);
 });
