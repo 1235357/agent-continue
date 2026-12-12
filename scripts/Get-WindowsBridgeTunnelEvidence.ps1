@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
   [ValidateRange(39140, 39150)][int]$BridgePort = 39140,
-  [switch]$CompareDefaultInstall
+  [switch]$CompareDefaultInstall,
+  [ValidateRange(0,2147483647)][int]$ReportedWorkerPid = 0,
+  [datetimeoffset]$CallObservedAt = [datetimeoffset]::MinValue
 )
 
 function ConvertTo-TunnelLoopbackUri([string]$Value) {
@@ -206,7 +208,19 @@ function Get-ReleaseLabel([string]$RuntimeVersion, [string]$Root, [switch]$Previ
   return $label
 }
 
-function Get-WindowsBridgeTunnelEvidence([int]$Port, [switch]$CompareInstall) {
+function Compare-WorkerParent($Worker, $Tunnel, [datetimeoffset]$At) {
+  if (!$Worker -or !$Tunnel -or !$Worker.CreationDate -or !$Tunnel.CreationDate -or
+      !$Worker.ParentProcessId -or !$Tunnel.ProcessId -or $At -gt [datetimeoffset]::UtcNow -or
+      [datetimeoffset]$Worker.CreationDate -gt $At -or [datetimeoffset]$Tunnel.CreationDate -gt $At) {
+    return 'NotObserved'
+  }
+  if ($Worker.ParentProcessId -ne $Tunnel.ProcessId) { return 'DifferentParent' }
+  if ($Worker.CreationDate -lt $Tunnel.CreationDate) { return 'NotObserved' }
+  return 'ParentMatchesOnly'
+}
+
+function Get-WindowsBridgeTunnelEvidence([int]$Port, [switch]$CompareInstall, [int]$WorkerPid = 0,
+    [datetimeoffset]$ObservedCall = [datetimeoffset]::MinValue) {
   $result = [ordered]@{
     ObservedAt = [DateTimeOffset]::UtcNow.ToString('o')
     Bridge = [ordered]@{ Port = $Port; Ready = $false; Mode = $null; Version = $null }
@@ -301,6 +315,10 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port, [switch]$CompareInstall) {
       return [pscustomobject]$result
     }
     $result.Tunnel.Attribution = 'BridgeChildVerified'
+    if ($WorkerPid -gt 0) {
+      $worker = Get-CimInstance -Query "SELECT ParentProcessId,CreationDate FROM Win32_Process WHERE Name='node.exe' AND ProcessId=$WorkerPid" -ErrorAction SilentlyContinue
+      $result.Tunnel.WorkerAttribution = Compare-WorkerParent $worker $child $ObservedCall
+    }
     $result.Tunnel.EstablishedNonLoopbackTcp = $external
     $result.Tunnel.ReadyHttp = $ready.Http
     $result.Tunnel.Ready = Get-ControlPlaneReadiness $ready.Http $result.Tunnel.ControlPlane
@@ -309,7 +327,7 @@ function Get-WindowsBridgeTunnelEvidence([int]$Port, [switch]$CompareInstall) {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-  $report = Get-WindowsBridgeTunnelEvidence -Port $BridgePort -CompareInstall:$CompareDefaultInstall
+  $report = Get-WindowsBridgeTunnelEvidence -Port $BridgePort -CompareInstall:$CompareDefaultInstall -WorkerPid $ReportedWorkerPid -ObservedCall $CallObservedAt
   if ($CompareDefaultInstall -and !$report.DefaultInstall) {
     $label = Get-DefaultInstallLabel $report.Bridge.Version (Join-Path $env:LOCALAPPDATA 'AgentContinueBridge')
     $report | Add-Member -NotePropertyName DefaultInstall -NotePropertyValue $label

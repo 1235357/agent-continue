@@ -231,6 +231,15 @@ foreach ($address in '127.0.0.1','::1','::ffff:127.0.0.1') {
 }
 Assert-Fixture (Test-NonLoopbackAddress '192.0.2.1') 'count non-loopback TCP'
 
+$at = [datetimeoffset]::UtcNow.AddSeconds(-5)
+$worker = @{ParentProcessId=11; CreationDate=$at.AddSeconds(-2)}
+$parent = @{ProcessId=11; CreationDate=$at.AddSeconds(-3)}
+Assert-Fixture ((Compare-WorkerParent $worker $parent $at) -eq 'ParentMatchesOnly') 'parent match is not a receipt'
+Assert-Fixture ((Compare-WorkerParent $worker $parent $at.AddSeconds(-4)) -eq 'NotObserved') 'PID reused after call'
+$parent.ProcessId = 12
+Assert-Fixture ((Compare-WorkerParent $worker $parent $at) -eq 'DifferentParent') 'independent tunnel'
+Assert-Fixture ((Compare-WorkerParent $null $parent $at) -eq 'NotObserved') 'missing worker'
+
 if ($fixtureFailures.Count -gt 0) {
     throw ("Tunnel evidence fixture failures ({0}):{1}{2}" -f $fixtureFailures.Count,
         [Environment]::NewLine, ($fixtureFailures -join [Environment]::NewLine))
