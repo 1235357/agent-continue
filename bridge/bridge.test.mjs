@@ -2338,6 +2338,17 @@ test('reconcileTunnelProcesses resolves duplicate and hung same-profile PIDs wit
   const analysis = analyzeTunnelProcessEntries({ ok: true, entries }, 'work-box');
   assert.equal(analysis.totalCount, 3);
   assert.equal(analysis.sameAliasCount, 2);
+  assert.equal(analysis.processScope, 'same_profile_multiple');
+  for (const [aliases, expected] of [
+    [['work-box', null], 'unidentified'],
+    [['work-box', 'other'], 'distinct_from_target'],
+    [['other', 'third'], 'target_not_seen'],
+  ]) {
+    const sample = aliases.map((alias, i) => ({ pid: i + 1, alias }));
+    const result = analyzeTunnelProcessEntries({ ok: true, entries: sample }, 'work-box');
+    assert.equal(result.processScope, expected);
+    assert.equal(result.ambiguous, true);
+  }
   assert.equal(analysis.otherCount, 1);
   assert.equal(analysis.ambiguous, true);
 

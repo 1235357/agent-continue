@@ -253,6 +253,8 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
       ...(stale ? { stale: true } : {}),
       paused,
       ambiguous,
+      ...(ambiguous && !stale && ['same_profile_multiple', 'unidentified', 'distinct_from_target', 'target_not_seen']
+        .includes(health.processScope) ? { processScope: health.processScope } : {}),
       ...(ambiguous ? { sameProfileMultiple: Number.isSafeInteger(health.sameAliasProcessCount)
         && health.sameAliasProcessCount >= 0 ? health.sameAliasProcessCount > 1 : null } : {}),
       pollOverdue: health.pollOverdue ?? null,

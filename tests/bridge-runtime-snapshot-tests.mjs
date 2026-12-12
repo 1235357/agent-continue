@@ -174,6 +174,13 @@ test('profile diagnostics agree with discovery without updating trust', t => {
 });
 
 test('multiple processes are not necessarily duplicates of this profile', () => {
+  const tunnelHealth = {checkedAt:1, ambiguous:true, ready:true, processScope:'distinct_from_target'};
+  const current = bridgeRuntimeSnapshot({tunnelHealth}, 2).tunnelObservation;
+  assert.equal(current.processScope, 'distinct_from_target');
+  assert.equal(current.ready, false);
+  assert.equal(bridgeRuntimeSnapshot({tunnelHealth}, 40000).tunnelObservation.processScope, undefined);
+  tunnelHealth.processScope = 'private-alias';
+  assert.equal(bridgeRuntimeSnapshot({tunnelHealth}, 2).tunnelObservation.processScope, undefined);
   for (const count of [undefined, 1, 2]) {
     const snapshot = bridgeRuntimeSnapshot({tunnelHealth:{checkedAt:1, ambiguous:true, sameAliasProcessCount:count}});
     assert.equal(snapshot.tunnelObservation.sameProfileMultiple, count === undefined ? null : count > 1);

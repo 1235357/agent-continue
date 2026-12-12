@@ -300,6 +300,11 @@ export function analyzeTunnelProcessEntries(procCheck, targetProfile = DEFAULT_O
     sameAliasEntries,
     otherAliasEntries,
     sameAliasAmbiguous: sameAliasEntries.length > 1,
+    // Classification is diagnostic only; it does not confer ownership.
+    processScope: !ok || entries.length < 2 ? null
+      : sameAliasEntries.length > 1 ? 'same_profile_multiple'
+      : otherAliasEntries.some(e => !e.alias) ? 'unidentified'
+      : sameAliasEntries.length === 1 ? 'distinct_from_target' : 'target_not_seen',
     totalAmbiguous: entries.length > 1,
     ambiguous: entries.length > 1,
   };

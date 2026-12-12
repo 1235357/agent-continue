@@ -420,6 +420,7 @@ export async function startTunnelSupervisor(options = {}) {
 
     function updateSlotProcessTelemetry(slot, runningProcs) {
       const analysis = analyzeTunnelProcessEntries(runningProcs, slot.alias);
+      slot.processScope = analysis.processScope;
       if (runningProcs?.ok) {
         slot.processCount = analysis.totalCount;
         slot.sameAliasProcessCount = analysis.sameAliasCount;
@@ -781,6 +782,7 @@ export async function startTunnelSupervisor(options = {}) {
         processCount: p?.processCount || 0,
         sameAliasProcessCount: p?.sameAliasProcessCount || 0,
         ambiguous: Boolean(p?.ambiguous),
+        processScope: p?.processScope ?? null,
         checkedAt: p?.checkedAt ?? null,
       };
     };
