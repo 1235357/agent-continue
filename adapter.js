@@ -2553,6 +2553,8 @@ export async function pageAction(args) {
       let differences = [];
       let prevSlowRate = 0;
       let fixedOverheadDetected = false;
+      let fastChunks = 0;
+      let recoveryProbeUsed = false;
       const readChunkDraft = () => {
         const draft = plainDraft(editor, true);
         if (draft === null) metrics.counters.chunkUnserializableChecks++;
@@ -2635,6 +2637,18 @@ export async function pageAction(args) {
           differences.push({ offset: end, actual: logicalActual.slice(actualExpected.length) });
         }
         actualExpected = logicalActual;
+        // Probe once after an isolated stall, never after rejection or a rewrite.
+        if (!recoveryProbeUsed && !fixedOverheadDetected && prevSlowRate > 0 &&
+            chunkSize === 250 && metrics.counters.slowChunks === 1 &&
+            !metrics.counters.rejectedChunks && !metrics.counters.chunkRestarts &&
+            !metrics.counters.chunkDifferences && chunk.length === 250 && chunkElapsed < 200) {
+          if (++fastChunks === 4) {
+            recoveryProbeUsed = true;
+            chunkSize = 500;
+          }
+        } else {
+          fastChunks = 0;
+        }
         if (chunkElapsed >= 2000) {
           metrics.counters.slowChunks++;
           const rate = chunkElapsed / Math.max(1, chunk.length);
