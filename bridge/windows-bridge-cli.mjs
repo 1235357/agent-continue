@@ -159,6 +159,24 @@ async function localControlRequest(dataDir, port, method, apiPath, bodyObj = nul
   return data;
 }
 
+export function bridgeRuntimeSnapshot(status, now = Date.now()) {
+  const health = status.tunnelHealth;
+  const at = health?.checkedAt;
+  const observed = Number.isSafeInteger(at) && at > 0 && at <= now;
+  return {
+    runningVersion: status.version ?? null,
+    startupRegistrationVerified: status.startupRegistrationVerified ?? null,
+    tunnelObservation: observed ? {
+      checkedAt: at,
+      ageMs: now - at,
+      ready: health.ready ?? null,
+      reachable: health.reachable ?? null,
+      healthy: health.healthy ?? null,
+      mcpState: health.mcpState ?? 'not_observed',
+    } : null,
+  };
+}
+
 export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {}) {
   const opts = parseBridgeCliArgs(argv);
   const configFile = path.join(opts.dataDir, 'bridge-config.json');
@@ -212,6 +230,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
       clients: status.clients.length,
       totalCalls: status.security.totalCalls,
       blockedCalls: status.security.blockedCalls,
+      ...bridgeRuntimeSnapshot(status),
       oneClick: status.oneClick || null,
     }, null, 2));
     return;
