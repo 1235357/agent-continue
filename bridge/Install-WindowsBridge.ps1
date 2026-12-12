@@ -985,8 +985,15 @@ function Publish-BridgeImmutableRelease {
           Pointer      = $nextPointer
           PriorPointer = $priorPointer
         }
-        if ($cbRes -eq $false) {
-          throw 'preflight_callback_returned_false'
+        # A pipeline can emit multiple values. Never treat diagnostic output as success.
+        $approved = $cbRes
+        if ($cbRes -is [System.Collections.IDictionary]) {
+          $approved = $cbRes['ok']
+        } elseif ($cbRes -is [pscustomobject] -and $cbRes.PSObject.Properties['ok']) {
+          $approved = $cbRes.ok
+        }
+        if ($approved -isnot [bool] -or !$approved) {
+          throw 'preflight_callback_not_confirmed'
         }
       }
     } catch {
