@@ -12,6 +12,7 @@ import {
   createStartupRegistrationObserver,
   inspectOfficialProfile,
   observeProfileHold,
+  observeProfileAgreement,
   observeManagedCommand,
   probeTunnelLoopbackHealth,
   readBridgePausedFailClosed,
@@ -296,6 +297,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     console.log(JSON.stringify({
       ok: true,
       profileHold,
+      profileAgreement: profileHold === 'profile_changed' ? observeProfileAgreement(status.tunnelHealth.profile) : null,
       managedCommandMatches: profileHold === 'profile_changed'
         ? observeManagedCommand(status.tunnelHealth.profile, opts.dataDir) : null,
       mcpUrl: status.mcpUrl,

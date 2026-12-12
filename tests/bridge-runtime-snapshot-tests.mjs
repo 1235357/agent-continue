@@ -1,3 +1,4 @@
+import { observeProfileAgreement } from '../bridge/one-click-engine.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -27,11 +28,21 @@ test('profile diagnostics agree with discovery without updating trust', t => {
   check(null);
   fs.appendFileSync(file, '# changed\n');
   check('profile_changed');
+  const compare = () => observeProfileAgreement('test', env, 'win32');
+  assert.equal(compare(), null);
+  const registry = path.join(root, 'AgentContinue', 'official-tunnels.json');
+  fs.writeFileSync(registry, JSON.stringify({entries:{test:entry}}));
+  assert.deepEqual(compare(), {recordsAgree:true, matchesRegistry:false, matchesRuntime:false});
+  fs.writeFileSync(runtime, JSON.stringify({...entry, profileSha256:createHash('sha256').update(fs.readFileSync(file)).digest('hex')}));
+  assert.deepEqual(compare(), {recordsAgree:false, matchesRegistry:false, matchesRuntime:true});
+  fs.writeFileSync(runtime, JSON.stringify(entry));
   assert.deepEqual(JSON.parse(fs.readFileSync(runtime)), entry);
   fs.writeFileSync(runtime, JSON.stringify({...entry, paused:true}));
   check('pause_recorded');
+  assert.equal(compare(), null);
   fs.writeFileSync(runtime, '{');
   check('registry_invalid');
+  assert.equal(compare(), null);
   assert.equal(observeProfileHold('../other', env, 'win32'), 'unknown');
 });
 

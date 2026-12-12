@@ -1048,6 +1048,8 @@ export function inspectOfficialProfile(options = {}) {
 function readLocalPausedAliasesFailClosed(env = process.env, platform = process.platform) {
   const pausedSet = new Set();
   const shaByAlias = new Map();
+  const runtimeHashes = new Map();
+  const registeredHashes = new Map();
   let corruptAllPaused = false;
   if (platform !== 'win32' || !env.LOCALAPPDATA) {
     return { pausedSet, shaByAlias, corruptAllPaused };
@@ -1066,7 +1068,10 @@ function readLocalPausedAliasesFailClosed(env = process.env, platform = process.
             break;
           }
           if (entry.paused) pausedSet.add(k);
-          if (typeof entry.profileSha256 === 'string') shaByAlias.set(k, entry.profileSha256.toLowerCase());
+          if (typeof entry.profileSha256 === 'string') {
+            registeredHashes.set(k, entry.profileSha256.toLowerCase());
+            shaByAlias.set(k, entry.profileSha256.toLowerCase());
+          }
         }
       }
     }
@@ -1082,6 +1087,7 @@ function readLocalPausedAliasesFailClosed(env = process.env, platform = process.
         corruptAllPaused = true;
       } else {
         if (rt.paused === true) pausedSet.add(rt.alias);
+        if (typeof rt.profileSha256 === 'string') runtimeHashes.set(rt.alias, rt.profileSha256.toLowerCase());
         if (typeof rt.profileSha256 === 'string' && !shaByAlias.has(rt.alias)) {
           shaByAlias.set(rt.alias, rt.profileSha256.toLowerCase());
         }
@@ -1090,7 +1096,24 @@ function readLocalPausedAliasesFailClosed(env = process.env, platform = process.
   } catch {
     corruptAllPaused = true;
   }
-  return { pausedSet, shaByAlias, corruptAllPaused };
+  return { pausedSet, shaByAlias, corruptAllPaused, registeredHashes, runtimeHashes };
+}
+
+// Evidence only: never repair a mismatch or return profile material.
+export function observeProfileAgreement(alias, env = process.env, platform = process.platform) {
+  if (platform !== 'win32' || !env.APPDATA || !env.LOCALAPPDATA ||
+      typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,48}$/i.test(alias)) return null;
+  const registry = readLocalPausedAliasesFailClosed(env, platform);
+  if (registry.corruptAllPaused || registry.pausedSet.has(alias)) return null;
+  const registered = registry.registeredHashes.get(alias);
+  const runtime = registry.runtimeHashes.get(alias);
+  if (![registered, runtime].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v))) return null;
+  try {
+    const file = path.join(resolveProfileDir(env, platform), alias + '.yaml');
+    if (!fs.lstatSync(file).isFile()) return null;
+    const actual = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    return { recordsAgree: registered === runtime, matchesRegistry: actual === registered, matchesRuntime: actual === runtime };
+  } catch { return null; }
 }
 
 function profileHold(alias, fullPath, registry) {
