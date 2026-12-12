@@ -8,6 +8,27 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {prepareHostedAppendProbe, prepareHostedShellProbe, summarizeHostedReadEvidence, hostedReadGate} from '../scripts/hosted-read-acceptance.mjs';
 
+import {localReadPreflight} from '../scripts/hosted-read-acceptance.mjs';
+
+test('local readiness never certifies a hosted read', () => {
+  const scope = {mode:'restricted', matchesRequested:true, rootCount:1};
+  const status = {
+    ok:true, paused:false, scopeCheck:'matched', workspace:scope, startupWorkspace:scope,
+    releaseMatches:true, runningReleaseId:'a', selectedReleaseId:'a',
+    tunnelMode:'openai', nextStep:{code:'verify-client-read'},
+    tunnelObservation:{checkedAt:50000, ready:true, healthy:true, reachable:true}
+  };
+  assert.deepEqual(localReadPreflight(status, 50000), {
+    localPrerequisitesMet:true, blockers:[], clientRead:'not-tested'
+  });
+  for (const now of [49999, 85001])
+    assert.deepEqual(localReadPreflight(status, now).blockers, ['official-path-unverified']);
+  assert.equal(localReadPreflight(null).localPrerequisitesMet, false);
+  assert.deepEqual(localReadPreflight({...status, profileHold:'private', selectedReleaseId:'b',
+    startupWorkspace:{mode:'unrestricted'}}, 50000).blockers,
+    ['profile-held', 'workspace-not-matched', 'release-not-matched']);
+});
+
 const cli = fileURLToPath(new URL('../scripts/hosted-read-acceptance.mjs', import.meta.url));
 const surfaces = ['chatgpt', 'dot'];
 const stdinLimit = 64 * 1024;

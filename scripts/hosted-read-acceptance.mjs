@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +14,37 @@ const markerPattern = /(?<![A-Za-z0-9_])AC_HOSTED_READ_(chatgpt-control|chatgpt|
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
 class CanaryError extends Error {}
+
+export function localReadPreflight(status, now = Date.now()) {
+  const blockers = [];
+  if (status?.paused !== false) blockers.push('pause-not-cleared');
+  if (status?.profileHold) blockers.push('profile-held');
+  if (status?.scopeCheck !== 'matched' || ![status.workspace, status.startupWorkspace].every(
+    s => s?.mode === 'restricted' && s.matchesRequested === true && s.rootCount === 1
+  )) blockers.push('workspace-not-matched');
+  if (status?.releaseMatches !== true || !status.runningReleaseId ||
+      status.runningReleaseId !== status.selectedReleaseId) blockers.push('release-not-matched');
+  const t = status?.tunnelObservation;
+  if (status?.tunnelMode !== 'openai' || status.nextStep?.code !== 'verify-client-read' ||
+      !Number.isSafeInteger(t?.checkedAt) || t.checkedAt > now || now - t.checkedAt > 35000 ||
+      t.ready !== true || t.healthy !== true || t.reachable === false || t.pollOverdue || t.pollRetrying)
+    blockers.push('official-path-unverified');
+  if (status?.ok !== true && !blockers.length) blockers.push('status-unverified');
+  return { localPrerequisitesMet: !blockers.length, blockers, clientRead: 'not-tested' };
+}
+
+function checkInstalledBridge(workspace) {
+  if (!workspace || process.platform !== 'win32' || !process.env.LOCALAPPDATA ||
+      !fs.lstatSync(workspace).isDirectory()) throw new CanaryError('INVALID_WORKSPACE');
+  const launcher = path.join(process.env.LOCALAPPDATA, 'AgentContinueBridge', 'launcher', 'bridge-launcher.mjs');
+  const result = spawnSync(process.execPath, [launcher, 'status', '--workspace', workspace],
+    { windowsHide:true, encoding:'utf8', timeout:15000, maxBuffer:1024*1024 });
+  // Status exits 1 on a workspace mismatch but still emits useful JSON.
+  if (result.error || ![0,1].includes(result.status)) throw new CanaryError('STATUS_UNAVAILABLE');
+  const status = JSON.parse(result.stdout);
+  if (result.status !== 0 && status.ok !== false) throw new CanaryError('STATUS_UNAVAILABLE');
+  return localReadPreflight(status);
+}
 
 function requireValid(condition) {
   if (!condition) throw new Error();
@@ -572,7 +603,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     args.splice(0, 2);
   }
   let result;
-  if (args.length === 1 && args[0] === 'prepare') {
+  if (args.length === 1 && args[0] === 'preflight') {
+    result = checked('STATUS_UNAVAILABLE', () => checkInstalledBridge(workspace));
+    if (!result.localPrerequisitesMet) process.exitCode = 1;
+  } else if (args.length === 1 && args[0] === 'prepare') {
     result = checked('PREPARE_FAILED', () => prepareHostedRead({workspace}));
   } else if (args.length === 2 && args[0] === 'prepare' && args[1] === '--comparison') {
     result = checked('PREPARE_FAILED', () => prepareHostedRead({comparison:true, workspace}));
