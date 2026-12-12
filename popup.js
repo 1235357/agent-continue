@@ -1602,7 +1602,7 @@ $('exportBridgeDiagBtn')?.addEventListener('click', () => {
     format: 'agent-continue-bridge-diagnostics',
     exportedAt: new Date().toISOString(),
     online: true,
-    version: d.version || '5.9.1',
+    version: d.version || '5.9.2',
     generatedAt: d.generatedAt || new Date().toISOString(),
     tunnelMode: d.tunnelMode || null,
     tunnelDetail: d.tunnelDetail || null,

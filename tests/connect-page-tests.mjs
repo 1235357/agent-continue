@@ -57,7 +57,7 @@ test('the Bridge version is a runtime observation, never a bundled release fallb
   assert.equal(reportedBridgeVersion({ ok: true, runtime: { nodeVersion: '22.5.0' } }), null);
   assert.equal(reportedBridgeVersion({ version: 'not a version' }), null);
   assert.equal(reportedBridgeVersion({ version: '5.7.0' }), '5.7.0');
-  assert.equal(reportedBridgeVersion({ layers: { L2_device: { version: '5.9.1-beta.3' } } }), '5.9.1-beta.3');
+  assert.equal(reportedBridgeVersion({ layers: { L2_device: { version: '5.9.2-beta.3' } } }), '5.9.2-beta.3');
 });
 
 test('startup chip requires explicit readback, not valid profile or legacy setup result', () => {
