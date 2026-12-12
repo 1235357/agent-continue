@@ -37,7 +37,12 @@ its contents and digest before installing it in a disposable user prefix. No
 registry command is advertised until a separate publication actually happens.
 Node.js 22.12+ and a trusted existing npm installation are prerequisites.
 
-The current source candidate includes seventeen runtime/pin/lock files, including
+Use the installed `agent-continue-device` CLI for this private bootstrap tarball.
+Do not run its bundled `install.ps1` or `install.cmd` as a standalone installer:
+the npm payload manifest is not the Windows release checksum list. For Windows
+setup use the matching verified setup ZIP with its own `SHA256SUMS.txt`.
+
+The current source candidate includes runtime, pin and lock files, including
 `device-owner.mjs`, `device-operations.mjs`, `device-native-host.mjs`,
 `device-server.mjs` and `device-ssh.mjs`. A package
 closure test checks their relative imports and an actual local npm tarball test
