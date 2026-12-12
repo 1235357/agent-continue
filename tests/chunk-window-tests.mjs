@@ -31,9 +31,9 @@ for (const text of ['a'.repeat(2048), 'a\n\nb\nc\u{1F680}'.repeat(300), '\n'.rep
     }
   }
 }
-const simulate = new Script('(delays, counters) => { const metrics = { counters }; let chunkSize = 1000;'+
+const simulate = new Script('(delays, counters, lengthFor = size => size) => { const metrics = { counters }; let chunkSize = 1000;'+
   block('let prevSlowRate = 0;', 'const readChunkDraft') +
-  'return delays.map(chunkElapsed => { const chunk = {length: chunkSize};' +
+  'return delays.map(chunkElapsed => { const chunk = {length: lengthFor(chunkSize)};' +
   block('const isolatedStall =', 'if (offset < logicalValue.length)') +
   'return chunkSize; }); }').runInNewContext();
 const delays = [600, 600, 600, 90, 90, 90, 90, 600, 90, 90, 90, 90];
@@ -61,6 +61,26 @@ function writes(recover) {
 }
 assert.equal(writes(false), 68);
 assert.equal(writes(true), 38);
+
+const paragraphs = ('x'.repeat(98) + '\n\n').repeat(100);
+function paragraphWrites(label) {
+  let offset = 0;
+  const windows = simulate([600, 600, 600, ...Array(100).fill(90)], {slowChunks: 0}, size => {
+    if (offset === paragraphs.length) return 0;
+    const end = next(paragraphs, offset, size);
+    const length = end - offset;
+    offset = end;
+    label.push(length);
+    return length;
+  });
+  assert.equal(windows[7], 128); // 500 units, still short of 4 * 128
+  assert.equal(windows[8], 250);
+  assert.equal(offset, paragraphs.length);
+}
+const chunks = [];
+paragraphWrites(chunks);
+assert.equal(chunks.length, 48);
+assert.equal(simulate([2100, 90, 90, 90, 90, 210, 90], {slowChunks: 0}, () => 200).at(-1), 250);
 
 // A suspended renderer may never deliver frames before the fallback timer.
 const frames = new Map(), timers = new Map();

@@ -2555,7 +2555,7 @@ export async function pageAction(args) {
       let differences = [];
       let prevSlowRate = 0;
       let fixedOverheadDetected = false;
-      let fastChunks = 0;
+      let fastUnits = 0;
       let recoveryProbeUsed = false;
       const readChunkDraft = () => {
         const draft = plainDraft(editor, true);
@@ -2648,13 +2648,15 @@ export async function pageAction(args) {
         const moderateBackoff = chunkSize === 128 && metrics.counters.slowChunks === 0;
         if (!recoveryProbeUsed && !fixedOverheadDetected && (isolatedStall || moderateBackoff) &&
             !metrics.counters.rejectedChunks && !metrics.counters.chunkRestarts &&
-            !metrics.counters.chunkDifferences && chunk.length === chunkSize && chunkElapsed < 200) {
-          if (++fastChunks === 4) {
+            !metrics.counters.chunkDifferences && chunkElapsed < 200) {
+          // Paragraph boundaries shorten writes. Require four full windows of confirmed text.
+          fastUnits += chunk.length;
+          if (fastUnits >= 4 * chunkSize) {
             recoveryProbeUsed = true;
             chunkSize = moderateBackoff ? 250 : 500;
           }
         } else {
-          fastChunks = 0;
+          fastUnits = 0;
         }
         if (chunkElapsed >= 2000) {
           metrics.counters.slowChunks++;
