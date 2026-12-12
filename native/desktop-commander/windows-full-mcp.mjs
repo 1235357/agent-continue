@@ -2412,7 +2412,15 @@ export function createWindowsFullMcpRuntime(options = {}) {
     return handleJsonRpcMessage(parsed);
   }
 
-  return { TOOLS, callTool, handleJsonRpcMessage, handleParsedPayload, cleanupAllChildren };
+  function hasRunningChildren() {
+    if (activeEphemeralPids.size) return true;
+    for (const session of sessions.values()) {
+      if (session.running !== false) return true;
+    }
+    return false;
+  }
+
+  return { TOOLS, callTool, handleJsonRpcMessage, handleParsedPayload, cleanupAllChildren, hasRunningChildren };
 }
 
 export function encodeStdioFrame(responseObj, framing = 'ndjson') {

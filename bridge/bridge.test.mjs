@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -304,6 +306,47 @@ test('Windows installer daemon reuse never attributes pre-existing readiness to 
     {scenario:'appeared', launches:0, origin:'refused'},
     {scenario:'pidRecycled', launches:0, origin:'refused'},
   ]);
+});
+
+test('upgrade stop refuses partial sockets, unknown and busy runtimes without cleanup', async () => {
+  const dir = makeTempDir();
+  const bridge = createStreamableHttpBridge({dataDir:dir, port:0});
+  let socket;
+  try {
+    const {port} = await bridge.start();
+    const idle = bridge.mcpRuntime.hasRunningChildren;
+    bridge.mcpRuntime.cleanupAllChildren = () => assert.fail('destructive cleanup');
+    for (const probe of [undefined, () => undefined, () => true]) {
+      bridge.mcpRuntime.hasRunningChildren = probe;
+      assert.equal(await bridge.stopForUpgradeIfIdle(), false);
+      assert.equal(bridge.server.listening, true);
+    }
+    bridge.mcpRuntime.hasRunningChildren = idle;
+    const connected = once(bridge.server, 'connection');
+    socket = net.connect(port, '127.0.0.1');
+    const [peer] = await connected;
+    socket.write('GET / HTTP/1.1\r\n');
+    assert.equal(await bridge.stopForUpgradeIfIdle(), false);
+    const closed = once(peer, 'close');
+    socket.destroy();
+    peer.destroy();
+    await closed;
+    // Simulate a handler outliving its socket, then failing while reading the body.
+    const req = Object.assign(new EventEmitter(), {
+      method:'POST', url:'/api/one-click', socket:{ remoteAddress:'127.0.0.1' },
+      headers:{ host:'127.0.0.1:' + port, 'x-bridge-local-token':bridge.localControlToken },
+    });
+    const pending = bridge.server.listeners('request')[0](req, {writeHead() {}, end() {}});
+    assert.equal(await bridge.stopForUpgradeIfIdle(), false);
+    req.emit('error', new Error('disconnected'));
+    await pending;
+    assert.equal(await bridge.stopForUpgradeIfIdle(), true);
+    assert.equal(bridge.server.listening, false);
+  } finally {
+    socket?.destroy();
+    bridge.server.close();
+    fs.rmSync(dir, {recursive:true, force:true});
+  }
 });
 
 test('Bridge runtime identity is secret-free and uses the existing local authentication gate without a listener', async () => {

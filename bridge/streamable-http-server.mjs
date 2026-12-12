@@ -3234,7 +3234,10 @@ export function createStreamableHttpBridge(options = {}) {
 </html>`;
   }
 
+  let activeHandlers = 0;
+  let connectedSockets = 0;
   const server = http.createServer(async (req, res) => {
+    activeHandlers++;
     try {
       const url = new URL(req.url || '/', `http://127.0.0.1:${boundPort}`);
       const pathname = url.pathname;
@@ -3771,7 +3774,14 @@ export function createStreamableHttpBridge(options = {}) {
         eventLog.record({ level: 'error', category: 'daemon', code: 'http.internal_error', message: cleanErr });
       } catch { /* ignore */ }
       if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' });
+    } finally {
+      activeHandlers--;
     }
+  });
+  // A disconnected client can leave work running; a partial request has no handler yet.
+  server.on('connection', socket => {
+    connectedSockets++;
+    socket.once('close', () => { connectedSockets--; });
   });
 
   return {
@@ -3825,6 +3835,13 @@ export function createStreamableHttpBridge(options = {}) {
         attempt += 1;
       }
       throw new Error('bridge_port_exhausted');
+    },
+    async stopForUpgradeIfIdle() {
+      // No await between the last activity check and closing admission.
+      if (!server.listening || connectedSockets || activeHandlers || sessions.size ||
+          mcpRuntime.hasRunningChildren?.() !== false) return false;
+      await new Promise((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+      return true;
     },
     async stop() {
       mcpRuntime.cleanupAllChildren();
