@@ -1597,7 +1597,7 @@ function renderOfficialTunnelDiagnostics(state = controller.getState()) {
   text('officialInitGate', tools?.available
     ? (tools.profileInitNotification === true ? t('已开启（409 已免疫）') : tools.profileInitNotification === false ? t('未开启（Legacy 409 风险）') : t('未验证'))
     : t('未验证'));
-  text('officialMcpTools', tools?.available
+  text('officialMcpTools', discoveredToolCount(tools) !== null
     ? (tools.toolNames?.length ? t`${tools.toolCount} 个工具：${tools.toolNames.join(', ')}` : t`${tools.toolCount} 个工具`)
     : t('未验证'));
   text('officialFeedback', t(officialTunnelDiagnosticFeedback));
@@ -2664,10 +2664,16 @@ async function checkOfficialTunnelStatus({ automatic = false, retryTransportOnce
   return run;
 }
 
+function discoveredToolCount(state) {
+  return state?.available === true && state.serverDiscoverOk === true &&
+    Number.isSafeInteger(state.toolCount) && state.toolCount >= 0 ? state.toolCount : null;
+}
+
 async function inspectOfficialMcpTools({ fromTurnkey = false } = {}) {
   const state = controller.getState();
   if (!runtimeDiagnosticEligible(state) || officialMcpToolsBusy || (!fromTurnkey && (officialControlBusy || turnkeyBusy))) return;
   const revision = ++officialMcpToolsSequence;
+  officialMcpToolsDiagnostic = null;
   officialMcpToolsBusy = true;
   officialTunnelDiagnosticFeedback = '正在只读检查 409 初始化开关与 MCP 工具列表。';
   render();
@@ -2688,6 +2694,7 @@ async function inspectOfficialMcpTools({ fromTurnkey = false } = {}) {
     if (result.kind === 'observed') {
       officialMcpToolsDiagnostic = result;
       officialTunnelDiagnosticFeedback = '409 开关与 MCP 工具只读检查已完成；不代表对话授权或远端调用成功。';
+      return result.state;
     } else {
       officialTunnelDiagnosticFeedback = '无法检查 409 开关与 MCP 工具；请确认本机桥接与官方隧道正在运行。';
     }
@@ -3144,7 +3151,7 @@ async function runTurnkeyFullSetup() {
           fromOnboarding: true,
         });
       }
-      await inspectOfficialMcpTools({ fromTurnkey: true });
+      const discovery = await inspectOfficialMcpTools({ fromTurnkey: true });
       if (!stillCurrent()) return;
       try { await runOfficialDoctor(); } catch { /* non-fatal */ }
       if (!stillCurrent()) return;
@@ -3153,14 +3160,12 @@ async function runTurnkeyFullSetup() {
       const doctorChecks = officialDoctorDiagnostic?.doctor?.checks;
       const docPass = Array.isArray(doctorChecks) ? doctorChecks.filter(c => c.status === 'PASS').length : 0;
       const docFail = Array.isArray(doctorChecks) ? doctorChecks.filter(c => c.status === 'FAIL').length : 0;
-      const discovery = officialMcpToolsDiagnostic?.state;
-      const toolCount = discovery?.available && discovery.serverDiscoverOk === true &&
-        Number.isSafeInteger(discovery.toolCount) && discovery.toolCount >= 0 ? discovery.toolCount : null;
+      const toolCount = discoveredToolCount(discovery);
       turnkeySummaryItems = [
         isReady ? (isZh ? '✓ 配置时本机隧道就绪' : '✓ Local tunnel ready at setup')
           : (isZh ? '• 本机隧道待复查' : '• Local tunnel needs review'),
         toolCount === null ? (isZh ? '• MCP 工具数量未验证' : '• MCP tool count unverified')
-          : (isZh ? `MCP：发现 ${toolCount} 个工具` : `MCP: ${toolCount} tools discovered`),
+          : (isZh ? `MCP：配置时发现 ${toolCount} 个工具` : `MCP: ${toolCount} tools discovered at setup`),
         isZh ? '✓ 开机登录自动恢复与浏览器自愈：已启用' : '✓ Sign-in auto-recovery & browser auto-repair: enabled',
         Array.isArray(doctorChecks) && doctorChecks.length
           ? `${docFail ? '•' : '✓'} Doctor: ${docPass} PASS / ${docFail} FAIL`
