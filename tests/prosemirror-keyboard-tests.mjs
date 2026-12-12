@@ -5435,7 +5435,9 @@ try {
     const trace = (await worker.evaluate(async () => (await chrome.storage.local.get('deliveryDiagnostics')).deliveryDiagnostics))?.at(-1);
     assert.equal(counts.lengths.reduce((total, length) => total + length, 0), largePrompt.length);
     assert.equal(counts.lengths[0], 1000);
-    assert.ok(counts.lengths.slice(1).every(length => length <= 250));
+    assert.deepEqual(counts.lengths.slice(1, 5), [250, 250, 250, 250]);
+    assert.ok(counts.lengths.includes(500), 'Fast confirmed writes should recover after an isolated stall');
+    assert.ok(counts.lengths.slice(5).every(length => length <= 500));
     assert.equal(trace.counters.slowChunks, 1);
     assert.equal(trace.counters.textChunks, counts.lengths.length);
     assert.equal(result.job.sentCount, 1, result.job.statusText);
