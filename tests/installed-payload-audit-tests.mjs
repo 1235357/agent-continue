@@ -49,6 +49,11 @@ test('browser status distinguishes installed drift from an invalid installation 
     const file = path.join(f.installDir, 'app', f.current[0][0]);
     assert.deepEqual(inspect(), { ...invalid, payloadStatus: 'upgrade-required', changed: false });
     assert.deepEqual(fs.readFileSync(file), f.current[0][1]);
+    fs.writeFileSync(file, 'not the installed bytes');
+    assert.deepEqual(inspect(), { ...invalid, payloadStatus: 'installed-baseline-unverified', changed: false });
+    assert.equal(fs.readFileSync(file, 'utf8'), 'not the installed bytes');
+    fs.unlinkSync(file);
+    assert.deepEqual(inspect(), { ...invalid, payloadStatus: 'installed-baseline-unverified', changed: false });
   });
 
 function install(f, files, { extra = [] } = {}) {

@@ -82,9 +82,10 @@ export async function main(args) {
       // Only distinguish verified payload drift. Never infer binding or startup readiness.
       try {
         const { runPayloadAudit } = await import('./payload-audit.mjs');
-        const audit = runPayloadAudit(args.slice(1));
+        const audit = runPayloadAudit(args.slice(1), { includeBaseline: true });
         if (audit.ok && audit.status === 'upgrade-required') {
-          return { ok: false, error: error.message, payloadStatus: audit.status, changed: false };
+          const payloadStatus = audit.installedFilesMatchManifest ? audit.status : 'installed-baseline-unverified';
+          return { ok: false, error: error.message, payloadStatus, changed: false };
         }
       } catch { /* Preserve the original error for unverified installations. */ }
       throw error;
