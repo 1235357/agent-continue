@@ -16,6 +16,7 @@ import {
   reportedBridgeVersion,
   reportedDesktopScope,
   isBridgeStatusReady,
+  readOpenAiTunnelReadiness,
   resolveConnectLocale,
   buildBearerMcpSnippet,
   buildClaudeCliMcpCommand,
@@ -123,6 +124,31 @@ test('startup chip requires explicit readback, not valid profile or legacy setup
   assert.equal(hasVerifiedStartupRegistration({ ...status, ok: false }), false);
 });
 
+test('profile review banner distinguishes a held connection from an offline tunnel', () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const start = source.indexOf('const reviewProfile =');
+  const end = source.indexOf('// Step 1', start);
+  assert.ok(start >= 0 && end > start);
+  function render(overrides) {
+    const elements = {};
+    runInNewContext(source.slice(start, end), {
+      $: id => elements[id] ??= {}, t: key => key, connected: true, isPaused: false,
+      activeStep2Channel: 'openai', openaiReadiness: null, unreachable: false,
+      recoveryLadder: { mode: 'l3-tunnel-down', port: 39140 }, busy: false, openaiConfigured: true,
+      lastStatus: { tunnelMode: 'openai', tunnelHealth: { profileHold: 'profile_changed' } },
+      ...overrides
+    });
+    return elements;
+  }
+  const held = render({});
+  assert.equal(held.offlineNotice.hidden, false);
+  assert.equal(held.offlineTitle.textContent, 'profileReviewTitle');
+  for (const key of ['repairCopyCmdBtn', 'ladderRePairBtn', 'ladderHealTunnelBtn']) assert.equal(held[key].hidden, true);
+  assert.equal(render({ isPaused: true }).offlineNotice.hidden, true);
+  assert.equal(render({ activeStep2Channel: 'public' }).offlineNotice.hidden, true);
+  assert.equal(render({ lastStatus: {}, openaiReadiness: false }).ladderHealTunnelBtn.hidden, false);
+});
+
 test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static guards', () => {
   for (let i = 0; i < 20; i++) {
     const code = generatePairCode();
@@ -139,6 +165,10 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   assert.equal(resolveConnectLocale('en', 'zh-CN'), 'en');
   assert.equal(isBridgeStatusReady({ ok: true, oneClick: { ok: true, tunnelReady: true } }), true);
   assert.equal(isBridgeStatusReady({ ok: true, oneClick: { ok: true } }), false);
+  const changed = { ok: true, tunnelMode: 'openai', officialProfile: { valid: true },
+    tunnelHealth: { ready: true, profileHold: 'profile_changed' }, layers: { L3_transport: { anyChannelReady: true } } };
+  assert.equal(isBridgeStatusReady(changed), false);
+  assert.equal(readOpenAiTunnelReadiness(changed), null);
   assert.equal(isBridgeStatusReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: true } }), false);
   assert.equal(isBridgeStatusReady({ ok: true, capabilities: { paused: true }, layers: { L3_transport: { anyChannelReady: true } } }), false);
   assert.equal(isBridgeStatusReady({ ok: true, tunnelHealth: { ready: false, healthy: true } }), false);

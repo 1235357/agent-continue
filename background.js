@@ -921,7 +921,7 @@ function bridgePaused(payload) {
 }
 function officialHold(payload) {
   return payload?.tunnelMode === 'openai' &&
-    (payload.tunnelHealth?.paused === true || payload.tunnelHealth?.ambiguous === true);
+    (payload.tunnelHealth?.paused === true || payload.tunnelHealth?.ambiguous === true || Boolean(payload.tunnelHealth?.profileHold));
 }
 function isBridgePayloadReady(payload) {
   if (!payload || payload.ok !== true || bridgePaused(payload)) return false;

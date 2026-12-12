@@ -71,7 +71,7 @@ function publicDiscoveryIdentity(pe) {
 
 function officialHold(status) {
   return status?.tunnelMode === 'openai' &&
-    (status.tunnelHealth?.paused === true || status.tunnelHealth?.ambiguous === true);
+    (status.tunnelHealth?.paused === true || status.tunnelHealth?.ambiguous === true || Boolean(status.tunnelHealth?.profileHold));
 }
 
 export function isBridgeStatusReady(status) {
@@ -200,6 +200,8 @@ const I18N = {
     offlineL4Title: 'L4 配对凭据已过期 — 仅需重新配对浏览器（无需重装）',
     offlineL4Desc: port => `本机连接器仍在 127.0.0.1:${port} 运行中（/readyz 正常），但浏览器配对令牌已失效。点击下方按钮获取 3 分钟配对码即可直接恢复。`,
     offlineL3Title: 'L3 官方隧道离线',
+    profileReviewTitle: '官方隧道配置已变化',
+    profileReviewDesc: '请在本机 Bridge 中核对目标账户和隧道配置。确认前不会自动重连。',
     offlineL3Desc: port => `已配对本机连接器 127.0.0.1:${port}，但官方隧道未就绪。可重新检查并修复配置，无需重装连接器。`,
     offlineStatusUnverifiedTitle: '连接器可达，但状态未确认',
     offlineStatusUnverifiedDesc: '还没有取得已配对连接器的状态。现有配对已保留，可重新检查。',
@@ -498,6 +500,8 @@ const I18N = {
     offlineL4Title: 'L4 Pairing Expired — Re-pair browser only (no reinstall)',
     offlineL4Desc: port => `Local bridge is still running on 127.0.0.1:${port} (/readyz 200), but this browser pairing token expired. Pair with a 3-minute code below instead of reinstalling.`,
     offlineL3Title: 'L3 Tunnel Down',
+    profileReviewTitle: 'Official tunnel configuration changed',
+    profileReviewDesc: 'Review the target account and tunnel configuration in the local Bridge. Automatic reconnect is on hold.',
     offlineL3Desc: port => `The bridge at 127.0.0.1:${port} is paired, but the official tunnel is not ready. Check and repair setup without reinstalling.`,
     offlineStatusUnverifiedTitle: 'Bridge Status Unverified',
     offlineStatusUnverifiedDesc: 'The bridge is reachable, but its authenticated status is unavailable. Pairing was kept. Check again.',
@@ -1376,14 +1380,16 @@ function initConnectPage() {
     }
 
     // Targeted Post-Reboot Recovery Ladder banner
+    const reviewProfile = connected && !isPaused && activeStep2Channel === 'openai'
+      && lastStatus?.tunnelMode === 'openai' && lastStatus.tunnelHealth?.profileHold === 'profile_changed';
     const showOpenAiRecovery = connected && !isPaused && activeStep2Channel === 'openai'
       && openaiReadiness === false && (openaiConfigured || recoveryLadder.mode === 'l3-tunnel-down');
-    const ladderMode = showOpenAiRecovery ? 'l3-tunnel-down'
+    const ladderMode = reviewProfile ? 'profile-review' : showOpenAiRecovery ? 'l3-tunnel-down'
       : (recoveryLadder.mode === 'l3-tunnel-down' && !connected ? 'status-unverified' : recoveryLadder.mode);
     const showOfflineBanner = Boolean(
       (unreachable && Boolean(extToken))
       || (ladderMode && ladderMode !== 'healthy' && !connected)
-      || showOpenAiRecovery
+      || showOpenAiRecovery || reviewProfile
     );
     $('offlineNotice').hidden = !showOfflineBanner;
     $('repairCopyCmdBtn').hidden = ladderMode !== 'offline';
@@ -1404,9 +1410,9 @@ function initConnectPage() {
           $('ladderHealTunnelBtn').hidden = !showOpenAiRecovery;
           $('ladderHealTunnelBtn').disabled = !showOpenAiRecovery || busy;
         }
-      } else if (ladderMode === 'status-unverified') {
-        $('offlineTitle').textContent = t('offlineStatusUnverifiedTitle');
-        $('offlineDesc').textContent = t('offlineStatusUnverifiedDesc');
+      } else if (ladderMode === 'status-unverified' || reviewProfile) {
+        $('offlineTitle').textContent = t(reviewProfile ? 'profileReviewTitle' : 'offlineStatusUnverifiedTitle');
+        $('offlineDesc').textContent = t(reviewProfile ? 'profileReviewDesc' : 'offlineStatusUnverifiedDesc');
         if ($('offlineLadderSteps')) $('offlineLadderSteps').hidden = true;
         if ($('ladderRePairBtn')) $('ladderRePairBtn').hidden = true;
         if ($('ladderHealTunnelBtn')) $('ladderHealTunnelBtn').hidden = true;

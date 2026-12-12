@@ -589,7 +589,7 @@ function bridgeChannelState(data) {
   const profileId = data.officialProfile?.tunnelId;
   const runtimeId = data.oneClick?.tunnelId;
   const conflictingIds = profileId && runtimeId && profileId !== runtimeId;
-  const held = data.tunnelHealth?.paused === true || data.tunnelHealth?.ambiguous === true;
+  const held = data.tunnelHealth?.paused === true || data.tunnelHealth?.ambiguous === true || Boolean(data.tunnelHealth?.profileHold);
   const official = !held && !conflictingIds && data.tunnelMode === 'openai' && (transport?.openaiTunnel?.ready ??
     (data.officialProfile?.valid === true && legacyReady)) === true;
   const tunnelOk = official || publicOk || (data.tunnelMode !== 'openai' &&
