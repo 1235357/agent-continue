@@ -36,6 +36,19 @@ test('loopback readiness does not imply observed MCP activity', async t => {
     });
     assert.equal(result.ready, true);
     assert.equal(result.mcpState, expected);
+    assert.equal(result.mcpObservation, null);
+  }
+  for (const partial of [true, false]) {
+    const result = await probeTunnelLoopbackHealth(file, async url =>
+      url.endsWith('/readyz') ? new Response('ready') : Response.json({
+        component: 'mcp', state: 'discovered', details: {
+          initialize: {ok: false}, server_discover: {ok: true},
+          tools_list: {ok: true, complete: true, partial, retained_count: 1, tool_names: ['private']},
+        },
+      }));
+    assert.deepEqual(result.mcpObservation, {
+      initializeOk: false, serverDiscoverOk: true, toolsListComplete: !partial, retainedToolCount: 1,
+    });
   }
 });
 import { createStreamableHttpBridge } from './streamable-http-server.mjs';
@@ -2322,7 +2335,9 @@ test('startTunnelSupervisor reconciles hung/duplicate same-profile processes on 
   const events = [];
   let ready = false;
 
+  let observationPaused = false;
   const sup = await startTunnelSupervisor({
+    isPaused: () => observationPaused,
     mode: 'openai',
     port: 39199,
     dataDir,
@@ -2338,7 +2353,7 @@ test('startTunnelSupervisor reconciles hung/duplicate same-profile processes on 
       return true;
     },
     fetch: async () => (ready
-      ? { ok: true, status: 200, json: async () => ({ status: 'ok', mcp: 'connected' }), text: async () => 'ok' }
+      ? { ok: true, status: 200, json: async () => ({ status: 'ok', details: { initialize: { ok: true } } }), text: async () => 'ok' }
       : { ok: false, status: 503, text: async () => 'down' }),
     spawn: (cmd, args) => {
       const child = new EventEmitter();
@@ -2365,6 +2380,9 @@ test('startTunnelSupervisor reconciles hung/duplicate same-profile processes on 
     activeProcs = [{ pid: 4201, alias: 'work-box' }, { pid: 22740, alias: 'private-research' }];
     const r = await sup.restart();
     assert.equal(r.healthy, true, 'restart() clears hung PID 4201 and brings tunnel back healthy');
+    assert.equal(sup.getHealth().mcpObservation.initializeOk, true);
+    observationPaused = true;
+    assert.equal(sup.getHealth().mcpObservation, null);
     assert.ok(killed.includes(4201), 'restart() terminates stale hung PID');
     assert.ok(activeProcs.some(e => e.pid === 22740 && e.alias === 'private-research'), 'unrelated profile PID still untouched');
   } finally {

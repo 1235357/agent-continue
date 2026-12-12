@@ -489,6 +489,7 @@ export async function startTunnelSupervisor(options = {}) {
               slot.ready = h.ready;
               slot.reachable = h.reachable;
               slot.mcpState = h.mcpState;
+              slot.mcpObservation = h.mcpObservation ?? null;
               slot.healthy = h.ready;
               slot.managed = Boolean(slot.child);
               slot.backoffMs = initialBackoffMs;
@@ -515,6 +516,7 @@ export async function startTunnelSupervisor(options = {}) {
         slot.ready = h.ready;
         slot.reachable = h.reachable;
         slot.mcpState = h.mcpState;
+        slot.mcpObservation = h.mcpObservation ?? null;
         slot.checkedAt = Date.now();
         let effectiveProcs = runningProcs;
         const procAnalysis = updateSlotProcessTelemetry(slot, effectiveProcs);
@@ -640,6 +642,7 @@ export async function startTunnelSupervisor(options = {}) {
         ready: Boolean(p?.ready),
         reachable: Boolean(p?.reachable),
         mcpState: p?.mcpState || 'not_observed',
+        mcpObservation: p?.ready && !p.paused && !checkPaused() ? p.mcpObservation ?? null : null,
         healthy: Boolean(p?.healthy),
         paused: checkPaused() || Boolean(p?.paused),
         managed: Boolean(p?.managed),
@@ -663,6 +666,7 @@ export async function startTunnelSupervisor(options = {}) {
         ready: Boolean(s.ready),
         reachable: Boolean(s.reachable),
         mcpState: s.mcpState || 'not_observed',
+        mcpObservation: s.ready && !s.paused && !checkPaused() ? s.mcpObservation ?? null : null,
         healthy: Boolean(s.healthy),
         managed: Boolean(s.managed),
         restarts: s.restarts || 0,
@@ -746,6 +750,7 @@ export async function startTunnelSupervisor(options = {}) {
             slot.ready = true;
             slot.reachable = true;
             slot.mcpState = preHealth.mcpState;
+            slot.mcpObservation = preHealth.mcpObservation ?? null;
             slot.healthy = true;
             slot.checkedAt = Date.now();
             return { healthy: true, killedPids: cleanReady.reconcile.killedPids };
@@ -760,6 +765,7 @@ export async function startTunnelSupervisor(options = {}) {
                 slot.ready = true;
                 slot.reachable = true;
                 slot.mcpState = h.mcpState;
+                slot.mcpObservation = h.mcpObservation ?? null;
                 slot.healthy = true;
                 slot.checkedAt = Date.now();
                 return { healthy: true };
