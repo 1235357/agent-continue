@@ -2566,6 +2566,9 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
       job.promptDelivery = null;
       job.consecutiveTakeoverReplies = 0;
       if (job.mode !== 'repeat') job.queueIndex += 1;
+      // Count the confirmed delivery even when this round immediately pauses.
+      await recordActivityEvent(result.status, result.status === 'manual-sent' ? t('已确认手动提交本轮提示词；停止重复填写，按原间隔继续。') : t('已在目标会话确认新消息。'),
+        buildRoundDiag(result.diagnosticCode || 'adapter-result', job, result.status === 'manual-sent' ? { trigger: 'manual-send' } : {}));
       if (job.maxSends > 0 && job.sentCount + (job.manualSentCount || 0) >= job.maxSends) {
         const paused = await pauseLocked(job, t`已确认发送 ${job.sentCount + (job.manualSentCount || 0)} 次，达到你设置的上限。`, 'limit-reached',
           buildRoundDiag('limit-reached', job));
@@ -2583,8 +2586,6 @@ async function finishRoundLocked(snapshot, result, delivery = null) {
       job.nextAt = now + (job.awaitingReply ? RETRY_MS : job.intervalMinutes * 60_000);
       job.statusText = result.status === 'manual-sent' ? t('已确认手动提交本轮提示词；停止重复填写，按原间隔继续。')
         : job.awaitingReply ? t('已确认发送，等待 Agent 回复完成后开始下一间隔。') : t`已确认发送 ${job.sentCount} 次；约 ${job.intervalMinutes} 分钟后继续。`;
-      await recordActivityEvent(result.status, result.status === 'manual-sent' ? t('已确认手动提交本轮提示词；停止重复填写，按原间隔继续。') : t('已在目标会话确认新消息。'),
-        buildRoundDiag(result.diagnosticCode || 'adapter-result', job, result.status === 'manual-sent' ? { trigger: 'manual-send' } : {}));
     } else if (result.status === 'reply-complete') {
       job.awaitingReply = false;
       job.nextAt = now + job.intervalMinutes * 60_000;

@@ -4342,12 +4342,25 @@ await scenario('Clear Logs fences an in-flight delivery snapshot so it cannot re
   assert.equal(Object.hasOwn(h.state.local, 'deliveryDiagnostics'), false);
   assert.equal((await h.message({ type: 'PAUSE' })).job.enabled, false);
 });
+await scenario('Final queue receipt survives the automatic completion pause', async () => {
+  const h = await harness();
+  await h.start({ mode: 'queue-once', queue: [{ text: 'SYNTHETIC_ONLY' }] });
+  h.pageResult = async () => ({ status: 'sent' });
+  const { job } = await h.message({ type: 'SEND_NOW' });
+  assert.equal(job.enabled, false);
+  assert.equal(h.sends().length, 1);
+  const events = h.state.local.logs.filter(e => e.event === 'sent');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].diagnostic.sentCount, 1);
+});
 await scenario('Matching manual delivery consumes one queue item and limit without claiming an extension send', async () => {
   const h = await harness(); await h.start({ mode: 'queue-once', queue: [{ text: 'SYNTHETIC_CONTINUE' }, { text: 'SYNTHETIC_NEXT' }], maxSends: 1 });
   h.pageResult = async () => ({ status: 'manual-sent' });
   const { job } = await h.message({ type: 'SEND_NOW' });
   assert.equal(job.sentCount, 0); assert.equal(job.manualSentCount, 1);
   assert.equal(job.queueIndex, 1); assert.equal(job.enabled, false);
+  assert.equal(h.state.local.logs.filter(e => e.event === 'manual-sent').length, 1);
+  assert.equal(h.state.local.logs.filter(e => e.event === 'sent').length, 0);
   assert.equal(h.sends().length, 1);
 });
 async function manualSubmissionWithUnknownResult() {
