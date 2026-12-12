@@ -50,7 +50,7 @@ const catalog = {
   'MCP 服务命令（留空复用现有主命令）': 'MCP server command (leave blank to reuse existing command)',
   'MCP 服务命令（留空默认内置完整 Windows 控制 MCP）': 'MCP server command (leave blank for built-in Windows MCP)',
   '快速打通：完整 Windows 控制与开机/浏览器自愈': 'Express setup: full Windows control & auto-recovery',
-  '步骤 1：勾选同意并运行下方配置（完成桥接授权、内置完整 MCP 升级与自愈） → 步骤 2：在上方 ChatGPT 插件页绑定隧道或点击刷新 → 步骤 3：复制下方维护提示词交给 Dot 自检与操控。':
+  '先完成本机配置。首次绑定：ChatGPT 插件 → 添加 → 添加自定义 MCP 服务器 → 隧道，选择已核对的隧道。已绑定时刷新原插件，不要重复添加。ChatGPT 和 Dot 分别验证。':
     'Step 1: Check consent and run express setup below (bridge access, built-in full MCP upgrade, and auto-recovery) → Step 2: Bind your tunnel or click Refresh in ChatGPT Plugins above → Step 3: Copy the maintenance prompt below for Dot.',
   '同时将当前隧道升级为内置完整当前用户 Windows 控制 MCP（含无限制 PowerShell、全盘文件读写编辑、长时交互进程与任意 OpenSSH 跳板，自动备份原配置）':
     'Also upgrade the active tunnel to the built-in current-user Windows control MCP (PowerShell, filesystem, background processes, and OpenSSH jump-host; backs up previous profile)',
