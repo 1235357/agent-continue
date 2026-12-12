@@ -913,11 +913,20 @@ function isPublicEndpointActive(pe) {
     : '';
   return Boolean(primaryUrl || backupUrl) && (state === 'running' || state === 'failover_active' || pe.backup?.activeFailover === true);
 }
+function bridgePaused(payload) {
+  return payload?.security?.paused === true || payload?.capabilities?.paused === true ||
+    payload?.layers?.L6_revocation?.paused === true;
+}
+function officialHold(payload) {
+  return payload?.tunnelMode === 'openai' &&
+    (payload.tunnelHealth?.paused === true || payload.tunnelHealth?.ambiguous === true);
+}
 function isBridgePayloadReady(payload) {
-  if (!payload || payload.ok !== true || payload.security?.paused === true) return false;
+  if (!payload || payload.ok !== true || bridgePaused(payload)) return false;
   if (isPublicEndpointActive(payload.publicEndpoint)) return true;
+  if (officialHold(payload)) return false;
   if (payload.tunnelHealth && typeof payload.tunnelHealth === 'object') {
-    return Boolean(payload.tunnelHealth.ready || payload.tunnelHealth.healthy)
+    return (payload.tunnelHealth.ready ?? payload.tunnelHealth.healthy) === true
       && (payload.tunnelMode !== 'openai' || Boolean(payload.officialProfile?.valid));
   }
   if (payload.oneClick) return Boolean(payload.oneClick.ok === true || payload.oneClick.tunnelReady === true);
@@ -980,7 +989,7 @@ async function probeLocalBridgeState() {
     const payload = await res.json().catch(() => null);
     return {
       ready: isBridgePayloadReady(payload),
-      paused: payload?.security?.paused === true,
+      paused: bridgePaused(payload) || officialHold(payload),
       granted,
       wasPairedOrConfigured,
       payload,
@@ -1035,7 +1044,8 @@ async function ensureConnectPageIfDisconnected(reason) {
 }
 function classifyBridgeHealth(payload) {
   if (!payload || payload.ok !== true) return 'unreachable';
-  if (payload.security?.paused === true) return 'paused';
+  if (bridgePaused(payload)) return 'paused';
+  if (officialHold(payload) && !isPublicEndpointActive(payload.publicEndpoint)) return 'paused';
   return isBridgePayloadReady(payload) ? 'ok' : 'degraded';
 }
 async function runBridgeSelfHealCheck() {

@@ -227,6 +227,11 @@ test('diagnostic export respects explicit not-ready, pauses and unknown version'
   delete data.tunnelHealth.ready;
   assert.match(summary(data), /Ready: true/);
   assert.match(summary({ ...data, security: { paused: true } }), /Ready: false/);
+  for (const flag of ['paused','ambiguous']) {
+    assert.match(summary({ tunnelMode:'openai', officialProfile:{valid:true},
+      tunnelHealth:{ready:true, healthy:true, [flag]:true},
+      layers:{L3_transport:{openaiTunnel:{ready:true}}} }), /Ready: false/);
+  }
 });
 
 test('popup distinguishes local OpenAI tunnel readiness from a verified ChatGPT call', async () => {

@@ -1929,6 +1929,25 @@ await scenario('Bridge v5.0.0 self-heal codes, incident exclusion, badge priorit
   assert.strictEqual(isBridgePayloadReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: true }, tunnelHealth: { ready: true } }), true);
   assert.equal(classifyBridgeHealth({ ok: true, security: { paused: true } }), 'paused');
   assert.equal(classifyBridgeHealth(null), 'unreachable');
+  assert.equal(isBridgePayloadReady({ok:true, tunnelHealth:{ready:false, healthy:true}}), false);
+  const writes = [], requests = [];
+  evalCtx.chrome.storage.local.get = async () => ({acExtToken:'synthetic'});
+  evalCtx.chrome.storage.local.set = async row => writes.push(row);
+  evalCtx.getSupportedBridgePorts = () => [39140];
+  evalCtx.fetch = async url => { requests.push(url); };
+  const runCheck = runInNewContext(`${bridgeHelperSrc}
+    hasBridgeOriginAccess = async () => true;
+    fetchExtStatusWithRetry = async () => ({ok:true,status:200,json:async () => syntheticStatus});
+    runBridgeSelfHealCheck`, evalCtx);
+  for (const flag of ['paused', 'ambiguous']) {
+    evalCtx.syntheticStatus = {ok:true, tunnelMode:'openai', officialProfile:{valid:true},
+      tunnelHealth:{ready:true, healthy:true, [flag]:true}};
+    assert.equal(isBridgePayloadReady(evalCtx.syntheticStatus), false);
+    await runCheck();
+    assert.equal(writes.at(-1).acBridgeHealth.state, 'paused');
+  }
+  assert.deepEqual(requests, []);
+  badgeCalls.length = 0;
 
   // Active scheduler job badge always wins over degraded bridge alert
   evalCtx.mockJob = { id: 'job-active', enabled: true };

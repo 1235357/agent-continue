@@ -69,9 +69,15 @@ function publicDiscoveryIdentity(pe) {
   return pe.backup?.state === 'running' ? pe.backup.url || null : null;
 }
 
+function officialHold(status) {
+  return status?.tunnelMode === 'openai' &&
+    (status.tunnelHealth?.paused === true || status.tunnelHealth?.ambiguous === true);
+}
+
 export function isBridgeStatusReady(status) {
   if (!status || status.ok !== true || isBridgePaused(status)) return false;
   if (isPublicEndpointActive(status.publicEndpoint)) return true;
+  if (officialHold(status)) return false;
   if (status.layers?.L3_transport?.anyChannelReady === true) return true;
   if (status.tunnelHealth && typeof status.tunnelHealth === 'object') {
     return (status.tunnelHealth.ready ?? status.tunnelHealth.healthy) === true
@@ -89,6 +95,7 @@ export function resolveTunnelId(status) {
 
 export function readOpenAiTunnelReadiness(status) {
   if (status?.tunnelMode !== 'openai') return null;
+  if (officialHold(status) || isBridgePaused(status)) return null;
   if (resolveTunnelId(status) === null) return null;
   const observed = status?.layers?.L3_transport?.openaiTunnel?.ready;
   if (typeof observed === 'boolean') return observed;
