@@ -225,6 +225,8 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
     let ownedStarts = 0, controllerReady = false, pauseCycleVerified = false;
     let operationRecovered = false;
     let withheldWrite = -1;
+    const resetAck = mode === 'guided-installer-paired' && process.env.TUNNEL_CLIENT_TEST_RESET_ACK === '1';
+    let resetCount = 0, resultRetries = 0, originalResult;
     const cores = [];
     const sockets = new Set();
     const guidedAudit = path.join(scratch, 'guided-processes.jsonl');
@@ -278,6 +280,15 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
             forwardedNotifications++;
             res.setHeader('Content-Type', 'application/json'); res.end('{"status":"ok"}'); return;
           }
+          // A retransmitted response is not a new tool invocation.
+          if (resetCount && response.request_id === requestIdAt(withheldWrite)) {
+            assert.equal(req.headers['x-tunnel-shard-token'], 'fake-shard');
+            assert.deepEqual(response.resp_json, originalResult);
+            resultRetries++;
+            res.setHeader('Content-Type', 'application/json');
+            res.end('{"status":"ok"}');
+            return;
+          }
           assert.ok(expected);
           assert.equal(req.headers['x-tunnel-shard-token'], 'fake-shard');
           assert.equal(response.request_id, requestIdAt(index));
@@ -301,6 +312,13 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
           } else assert.equal(response.resp_type, 'notify_ack');
           // Transport accepted the result, but the caller never received it.
           replies.push(index === withheldWrite ? null : response);
+          if (resetAck && index === withheldWrite) {
+            assert.notEqual(response.resp_json.result.isError, true);
+            originalResult = response.resp_json;
+            req.socket.resetAndDestroy();
+            resetCount++;
+            return;
+          }
           const outputRead = outputReads.get(index);
           if (outputRead) {
             const reading = outputReadTimings.find(item => item.index === index);
@@ -777,6 +795,13 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
         const until = Date.now() + 15000;
         while (replies.length < requests.length && !errors.length && Date.now() < until) await delay(25);
         assert.equal(replies[withheldWrite], null);
+        if (resetAck) {
+          assert.equal(resetCount, 1);
+          const retryDeadline = Date.now() + 5000;
+          while (!resultRetries && !errors.length && Date.now() < retryDeadline) await delay(25);
+          assert.equal(errors.length, 0);
+          assert.ok(resultRetries > 0, 'expected the same JSON-RPC result after TCP reset');
+        }
         expectedFile += append.params.arguments.content;
       }
       const paused = await control('disconnect-and-pause');
@@ -1022,6 +1047,7 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
       guidedPairing, guidedPairingSkipped: guidedInstall && !guidedPairing, actualPackagedChromiumControl: browserRoundtrip,
       guidedCmd, setupFromPreviewKit: fromPreview, writeReplayRejected: replayedWrite, operationRecovered,
       missingDeliveryRecovered: withheldWrite >= 0 && operationRecovered,
+      resetCount, resultRetries,
       portableNodeProvisioned: provisionNode, harmlessShellRoundtrip: provisionNode || exactShell,
       exactShellReceiptVerified: exactShell,
       pathDriftRestartVerified: provisionNode,
