@@ -1812,14 +1812,20 @@ export async function probeTunnelLoopbackHealth(healthUrlOrCandidates, fetchImpl
     if (!/^http:\/\/127\.0\.0\.1:\d+$/i.test(baseUrl)) continue;
     sawUnreachableUrl = true;
     try {
-      const readyRes = await fetchImpl(`${baseUrl}/readyz`, { signal: AbortSignal.timeout(3000) });
+      const readyRes = await fetchImpl(`${baseUrl}/readyz`, { signal: AbortSignal.timeout(3000), redirect: 'error' });
       let mcpState = 'not_observed';
       try {
-        const mcpRes = await fetchImpl(`${baseUrl}/health/mcp`, { signal: AbortSignal.timeout(3000) });
+        const mcpRes = await fetchImpl(`${baseUrl}/health/mcp`, { signal: AbortSignal.timeout(3000), redirect: 'error' });
         const mcpJson = await mcpRes.json().catch(() => null);
-        if (mcpJson && typeof mcpJson.status === 'string') mcpState = mcpJson.status;
-        else if (mcpJson && typeof mcpJson.state === 'string') mcpState = mcpJson.state;
-        else if (mcpRes.ok) mcpState = 'ready';
+        // Tunnel 0.0.22 can report HTTP 200 with status=unknown, state=not_observed.
+        if (mcpRes.ok && mcpJson && (mcpJson.component === undefined || mcpJson.component === 'mcp')) {
+          const detail = mcpJson.state ?? mcpJson.status;
+          if (mcpJson.limited === true) mcpState = 'limited';
+          else if (typeof detail === 'string' && /^[a-z][a-z0-9_-]{0,47}$/.test(detail)) {
+            mcpState = detail === 'ready' && ['unknown', 'error', 'failed', 'degraded'].includes(mcpJson.status)
+              ? mcpJson.status : detail;
+          }
+        }
       } catch { /* optional endpoint */ }
       return {
         reachable: true,

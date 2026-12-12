@@ -13,6 +13,31 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
+
+test('loopback readiness does not imply observed MCP activity', async t => {
+  const { probeTunnelLoopbackHealth } = await import('./one-click-engine.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-health-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'health.url');
+  fs.writeFileSync(file, 'http://127.0.0.1:12345');
+  for (const [body, code, expected] of [
+    [{ component: 'mcp', status: 'unknown', state: 'not_observed' }, 200, 'not_observed'],
+    [{}, 200, 'not_observed'], [null, 200, 'not_observed'],
+    [{ state: 'ready' }, 503, 'not_observed'],
+    [{ component: 'other', state: 'ready' }, 200, 'not_observed'],
+    [{ status: 'unknown', state: 'ready' }, 200, 'unknown'],
+    [{ state: 'ready', limited: true }, 200, 'limited'],
+    [{ status: 'ready' }, 200, 'ready'],
+  ]) {
+    const result = await probeTunnelLoopbackHealth(file, async (url, options) => {
+      assert.equal(options.redirect, 'error');
+      return url.endsWith('/readyz') ? new Response('ready') :
+        new Response(body ? JSON.stringify(body) : 'invalid', { status: code });
+    });
+    assert.equal(result.ready, true);
+    assert.equal(result.mcpState, expected);
+  }
+});
 import { createStreamableHttpBridge } from './streamable-http-server.mjs';
 import { createSecurityGuard } from './mcp-security.mjs';
 import { parseQuickTunnelUrl, parseTailscaleDnsName, startTunnelSupervisor } from './tunnel-supervisor.mjs';
