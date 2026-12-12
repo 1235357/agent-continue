@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { detectAvailableTransports } from './tunnel-supervisor.mjs';
 import { readReleasePointer, resolveActiveRelease, isRegularNonSymlinkFile as isSafeRegularFile } from './release-manager.mjs';
-import { sanitizeAuditString } from './mcp-security.mjs';
+import { createSecurityGuard, sanitizeAuditString } from './mcp-security.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -1990,6 +1990,12 @@ export async function checkSetupControlPlane(health, fetchImpl = globalThis.fetc
 
 export function verifyMcpToolsHandshake(options = {}) {
   const dataDir = options.dataDir;
+  // Listing tools can succeed while execution is paused. Re-read after the child exits.
+  const held = () => dataDir && createSecurityGuard({
+    policyFilePath: path.join(dataDir, 'bridge-policy.json'),
+  }).isPaused();
+  const unavailable = { ok:false, tools:0, detail:'Bridge paused or local policy unreadable.' };
+  if (held()) return unavailable;
   const mcpScript = options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir);
   const runSpawnSync = options.spawnSync ?? spawnSync;
   if (!fs.existsSync(mcpScript)) {
@@ -2014,6 +2020,7 @@ export function verifyMcpToolsHandshake(options = {}) {
       } : {}),
     },
   });
+  if (held()) return unavailable;
   const lines = String(r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   let toolCount = 0;
   let names = [];

@@ -1482,6 +1482,19 @@ test('workspace doctor checks the exact managed tools without expecting desktop 
     assert.equal(check(() => ({status:0,stdout})).ok, false);
   }
   assert.equal(check(() => ({status:1,stdout:pair})).ok, false);
+  const policy = path.join(dataDir, 'bridge-policy.json');
+  const interrupted = check(() => {
+    fs.writeFileSync(policy, JSON.stringify({paused:true}));
+    return {status:0, stdout:pair};
+  });
+  assert.equal(interrupted.ok, false);
+  assert.match(interrupted.detail, /paused/);
+  const unexpected = () => assert.fail('must not spawn while held');
+  assert.equal(check(unexpected).ok, false);
+  fs.writeFileSync(policy, '{');
+  assert.equal(check(unexpected).ok, false);
+  fs.writeFileSync(policy, JSON.stringify({paused:false}));
+  assert.equal(check().ok, true);
 });
 
 test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integrated doctor, and exposes /api/one-click safely', async () => {
