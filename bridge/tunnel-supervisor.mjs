@@ -439,16 +439,18 @@ export async function startTunnelSupervisor(options = {}) {
         ...(auditLogPath ? { AC_BRIDGE_AUDIT_LOG: auditLogPath } : {}),
       };
       const proc = runSpawn(activeExe, ['run', '--profile-dir', profileDir, '--profile', slot.alias, '--log.file', ''], {
-        stdio: ['ignore', 'pipe', 'pipe'],
+        // No consumer for raw client logs: an unread pipe can block the poller.
+        stdio: 'ignore',
         windowsHide: true,
         env: spawnEnv,
       });
       slot.child = proc;
       slot.managed = true;
-      slot.healthy = true;
-      slot.ready = true;
+      slot.healthy = slot.ready = slot.reachable = false;
+      slot.mcpState = 'not_observed';
+      slot.mcpObservation = null;
       if (slot.isPrimary) {
-        emitPrimaryState(`OpenAI Official Secure MCP Tunnel active (profile: ${slot.alias}, OS watchdog supervised).`, { healthy: true });
+        emitPrimaryState(`OpenAI tunnel starting (profile: ${slot.alias}); awaiting health check.`, { healthy: false });
       }
       onEvent({
         level: 'info',
@@ -457,11 +459,13 @@ export async function startTunnelSupervisor(options = {}) {
         message: `Supervised OpenAI tunnel started for profile '${slot.alias}'.`,
       });
       proc.once('exit', code => {
-        if (slot.child === proc) slot.child = null;
+        if (slot.child !== proc) return;
+        slot.child = null;
+        slot.healthy = slot.ready = slot.reachable = slot.managed = false;
+        slot.lastAnnouncedHealthy = null;
+        slot.mcpState = 'not_observed';
+        slot.mcpObservation = null;
         if (stopped || checkPaused() || slot.paused) {
-          slot.healthy = false;
-          slot.ready = false;
-          slot.managed = false;
           return;
         }
         slot.restarts += 1;

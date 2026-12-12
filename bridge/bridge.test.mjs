@@ -1492,6 +1492,8 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
       healthIntervalMs: 0,
       spawn(_exe, _args, opts) {
         spawns += 1;
+        assert.equal(opts.stdio, 'ignore', 'never leave tunnel log pipes unread');
+        assert.equal(opts.windowsHide, true);
         spawnEnvs.push(opts?.env || {});
         const c = new EventEmitter();
         c.stdout = new EventEmitter();
@@ -1502,6 +1504,8 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
       },
     });
     assert.equal(spawns, 1);
+    assert.equal(oaSup.getHealth().ready, false, 'spawn is not readiness');
+    assert.equal(oaSup.getHealth().managed, true);
     assert.equal(spawnEnvs[0].AC_BRIDGE_POLICY_FILE, path.join(dataDir, 'bridge-policy.json'));
     assert.equal(spawnEnvs[0].AC_BRIDGE_AUDIT_LOG, path.join(dataDir, 'audit.jsonl'));
 
@@ -1519,8 +1523,11 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
       assert.equal(unprotectAdminKeyAtRest({ dataDir }), 'sk-admin-dpapi-roundtrip-test');
     }
     spawned[0].emit('exit', 1);
+    assert.equal(oaSup.getHealth().managed, false);
+    assert.equal(oaSup.getHealth().healthy, false);
     await new Promise(r => setTimeout(r, 80));
     assert.equal(spawns, 2, 'Watchdog must automatically respawn OpenAI tunnel-client after crash');
+    assert.equal(oaSup.getHealth().ready, false, 'replacement must pass its own probe');
     await oaSup.stop();
 
     // 4. POST /api/one-click enforces localhost + local CSRF token
