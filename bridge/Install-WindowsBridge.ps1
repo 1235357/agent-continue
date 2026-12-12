@@ -784,6 +784,7 @@ function Publish-BridgeImmutableRelease {
     [string]$Version = '5.9.2',
     [string]$ReleaseId = '',
     [string]$BundleSha256 = '',
+    [scriptblock]$ObserveDaemon = $null,
     [scriptblock]$PreflightCheck = $null
   )
   $fence = Enter-BridgeInstallFence -TargetInstallDir $TargetInstallDir
@@ -924,6 +925,14 @@ function Publish-BridgeImmutableRelease {
     $currentPath = Join-Path $TargetInstallDir 'current-release.json'
     $previousPath = Join-Path $TargetInstallDir 'previous-release.json'
     $previousUpdated = [bool]($priorPointer -and ([string]$priorPointer.releaseId -cne $effectiveReleaseId))
+    # A second staged upgrade must not displace the still-running fallback.
+    if ($previousUpdated -and $priorPreviousPointer -and $ObserveDaemon) {
+      $live = & $ObserveDaemon
+      if ($live.State -ne 'Absent' -and
+          ($live.State -ne 'Authenticated' -or $live.ReleaseId -cne $priorPointer.releaseId)) {
+        $previousUpdated = $false
+      }
+    }
     if ($previousUpdated) {
       if ($priorPrevRead.Exists -and -not $priorPrevRead.Valid) {
         throw 'BRIDGE_POINTER_CORRUPT: Existing previous-release.json is invalid; refusing to overwrite.'
@@ -1015,7 +1024,7 @@ function Publish-BridgeImmutableRelease {
       Reused            = $reused
       ReleaseId         = $effectiveReleaseId
       ReleaseDir        = $verified.ReleaseDir
-      PreviousReleaseId = if ($priorPointer) { [string]$priorPointer.releaseId } else { $null }
+      PreviousReleaseId = if ($previousUpdated) { [string]$priorPointer.releaseId } elseif ($priorPreviousPointer) { [string]$priorPreviousPointer.releaseId } else { $null }
       Pointer           = $nextPointer
     }
   } finally {
@@ -1105,7 +1114,9 @@ if (-not (Test-Path -LiteralPath $mcpSrc)) {
   throw "Required Windows MCP runtime missing: $mcpSrc"
 }
 
-$publishedRelease = Publish-BridgeImmutableRelease -TargetInstallDir $InstallDir -SourceBridgeDir $scriptRoot -SourceMcpPath $mcpSrc -BridgeFiles $bridgeFiles -Version '5.9.2'
+$publishedRelease = Publish-BridgeImmutableRelease -TargetInstallDir $InstallDir -SourceBridgeDir $scriptRoot -SourceMcpPath $mcpSrc -BridgeFiles $bridgeFiles -Version '5.9.2' -ObserveDaemon {
+  Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
+}
 Write-BridgeInstallLog "Published immutable release $($publishedRelease.ReleaseId) (reused=$($publishedRelease.Reused), prev=$($publishedRelease.PreviousReleaseId)) and updated current-release.json atomically."
 
 function Publish-BridgeCompatibilityTree {
