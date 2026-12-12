@@ -413,6 +413,19 @@ test('v7 export retains the latest 20 valid snapshots with coverage and default 
   assert.deepEqual(deliveries, before);
 });
 
+test('snapshot rotation preserves manual and automatic receipt semantics', () => {
+  const deliveries = [
+    ['sent', 'receipt-confirmed'], ['manual-sent', 'manual-receipt-confirmed'],
+    ['sent', 'manual-receipt-confirmed'], ['manual-sent', 'receipt-confirmed'],
+  ].map(([state, reason], n) => updateDeliveryTrace(createDeliveryTrace(n + 1, now - 1),
+    {state, stage:'receipt', reason}, now));
+  const {coverage} = exportActivity({deliveries, deliveryEvictions:evictionCounts(null, deliveries)});
+  assert.equal(coverage.deliveryWindow.retainedConfirmedSnapshots, 1);
+  assert.equal(coverage.retainedSnapshots.confirmedReceipts, 2);
+  assert.equal(coverage.retainedSnapshots['manual-sent'], 2);
+  assert.deepEqual(coverage.retainedSnapshots, coverage.evictedSnapshots);
+});
+
 test('zero export omissions cannot imply complete history after trace rotation', () => {
   const deliveries = Array.from({ length: 20 }, (_, n) => updateDeliveryTrace(
     createDeliveryTrace(n + 1, now - 1), {state:'sent', stage:'receipt', reason:'receipt-confirmed'}, now));

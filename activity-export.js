@@ -261,13 +261,15 @@ export function buildActivityExport(options = {}) {
     atRetentionLimit: retained.length === DELIVERY_LIMIT,
     summarySentEvents: sentEvents ?? null,
     retainedSentSnapshots: sentSnapshots.length,
-    retainedConfirmedSnapshots: sentSnapshots.filter(entry => entry.stage === 'receipt' &&
-      ['receipt-confirmed', 'manual-receipt-confirmed'].includes(entry.reason)).length,
+    retainedConfirmedSnapshots: evictionCounts(null, sentSnapshots).confirmedReceipts,
     historyCoverage: sentEvents > sentSnapshots.length ? 'insufficient-snapshots' : 'unverified',
   };
   const nativeBridge = summarizeNativeBridge(output);
   const evicted = own(input, 'deliveryEvictions');
-  if (record(evicted)) coverage.evictedSnapshots = evictionCounts(evicted);
+  if (record(evicted)) {
+    coverage.evictedSnapshots = evictionCounts(evicted);
+    coverage.retainedSnapshots = evictionCounts(null, retained);
+  }
   return {
     format: 'agent-continue-activity', version: 7,
     extensionVersion: versionMatch?.[0] === extensionVersion ? extensionVersion : 'unknown',
