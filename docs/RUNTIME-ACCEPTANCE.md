@@ -4630,6 +4630,13 @@ an instruction to reinstall the Windows device.
    chat on each surface and the named private test app. Approve only the
    intended `read_file` call. Do not paste the expected marker, tool grants,
    runtime key, or unrelated files into the chat.
+   For a restricted workspace, put `--workspace "<absolute canonical directory>"`
+   before each command (`prepare`, `compare`, `audit`, `history`). Use the same
+   existing non-root directory throughout. For example:
+   `node scripts/hosted-read-acceptance.mjs --workspace "C:\Work\Probe" prepare`.
+   This selects the fixture location only; it does not grant access or change
+   Bridge settings. Keep the full probe file path within the 120-character
+   audit limit; a truncated summary cannot verify the call.
 4. Check the actual tool record (the named app, `read_file` and that surface's
    exact file path) and compare its returned text using
    `node scripts/hosted-read-acceptance.mjs compare <runDir> <chatgpt|dot>`

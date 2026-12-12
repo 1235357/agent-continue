@@ -31,11 +31,12 @@ function digest(marker) {
   return createHash('sha256').update(marker, 'ascii').digest('hex');
 }
 
-function tempRoot() {
-  const tmp = os.tmpdir();
+function tempRoot(workspace) {
+  const tmp = workspace === undefined ? os.tmpdir() : workspace;
   requireValid(path.isAbsolute(tmp));
   if (process.platform === 'win32') requireValid(/^[A-Za-z]:[\\/]/.test(tmp));
   const root = fs.realpathSync.native(tmp);
+  if (workspace !== undefined) requireValid(root === path.resolve(workspace));
   requireValid(root !== path.parse(root).root && fs.statSync(root).isDirectory());
   requireValid(!/[\u0000-\u001f\u007f\u2028\u2029]/u.test(root));
   requireValid(process.platform !== 'win32' || /^[A-Za-z]:\\/.test(root));
@@ -87,9 +88,9 @@ function readRegular(file, maxBytes) {
   }
 }
 
-export function prepareHostedRead({ comparison = false } = {}) {
+export function prepareHostedRead({ comparison = false, workspace } = {}) {
   const names = comparison ? probeNames : surfaces;
-  const root = tempRoot();
+  const root = tempRoot(workspace);
   const runDir = fs.mkdtempSync(path.join(root, prefix));
   directoryStat(runDir, root);
   const probes = {};
@@ -131,9 +132,9 @@ async function readStdin() {
   return checked('INVALID_STDIN', () => decoder.decode(Buffer.concat(chunks, length)));
 }
 
-function probe(runDir, surface) {
+function probe(runDir, surface, workspace) {
   requireValid(probeNames.includes(surface));
-  const root = checked('INVALID_RUN_DIR', tempRoot);
+  const root = checked('INVALID_RUN_DIR', () => tempRoot(workspace));
   const checkDir = () => checked('INVALID_RUN_DIR', () => directoryStat(runDir, root));
   const before = checkDir();
 
@@ -157,12 +158,12 @@ function probe(runDir, surface) {
   return { file, expected, assertCurrent };
 }
 
-async function compare(runDir, surface) {
-  const { expected, assertCurrent } = probe(runDir, surface);
+async function compare(runDir, surface, workspace) {
+  const { expected, assertCurrent } = probe(runDir, surface, workspace);
   const text = await readStdin();
   assertCurrent();
   // Client input can arrive long after the initial local read.
-  if (probe(runDir, surface).expected !== expected) throw new CanaryError('PROBE_CHANGED');
+  if (probe(runDir, surface, workspace).expected !== expected) throw new CanaryError('PROBE_CHANGED');
   assertCurrent();
   const candidate = oneMarker(text, surface);
   return { ok: true, match: Boolean(candidate && digest(candidate) === expected), surface, toolInvocationVerified: false };
@@ -170,10 +171,10 @@ async function compare(runDir, surface) {
 
 // The installed stdio audit has no tool output or authenticated client identity.
 // Correlate a disposable audit and independent result without feeding the history gate.
-export function correlateAudit(runDir, surface, returnedText, openedAt, closedAt) {
+export function correlateAudit(runDir, surface, returnedText, openedAt, closedAt, workspace) {
   requireValid(Number.isSafeInteger(openedAt) && Number.isSafeInteger(closedAt) &&
     openedAt > 0 && openedAt < closedAt && closedAt <= Date.now() && closedAt - openedAt <= 120_000);
-  const { file, expected, assertCurrent } = probe(runDir, surface);
+  const { file, expected, assertCurrent } = probe(runDir, surface, workspace);
   const log = decoder.decode(readRegular(path.join(runDir, 'audit.jsonl'), stdinLimit));
   const calls = [];
   for (const line of log.split('\n')) {
@@ -202,8 +203,8 @@ function touchesProbe(name, file) {
   return normalized === file || (process.platform === 'win32' && normalized.toLowerCase() === file.toLowerCase());
 }
 
-export function verifyHostedReadHistory(runDir, surface, logFile, { openedAt, closedAt }) {
-  const { file, expected, assertCurrent } = probe(runDir, surface);
+export function verifyHostedReadHistory(runDir, surface, logFile, { openedAt, closedAt, workspace }) {
+  const { file, expected, assertCurrent } = probe(runDir, surface, workspace);
   const result = { surface, exactCalls: 0, otherReadCalls: 0, matchingCalls: 0, markerMatched: false,
     providerErrors: 0,
     origins: { ui: 0, llm: 0, unattributed: 0 } };
@@ -562,21 +563,27 @@ export function prepareHostedShellProbe(state, { exact = false, expectedWindowsT
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) try {
   const args = process.argv.slice(2);
+  let workspace;
+  if (args[0] === '--workspace') {
+    workspace = args[1];
+    if (!workspace || !path.isAbsolute(workspace)) throw new CanaryError('INVALID_WORKSPACE');
+    args.splice(0, 2);
+  }
   let result;
   if (args.length === 1 && args[0] === 'prepare') {
-    result = checked('PREPARE_FAILED', prepareHostedRead);
+    result = checked('PREPARE_FAILED', () => prepareHostedRead({workspace}));
   } else if (args.length === 2 && args[0] === 'prepare' && args[1] === '--comparison') {
-    result = checked('PREPARE_FAILED', () => prepareHostedRead({comparison:true}));
+    result = checked('PREPARE_FAILED', () => prepareHostedRead({comparison:true, workspace}));
   } else if (args.length === 3 && args[0] === 'compare' && probeNames.includes(args[2])) {
-    result = await compare(args[1], args[2]);
+    result = await compare(args[1], args[2], workspace);
   } else if (args.length === 5 && args[0] === 'audit' && surfaces.includes(args[2]) &&
       args.slice(3).every(value => /^\d{1,16}$/.test(value))) {
     const returnedText = await readStdin();
-    result = checked('INVALID_AUDIT', () => correlateAudit(args[1], args[2], returnedText, Number(args[3]), Number(args[4])));
+    result = checked('INVALID_AUDIT', () => correlateAudit(args[1], args[2], returnedText, Number(args[3]), Number(args[4]), workspace));
   } else if (args.length === 6 && args[0] === 'history' && probeNames.includes(args[2]) &&
       args.slice(4).every(value => /^\d{1,16}$/.test(value))) {
     result = checked('INVALID_HISTORY', () => verifyHostedReadHistory(args[1], args[2], args[3],
-      { openedAt: Number(args[4]), closedAt: Number(args[5]) }));
+      { openedAt: Number(args[4]), closedAt: Number(args[5]), workspace }));
   } else {
     throw new CanaryError('INVALID_ARGUMENTS');
   }

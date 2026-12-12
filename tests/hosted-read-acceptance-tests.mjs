@@ -118,8 +118,29 @@ function fixture(t) {
     return JSON.parse(result.stdout);
   }
 
-  return {prepare, compare, challenges, history, invoke, assertRedacted, env};
+  return {prepare, compare, challenges, history, invoke, assertRedacted, env, scratch};
 }
+
+test('explicit workspace binds hosted read probes to one canonical directory', t => {
+  const {invoke, scratch} = fixture(t);
+  const workspace = path.join(scratch, 'Scoped work');
+  mkdirSync(workspace);
+  const flags = ['--workspace', workspace];
+  const prepared = invoke([...flags, 'prepare']);
+  assert.equal(prepared.status, 0);
+  const {runDir} = JSON.parse(prepared.stdout);
+  assert.equal(path.dirname(runDir), workspace);
+  for (const surface of surfaces) {
+    const marker = readFileSync(path.join(runDir, surface + '.txt'), 'utf8');
+    const args = ['compare', runDir, surface];
+    const result = invoke([...flags, ...args], marker);
+    assert.equal(result.status, 0);
+    assert.equal(JSON.parse(result.stdout).toolInvocationVerified, false);
+    assert.equal(invoke(['--workspace', scratch, ...args], marker).status, 2);
+    assert.equal(invoke(args, marker).status, 2);
+  }
+  assert.equal(invoke(['--workspace', '.', 'prepare']).status, 2);
+});
 
 test('compare rejects a local marker changed while awaiting the client', t => {
   const {prepare, env, assertRedacted} = fixture(t);
@@ -189,10 +210,15 @@ for (const surface of surfaces) {
   });
 }
 
-test('a real local runtime read can correlate without proving a hosted invocation', async t => {
+for (const scoped of [false, true]) test('a real local runtime read can correlate without proving a hosted invocation: ' +
+    (scoped ? 'workspace' : 'temporary'), async t => {
   const {createWindowsFullMcpRuntime} = await import('../native/desktop-commander/windows-full-mcp.mjs');
-  const {prepare, invoke, assertRedacted} = fixture(t);
-  const {dir, probes} = prepare();
+  const {prepare, invoke, assertRedacted, scratch, challenges} = fixture(t);
+  const flags = scoped ? ['--workspace', scratch] : [];
+  const prepared = scoped ? JSON.parse(invoke([...flags, 'prepare']).stdout) : prepare();
+  const dir = prepared.runDir ?? prepared.dir;
+  const {probes} = prepared;
+  if (scoped) challenges.add(readFileSync(probes.chatgpt.file, 'utf8').trim());
   const runtime = createWindowsFullMcpRuntime({
     env: {}, homedir: dir, enforceSecurity: true, fullAccess: false, workspaceRoots: [dir],
     policyFilePath: path.join(dir, 'test-policy.json'), auditLogPath: path.join(dir, 'audit.jsonl'),
@@ -203,9 +229,10 @@ test('a real local runtime read can correlate without proving a hosted invocatio
     params: {name: 'read_file', arguments: {path: probes.chatgpt.file}},
   });
   assert.equal(result.isError, false);
-  const receipt = invoke(['audit', dir, 'chatgpt', String(start), String(Date.now())], result.content[0].text);
+  const receipt = invoke([...flags, 'audit', dir, 'chatgpt', String(start), String(Date.now())], result.content[0].text);
   assertRedacted(receipt);
   const fullPathFits = probes.chatgpt.file.length <= 120;
+  t.diagnostic('Local audit correlated: ' + JSON.parse(receipt.stdout).correlated);
   assert.equal(receipt.status, fullPathFits ? 0 : 1);
   assert.deepEqual(JSON.parse(receipt.stdout), {
     surface: 'chatgpt', correlated: fullPathFits, toolInvocationVerified: false,
