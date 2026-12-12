@@ -2519,7 +2519,7 @@ export function createStdioFrameParser({ onFrame, onProtocolError }) {
     }
   }
 
-  return { push };
+  return { push, hasPartialFrame: () => buffer.length > 0 };
 }
 
 export function startStdioServer({ input = process.stdin, output = process.stdout, runtimeOptions = {}, exitOnClose = true } = {}) {
@@ -2533,31 +2533,43 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
   });
   let closed = false;
   const pendingDispatches = new Set();
+  let writes = 0;
+  let drainTimer;
+  let draining = false;
+
+  function finishDrain() {
+    if (draining && !pendingDispatches.size && !writes) shutdown(0);
+  }
 
   const writeReply = (reply, framing) => {
     if (!reply || closed) return;
-    output.write(encodeStdioFrame(reply, framing));
+    const frame = encodeStdioFrame(reply, framing);
+    writes++;
+    try {
+      output.write(frame, err => {
+        writes--;
+        if (err) shutdown(1);
+        else finishDrain();
+      });
+    } catch {
+      writes--;
+      shutdown(1);
+    }
   };
 
   const shutdown = (code = 0) => {
     if (closed) return;
     closed = true;
+    clearTimeout(drainTimer);
     runtime.cleanupAllChildren();
     if (exitOnClose) process.exit(code);
   };
 
-  let draining = false;
   const drainAndShutdown = () => {
     if (closed || draining) return;
-    if (pendingDispatches.size === 0) {
-      shutdown(0);
-      return;
-    }
     draining = true;
-    void Promise.race([
-      Promise.allSettled([...pendingDispatches]),
-      new Promise(resolve => setTimeout(resolve, 2000)),
-    ]).then(() => shutdown(0));
+    drainTimer = setTimeout(() => shutdown(1), 2000);
+    finishDrain();
   };
 
   const parser = createStdioFrameParser({
@@ -2572,7 +2584,7 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
       const p = runtime.handleParsedPayload(parsed)
         .then(reply => writeReply(reply, framing))
         .catch(() => writeReply({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal error' } }, framing))
-        .finally(() => { pendingDispatches.delete(p); });
+        .finally(() => { pendingDispatches.delete(p); finishDrain(); });
       pendingDispatches.add(p);
     },
     onProtocolError() {
@@ -2581,7 +2593,8 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
     },
   });
 
-  input.on('data', chunk => parser.push(chunk));
+  output.once('error', () => shutdown(1));
+  input.on('data', chunk => { if (!closed && !draining) parser.push(chunk); });
   input.once('end', drainAndShutdown);
   input.once('close', drainAndShutdown);
   if (exitOnClose) {
@@ -2589,7 +2602,14 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
     process.once('SIGTERM', () => shutdown(0));
   }
   input.resume?.();
-  return { runtime, shutdown };
+  function getActivity() {
+    const partial = parser.hasPartialFrame();
+    const children = runtime.hasRunningChildren();
+    const dispatches = pendingDispatches.size;
+    return { closed, draining, partial, dispatches, writes, children,
+      idle: !closed && !draining && !partial && !dispatches && !writes && children === false };
+  }
+  return { runtime, shutdown, getActivity };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
