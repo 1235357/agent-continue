@@ -198,6 +198,15 @@ function summarizeNativeBridge(entries) {
     ...(Object.keys(countsByPayloadStatus).length ? { countsByPayloadStatus } : {}) } : null;
 }
 
+export async function readExportHealth(session, stored) {
+  try {
+    return (await session.get('diagnosticsHealth')).diagnosticsHealth || stored;
+  } catch {
+    // A persisted snapshot cannot establish current health after a session read failure.
+    return { writeFailures: stored?.writeFailures, persistence: 'unknown' };
+  }
+}
+
 export function buildActivityExport(options = {}) {
   const input = record(options) ? options : null;
   const logs = own(input, 'logs');

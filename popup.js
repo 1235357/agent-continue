@@ -16,7 +16,7 @@ import { DEFAULT_CONFIG, normalizeUrl, readConfig, validateTarget } from './conf
 import { reportedBridgeVersion } from './bridge-origin.mjs';
 import { DEFAULT_BRIDGE_ORIGIN, discoverBridgeOrigin, getDeclaredBridgeHostPattern, getDeclaredBridgeHostPatterns, getSupportedBridgePorts } from './bridge-origin.mjs';
 import { importPromptFile, SUPPORTED_ACCEPT } from './file-import.js';
-import { buildActivityExport } from './activity-export.js';
+import { buildActivityExport, readExportHealth } from './activity-export.js';
 import { sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
 
 const $ = id => document.getElementById(id);
@@ -1641,7 +1641,7 @@ $('exportLogs').addEventListener('click', async () => {
   try {
     const extensionVersion = chrome.runtime.getManifest?.()?.version;
     const stored = await chrome.storage.local.get(['logs', 'deliveryDiagnostics', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']);
-    const health = (await chrome.storage.session.get('diagnosticsHealth')).diagnosticsHealth || stored.diagnosticsHealth;
+    const health = await readExportHealth(chrome.storage.session, stored.diagnosticsHealth);
     downloadJson('agent-continue-activity.json', buildActivityExport({ logs: stored.logs, deliveries: stored.deliveryDiagnostics,
       incidentLogs: stored.incidentLogs, incidentDeliveries: stored.incidentDeliveries, activityStats: stored.activityStats,
       diagnosticsHealth: health, extensionVersion }));

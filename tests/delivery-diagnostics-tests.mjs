@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sanitizeDeliveryDiagnostics, createDeliveryTrace, updateDeliveryTrace } from '../delivery-diagnostics.js';
-import { buildActivityExport } from '../activity-export.js';
+import { buildActivityExport, readExportHealth } from '../activity-export.js';
+
+test('session read failure preserves local diagnostics without claiming current health', async () => {
+  const stored = { writeFailures: 2, persistence: 'available' };
+  const live = { writeFailures: 4, persistence: 'degraded' };
+  assert.equal(await readExportHealth({ get: async () => ({ diagnosticsHealth: live }) }, stored), live);
+  assert.equal(await readExportHealth({ get: async () => ({}) }, stored), stored);
+  for (const session of [undefined, { get: async () => { throw new Error(secret); } }]) {
+    const report = exportActivity({ diagnosticsHealth: await readExportHealth(session, stored) });
+    assert.deepEqual(report.diagnosticsHealth, { writeFailures: 2, persistence: 'unknown' });
+    assert.ok(!JSON.stringify(report).includes(secret));
+  }
+});
 
 const now = Date.UTC(2026, 10, 10, 12);
 const secret = 'SYNTHETIC_PRIVATE https://example.invalid/private C:\\private\\prompt.txt';
