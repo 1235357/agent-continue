@@ -2280,7 +2280,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
       summary, summaryZh: '隧道配置处于保护状态，未继续启动。' };
   };
   const before = currentHold();
-  if (before && before !== 'profile_changed') return heldResult(before);
+  if (before && (options.bootVerifyOnly || options.backgroundRepair || before !== 'profile_changed')) return heldResult(before);
   if (before === 'profile_changed') {
     const inspected = inspectOfficialProfile({ profile, profileDir, env: options.env, platform: options.platform });
     if (!isStrictBridgeManagedProfile(inspected, options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir),
@@ -2425,18 +2425,6 @@ export async function runOneClickSetupAndHeal(options = {}) {
   // Step 4: Profile & 26-tool Windows + SSH + Computer Use MCP auto-config
   let profileRes;
   if (options.bootVerifyOnly && existingProfile.valid && existingProfile.hasFullMcp && existingProfile.initGateEnabled) {
-    if (!pausedNow && !readBridgePausedFailClosed(dataDir)) {
-      const verifyMcpScript = options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir);
-      syncNativeProfileShaIfUnpaused({
-        alias: profile,
-        profilePath: existingProfile.profilePath,
-        mcpScript: verifyMcpScript,
-        dataDir,
-        env: options.env ?? process.env,
-        platform: options.platform ?? process.platform,
-        runSpawnSync: options.spawnSync ?? spawnSync,
-      });
-    }
     profileRes = {
       ok: true,
       action: 'verified',

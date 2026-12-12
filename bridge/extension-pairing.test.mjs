@@ -177,7 +177,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(statusJson.capabilities.computerUseEnabled, true);
     assert.ok(statusJson.dotPrompt.includes('windows_powershell'));
 
-    // 6. /ext/one-click, /ext/repair (empty payload), /ext/pause, /ext/resume
+    // 6. /ext/repair ignores client input and always selects background policy.
     const ocRes = await fetch(`${base}/ext/one-click`, {
       method: 'POST',
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
@@ -197,10 +197,10 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     const repairRes = await fetch(`${base}/ext/repair`, {
       method: 'POST',
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey: 'should-be-ignored' }),
+      body: JSON.stringify({ apiKey: 'should-be-ignored', backgroundRepair:false }),
     });
     assert.equal(repairRes.status, 200);
-    assert.deepEqual(runnerCalls.at(-1), {});
+    assert.deepEqual(runnerCalls.at(-1), {backgroundRepair:true});
 
     // 409 in-flight lock
     let release;
@@ -405,7 +405,12 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
     assert.deepEqual(needTid.needs, ['tunnelId']);
 
     // 2. Admin key auto-creates tunnel & configures everything without tunnelId!
+    const stateDir = path.join(dataDir, 'synthetic-state');
+    fs.mkdirSync(path.join(stateDir, 'health'), {recursive:true});
+    fs.writeFileSync(path.join(stateDir, 'health', 'auto-test.url'), 'http://127.0.0.1:18888');
     const adminRes = await runOneClickSetupAndHeal({
+      stateDir,
+      inspectProcesses: () => ({ok:true, entries:[]}),
       dataDir,
       profileDir,
       profile: 'auto-test',
@@ -416,6 +421,7 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
       createPollIntervalMs: 1,
       spawnSync: mockSpawnSync,
       fetch: async url => {
+        if (url === 'http://127.0.0.1:18888/readyz') return new Response('{}', {status:200});
         if (String(url).endsWith('/v1/me')) {
           return new Response(JSON.stringify({ orgs: { data: [{ id: 'org-autocreated', role: 'owner' }] } }), { status: 200 });
         }
@@ -423,6 +429,7 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
       },
     });
     assert.equal(adminRes.ok, true, JSON.stringify(adminRes));
+    assert.equal(adminRes.tunnelReady, true);
     assert.equal(adminRes.tunnelId, 'tunnel_auto_987654');
     assert.equal(adminRes.steps.find(s => s.id === 'tunnel')?.status, 'fixed');
     assert.ok(!JSON.stringify(adminRes).includes('sk-admin-fake-secret'));

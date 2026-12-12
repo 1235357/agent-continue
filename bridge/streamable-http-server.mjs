@@ -1068,6 +1068,7 @@ export function createStreamableHttpBridge(options = {}) {
             port: boundPort,
             mode: tunnelMode,
             profile: opts.profile || openaiProfile,
+            backgroundRepair: opts.backgroundRepair === true,
             tunnelId: opts.tunnelId || '',
             apiKey: opts.apiKey || '',
             allowDownload: opts.allowDownload !== false,
@@ -3412,7 +3413,7 @@ export function createStreamableHttpBridge(options = {}) {
           return await executeOneClick(res, reqPayload, extCors);
         }
         if (req.method === 'POST' && pathname === '/ext/repair') {
-          return await executeOneClick(res, {}, extCors);
+          return await executeOneClick(res, { backgroundRepair: true }, extCors);
         }
         if (req.method === 'POST' && pathname === '/ext/pause') {
           security.setPaused(true);

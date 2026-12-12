@@ -2532,7 +2532,7 @@ test('startTunnelSupervisor reconciles hung/duplicate same-profile processes on 
   }
 });
 
-test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active release, syncs matching startup JSON, and heals during bootVerifyOnly unless paused', async () => {
+test('Phase 6 D1: managed upgrades sync matching records but boot and watchdog preserve unknown drift', async () => {
   const tmpRoot = makeTempDir('ac-d1-sha-sync-');
   try {
     const env = { LOCALAPPDATA: tmpRoot, USERPROFILE: tmpRoot, APPDATA: tmpRoot };
@@ -2714,7 +2714,7 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
     });
     assert.equal(JSON.parse(fs.readFileSync(startupPath, 'utf8')).profileSha256, otherSha, 'mismatched startup SHA must not be overwritten');
 
-    // 4. bootVerifyOnly path in runOneClickSetupAndHeal syncs stale SHA when unpaused, skips when paused
+    // 4. A recognized command does not authorize accepting an unrelated profile fingerprint.
     const fakeBin = path.join(dataDir, 'bin', process.platform === 'win32' ? 'tunnel-client.exe' : 'tunnel-client');
     fs.mkdirSync(path.dirname(fakeBin), { recursive: true });
     fs.writeFileSync(fakeBin, 'stub', 'utf8');
@@ -2754,7 +2754,7 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
       fs.writeFileSync(ftPath, JSON.stringify({ entries: { 'startup-sync': { alias: 'startup-sync', paused: false, profileSha256: zeroSha } } }), 'utf8');
       fs.writeFileSync(startupPath, JSON.stringify({ ...startupBase, profileSha256: zeroSha }), 'utf8');
 
-      const verifyRes = await runOneClickSetupAndHeal({
+      const bootOptions = {
         bootVerifyOnly: true,
         dataDir,
         profileDir,
@@ -2768,13 +2768,25 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
         allowProcessTerminate: false,
         inspectProcesses: () => ({ ok: true, entries: [{ pid: 99999, alias: 'startup-sync' }] }),
         spawnSync: mockBootSpawn,
-      });
+      };
+      for (const opts of [bootOptions, {...bootOptions, bootVerifyOnly:false, backgroundRepair:true}]) {
+        const blocked = await runOneClickSetupAndHeal(opts);
+        assert.equal(blocked.profileHold, 'profile_changed');
+        assert.equal(blocked.tunnelReady, false);
+        assert.equal(blocked.doctor, null);
+        assert.equal(JSON.parse(fs.readFileSync(rtPath)).profileSha256, zeroSha);
+        assert.equal(JSON.parse(fs.readFileSync(ftPath)).entries['startup-sync'].profileSha256, zeroSha);
+        assert.equal(JSON.parse(fs.readFileSync(startupPath)).profileSha256, zeroSha);
+      }
+      assert.equal(syncNativeProfileShaIfUnpaused({alias:'startup-sync', profilePath:upgradeProfilePath,
+        mcpScript:launcherMcp, dataDir, env:bootEnv, platform:'win32', runSpawnSync:mockBootSpawn}), true);
+      const verifyRes = await runOneClickSetupAndHeal(bootOptions);
       assert.equal(verifyRes.ok, verifyRes.tunnelReady, 'profile sync alone does not establish readiness');
       assert.equal(verifyRes.doctor.ok, true);
       const verifiedProfileSha = shaFile(upgradeProfilePath);
-      assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs official-runtime.json when unpaused');
-      assert.equal(JSON.parse(fs.readFileSync(ftPath, 'utf8')).entries['startup-sync'].profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs official-tunnels.json when unpaused');
-      assert.equal(JSON.parse(fs.readFileSync(startupPath, 'utf8')).profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs matching official-runtime-startup.json when unpaused');
+      assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).profileSha256, verifiedProfileSha);
+      assert.equal(JSON.parse(fs.readFileSync(ftPath, 'utf8')).entries['startup-sync'].profileSha256, verifiedProfileSha);
+      assert.equal(JSON.parse(fs.readFileSync(startupPath, 'utf8')).profileSha256, verifiedProfileSha);
 
       // A well-formed but unselected release must not get a green boot receipt.
       fs.writeFileSync(rtPath, JSON.stringify({ alias: 'rogue-rel', paused: false, profileSha256: zeroSha }));

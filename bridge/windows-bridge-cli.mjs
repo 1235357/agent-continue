@@ -599,6 +599,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
         port: boundPort,
         mode: effectiveMode,
         profile: targetProfile,
+        backgroundRepair: reqOpts.backgroundRepair === true,
         tunnelId: reqOpts.tunnelId || '',
         apiKey: reqOpts.apiKey || '',
         allowDownload: reqOpts.allowDownload !== false,
@@ -736,7 +737,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
         isPaused: () => bridge.security.isPaused(),
       }));
       if (verifyRes?.doctor) bootDoctor = verifyRes.doctor;
-      if (bridge.security.isPaused()) return;
+      if (bridge.security.isPaused() || verifyRes?.paused || verifyRes?.profileHold) return;
 
       if (verifyRes?.ok && loopback?.ready) {
         if (!lastOneClick) lastOneClick = verifyRes;
@@ -752,6 +753,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
 
       if (prof.valid && prof.hasApiKeyRef && !verifyRes?.needsInput) {
         const repairRes = await startupRegistration.observe(() => runOneClickSetupAndHeal({
+          backgroundRepair: true,
           dataDir: opts.dataDir,
           port: boundPort,
           mode: effectiveMode,
