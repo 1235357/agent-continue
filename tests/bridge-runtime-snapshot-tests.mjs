@@ -1,3 +1,4 @@
+import { configureOrUpgradeOfficialProfile } from '../bridge/one-click-engine.mjs';
 import { observeProfileAgreement } from '../bridge/one-click-engine.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,6 +8,25 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { observeProfileHold, discoverOfficialProfiles } from '../bridge/one-click-engine.mjs';
 import { bridgeRuntimeSnapshot, withLegacyPollCheck } from '../bridge/windows-bridge-cli.mjs';
+
+test('secondary bridge cannot stage files or rewrite the desktop profile', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-secondary-'));
+  const saved = process.env.APPDATA;
+  t.after(() => {
+    if (saved === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = saved;
+    fs.rmSync(root, {recursive:true, force:true});
+  });
+  process.env.APPDATA = root;
+  const options = {platform:'win32', dataDir:path.join(root,'secondary'), profile:'test',
+    tunnelId:'tunnel_synthetic', apiKey:'env:SYNTHETIC'};
+  assert.throws(() => configureOrUpgradeOfficialProfile(options), /isolated_bridge_requires_separate_profile_dir/);
+  assert.deepEqual(fs.readdirSync(root), []);
+  const isolated = configureOrUpgradeOfficialProfile({...options, profileDir:path.join(root,'profiles'),
+    stateDir:path.join(root,'state'), spawnSync:() => ({status:1})});
+  assert.equal(isolated.ok, true);
+  assert.equal(fs.existsSync(path.join(root,'tunnel-client')), false);
+});
 
 test('profile diagnostics agree with discovery without updating trust', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-hold-'));

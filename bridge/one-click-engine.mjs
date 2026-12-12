@@ -1595,6 +1595,15 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
   const runSpawnSync = options.spawnSync ?? spawnSync;
   const profileDir = options.profileDir ?? resolveProfileDir(env, platform);
   const stateDir = options.stateDir ?? resolveStateDir(env);
+  // A sandbox or secondary bridge must not take over the desktop's shared profile.
+  if (platform === 'win32' && process.env.APPDATA) {
+    const shared = resolveProfileDir(process.env, 'win32');
+    if (path.win32.relative(shared, profileDir) === '' &&
+        (!process.env.LOCALAPPDATA || !dataDir ||
+         path.win32.relative(path.join(process.env.LOCALAPPDATA, 'AgentContinueBridge'), dataDir) !== '')) {
+      throw new Error('isolated_bridge_requires_separate_profile_dir');
+    }
+  }
   const existing = inspectOfficialProfile({ profile: alias, profileDir, env, platform });
 
   const inputTunnelId = typeof options.tunnelId === 'string' ? options.tunnelId.trim() : '';
