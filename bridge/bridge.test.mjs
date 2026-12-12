@@ -2726,6 +2726,19 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     assert.ok(uiHtml.includes('id="toggleCuBtn"'));
     assert.ok(uiHtml.includes('l3.anyChannelReady'));
     assert.ok(uiHtml.includes('degradedPill'));
+    assert.ok(!uiHtml.includes('Online · 26 Tools'));
+    const {runInNewContext} = await import('node:vm');
+    const pill = runInNewContext('(' + uiHtml.slice(uiHtml.indexOf('function discoveryPill('),
+      uiHtml.indexOf('function renderStatus(')) + ')');
+    const health = {ready: true, mcpState: 'not_observed'};
+    assert.equal(pill(health, true)[1], '隧道就绪 · 等待客户端');
+    health.mcpState = 'initialized';
+    health.mcpObservation = {initializeOk: true};
+    assert.equal(pill(health, false)[1], 'Awaiting tool list');
+    Object.assign(health.mcpObservation, {toolsListComplete: true, retainedToolCount: 4});
+    assert.equal(pill(health, true)[1], '已发现 4 个工具');
+    assert.equal(pill({...health, paused: true}, false)[0], false);
+    assert.equal(pill({...health, mcpState: 'limited'}, false)[0], false);
     assert.ok(!uiHtml.includes('.innerHTML'));
 
     // Public endpoint running flips L3_transport.anyChannelReady -> true

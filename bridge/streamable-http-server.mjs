@@ -2219,7 +2219,7 @@ export function createStreamableHttpBridge(options = {}) {
         <button type="button" class="rail-nav" data-jump="publicCard"><span class="rail-idx">04</span><span data-i18n="navPublic">Multi-Assistant Relay</span></button>
       </nav>
       <div class="rail-foot">
-        <span id="statusPill" class="pill ok"><span class="dot"></span><span id="statusPillText" data-i18n="onlinePill">Online · 26 Tools</span></span>
+        <span id="statusPill" class="pill warn"><span class="dot"></span><span id="statusPillText" data-i18n="onlinePill">Checking connection</span></span>
         <div class="accent-row">
           <span class="accent-label" data-i18n="accentLabel">Accent</span>
           <div class="accent-swatches" role="group" aria-label="Accent Palette">
@@ -2526,7 +2526,7 @@ export function createStreamableHttpBridge(options = {}) {
         eventsEmpty: '当前筛选下暂无事件记录。',
         sysLogTitle: '安装与守护进程日志（install.log · daemon.log）',
         sysLogEmpty: '暂无 install.log 或 daemon.log 日志。',
-        onlinePill: '在线 · 26 工具', pausedPill: '已暂停 · 急停', needInputPill: '待填 OpenAI Key', degradedPill: '降级 · 隧道未就绪',
+        onlinePill: '正在检查连接', pausedPill: '已暂停 · 急停', needInputPill: '待填 OpenAI Key', degradedPill: '降级 · 隧道未就绪',
         selfTestBtn: '运行 Bridge 自检', selfTestBusy: '正在检查 Bridge…',
         selfTestPass: 'Bridge 自检通过，未测试外部客户端调用',
         cuEnableBtn: '桌面控制：开启 (26 工具)', cuDisableBtn: '桌面控制：关闭 (18 工具)',
@@ -2597,7 +2597,7 @@ export function createStreamableHttpBridge(options = {}) {
         eventsEmpty: 'No events matching the current filter.',
         sysLogTitle: 'Install & Daemon Log Tail (install.log · daemon.log)',
         sysLogEmpty: 'No install.log or daemon.log lines recorded yet.',
-        onlinePill: 'Online · 26 Tools', pausedPill: 'Paused · Kill Switch', needInputPill: 'Needs OpenAI Key', degradedPill: 'Degraded · Tunnel Down',
+        onlinePill: 'Checking connection', pausedPill: 'Paused · Kill Switch', needInputPill: 'Needs OpenAI Key', degradedPill: 'Degraded · Tunnel Down',
         selfTestBtn: 'Test Bridge', selfTestBusy: 'Testing Bridge…',
         selfTestPass: 'Bridge passed. Hosted client calls not tested',
         cuEnableBtn: 'Computer Use: On (26)', cuDisableBtn: 'Computer Use: Off (18)',
@@ -2719,6 +2719,24 @@ export function createStreamableHttpBridge(options = {}) {
       }
     }
 
+    function discoveryPill(health, zh) {
+      const obs = health?.mcpObservation;
+      if (!health?.ready || health.paused || ['failed','error','degraded','limited'].includes(health.mcpState)) {
+        return [false, zh ? '隧道或工具未就绪' : 'Tunnel or tools unavailable'];
+      }
+      if (!obs || ['unknown','not_observed'].includes(health.mcpState)) {
+        return [false, zh ? '隧道就绪 · 等待客户端' : 'Tunnel ready · Awaiting client'];
+      }
+      const count = obs.retainedToolCount;
+      if (obs.toolsListComplete && Number.isSafeInteger(count) && count > 0) {
+        return [true, zh ? '已发现 ' + count + ' 个工具' : 'Tools discovered: ' + count];
+      }
+      if (obs.initializeOk || obs.serverDiscoverOk) {
+        return [false, zh ? '等待工具列表' : 'Awaiting tool list'];
+      }
+      return [false, zh ? '等待客户端初始化' : 'Awaiting initialization'];
+    }
+
     function renderStatus(status) {
       const pill = document.getElementById('statusPill');
       const pillText = document.getElementById('statusPillText');
@@ -2744,6 +2762,11 @@ export function createStreamableHttpBridge(options = {}) {
       } else if (!anyReady) {
         pill.className = 'pill warn';
         pillText.textContent = t('degradedPill');
+        pauseBtn.textContent = t('pauseBtn');
+      } else if (status.tunnelMode === 'openai') {
+        const [discovered, label] = discoveryPill(status.tunnelHealth, lang === 'zh');
+        pill.className = discovered ? 'pill ok' : 'pill warn';
+        pillText.textContent = label;
         pauseBtn.textContent = t('pauseBtn');
       } else {
         pill.className = 'pill ok';
