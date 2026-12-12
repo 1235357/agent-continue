@@ -1,4 +1,24 @@
-import { defaultStartupWorkspace } from '../bridge/windows-bridge-cli.mjs';
+import { defaultStartupWorkspace, persistStartupConfig } from '../bridge/windows-bridge-cli.mjs';
+test('failed startup saves preserve the previous scope and clean partial files', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-save-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const file = path.join(dir, 'bridge-config.json');
+  persistStartupConfig(file, {fullAccess:false, workspaceRoots:[dir]});
+  const before = fs.readFileSync(file);
+  const next = {fullAccess:false, workspaceRoots:[os.tmpdir()]};
+  for (const op of ['writeFileSync','fsyncSync','renameSync']) {
+    const io = Object.create(fs);
+    io[op] = fd => {
+      if (op === 'writeFileSync') fs.writeSync(fd, '{');
+      throw new Error('private fixture');
+    };
+    assert.throws(() => persistStartupConfig(file, next, io), /^Error: bridge_config_save_failed$/);
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.deepEqual(fs.readdirSync(dir), ['bridge-config.json']);
+  }
+  persistStartupConfig(file, next);
+  assert.equal(defaultStartupWorkspace(file, next.workspaceRoots).matchesRequested, true);
+});
 test('status checks default login separately without applying requested roots', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-login-'));
   t.after(() => fs.rmSync(dir, {recursive:true, force:true}));

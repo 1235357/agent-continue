@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -181,6 +182,27 @@ export function workspaceSnapshot(security, expected = []) {
   return { mode, rootCount: valid ? roots.length : null,
     matchesRequested: wanted.size === 0 ? null : actual !== null && actual.size === wanted.size &&
       [...wanted].every(root => actual.has(root)) };
+}
+
+export function persistStartupConfig(file, config, io = fs) {
+  const tmp = file + '.' + process.pid + '.' + crypto.randomUUID() + '.tmp';
+  let created = false;
+  try {
+    const fd = io.openSync(tmp, 'wx', 0o600);
+    created = true;
+    try {
+      io.writeFileSync(fd, JSON.stringify(config, null, 2) + '\n', 'utf8');
+      io.fsyncSync(fd);
+    } finally {
+      io.closeSync(fd);
+    }
+    io.renameSync(tmp, file);
+  } catch {
+    if (created) {
+      try { io.unlinkSync(tmp); } catch { /* preserve the original failure */ }
+    }
+    throw new Error('bridge_config_save_failed');
+  }
 }
 
 function readStartupConfig(file) {
@@ -589,9 +611,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
   }
 
   function writeNonSecretConfig(portNum = boundPort) {
-    try {
-      fs.writeFileSync(configFile, JSON.stringify(buildNonSecretConfig(portNum), null, 2) + '\n', 'utf8');
-    } catch { /* ignore */ }
+    persistStartupConfig(configFile, buildNonSecretConfig(portNum));
   }
 
   function ensurePublicEndpointManager() {
@@ -779,6 +799,12 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
 
   const started = await bridge.start();
   boundPort = started.port;
+  try {
+    writeNonSecretConfig(started.port);
+  } catch (error) {
+    try { await bridge.stop(); } finally { await instanceFence.release(); }
+    throw error;
+  }
   writeLiveBridgePort(opts.dataDir, started.port, activeReleaseId);
   ensurePublicEndpointManager();
   await startOrAttachSupervisor();
@@ -795,8 +821,6 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     'INFO',
     `Bridge listening on 127.0.0.1:${started.port} mode=${effectiveMode} profile=${effectiveProfile} paused=${initialPaused}`,
   );
-
-  writeNonSecretConfig(started.port);
 
   const runBootSelfCheckAndHeal = async (source = 'boot') => {
     if (bootHealInFlight || bridge.security.isPaused() || process.env.AC_DISABLE_BOOT_HEAL === '1') {
