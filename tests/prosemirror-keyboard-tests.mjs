@@ -7089,7 +7089,7 @@ try {
     const started = await start(page, { prompt: largePrompt, sendMethod: 'button', intervalMinutes: 30 });
     await worker.evaluate(async tabId => chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', func: () => {
       const exec = document.execCommand.bind(document), send = chrome.runtime.sendMessage.bind(chrome.runtime);
-      globalThis.finalOpaqueGate = { inserted: false, held: false };
+      globalThis.finalOpaqueGate = { inserted: false, held: false, invalidReads: 0 };
       document.execCommand = (name, ui, value) => {
         const result = exec(name, ui, value);
         if (name === 'insertText' && value.endsWith('_END')) {
@@ -7110,22 +7110,22 @@ try {
         if (message.type === 'WAIT_RUN' && message.delayMs === 50 && finalOpaqueGate.held && !finalOpaqueGate.installed) {
           finalOpaqueGate.installed = true;
           const editor = document.querySelector('[data-composer-markdown]');
-          const descriptor = Object.getOwnPropertyDescriptor(Node.prototype, 'childNodes');
-          let forced = false;
+          finalOpaqueGate.cleanup = () => Reflect.deleteProperty(editor, 'childNodes');
           Object.defineProperty(editor, 'childNodes', { configurable: true, get() {
-            if (!forced) {
-              forced = true;
-              const node = document.createElement('canvas');
-              node.textContent = 'SYNTHETIC_FINAL_OPAQUE_CONTENT';
-              return [node];
-            }
-            return descriptor.get.call(this);
+            finalOpaqueGate.cleanup();
+            finalOpaqueGate.invalidReads++;
+            const node = document.createElement('canvas');
+            node.textContent = 'SYNTHETIC_FINAL_OPAQUE_CONTENT';
+            return [node];
           } });
-          setTimeout(() => Reflect.deleteProperty(editor, 'childNodes'), 50);
         }
         return reply;
       };
     } }), started.job.tabId);
+    const latestTrace = () => worker.evaluate(async () =>
+      (await chrome.storage.local.get('deliveryDiagnostics')).deliveryDiagnostics?.at(-1));
+    const previousSequence = (await latestTrace())?.sequence ?? 0;
+    const startedAt = Date.now();
     const sending = call({ type: 'SEND_NOW' });
     try {
       await page.waitForFunction(() => document.documentElement.dataset.finalOpaqueHeld === 'true', null, { timeout: 8000 });
@@ -7133,14 +7133,30 @@ try {
       const result = await sending;
       assert.equal(result.job.sentCount, 1, result.job.statusText);
       assert.equal((await inspect(page)).sentTexts[0] === largePrompt, true);
-      const trace = (await worker.evaluate(async () => (await chrome.storage.local.get('deliveryDiagnostics')).deliveryDiagnostics))?.at(-1);
+      const [readback] = await worker.evaluate(tabId => chrome.scripting.executeScript({
+        target: { tabId }, world: 'ISOLATED', func: () => finalOpaqueGate.invalidReads,
+      }), started.job.tabId);
+      assert.equal(readback.result, 1, 'The fixture must supply exactly one unreadable draft');
+      // SEND_NOW resolves before the worker finishes persisting the terminal trace.
+      const deadline = Date.now() + 3000;
+      let trace;
+      do {
+        trace = await latestTrace();
+        if (trace?.sequence > previousSequence && trace.startedAt >= startedAt && trace.state === 'sent') break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      } while (Date.now() < deadline);
+      assert.ok(trace?.sequence > previousSequence && trace.startedAt >= startedAt && trace.state === 'sent',
+        'Missing final diagnostic for the current send');
       assert.ok(trace.counters.chunkUnserializableChecks >= 1);
       assert.equal(trace.counters.chunkUnserializableRestarts, 0, 'A transient final read must wait without rewriting the prompt');
       assert.equal(trace.counters.chunkRestarts, 0);
       assert.equal(trace.counters.dispatchAttempts, 1);
     } finally {
       await call({ type: 'PAUSE' });
-      await worker.evaluate(async tabId => chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', func: () => finalOpaqueGate.release?.() }), started.job.tabId);
+      await worker.evaluate(tabId => chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', func: () => {
+        finalOpaqueGate.cleanup?.();
+        finalOpaqueGate.release?.();
+      } }), started.job.tabId);
       await sending;
     }
   });
