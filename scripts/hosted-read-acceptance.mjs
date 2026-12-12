@@ -27,10 +27,21 @@ export function localReadPreflight(status, now = Date.now()) {
   const t = status?.tunnelObservation;
   if (status?.tunnelMode !== 'openai' || status.nextStep?.code !== 'verify-client-read' ||
       !Number.isSafeInteger(t?.checkedAt) || t.checkedAt > now || now - t.checkedAt > 35000 ||
-      t.ready !== true || t.healthy !== true || t.reachable === false || t.pollOverdue || t.pollRetrying)
+      t.paused || t.ambiguous || t.stale || t.ready !== true || t.healthy !== true ||
+      t.reachable === false || t.pollOverdue || t.pollRetrying)
     blockers.push('official-path-unverified');
   if (status?.ok !== true && !blockers.length) blockers.push('status-unverified');
-  return { localPrerequisitesMet: !blockers.length, blockers, clientRead: 'not-tested' };
+  // Never echo launcher-provided free text or local identifiers.
+  const actions = {
+    'pause-not-cleared': 'check-pause',
+    'profile-held': status?.profileHold === 'profile_changed' ? 'review-profile' : 'check-pause',
+    'workspace-not-matched': 'review-workspace',
+    'release-not-matched': 'review-upgrade',
+    'official-path-unverified': 'check-tunnel',
+    'status-unverified': 'refresh-observation'
+  };
+  return { localPrerequisitesMet: !blockers.length, blockers,
+    nextAction: actions[blockers[0]] ?? 'verify-client-read', clientRead: 'not-tested' };
 }
 
 function checkInstalledBridge(workspace) {

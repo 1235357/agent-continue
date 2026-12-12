@@ -19,11 +19,18 @@ test('local readiness never certifies a hosted read', () => {
     tunnelObservation:{checkedAt:50000, ready:true, healthy:true, reachable:true}
   };
   assert.deepEqual(localReadPreflight(status, 50000), {
-    localPrerequisitesMet:true, blockers:[], clientRead:'not-tested'
+    localPrerequisitesMet:true, blockers:[], nextAction:'verify-client-read', clientRead:'not-tested'
   });
   for (const now of [49999, 85001])
     assert.deepEqual(localReadPreflight(status, now).blockers, ['official-path-unverified']);
   assert.equal(localReadPreflight(null).localPrerequisitesMet, false);
+  for (const flag of ['paused', 'ambiguous', 'stale']) {
+    const tunnelObservation = {...status.tunnelObservation, [flag]:true};
+    assert.equal(localReadPreflight({...status, tunnelObservation}, 50000).nextAction, 'check-tunnel');
+  }
+  const held = {...status, profileHold:'profile_changed', scopeCheck:'mismatch', releaseMatches:false};
+  assert.equal(localReadPreflight(held, 50000).nextAction, 'review-profile');
+  assert.equal(localReadPreflight({...held, paused:true}, 50000).nextAction, 'check-pause');
   assert.deepEqual(localReadPreflight({...status, profileHold:'private', selectedReleaseId:'b',
     startupWorkspace:{mode:'unrestricted'}}, 50000).blockers,
     ['profile-held', 'workspace-not-matched', 'release-not-matched']);
