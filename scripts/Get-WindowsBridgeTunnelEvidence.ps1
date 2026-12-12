@@ -87,12 +87,21 @@ function Test-TunnelListenerOwner($Endpoint, $Original) {
 }
 
 function Get-DefaultInstallLabel([string]$RuntimeVersion, [string]$Root) {
+  $current = Get-ReleaseLabel $RuntimeVersion $Root
+  $previous = Get-ReleaseLabel $RuntimeVersion $Root -Previous
+  $current.PreviousPointerVersion = $previous.PointerVersion
+  $current.PreviousComparison = $previous.Comparison
+  return $current
+}
+
+function Get-ReleaseLabel([string]$RuntimeVersion, [string]$Root, [switch]$Previous) {
   # A pointer is metadata, not proof of which code owns the listening socket.
   $label = [ordered]@{ PointerVersion = $null; Comparison = 'NotObserved' }
   try {
     $dir = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
     if (!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $label }
-    $file = Get-Item -LiteralPath (Join-Path $Root 'current-release.json') -Force -ErrorAction Stop
+    $name = if ($Previous) { 'previous-release.json' } else { 'current-release.json' }
+    $file = Get-Item -LiteralPath (Join-Path $Root $name) -Force -ErrorAction Stop
     if ($file -isnot [IO.FileInfo] -or $file.Length -gt 16384 -or
         ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $label }
     $pointer = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($file.FullName)) -ErrorAction Stop
