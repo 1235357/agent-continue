@@ -24,7 +24,7 @@ Do not expose keys, credentials, local paths, or private audit contents.
 const catalog = {
   '使用已有 MCP 连接': 'Use an existing MCP connection',
   '打开 ChatGPT 插件': 'Open ChatGPT Plugins',
-  '在 ChatGPT 或 Dot 中选择已配置的插件。': 'Select your plugin in ChatGPT or Dot.',
+  '在当前工作区核对已安装的插件。找不到时先检查账号和工作区，无需重装本机组件。': 'Check installed plugins in this workspace. If missing, check the account and workspace before reinstalling anything.',
   '只读识别当前用户已有的官方 MCP 配置与隧道健康；不安装、不重连、不修改现有连接。':
     "Read-only detection of the current user's official MCP configuration and tunnel health. It does not install, reconnect or modify an existing connection.",
   'MCP 配置': 'MCP configuration',
@@ -196,7 +196,7 @@ const catalog = {
   '检查现有 MCP 与官方隧道': 'Check existing MCP and official tunnel',
   'OpenAI 隧道管理': 'OpenAI tunnel management',
   'OpenAI API 密钥': 'OpenAI API keys',
-  'ChatGPT 连接器设置': 'ChatGPT connector settings',
+  '管理已安装的 ChatGPT 插件': 'Manage installed ChatGPT plugins',
   '交给 Dot 或 ChatGPT 维护': 'Hand off maintenance to Dot or ChatGPT',
   '复制内置提示词，让对话端使用官方 CLI 检查、修复并维护现有隧道；不要粘贴密钥或私人审计内容。':
     'Copy the built-in prompt so the chat can inspect, repair and maintain the existing tunnel with the official CLI. Do not paste keys or private audit contents.',

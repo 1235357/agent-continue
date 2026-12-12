@@ -2965,7 +2965,7 @@ try {
   assert.deepEqual(f.network, []);
   assert.deepEqual(await page.locator('a[href^="http"]').evaluateAll(links => links.map(link => link.href)),
     ['https://chatgpt.com/plugins', 'https://platform.openai.com/settings/organization/tunnels',
-      'https://platform.openai.com/settings/organization/api-keys', 'https://chatgpt.com/#settings/Connectors']);
+      'https://platform.openai.com/settings/organization/api-keys', 'https://chatgpt.com/settings/plugins-settings']);
   assert.equal(await page.locator('a[download],iframe,img,section section').count(), 0);
   pass('only the official external navigation; no scheduling writes, remote resources, downloads, or nested sections');
   await f.context.close();
