@@ -496,6 +496,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.click('#runSelfTestBtn');
     await page.waitForSelector('#selfTestResult:not([hidden])', { timeout: 5000 });
     assert.equal(await page.locator('#selfTestStatusPill').textContent(), 'PASS');
+    assert.match(await page.locator('#selfTestSummaryText').textContent(), /Hosted client calls not tested|未测试外部客户端调用/);
     assert.ok((await page.locator('#selfTestChecks').textContent()).includes('echo+windows_status: ok 14ms'));
     assert.ok((await page.locator('#layerValL4').textContent()).includes('OAuth 2'));
 

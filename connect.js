@@ -169,9 +169,10 @@ const I18N = {
     layerCodeL4: 'L4 · 配对与 OAuth',
     layerCodeL5: 'L5 · MCP 工具集',
     layerCodeL6: 'L6 · 急停与吊销',
-    runSelfTestBtn: '运行有界自检 (L5 & L6)',
+    runSelfTestBtn: '运行 Bridge 自检',
+    selfTestScope: 'Bridge 自检 · 未测试外部客户端调用',
     runningSelfTestToast: '正在运行 6 层有界闭环自检（401/404/echo/windows_status/423）…',
-    selfTestPassedToast: '全链路有界自检全部通过！',
+    selfTestPassedToast: 'Bridge 自检通过，未测试外部客户端调用',
     selfTestFailedToast: '自检发现异常，请查看上方标红层级回执。',
     themeToDark: '深色',
     themeToLight: '浅色',
@@ -462,9 +463,10 @@ const I18N = {
     layerCodeL4: 'L4 · Identity',
     layerCodeL5: 'L5 · Tools',
     layerCodeL6: 'L6 · Safety',
-    runSelfTestBtn: 'Run Bounded Self-Test (L5 & L6)',
+    runSelfTestBtn: 'Test Bridge',
+    selfTestScope: 'Bridge check · Hosted client calls not tested',
     runningSelfTestToast: 'Running bounded 6-layer self-test (401/404/echo/windows_status/423)...',
-    selfTestPassedToast: 'Bounded 6-layer self-test passed!',
+    selfTestPassedToast: 'Bridge passed. Hosted client calls not tested.',
     selfTestFailedToast: 'Bounded self-test found a failing layer; see receipt above.',
     themeToDark: 'Dark',
     themeToLight: 'Light',
@@ -1321,14 +1323,16 @@ function initConnectPage() {
       6,
       !connected ? 'muted' : (isPaused ? 'paused' : 'ok'),
       !connected ? '--' : (isPaused ? t('statusPaused') : (lang === 'zh_CN' ? '守卫就绪' : 'Active Guard')),
-      connected ? (revCheck?.checks?.pauseGateVerified?.ok ? '401/423 Gate ✓' : 'Kill Switch · Revoke') : (lang === 'zh_CN' ? '急停与吊销门控' : 'Kill Switch & Revoke')
+      connected ? (revCheck?.checks?.pauseGateVerified?.ok && !revCheck.checks.pauseGateVerified.skipped &&
+        revCheck.checks.pauseGateVerified.pauseActiveBlocked === 423 && revCheck.checks.revokedTokenRejected?.httpStatus === 401
+        ? '401/423 Gate ✓' : 'Kill Switch · Revoke') : (lang === 'zh_CN' ? '急停与吊销门控' : 'Kill Switch & Revoke')
     );
     if ($('runSelfTestBtn')) $('runSelfTestBtn').disabled = !connected || busy;
     if ($('selfTestResult')) {
       if (connected && activeSelfTest && activeSelfTest.checks) {
         $('selfTestResult').hidden = false;
         const latencyLabel = Number.isFinite(activeSelfTest.totalLatencyMs) ? `${activeSelfTest.totalLatencyMs} ms` : '-- ms';
-        $('selfTestSummaryText').textContent = `${activeSelfTest.testedAt ? new Date(activeSelfTest.testedAt).toLocaleTimeString([], { hour12: false }) : 'Now'} · ${latencyLabel}${activeSelfTest.failingLayer ? ` · ${activeSelfTest.failingLayer}` : ''}`;
+        $('selfTestSummaryText').textContent = `${t('selfTestScope')} · ${activeSelfTest.testedAt ? new Date(activeSelfTest.testedAt).toLocaleTimeString([], { hour12: false }) : 'Now'} · ${latencyLabel}${activeSelfTest.failingLayer ? ` · ${activeSelfTest.failingLayer}` : ''}`;
         $('selfTestStatusPill').textContent = activeSelfTest.ok ? 'PASS' : 'FAIL';
         $('selfTestStatusPill').className = `scope-pill ${activeSelfTest.ok ? 'active' : 'paused'}`;
         const checksWrap = $('selfTestChecks');

@@ -1412,7 +1412,7 @@ export function createStreamableHttpBridge(options = {}) {
       category: 'heal',
       code: ok ? 'self_test_ok' : 'self_test_failed',
       message: ok
-        ? `Bounded end-to-end self-test passed in ${totalLatencyMs}ms.`
+        ? `Bridge self-test passed in ${totalLatencyMs}ms. Hosted client calls not tested.`
         : `Bounded self-test failed at ${failingLayer || 'unknown'} (${totalLatencyMs}ms).`,
     });
     const refreshedStatus = buildStatusPayload({ includeSecrets: false });
@@ -2260,7 +2260,7 @@ export function createStreamableHttpBridge(options = {}) {
           <button id="toggleCredBtn" class="ghost" type="button" data-i18n="editCredBtn">OpenAI Key / Tunnel</button>
         </div>
         <div class="cta-row" style="margin-top:8px">
-          <button id="selfTestBtn" type="button" data-i18n="selfTestBtn">Run E2E Self-Test</button>
+          <button id="selfTestBtn" type="button" data-i18n="selfTestBtn">Test Bridge</button>
         </div>
         <div id="pairCodeBox" class="cred-box" hidden>
           <strong data-i18n="pairCodeTitle">One-time browser pair code (expires in 3 min):</strong>
@@ -2527,7 +2527,8 @@ export function createStreamableHttpBridge(options = {}) {
         sysLogTitle: '安装与守护进程日志（install.log · daemon.log）',
         sysLogEmpty: '暂无 install.log 或 daemon.log 日志。',
         onlinePill: '在线 · 26 工具', pausedPill: '已暂停 · 急停', needInputPill: '待填 OpenAI Key', degradedPill: '降级 · 隧道未就绪',
-        selfTestBtn: '运行端到端自检', selfTestBusy: '正在执行端到端自检 (<5s)…',
+        selfTestBtn: '运行 Bridge 自检', selfTestBusy: '正在检查 Bridge…',
+        selfTestPass: 'Bridge 自检通过，未测试外部客户端调用',
         cuEnableBtn: '桌面控制：开启 (26 工具)', cuDisableBtn: '桌面控制：关闭 (18 工具)',
         langNext: 'EN',
         themeToDark: '深色',
@@ -2597,7 +2598,8 @@ export function createStreamableHttpBridge(options = {}) {
         sysLogTitle: 'Install & Daemon Log Tail (install.log · daemon.log)',
         sysLogEmpty: 'No install.log or daemon.log lines recorded yet.',
         onlinePill: 'Online · 26 Tools', pausedPill: 'Paused · Kill Switch', needInputPill: 'Needs OpenAI Key', degradedPill: 'Degraded · Tunnel Down',
-        selfTestBtn: 'Run E2E Self-Test', selfTestBusy: 'Running E2E self-test (<5s)…',
+        selfTestBtn: 'Test Bridge', selfTestBusy: 'Testing Bridge…',
+        selfTestPass: 'Bridge passed. Hosted client calls not tested',
         cuEnableBtn: 'Computer Use: On (26)', cuDisableBtn: 'Computer Use: Off (18)',
         langNext: '中文',
         themeToDark: 'Dark',
@@ -3130,13 +3132,13 @@ export function createStreamableHttpBridge(options = {}) {
         const st = await api('POST', '/api/self-test', {});
         const c = st.checks || {};
         const pubText = c.publicDiscovery?.skipped ? 'skip' : (c.publicDiscovery?.ok ? 'OK' : 'FAIL');
-        const msg = (st.ok ? 'Self-Test PASS' : ('Self-Test FAIL (' + String(st.failingLayer || 'check') + ')'))
+        const msg = (st.ok ? t('selfTestPass') : ('Self-Test FAIL (' + String(st.failingLayer || 'check') + ')'))
           + ' · ' + String(st.totalLatencyMs ?? 0) + 'ms'
           + ' · unauth:' + String(c.unauthRejected?.httpStatus || 0)
           + ' · tool:' + (c.loopbackToolRoundTrip?.ok ? 'OK' : 'FAIL')
           + ' · public:' + pubText
           + ' · revoked:' + String(c.revokedTokenRejected?.httpStatus || 0)
-          + ' · pause:' + String(c.pauseGateVerified?.pauseActiveBlocked || (c.pauseGateVerified?.ok ? '423' : 'FAIL'));
+          + ' · pause:' + (c.pauseGateVerified?.skipped ? 'skip' : String(c.pauseGateVerified?.pauseActiveBlocked ?? '--'));
         setFeedback(msg);
         await refresh();
       } catch (err) {
