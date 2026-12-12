@@ -2661,6 +2661,23 @@ export function createStreamableHttpBridge(options = {}) {
       }
       const res = await fetch(path, opts);
       const data = await res.json().catch(() => ({}));
+      if (res.status === 423 && path === '/api/one-click') {
+        const zh = lang === 'zh';
+        const held = message => Object.assign(new Error(message), { held: true });
+        if (data?.error === 'bridge_paused') {
+          throw held(zh ? '本机连接器已暂停。需要重新连接时，请先恢复访问。'
+            : 'Bridge paused. Resume access when you intend to reconnect.');
+        }
+        if (data?.error === 'profile_held') {
+          if (data.profileHold === 'profile_changed') {
+            throw held(zh ? '隧道配置已变化。请核对目标账户与官方隧道配置，确认无误后再重新连接。'
+              : 'Tunnel configuration changed. Check the target account and official tunnel profile before reconnecting.');
+          }
+          throw held(profileHoldLabel({ tunnelMode: 'openai', tunnelHealth: {
+            paused: true, profileHold: data.profileHold } }, zh));
+        }
+        throw held(zh ? '连接受限，请检查当前状态。' : 'Connection held. Check current status.');
+      }
       if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       return data;
     }
@@ -3102,7 +3119,7 @@ export function createStreamableHttpBridge(options = {}) {
         }
         await refresh();
       } catch (err) {
-        setFeedback((lang === 'zh' ? '一键自愈出错：' : 'One-click error: ') + err.message);
+        setFeedback(err.held ? err.message : (lang === 'zh' ? '一键自愈出错：' : 'One-click error: ') + err.message);
       } finally {
         save.disabled = false;
         btn.disabled = false;

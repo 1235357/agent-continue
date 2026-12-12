@@ -2976,6 +2976,24 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     assert.match(holdLabel(heldStatus, true), /手动暂停/);
     heldStatus.security.paused = true;
     assert.equal(holdLabel(heldStatus, true), '');
+    const uiApi = uiHtml.slice(uiHtml.indexOf('async function api(method, path, payload)'),
+      uiHtml.indexOf('function setFeedback('));
+    for (const [lang, error, profileHold, message] of [
+      ['zh', 'profile_held', 'profile_changed', /核对目标账户/],
+      ['en', 'profile_held', 'profile_changed', /target account/],
+      ['zh', 'profile_held', 'pause_recorded', /手动暂停/],
+      ['en', 'profile_held', 'registry_invalid', /registration/],
+      ['zh', 'bridge_paused', null, /先恢复访问/],
+      ['en', 'unexpected-private-value', null, /^Error: Connection held\. Check current status\.$/],
+    ]) {
+      const request = runInNewContext(uiApi + 'api', { lang, LOCAL_TOKEN: 'fixture', profileHoldLabel: holdLabel,
+        fetch: async () => ({ ok: false, status: 423, json: async () => ({ error, profileHold }) }) });
+      await assert.rejects(request('POST', '/api/one-click', {}), err => {
+        assert.equal(err.held, true);
+        assert.match(String(err), message);
+        return true;
+      });
+    }
     const pluginLabel = runInNewContext(uiHtml.slice(uiHtml.indexOf('function tunnelConflict('),
       uiHtml.indexOf('function renderStatus(')) + 'pluginCheckLabel');
     const waiting = {tunnelMode: 'openai', security: {paused: false},
