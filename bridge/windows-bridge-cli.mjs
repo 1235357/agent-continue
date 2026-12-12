@@ -8,6 +8,7 @@ import { detectAvailableTransports, startTunnelSupervisor } from './tunnel-super
 import { writePairCodeFile } from './extension-pairing.mjs';
 import {
   DEFAULT_OPENAI_PROFILE,
+  checkSetupControlPlane,
   createStartupRegistrationObserver,
   inspectOfficialProfile,
   probeTunnelLoopbackHealth,
@@ -189,10 +190,32 @@ async function observeBridgeIdentity(dataDir, port, mode) {
   return {state:'Unknown'};
 }
 
+// Legacy supervisors report HTTP readiness even while the control poll is stuck.
+// Supplement negative evidence only; never promote a setup receipt to live health.
+export async function withLegacyPollCheck(status, probe = probeTunnelLoopbackHealth, check = checkSetupControlPlane) {
+  const h = status.tunnelHealth;
+  if (status.tunnelMode !== 'openai' || status.security?.paused !== false ||
+      !h?.ready || h.paused || h.ambiguous || !Number.isSafeInteger(h.checkedAt) ||
+      h.checkedAt <= 0 || h.checkedAt > Date.now() || h.pollOverdue != null || h.pollRetrying != null ||
+      typeof h.profile !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(h.profile)) return status;
+  try {
+    const profile = inspectOfficialProfile({ profile: h.profile });
+    const live = await probe(resolveHealthUrlCandidates(h.profile, profile.healthUrlFile));
+    if (!live.ready) return status;
+    const result = await check(live);
+    if (!result.pollOverdue && !result.pollRetrying) return status;
+    return { ...status, tunnelHealth: { ...h, ready: false, healthy: false,
+      pollOverdue: result.pollOverdue, pollRetrying: result.pollRetrying, mcpState: 'not_observed' } };
+  } catch { return status; }
+}
+
 export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = null) {
   const health = status.tunnelHealth;
   const at = health?.checkedAt;
   const observed = Number.isSafeInteger(at) && at > 0 && at <= now;
+  const paused = status.security?.paused === true || health?.paused === true;
+  const ambiguous = health?.ambiguous === true;
+  const unavailable = paused || ambiguous || health?.pollOverdue || health?.pollRetrying;
   const validId = id => typeof id === 'string' && /^\d+\.\d+\.\d+-[a-f0-9]{12}$/.test(id) ? id : null;
   const runningReleaseId = validId(status.runningReleaseId);
   const selectedReleaseId = validId(selectedId);
@@ -206,14 +229,16 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
     tunnelObservation: observed ? {
       checkedAt: at,
       ageMs: now - at,
+      paused,
+      ambiguous,
       pollOverdue: health.pollOverdue ?? null,
       pollRetrying: health.pollRetrying ?? null,
       stdioActivity: health.stdioActivity ?? null,
       stdioObservedAt: health.stdioObservedAt ?? null,
-      ready: health.pollOverdue || health.pollRetrying ? false : health.ready ?? null,
+      ready: unavailable ? false : health.ready ?? null,
       reachable: health.reachable ?? null,
-      healthy: health.pollOverdue || health.pollRetrying ? false : health.healthy ?? null,
-      mcpState: health.mcpState ?? 'not_observed',
+      healthy: unavailable ? false : health.healthy ?? null,
+      mcpState: unavailable ? 'not_observed' : health.mcpState ?? 'not_observed',
     } : null,
   };
 }
@@ -261,7 +286,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
   }
 
   if (opts.command === 'status') {
-    const status = await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status');
+    const status = await withLegacyPollCheck(await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status'));
     console.log(JSON.stringify({
       ok: true,
       mcpUrl: status.mcpUrl,
