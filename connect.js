@@ -12,7 +12,7 @@ export const BRIDGE_ORIGIN = DEFAULT_BRIDGE_ORIGIN;
 export const BRIDGE_HOST_PATTERN = DEFAULT_BRIDGE_HOST_PATTERN;
 export const BRIDGE_ZIP_URL = 'https://github.com/Spartina-Technology/agent-continue/releases/latest/download/agent-continue-windows-bridge.zip';
 export const INSTALL_PS1_URL = 'https://github.com/Spartina-Technology/agent-continue/releases/latest/download/install-bridge.ps1';
-export const CHATGPT_CONNECTORS_URL = 'https://chatgpt.com/#settings/Connectors';
+export const CHATGPT_CONNECTORS_URL = 'https://chatgpt.com/plugins';
 
 export function resolveConnectLocale(storedUiLanguage, navigatorLanguage = '') {
   if (storedUiLanguage === 'zh_CN' || storedUiLanguage === 'zh-CN') return 'zh_CN';
@@ -190,8 +190,8 @@ const I18N = {
     ladderProbeBtn: '重新扫描 39140–39150',
     ladderOpenLogsBtn: '查看诊断日志',
     repairCopyCmdBtn: '兜底方案：复制完整重装命令',
-    step1Title: '安装本机连接器',
-    step1Desc: '授予本地连接权限并复制一键安装命令（免 Git、免手动装 Node、自动配置开机自启和重启自愈）。',
+    step1Title: '连接本机 Bridge',
+    step1Desc: '已安装？先检测正在运行的 Bridge，再配对此浏览器。首次安装可直接复制安装命令。',
     copyInstallBtn: '一键复制安装命令',
     cmdFallbackLink: '下载 .cmd 安装脚本',
     cmdDownloadRequested: '已请求下载。请在浏览器中确认下载结果。',
@@ -247,7 +247,7 @@ const I18N = {
     statusBarAria: '实时状态栏',
     diagFilterGroupAria: '日志筛选',
     tabChatgptTitle: 'ChatGPT / Dot',
-    tabChatgptDesc: 'OpenAI 官方托管隧道 · 26 工具直连 Windows',
+    tabChatgptDesc: '通过 OpenAI 官方隧道连接 Windows',
     tabChatgptCmd: 'OPENAI TUNNEL',
     tabGeminiTitle: 'Google Gemini',
     tabGeminiDesc: 'OAuth 2.1 自动接入 · Custom Connectors',
@@ -260,11 +260,11 @@ const I18N = {
     tabCustomMcpCmd: 'LOCAL HTTP MCP',
     lblCurrentTunnel: '当前 Tunnel ID：',
     copyTunnelIdBtn: '复制',
-    chk1: '打开 ChatGPT 设置 → <strong>Connectors（连接器）</strong> → 开启 <strong>Developer mode（开发者模式）</strong>',
-    chk2: '点击 <strong>Create（创建）</strong> → 类型选择 <strong>Tunnel（隧道）</strong>',
-    chk3: '选中上方显示的 <strong>Tunnel ID</strong>',
-    chk4: '点击 <strong>Save（保存）</strong> 完成授权',
-    openChatGptBtn: '打开 ChatGPT 连接器设置',
+    chk1: '在目标工作区打开<strong>插件</strong>。已有对应插件时直接验证，无需重复创建。',
+    chk2: '首次设置：<strong>添加 → 添加自定义 MCP 服务器 → 隧道</strong>。',
+    chk3: '核对上方 <strong>Tunnel ID</strong>，配置身份验证并审阅权限，再选择<strong>创建为插件</strong>。',
+    chk4: '在各客户端分别发起一次只读测试，对照工具返回值与本机记录。',
+    openChatGptBtn: '打开 ChatGPT 插件',
     copyDotPromptBtn: '复制交接提示词给 Dot/ChatGPT',
     lblPublicStatus: '公网 HTTPS MCP 状态',
     lblPublicMcpUrl: '公网 MCP 地址：',
@@ -360,7 +360,6 @@ const I18N = {
     publicErrorTailscale: '本机未安装或未登录 Tailscale，可安装并登录 Tailscale，或改选 Cloudflare Quick Tunnel。',
     statusChecking: '检测中',
     statusOnline: '已在线',
-    statusPairing: '等待运行命令',
     statusOffline: '未运行',
     statusNeedPerm: '待授权',
     statusOpenAiTunnelReady: '官方隧道已就绪',
@@ -375,10 +374,10 @@ const I18N = {
     persistUnknown: '未确认',
     toolsUnit: '{0} 个工具',
     waitPolling: '命令已复制到剪贴板！请按 Win+R → Ctrl+V → Enter，安装完成后这里会自动变成“已完成”。',
-    permissionMissingHint: '当前尚未授予访问本机连接器（http://127.0.0.1:39140..39150）的浏览器权限。请点击上方“一键复制安装命令”或“检测 / 连接已安装的连接器”，并在弹窗中选择“允许”。',
+    permissionMissingHint: '检测需要浏览器允许访问本机连接器（127.0.0.1:39140–39150）。授权访问不会自动配对。',
     permissionDenied: '需要先允许访问本机连接器地址（http://127.0.0.1:39140），请点击重试并选择“允许”。',
     enterKeyPrompt: '请先输入你的 OpenAI API Key（sk-admin-... 或 sk-proj-...）。',
-    pairingSuccess: '本机连接器已自动配对！现在填入 API Key 并点击“一键配置并接通”即可。',
+    pairingSuccess: '此浏览器已与本机连接器配对。',
     repairing: '正在执行一键自检与修复…',
     configuring: '正在全自动安装隧道客户端、配置 26 工具 MCP（含 Computer Use）并运行官方 Doctor…',
     copiedTunnelId: '已复制 Tunnel ID。',
@@ -403,7 +402,7 @@ const I18N = {
     pausedMsg: '已触发急停暂停：所有远程 MCP 调用均已被拦截。',
     resumedMsg: '已恢复远程 MCP 工具访问。',
     revokedMsg: '已撤销全部扩展与 OAuth 授权并触发急停暂停，如需使用请重新配对。',
-    detectBridgeBtn: '检测 / 连接已安装的连接器',
+    detectBridgeBtn: '检测本机 Bridge',
     existingBridgeDesc: '检测到本机连接器已在后台运行，但当前浏览器配置文件尚未配对。点击下方“打开本机控制台获取配对码”，在本地控制台生成 3 分钟一次性配对码后粘贴到此处即可直接接通：',
     manualPairPlaceholder: '粘贴本机控制台生成的配对码...',
     submitManualPairBtn: '验证并配对',
@@ -412,7 +411,7 @@ const I18N = {
     badgeRunningNeedPair: '已运行 · 待配对',
     detectOnlineToast: '已连接正在运行的本机连接器。',
     detectNeedPairToast: '检测到本机连接器正在运行，请生成或粘贴一次性配对码完成配对。',
-    detectOfflineToast: '未检测到本地连接器进程；请点击“一键复制安装命令”完成安装。',
+    detectOfflineToast: '暂时无法连接 Bridge。已安装请先启动后重试；首次安装请点击“一键复制安装命令”。',
     manualPairEmptyErr: '请先输入或粘贴从本机控制台获取的配对码。',
     manualPairFailedErr: msg => `配对失败：${msg}（请确认配对码在 3 分钟有效期内）`,
     pausedActionBlocked: '当前处于急停暂停状态，请先在下方点击“恢复访问”。',
@@ -483,8 +482,8 @@ const I18N = {
     ladderProbeBtn: 'Re-scan Ports 39140–39150',
     ladderOpenLogsBtn: 'Inspect Logs',
     repairCopyCmdBtn: 'Fallback: Full Reinstall Command',
-    step1Title: 'Install the local connector',
-    step1Desc: 'Grant local connector access and copy the 1-line setup command (zero Git, portable Node, OS auto-start & self-heal).',
+    step1Title: 'Connect to the local Bridge',
+    step1Desc: 'Already installed? Check for the running Bridge and pair this browser. For a new installation, copy the install command.',
     copyInstallBtn: 'Copy Install Command',
     cmdFallbackLink: 'Download .cmd Installer',
     cmdDownloadRequested: 'Download requested. Check your browser for the result.',
@@ -540,7 +539,7 @@ const I18N = {
     statusBarAria: 'Live status bar',
     diagFilterGroupAria: 'Log filter',
     tabChatgptTitle: 'ChatGPT / Dot',
-    tabChatgptDesc: 'OpenAI Managed Tunnel · 26 Windows & SSH tools',
+    tabChatgptDesc: 'Connect to Windows via OpenAI Tunnel',
     tabChatgptCmd: 'OPENAI TUNNEL',
     tabGeminiTitle: 'Google Gemini',
     tabGeminiDesc: 'OAuth 2.1 DCR · Custom Connectors setup',
@@ -553,11 +552,11 @@ const I18N = {
     tabCustomMcpCmd: 'LOCAL HTTP MCP',
     lblCurrentTunnel: 'Tunnel ID:',
     copyTunnelIdBtn: 'Copy',
-    chk1: 'Open ChatGPT Settings → <strong>Connectors</strong> → enable <strong>Developer mode</strong>',
-    chk2: 'Click <strong>Create</strong> → choose type <strong>Tunnel</strong>',
-    chk3: 'Select the <strong>Tunnel ID</strong> shown above',
-    chk4: 'Click <strong>Save</strong> to finish authorization',
-    openChatGptBtn: 'Open ChatGPT Connector Settings',
+    chk1: 'Open <strong>Plugins</strong> in the target workspace. If already set up, skip to verification.',
+    chk2: 'First setup: <strong>Add → Add custom MCP server → Tunnel</strong>.',
+    chk3: 'Match the <strong>Tunnel ID</strong> above, configure authentication and review access before choosing <strong>Create as a plugin</strong>.',
+    chk4: 'Run one read-only test in each client. Compare the tool result with the local record.',
+    openChatGptBtn: 'Open ChatGPT Plugins',
     copyDotPromptBtn: 'Copy Handoff Prompt for Dot / ChatGPT',
     lblPublicStatus: 'Public HTTPS MCP Status',
     lblPublicMcpUrl: 'Public MCP URL:',
@@ -653,7 +652,6 @@ const I18N = {
     publicErrorTailscale: 'Tailscale is not installed or signed in. Install & log in to Tailscale, or switch to Cloudflare Quick Tunnel.',
     statusChecking: 'Checking',
     statusOnline: 'Online',
-    statusPairing: 'Waiting for command',
     statusOffline: 'Not running',
     statusNeedPerm: 'Grant Access',
     statusOpenAiTunnelReady: 'Official tunnel ready',
@@ -668,10 +666,10 @@ const I18N = {
     persistUnknown: 'Not verified',
     toolsUnit: '{0} tools',
     waitPolling: 'Command copied! Press Win+R → Ctrl+V → Enter. This step will complete automatically.',
-    permissionMissingHint: 'Local connector host access (http://127.0.0.1:39140..39150) has not been granted yet. Click "Copy Install Command" or "Detect / Connect Existing Connector" above and click "Allow" to finish linking.',
+    permissionMissingHint: 'Detection needs browser access to the local connector (127.0.0.1:39140–39150). Permission alone does not pair this browser.',
     permissionDenied: 'Permission to access http://127.0.0.1:39140 is required. Click the button again and allow access.',
     enterKeyPrompt: 'Enter your OpenAI API Key first (sk-admin-... or sk-proj-...).',
-    pairingSuccess: 'Local connector paired automatically! Enter your API Key and click "One-Click Setup & Connect".',
+    pairingSuccess: 'This browser is paired with the local connector.',
     repairing: 'Running one-click self-check and repair...',
     configuring: 'Installing tunnel-client, configuring 26-tool MCP (with Computer Use), and running official doctor...',
     copiedTunnelId: 'Tunnel ID copied.',
@@ -696,7 +694,7 @@ const I18N = {
     pausedMsg: 'Kill Switch active: all remote MCP tool calls are blocked.',
     resumedMsg: 'Remote MCP tool access resumed.',
     revokedMsg: 'Revoked extension & OAuth tokens and engaged Kill Switch. Re-pair to reconnect.',
-    detectBridgeBtn: 'Detect / Connect Existing Connector',
+    detectBridgeBtn: 'Check for Bridge',
     existingBridgeDesc: 'The local connector daemon is already running on this PC, but this browser profile is not paired yet. Open the local console to generate a 3-minute one-time pair code and paste it below:',
     manualPairPlaceholder: 'Paste one-time pair code from local console...',
     submitManualPairBtn: 'Verify & Pair',
@@ -705,7 +703,7 @@ const I18N = {
     badgeRunningNeedPair: 'Running · Pair',
     detectOnlineToast: 'Connected to the running local connector.',
     detectNeedPairToast: 'Local connector is running; generate or paste a one-time pair code to link this browser.',
-    detectOfflineToast: 'No local connector daemon detected yet; use Copy Install Command to install it.',
+    detectOfflineToast: 'Bridge is unreachable. If installed, start it and check again. For a first install, choose Copy Install Command.',
     manualPairEmptyErr: 'Paste the one-time pair code generated in your local console first.',
     manualPairFailedErr: msg => `Pairing failed: ${msg} (ensure the 3-minute code is valid).`,
     pausedActionBlocked: 'Kill Switch is active. Click Resume Access below first.',
@@ -1206,9 +1204,6 @@ function initConnectPage() {
     } else if (statusUnverified) {
       setDot('dotConnector', 'amber');
       $('valConnector').textContent = t('offlineStatusUnverifiedTitle');
-    } else if (effectiveHello?.bridge && effectiveHello.pairingOpen) {
-      setDot('dotConnector', 'amber');
-      $('valConnector').textContent = t('statusPairing');
     } else if (effectiveHello?.bridge) {
       setDot('dotConnector', 'amber');
       $('valConnector').textContent = t('statusRunningNeedPair');
@@ -1887,6 +1882,13 @@ function initConnectPage() {
     showToast(t('diagExportedToast'));
   }
 
+  function setInstallPreview(cmd = '') {
+    $('installGuide').hidden = true;
+    $('cmdPreviewCode').textContent = cmd;
+    $('cmdPreviewWrap').hidden = !cmd;
+    $('step1WaitHint').textContent = '';
+  }
+
   async function tryAutoPair() {
     if (pairingInFlight) return false;
     const stored = await chrome.storage.local.get(['acPairCode', 'acPairCreatedAt']);
@@ -1904,7 +1906,7 @@ function initConnectPage() {
         await chrome.storage.local.set({ acExtToken: extToken });
         await chrome.storage.local.remove(['acPairCode', 'acPairCreatedAt']);
         try { await chrome.alarms?.create?.('ac-bridge-heal', { periodInMinutes: 5 }); } catch { /* ignore */ }
-        $('step1WaitHint').textContent = '';
+        setInstallPreview();
         showToast(t('pairingSuccess'));
         void recordProbeEvent('info', 'pair.auto_ok', 'Auto-paired extension with local Windows Bridge.');
         // The enclosing refresh owns the post-pair status read.
@@ -2125,7 +2127,7 @@ function initConnectPage() {
         if ($('manualPairCodeInput')) $('manualPairCodeInput').value = '';
         await chrome.storage.local.set({ acExtToken: extToken });
         try { await chrome.alarms?.create?.('ac-bridge-heal', { periodInMinutes: 5 }); } catch { /* ignore */ }
-        $('step1WaitHint').textContent = '';
+        setInstallPreview();
         await refreshBridgeState();
         await fetchDiagLogs();
         void recordProbeEvent('info', 'pair.manual_ok', 'Manually paired browser extension via one-time code.');
@@ -2167,14 +2169,13 @@ function initConnectPage() {
     const pairCode = generatePairCode();
     const cmd = buildInstallCommand(pairCode);
     await chrome.storage.local.set({ acPairCode: pairCode, acPairCreatedAt: Date.now() });
-    $('cmdPreviewCode').textContent = cmd;
-    $('cmdPreviewWrap').hidden = false;
-    $('step1WaitHint').textContent = '';
+    setInstallPreview(cmd);
     if (!await copyWithFeedback(cmd, 'waitPolling')) {
       $('step1WaitHint').textContent = t('copyFailed');
       void recordProbeEvent('warn', 'install.copy_failed', 'Clipboard write failed.');
       return;
     }
+    $('installGuide').hidden = false;
     $('step1WaitHint').textContent = t('waitPolling');
     void recordProbeEvent('info', 'install.cmd_copied', 'Copied Win+R one-line install command to clipboard.');
     startPolling();
@@ -2708,9 +2709,7 @@ function initConnectPage() {
     const pairCode = generatePairCode();
     const cmd = buildInstallCommand(pairCode);
     await chrome.storage.local.set({ acPairCode: pairCode, acPairCreatedAt: Date.now() });
-    $('cmdPreviewCode').textContent = cmd;
-    $('cmdPreviewWrap').hidden = false;
-    $('step1WaitHint').textContent = '';
+    setInstallPreview(cmd);
     try {
       const scriptBody = buildCmdInstallerScript(pairCode);
       const blob = new Blob([scriptBody], { type: 'application/octet-stream' });
@@ -2809,11 +2808,7 @@ function initConnectPage() {
     if (!tid || tid === '--') return;
     await copyWithFeedback(tid, 'copiedTunnelId');
   });
-  $('openChatGptBtn').addEventListener('click', async () => {
-    if (chrome.tabs?.create) {
-      await chrome.tabs.create({ url: CHATGPT_CONNECTORS_URL });
-    }
-  });
+  $('openChatGptBtn').href = CHATGPT_CONNECTORS_URL;
   $('copyDotPromptBtn').addEventListener('click', () => { void copyDotHandoffPrompt(); });
 
   if (typeof chrome !== 'undefined') {

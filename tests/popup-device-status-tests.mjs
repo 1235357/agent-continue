@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
 import { renderDeviceStatusLine, readDeviceTunnelState, renderStartupStatusLine, readDeviceStartupState } from '../popup-device-status.js';
 
 const officialState = (overrides = {}) => Object.freeze({
@@ -132,6 +133,129 @@ test('popup reads bridge summary/logs strictly read-only on open and never reque
     'popup.js must stay 100% CWS-pure with zero nativeMessaging imports');
 });
 
+function popupBridgeFixture(acBridgeHealth) {
+  const popup = read('popup.js');
+  const start = popup.indexOf('function setConnectStatusDot');
+  const end = popup.indexOf('function paint(', start);
+  assert.ok(start >= 0 && end > start, 'popup bridge rendering slice not found');
+
+  const classes = new Set();
+  const button = id => ({
+    id, textContent: '',
+    addEventListener(type, handler) {
+      if (type === 'click') this.click = () => handler({ currentTarget: this });
+    },
+  });
+  const nodes = {
+    bridgeSummaryState: { textContent: '' },
+    openConnectWizard: button('openConnectWizard'),
+    connectComputer: button('connectComputer'),
+    openConnectFromLogs: button('openConnectFromLogs'),
+    connectStatusDot: {
+      hidden: true,
+      classList: {
+        add: name => classes.add(name),
+        remove: (...names) => names.forEach(name => classes.delete(name)),
+      },
+    },
+  };
+  const requests = [];
+  const responses = [];
+  const origin = 'https://bridge.invalid';
+  const context = createContext({
+    $: id => nodes[id] ?? null,
+    t: (key, ...values) => Array.isArray(key) ? String.raw({ raw: key }, ...values) : key,
+    chrome: {
+      storage: { local: { get: async () => ({ acExtToken: 'fixture', acBridgeHealth }) } },
+      permissions: { contains: async () => true },
+    },
+    BRIDGE_ORIGIN_POPUP: origin,
+    BRIDGE_HOST_PATTERN_POPUP: origin + '/*',
+    getDeclaredBridgeHostPatterns: () => [origin + '/*'],
+    getSupportedBridgePorts: () => [39140],
+    AbortSignal: { timeout: () => undefined },
+    fetch: async (url, options) => {
+      requests.push([options.method, new URL(url).pathname]);
+      return responses.shift();
+    },
+  });
+  const refresh = runInContext(popup.slice(start, end) + '\nrefreshBridgeSummaryAndLogs', context,
+    { filename: 'popup.js', lineOffset: popup.slice(0, start).split('\n').length - 1 });
+
+  return {
+    ...nodes, context,
+    async render(response) {
+      const index = requests.length;
+      responses.push(response);
+      await refresh();
+      assert.deepEqual(requests[index], ['GET', '/ext/logs']);
+    },
+    assertNotReady() {
+      assert.ok(nodes.bridgeSummaryState.textContent.trim(), 'expected a rendered status');
+      assert.doesNotMatch(nodes.bridgeSummaryState.textContent, /已连接|(?<!未)就绪|调用已验证/);
+      assert.notEqual(nodes.openConnectWizard.textContent, '继续配置 ChatGPT');
+      assert.equal(classes.has('ok'), false, 'must not retain a green connection dot');
+    },
+  };
+}
+
+function openaiLogs(pausedBy) {
+  const data = {
+    ok: true, tunnelMode: 'openai', audit: [],
+    officialProfile: { valid: true, tunnelId: 'tunnel_fixture' },
+    security: { paused: pausedBy === 'security' },
+    capabilities: { activeTools: 18, paused: pausedBy === 'capabilities' },
+    layers: {
+      L3_transport: { anyChannelReady: true, openaiTunnel: { ready: true } },
+      L6_revocation: { paused: pausedBy === 'L6_revocation' },
+    },
+  };
+  return { ok: true, status: 200, json: async () => data };
+}
+
+test('popup distinguishes local OpenAI tunnel readiness from a verified ChatGPT call', async () => {
+  const ui = popupBridgeFixture();
+  await ui.render(openaiLogs());
+  assert.match(ui.bridgeSummaryState.textContent, /本机工具：18/);
+  assert.match(ui.bridgeSummaryState.textContent, /ChatGPT 调用未验证/);
+  assert.doesNotMatch(ui.bridgeSummaryState.textContent, /26/);
+  assert.equal(ui.openConnectWizard.textContent, '继续配置 ChatGPT');
+});
+
+for (const source of ['security', 'capabilities', 'L6_revocation']) {
+  test(`popup clears ChatGPT setup and readiness when ${source} reports a pause`, async () => {
+    const ui = popupBridgeFixture();
+    await ui.render(openaiLogs());
+    await ui.render(openaiLogs(source));
+    assert.match(ui.bridgeSummaryState.textContent, /暂停/);
+    ui.assertNotReady();
+  });
+}
+
+test('popup does not claim cached bridge success after a 503', async () => {
+  const ui = popupBridgeFixture({ state: 'ok', activeTools: 18 });
+  await ui.render({ ok: false, status: 503 });
+  ui.assertNotReady();
+});
+
+test('popup ignores a slow successful response after a newer pause', async () => {
+  const ui = popupBridgeFixture();
+  const reading = Promise.withResolvers();
+  const body = Promise.withResolvers();
+  const older = ui.render({ ok: true, status: 200, json: () => {
+    reading.resolve();
+    return body.promise;
+  } });
+  await reading.promise;
+  await ui.render(openaiLogs('security'));
+  const paused = ui.bridgeSummaryState.textContent;
+  assert.match(paused, /暂停/);
+  body.resolve(await openaiLogs().json());
+  await older;
+  assert.equal(ui.bridgeSummaryState.textContent, paused);
+  ui.assertNotReady();
+});
+
 test('popup wires maintenance prompt card, bridge logs card, and fixture whitelists cleanly', () => {
   const popup = read('popup.js');
   const html = read('popup.html');
@@ -220,7 +344,7 @@ test('readDeviceStartupState asks no permission when nativeMessaging is absent a
   assert.deepEqual(await readDeviceStartupState(undefined), { status: 'notPermitted' });
 });
 
-test('popup prompt card and connect header open connect.html while keeping devices harness pure helpers intact', () => {
+test('popup routes only the ready ChatGPT setup button to wizard step 3', async () => {
   const html = read('popup.html');
   assert.match(html, /id="connectComputer"[\s\S]*?id="connectStatusDot"/);
   const promptSection = html.match(/<section id="panel-prompt"[\s\S]*?<\/section>\s*<section id="panel-settings"/);
@@ -229,7 +353,24 @@ test('popup prompt card and connect header open connect.html while keeping devic
     'maintenancePromptCard must sit at the bottom of the Prompt tab');
   const popup = read('popup.js');
   assert.match(popup, /renderMaintenancePromptCard\(\)/);
-  assert.match(popup, /openExtensionPage\(chrome\.runtime\.getURL\('connect\.html'\)\)/);
+  const start = popup.indexOf('async function openConnectWizardPage');
+  const end = popup.indexOf("$('copyMaintenancePrompt')", start);
+  assert.ok(start >= 0 && end > start, 'popup wizard click handlers not found');
+
+  const ui = popupBridgeFixture();
+  const opened = [];
+  ui.context.chrome.runtime = { getURL: path => path };
+  ui.context.loaded = false;
+  ui.context.openExtensionPage = path => opened.push(path);
+  runInContext(popup.slice(start, end), ui.context);
+
+  await ui.render(openaiLogs());
+  await ui.connectComputer.click();
+  await ui.openConnectFromLogs.click();
+  await ui.openConnectWizard.click();
+  await ui.render(openaiLogs('security'));
+  await ui.openConnectWizard.click();
+  assert.deepEqual(opened, ['connect.html', 'connect.html', 'connect.html#cardStep3', 'connect.html']);
 });
 
 test('readDeviceTunnelState and readDeviceStartupState fall back to device_wake on pre-timeout rejection only', async () => {
