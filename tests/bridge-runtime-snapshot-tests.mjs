@@ -3,6 +3,53 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
+
+test('managed stdio reads saved scope and delivers a reversible local file', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-stdio-'));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(dir, 'work-')));
+  const cfg = path.join(dir, 'bridge-config.json');
+  const file = path.join(root, 'delivery.txt');
+  const audit = path.join(dir, 'audit.jsonl');
+  persistStartupConfig(cfg, {fullAccess:false, workspaceRoots:[root]});
+  const entry = fileURLToPath(new URL('../native/desktop-commander/windows-full-mcp.mjs', import.meta.url));
+  const proc = spawn(process.execPath, [entry], {windowsHide:true, cwd:dir, timeout:10000,
+    env:{SystemRoot:process.env.SystemRoot, HOME:dir, USERPROFILE:dir, LOCALAPPDATA:dir,
+      AC_BRIDGE_POLICY_FILE:path.join(dir,'bridge-policy.json'), AC_BRIDGE_AUDIT_LOG:audit}});
+  const done = once(proc,'exit');
+  t.after(async () => {
+    proc.kill('SIGKILL');
+    await done;
+    fs.rmSync(dir,{recursive:true,force:true});
+  });
+  const lines = createInterface({input:proc.stdout})[Symbol.asyncIterator]();
+  let id = 0;
+  async function rpc(method, params = {}) {
+    proc.stdin.write(JSON.stringify({jsonrpc:'2.0', id:++id, method, params})+'\n');
+    const reply = JSON.parse((await lines.next()).value);
+    assert.equal(reply.id,id);
+    return reply.result;
+  }
+  const call = (name, target) => rpc('tools/call',{name,arguments:name === 'read_file'
+    ? {path:target} : {path:target,content:'local delivery'}});
+  assert.deepEqual((await rpc('tools/list')).tools.map(x=>x.name).sort(), ['read_file','write_file']);
+  assert.equal((await call('write_file',file)).isError,false);
+  assert.equal(fs.readFileSync(file,'utf8'),'local delivery');
+  assert.equal((await call('write_file',path.join(dir,'outside.txt'))).isError,true);
+  assert.equal(fs.existsSync(path.join(dir,'outside.txt')),false);
+  fs.writeFileSync(cfg,'{');
+  assert.equal((await call('read_file',file)).isError,true);
+  persistStartupConfig(cfg, {fullAccess:false, workspaceRoots:[dir]});
+  assert.deepEqual((await rpc('tools/list')).tools, []);
+  persistStartupConfig(cfg, {fullAccess:false, workspaceRoots:[root]});
+  const read = await call('read_file',file);
+  assert.equal(read.isError,false);
+  assert.match(read.content[0].text,/local delivery/);
+  assert.deepEqual(fs.readFileSync(audit,'utf8').trim().split('\n').map(line=>JSON.parse(line).outcome),
+    ['ok','blocked','blocked','ok']);
+  fs.unlinkSync(file);
+  assert.equal(fs.existsSync(file),false);
+});
 
 test('manual pause and exact workspace survive a fresh local Bridge process without flags', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-restart-'));

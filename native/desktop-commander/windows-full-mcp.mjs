@@ -856,6 +856,42 @@ function resolveStdioSecurityPaths(options = {}, baseEnv = process.env) {
   return { policyFilePath, auditLogPath };
 }
 
+// Managed stdio runs in a separate process. Recheck the Bridge scope on each request.
+function managedRoots(file) {
+  if (!file) return null;
+  try {
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (config.fullAccess === true) return null;
+    if (config.fullAccess !== false || !Array.isArray(config.workspaceRoots)) return [];
+    const controlDir = fs.realpathSync.native(path.dirname(file));
+    return config.workspaceRoots.map(root => {
+      if (!path.isAbsolute(root) || !fs.statSync(root).isDirectory()) throw new Error();
+      const canonical = fs.realpathSync.native(root);
+      const rel = path.relative(canonical, controlDir);
+      if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) throw new Error();
+      return canonical;
+    });
+  } catch { return []; }
+}
+
+const scopedTools = new Set(['read_file', 'write_file']);
+function managedTargetAllowed(roots, name, target) {
+  if (!scopedTools.has(name) || typeof target !== 'string' || !path.isAbsolute(target)) return false;
+  try {
+    if (path.basename(target).includes(':')) return false;
+    const parent = fs.realpathSync.native(path.dirname(target));
+    const file = path.join(parent, path.basename(target));
+    if (path.resolve(target) !== file) return false;
+    if (!roots.some(root => {
+      const rel = path.relative(root, file);
+      return rel && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+    })) return false;
+    const stat = fs.lstatSync(file, { throwIfNoEntry:false });
+    return stat ? stat.isFile() && stat.nlink === 1 && fs.realpathSync.native(file) === file :
+      name === 'write_file';
+  } catch { return false; }
+}
+
 export function createWindowsFullMcpRuntime(options = {}) {
   const platform = options.platform ?? process.platform;
   const baseEnv = options.env ?? process.env;
@@ -2286,7 +2322,9 @@ export function createWindowsFullMcpRuntime(options = {}) {
       };
     }
     if (msg.method === 'tools/list') {
-      return { jsonrpc: '2.0', id, result: { tools: getActiveTools() } };
+      const roots = managedRoots(options.managedConfig);
+      return { jsonrpc: '2.0', id, result: { tools: getActiveTools().filter(tool =>
+        roots === null || (roots.length && scopedTools.has(tool.name))) } };
     }
     if (msg.method === 'tools/call') {
       const toolName = msg.params?.name;
@@ -2297,6 +2335,10 @@ export function createWindowsFullMcpRuntime(options = {}) {
       }
       if (enforceSecurity && security) {
         const decision = security.evaluateToolCall({ toolName, args: rawArgs, principal: stdioPrincipal });
+        const roots = managedRoots(options.managedConfig);
+        if (decision.allowed && roots !== null && !managedTargetAllowed(roots, toolName, rawArgs.path)) {
+          Object.assign(decision, {allowed:false, code:'outside_workspace', message:'Managed workspace scope does not permit this request.'});
+        }
         if (!decision.allowed) {
           security.recordAudit({
             principal: stdioPrincipal,
@@ -2528,6 +2570,9 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
   const resolvedPaths = resolveStdioSecurityPaths(runtimeOptions, effectiveEnv);
   const runtime = createWindowsFullMcpRuntime({
     ...runtimeOptions,
+    ...(resolvedPaths.policyFilePath && path.basename(resolvedPaths.policyFilePath) === 'bridge-policy.json' ? {
+      managedConfig:path.join(path.dirname(resolvedPaths.policyFilePath), 'bridge-config.json'),
+    } : {}),
     enforceSecurity: runtimeOptions.enforceSecurity !== false,
     ...(resolvedPaths.policyFilePath && !runtimeOptions.policyFilePath ? { policyFilePath: resolvedPaths.policyFilePath } : {}),
     ...(resolvedPaths.auditLogPath && !runtimeOptions.auditLogPath ? { auditLogPath: resolvedPaths.auditLogPath } : {}),
