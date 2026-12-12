@@ -81,6 +81,11 @@ function Assert-BridgeOwnedTask($Task) {
   })
   $boot = @($triggers | Where-Object { $_.Enabled -eq $true -and $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' })
   $interactive = $action.Execute -ieq $psRunner -and ($action.Arguments -ceq $hiddenPsCmd -or ($launcherHiddenPsCmd -and $action.Arguments -ceq $launcherHiddenPsCmd)) -and $triggers.Count -eq 1
+  # Installing pwsh later does not change the host of an existing immutable launcher.
+  $windowsPs = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+  if ($action.Execute -ieq $windowsPs -and $launcherHiddenPsCmd -and $action.Arguments -ceq $launcherHiddenPsCmd -and $triggers.Count -eq 1) {
+    $interactive = $true
+  }
   $systemLauncher = $action.Execute -ieq $wscriptExe -and ($action.Arguments -ceq $daemonArgs -or ($launcherDaemonArgs -and $action.Arguments -ceq $launcherDaemonArgs)) -and
     $triggers.Count -eq 2 -and $boot.Count -eq 1
   if ($action.WorkingDirectory -ine $InstallDir -or $logon.Count -ne 1 -or -not ($interactive -or $systemLauncher)) {
@@ -142,7 +147,8 @@ function Assert-BridgeImmutableStartupTarget($Current, [string]$Selection) {
   if ($Selection -eq 'register') { return }
   if ($Selection -eq 'task') {
     $action = $Current.Task.Actions[0]
-    if (($launcherHiddenPsCmd -and $action.Execute -ieq $psRunner -and $action.Arguments -ceq $launcherHiddenPsCmd) -or
+    $windowsPs = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    if (($launcherHiddenPsCmd -and $action.Execute -iin @($psRunner, $windowsPs) -and $action.Arguments -ceq $launcherHiddenPsCmd) -or
         ($launcherDaemonArgs -and $action.Execute -ieq $wscriptExe -and $action.Arguments -ceq $launcherDaemonArgs)) { return }
   }
   if ($Selection -eq 'shortcut' -and $launcherDaemonArgs -and $Current.Shortcut.Arguments -ceq $launcherDaemonArgs) { return }
