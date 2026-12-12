@@ -3071,7 +3071,11 @@ export function createStreamableHttpBridge(options = {}) {
         }
         const result = await api('POST', '/api/one-click', payload);
         renderOneClick(result);
-        setFeedback((lang === 'zh' ? (result.summaryZh || result.summary) : result.summary) || (result.ok ? 'All green.' : 'Needs attention.'));
+        const zh = lang === 'zh';
+        const summary = zh ? result.summaryZh || result.summary : result.summary || result.summaryZh;
+        setFeedback(summary || (result.ok
+          ? (zh ? 'Bridge 自检通过。仍需在目标客户端验证实际调用。' : 'Bridge check passed. Verify a real call in the target client.')
+          : (zh ? 'Bridge 自检未通过，请查看检查结果。' : 'Bridge check failed. Review the check results.')));
         if (saveDraft && result.ok) {
           const input = document.getElementById('tunnelIdInput');
           if (input.value.trim() === payload.tunnelId && !document.getElementById('apiKeyInput').value) {

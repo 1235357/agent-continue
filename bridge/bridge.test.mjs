@@ -2733,10 +2733,12 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     const document = {getElementById(id) {
       return controls[id] ??= {value: '', addEventListener(_, fn) { this.click = fn; }};
     }};
+    const checkMessages = [];
+    let response = {ok: true};
     runInNewContext(uiHtml.slice(uiHtml.indexOf('async function runBridgeCheck('),
       uiHtml.indexOf("document.getElementById('toggleCredBtn').addEventListener")), {
-      document, lang: 'en', t: x => x, renderOneClick() {}, setFeedback() {}, refresh() {},
-      api: async (_, url, data) => { posted.push([url, {...data}]); return {ok: true}; },
+      document, lang: 'en', t: x => x, renderOneClick() {}, setFeedback(msg) { checkMessages.push(msg); }, refresh() {},
+      api: async (_, url, data) => { posted.push([url, {...data}]); return response; },
     });
     document.getElementById('apiKeyInput').value = 'fixture';
     document.getElementById('tunnelIdInput').value = 'tunnel_fixture';
@@ -2744,11 +2746,14 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     const checking = controls.oneClickBtn.click();
     await controls.saveCredBtn.click();
     await checking;
+    assert.match(checkMessages.at(-1), /Verify a real call in the target client/);
+    response = {ok: true, summary: 'Waiting for client discovery'};
     assert.deepEqual(posted, [['/api/one-click', {}]]);
     assert.equal(controls.apiKeyInput.value, 'fixture');
     controls.credBox.hidden = false;
     await controls.saveCredBtn.click();
     assert.deepEqual(posted[1], ['/api/one-click', {apiKey: 'fixture', tunnelId: 'tunnel_fixture'}]);
+    assert.equal(checkMessages.at(-1), response.summary);
     assert.equal(controls.apiKeyInput.value, '');
     assert.equal(controls.tunnelIdInput.value, '');
     const pill = runInNewContext('(' + uiHtml.slice(uiHtml.indexOf('function discoveryPill('),
