@@ -2877,8 +2877,26 @@ test('Phase 6 D1: managed upgrades sync matching records but boot and watchdog p
       }
       assert.equal(syncNativeProfileShaIfUnpaused({alias:'startup-sync', profilePath:upgradeProfilePath,
         mcpScript:launcherMcp, dataDir, env:bootEnv, platform:'win32', runSpawnSync:mockBootSpawn}), true);
-      const verifyRes = await runOneClickSetupAndHeal(bootOptions);
-      assert.equal(verifyRes.ok, verifyRes.tunnelReady, 'profile sync alone does not establish readiness');
+      const missingScope = await runOneClickSetupAndHeal(bootOptions);
+      assert.equal(missingScope.tunnelReady, true);
+      assert.equal(missingScope.ok, false, 'profile sync alone does not establish readiness');
+      assert.equal(missingScope.steps.find(step => step.id === 'mcp').status, 'fail');
+      const workspace = fs.mkdtempSync(path.join(dataDir, 'scoped-'));
+      fs.writeFileSync(path.join(dataDir, 'bridge-config.json'),
+        JSON.stringify({fullAccess:false, workspaceRoots:[workspace]}));
+      const excess = await runOneClickSetupAndHeal(bootOptions);
+      assert.equal(excess.mcpTools, 26);
+      assert.equal(excess.ok, false, 'desktop tools must not pass a restricted boot check');
+      const verifyRes = await runOneClickSetupAndHeal({
+        ...bootOptions,
+        spawnSync: (exe, args, options) => exe === process.execPath
+          ? {status:0, stdout:JSON.stringify({jsonrpc:'2.0', id:2,
+              result:{tools:[{name:'read_file'}, {name:'write_file'}]}}), stderr:''}
+          : mockBootSpawn(exe, args, options),
+      });
+      assert.equal(verifyRes.mcpTools, 2);
+      assert.equal(verifyRes.tunnelReady, true);
+      assert.equal(verifyRes.ok, true);
       assert.equal(verifyRes.doctor.ok, true);
       const verifiedProfileSha = shaFile(upgradeProfilePath);
       assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).profileSha256, verifiedProfileSha);
