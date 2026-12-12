@@ -90,6 +90,7 @@ export const TOOLS = Object.freeze([
       additionalProperties: false,
       properties: {
         includeSshHosts: { type: 'boolean' },
+        includeVpnAdapters: { type: 'boolean', default: true },
       },
     },
   },
@@ -1604,7 +1605,7 @@ export function createWindowsFullMcpRuntime(options = {}) {
       if (cfg) sshHosts = parseSshConfigHostAliases(cfg);
     }
     let vpnAdapters = [];
-    if (platform === 'win32') {
+    if (platform === 'win32' && args.includeVpnAdapters !== false) {
       const probe = await execPowerShell({
         script: `@(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match '${VPN_ADAPTER_PATTERN}' } | Select-Object Name, InterfaceDescription, Status) | ConvertTo-Json -Compress`,
         timeoutSeconds: 10,

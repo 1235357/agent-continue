@@ -383,6 +383,42 @@ test('upgrade stop preserves a real waiting child until its original session del
   }
 });
 
+test('Windows loopback self-test skips inventory while explicit status still collects it', async () => {
+  const dataDir = makeTempDir();
+  let probes = 0;
+  const bridge = createStreamableHttpBridge({
+    dataDir, port:0, mcpRuntimeOptions:{
+      platform:'win32', homedir:dataDir,
+      spawn() { probes++; throw new Error('inventory unavailable'); },
+    },
+  });
+  try {
+    fs.mkdirSync(path.join(dataDir, '.ssh'));
+    fs.writeFileSync(path.join(dataDir, '.ssh', 'config'), 'Host fixture-only\n');
+    const handle = bridge.mcpRuntime.handleParsedPayload;
+    const statusArgs = [];
+    bridge.mcpRuntime.handleParsedPayload = msg => {
+      if (msg.params?.name === 'windows_status') statusArgs.push(msg.params.arguments);
+      return handle(msg);
+    };
+    const {port, localControlToken} = await bridge.start();
+    const base = `http://127.0.0.1:${port}`;
+    const response = await fetch(base + '/api/self-test', {
+      method:'POST', body:'{}',
+      headers:{Origin:base, 'X-Bridge-Local-Token':localControlToken, 'Content-Type':'application/json'},
+    });
+    assert.equal((await response.json()).checks.loopbackToolRoundTrip.windowsStatusOk, true);
+    assert.deepEqual(statusArgs, [{includeSshHosts:false, includeVpnAdapters:false}]);
+    assert.equal(probes, 0);
+    const full = await bridge.mcpRuntime.callTool('windows_status');
+    assert.deepEqual(full.sshHostAliases, ['fixture-only']);
+    assert.equal(probes, 1);
+  } finally {
+    await bridge.stop();
+    fs.rmSync(dataDir, {recursive:true, force:true});
+  }
+});
+
 test('operator pause during self-test survives probe cleanup', async () => {
   const dataDir = makeTempDir();
   const bridge = createStreamableHttpBridge({dataDir, port:0});

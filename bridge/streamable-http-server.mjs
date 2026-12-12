@@ -1201,13 +1201,15 @@ export function createStreamableHttpBridge(options = {}) {
               jsonrpc: '2.0',
               id: 5,
               method: 'tools/call',
-              params: { name: 'windows_status', arguments: {} },
+              params: { name: 'windows_status', arguments: { includeSshHosts:false, includeVpnAdapters:false } },
             }),
             signal: AbortSignal.timeout(2500),
           });
           const wsBody = await wsRes.json().catch(() => ({}));
-          const wsText = (wsBody?.result?.content || []).map(c => c?.text || '').join('\n');
-          const windowsStatusOk = !wsBody?.result?.isError && wsText.trim().length > 0;
+          const status = wsBody?.result?.structuredContent;
+          const windowsStatusOk = wsRes.ok && wsBody?.id === 5 && wsBody?.result?.isError === false &&
+            typeof status?.platform === 'string' && status.platform.length > 0 &&
+            Number.isInteger(status.toolCount) && status.toolCount > 0;
 
           checks.loopbackToolRoundTrip = {
             ok: Boolean(tempSessionId) && unknownSessionRes.status === 404 && echoMatched && windowsStatusOk,
@@ -1342,7 +1344,7 @@ export function createStreamableHttpBridge(options = {}) {
               jsonrpc: '2.0',
               id: 7,
               method: 'tools/call',
-              params: { name: 'windows_status', arguments: {} },
+              params: { name: 'windows_status', arguments: { includeSshHosts:false, includeVpnAdapters:false } },
             }),
             signal: AbortSignal.timeout(2000),
           });
