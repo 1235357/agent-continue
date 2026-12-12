@@ -435,6 +435,7 @@ const I18N = {
     submitManualPairBtn: '验证并配对',
     openLocalUiLink: '打开本机控制台获取配对码 ↗',
     statusRunningNeedPair: '已运行 · 待配对',
+    pairingUnknown: '配对状态未知',
     badgeRunningNeedPair: '已运行 · 待配对',
     detectOnlineToast: '已连接正在运行的本机连接器。',
     detectNeedPairToast: '检测到本机连接器正在运行，请生成或粘贴一次性配对码完成配对。',
@@ -736,6 +737,7 @@ const I18N = {
     submitManualPairBtn: 'Verify & Pair',
     openLocalUiLink: 'Open Local Console for Pair Code ↗',
     statusRunningNeedPair: 'Running · Needs Pair',
+    pairingUnknown: 'Pairing status unknown',
     badgeRunningNeedPair: 'Running · Pair',
     detectOnlineToast: 'Connected to the running local connector.',
     detectNeedPairToast: 'Local connector is running; generate or paste a one-time pair code to link this browser.',
@@ -1181,7 +1183,8 @@ function initConnectPage() {
     }
   }
 
-  function renderState({ hello = null, unreachable = false, permissionMissing = false } = {}) {
+  let hostPermissionMissing = false;
+  function renderState({ hello = null, unreachable = false, permissionMissing = hostPermissionMissing } = {}) {
     if (unreachable) {
       lastHello = null;
     } else if (hello !== null) {
@@ -1291,12 +1294,16 @@ function initConnectPage() {
       if ($(`layerValL${num}`)) $(`layerValL${num}`).textContent = val;
       if ($(`layerSubL${num}`)) $(`layerSubL${num}`).textContent = sub;
     };
+    const identityHint = permissionMissing ? 'statusNeedPerm'
+      : statusUnverified ? 'offlineStatusUnverifiedTitle'
+      : effectiveHello?.bridge ? 'statusRunningNeedPair' : 'pairingUnknown';
     if (permissionMissing) {
       setLayerCell(1, 'warn', t('statusNeedPerm'), lang === 'zh_CN' ? '需授予本机回环权限' : 'Allow localhost host permission');
     } else if (statusUnverified) {
       setLayerCell(1, 'warn', t('offlineStatusUnverifiedTitle'), t('offlineStatusUnverifiedDesc'));
     } else if (!connected) {
-      setLayerCell(1, 'warn', effectiveHello?.bridge ? t('statusRunningNeedPair') : t('badgePending'), lang === 'zh_CN' ? '尚未配对本机连接器' : 'Pair browser extension');
+      setLayerCell(1, 'warn', $('valConnector').textContent, effectiveHello?.bridge
+        ? (lang === 'zh_CN' ? '尚未配对本机连接器' : 'Pair browser extension') : t(identityHint));
     } else {
       setLayerCell(1, 'ok', t('statusOnline'), `Gemini:${optionalSitePerms.gemini ? '✓' : 'off'} · Claude:${optionalSitePerms.claude ? '✓' : 'off'}`);
     }
@@ -1327,7 +1334,7 @@ function initConnectPage() {
       !connected ? (effectiveHello?.bridge ? 'warn' : 'muted') : (l4?.pinLockedUntil ? 'warn' : (l4?.state || 'ok')),
       !connected ? t('badgePending') : `${lang === 'zh_CN' ? '配对' : 'Paired'} ${l4?.pairedExtensionCount ?? 1} · OAuth ${oauthCnt}`,
       !connected
-        ? t(statusUnverified ? 'offlineStatusUnverifiedTitle' : 'statusRunningNeedPair')
+        ? t(identityHint)
         : (l4?.pinLockedUntil
             ? (lang === 'zh_CN' ? 'PIN 冷却锁定中' : 'PIN locked temporarily')
             : (oauthCnt > 0 ? `${oauthNames || 'OAuth'} (${activeTokCnt})` : (l4?.openaiKeyStored || prof?.hasApiKeyRef ? 'OpenAI Key · PIN ready' : 'Bearer / PIN ready')))
@@ -2081,6 +2088,7 @@ function initConnectPage() {
     const revision = ++statusRevision;
     const permitted = await hasHostPermission();
     if (revision !== statusRevision) return;
+    hostPermissionMissing = !permitted;
     if (!permitted) {
       renderState({ unreachable: false, permissionMissing: true });
       return;

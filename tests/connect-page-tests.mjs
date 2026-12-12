@@ -179,6 +179,19 @@ test('extension diagnostics separate native permission from Bridge health withou
   }
 });
 
+test('identity hint does not suggest pairing without a reachable Bridge', () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const start = source.indexOf('const identityHint =');
+  const code = source.slice(start, source.indexOf(';', start)) + ';identityHint';
+  const hint = (effectiveHello, permissionMissing=false, statusUnverified=false) =>
+    runInNewContext(code, { effectiveHello, permissionMissing, statusUnverified });
+  assert.equal(hint(null), 'pairingUnknown');
+  assert.equal(hint({bridge:false}), 'pairingUnknown');
+  assert.equal(hint({bridge:true}, true), 'statusNeedPerm');
+  assert.equal(hint({bridge:true}, false, true), 'offlineStatusUnverifiedTitle');
+  assert.equal(hint({bridge:true}), 'statusRunningNeedPair');
+});
+
 test('permission and locale refresh only query the visible diagnostics drawer', () => {
   const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
   const drawer = {open:false};
