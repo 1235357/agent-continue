@@ -43,6 +43,10 @@ for (const key of ['chunkDifferences', 'chunkRestarts', 'rejectedChunks']) {
   assert.equal(simulate(delays, {slowChunks: 0, [key]: 1})[6], 128);
 }
 assert.equal(simulate([2100, 90, 90, 90, 90], {slowChunks: 0}).at(-1), 500);
+// A first stall after moderate backoff has no previous slow rate to compare.
+assert.deepEqual([...simulate([600, 600, 2100, 600], {slowChunks: 0})], [500, 250, 250, 128]);
+assert.deepEqual([...simulate([600, 600, 600, 2100], {slowChunks: 0})], [500, 250, 128, 128]);
+assert.deepEqual([...simulate([2100, 2100], {slowChunks: 0})], [250, 1000]);
 const prompt = 'a'.repeat(10000);
 const sizes = simulate([600, 600, 600, ...Array(80).fill(90)], {slowChunks: 0});
 function writes(recover) {

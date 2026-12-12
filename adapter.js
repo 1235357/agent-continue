@@ -2656,10 +2656,11 @@ export async function pageAction(args) {
           metrics.counters.slowChunks++;
           const rate = chunkElapsed / Math.max(1, chunk.length);
           if (!fixedOverheadDetected) {
-            if (prevSlowRate === 0 && chunkSize > 250) {
-              chunkSize = Math.min(chunkSize, Math.max(250, Math.floor(chunkSize / 4)));
+            if (prevSlowRate === 0) {
+              // Establish a baseline even if moderate delays already shrank the window.
+              chunkSize = Math.min(chunkSize, 250);
               prevSlowRate = rate;
-            } else if (chunkSize <= 250 && chunkElapsed >= 1500 && rate >= prevSlowRate * 1.5) {
+            } else if (chunkSize <= 250 && rate >= prevSlowRate * 1.5) {
               fixedOverheadDetected = true;
               chunkSize = 1000;
             } else {
