@@ -139,9 +139,8 @@ $client = @(Get-CimInstance Win32_Process -Filter "Name='EasyConnect.exe'" -Erro
         ExecutablePath = $_.ExecutablePath
     }
 })
-$tunnelClients = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ExecutablePath -match 'tunnel-client'
-} | Select-Object Name, ProcessId, ParentProcessId, ExecutablePath, @{Name='CreationDate';Expression={
+$tunnelClients = @(Get-CimInstance Win32_Process -Filter "Name='tunnel-client.exe'" -ErrorAction SilentlyContinue -Property Name,ProcessId,ParentProcessId,ExecutablePath,CreationDate |
+    Select-Object Name, ProcessId, ParentProcessId, ExecutablePath, @{Name='CreationDate';Expression={
     if ($_.CreationDate -is [datetime]) { $_.CreationDate.ToUniversalTime().ToString('o') }
 }})
 $healthFile = Join-Path $env:USERPROFILE '.local\state\tunnel-client\health\private-research.url'

@@ -318,6 +318,8 @@ test('boot readiness requires a post-boot tunnel, enabled MCP tasks and verified
 for (const [name, processes] of [
   ['two clients', [{ CreationDate: '2026-11-29T06:56:00Z' }, { CreationDate: '2026-11-29T06:57:00Z' }]],
   ['missing start time', [{}]],
+  ['inaccessible path', [{ CreationDate: '2026-11-29T06:57:00Z', ExecutablePath: null }]],
+  ['unrelated executable', [{ CreationDate: '2026-11-29T06:57:00Z', ExecutablePath: 'C:\\tunnel-client\\other.exe' }]],
   ['start time without an offset', [{ CreationDate: '2026-11-29T06:57:00' }]],
   ['start time before this boot', [{ CreationDate: '2026-11-29T04:05:02.499Z' }]],
   ['start time after observation', [{ CreationDate: '2026-11-29T07:00:00.001Z' }]],
@@ -967,7 +969,10 @@ test('boot readiness observer projects a parseable UTC tunnel process creation t
       [CmdletBinding()] param([string]$ClassName, [string[]]$Property, [string]$Filter)
       if ($ClassName -eq 'Win32_OperatingSystem') {
         [pscustomobject]@{ LastBootUpTime = [datetime]::new(2026, 11, 29, 4, 5, 0, [DateTimeKind]::Utc) }
-      } elseif ($ClassName -eq 'Win32_Process' -and -not $Filter) {
+      } elseif ($ClassName -eq 'Win32_Process' -and $Filter -eq "Name='tunnel-client.exe'") {
+        if ($Property -contains 'CommandLine') { throw 'unnecessary process data' }
+        [pscustomobject]@{ Name = 'tunnel-client.exe'; ProcessId = 1233; ParentProcessId = 41;
+          ExecutablePath = $null; CreationDate = [datetime]::new(2026, 11, 29, 4, 5, 30, [DateTimeKind]::Utc) }
         [pscustomobject]@{ Name = 'tunnel-client.exe'; ProcessId = 1234; ParentProcessId = 42;
           ExecutablePath = 'C:\\fixture\\tunnel-client.exe'; CreationDate = [datetime]::new(2026, 11, 29, 4, 6, 0, [DateTimeKind]::Utc) }
       }
@@ -977,7 +982,9 @@ test('boot readiness observer projects a parseable UTC tunnel process creation t
     { env, encoding: 'utf8', timeout: 20000, windowsHide: true, shell: false });
   assert.equal(result.status, 0, result.stderr);
   const value = JSON.parse(result.stdout);
-  assert.deepEqual(value.TunnelClientProcesses.map(process => process.CreationDate), ['2026-11-29T04:06:00.0000000Z']);
+  assert.equal(value.TunnelClientProcesses[0].ExecutablePath, null);
+  assert.deepEqual(value.TunnelClientProcesses.map(process => process.CreationDate),
+    ['2026-11-29T04:05:30.0000000Z', '2026-11-29T04:06:00.0000000Z']);
 });
 
 test('boot readiness observer allows an omitted MCP audit path', { skip: process.platform !== 'win32' }, t => {

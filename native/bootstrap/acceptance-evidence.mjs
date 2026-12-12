@@ -396,7 +396,11 @@ export function verifyBootReadiness(value, startupObservation = undefined) {
     autoLoginObserved <= observed && autoLoginObserved <= loginObserved, 'acceptance_boot_auto_login');
   const tunnelCreatedAt = value.TunnelClientProcesses[0]?.CreationDate;
   const tunnelStarted = validOffsetTime(tunnelCreatedAt) ? Date.parse(tunnelCreatedAt) : NaN;
-  add('tunnel-process', value.TunnelClientProcesses.length === 1 && tunnelStarted > boot && tunnelStarted <= observed,
+  const client = value.TunnelClientProcesses[0];
+  // Legacy projections omitted the path. An explicit null means Windows denied visibility.
+  const visible = client?.ExecutablePath === undefined ||
+    (typeof client.ExecutablePath === 'string' && /[\\/]tunnel-client\.exe$/i.test(client.ExecutablePath));
+  add('tunnel-process', value.TunnelClientProcesses.length === 1 && visible && tunnelStarted > boot && tunnelStarted <= observed,
     'acceptance_boot_tunnel');
   const taskState = name => value.ScheduledTasks.find(task => task?.TaskName === name)?.State;
   add('mcp-autostart', ['Ready', 'Running', 'Queued'].includes(taskState('Private Research MCP Admin')) &&
