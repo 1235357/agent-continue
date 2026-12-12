@@ -74,10 +74,8 @@ const catalog = {
     'No configured official tunnel-client profile found; create one in the form below or follow the Installation guide.',
   '无法联系本机桥接；请先通过安装指南注册当前用户的 Windows 本机桥接。':
     'Could not contact the local bridge; register the current-user Windows bridge via the Installation guide first.',
-  '快速配置已完成：内置完整 Windows 控制 MCP、开机登录恢复与浏览器启动自愈均已开启，当前隧道已就绪。请在 ChatGPT 插件页点击刷新以加载最新 18 个工具。':
-    'Express setup complete: built-in full Windows MCP, sign-in recovery, and browser auto-repair are active, and the tunnel is ready. Click Refresh in ChatGPT Plugins to load all 18 tools.',
-  '快速配置已完成：开机登录恢复与浏览器启动自愈均已开启，当前隧道已就绪。':
-    'Express setup complete: sign-in recovery and browser auto-repair are active, and the tunnel is ready.',
+  '本机快速配置已完成。ChatGPT 与 Dot 的实际调用需分别验证。':
+    'Express setup complete on this PC. Verify calls separately in ChatGPT and Dot.',
   '已完成自愈与配置，但当前隧道尚未报告就绪；请检查网络或运行官方 doctor。':
     'Configuration and auto-recovery saved, but the tunnel is not reporting ready yet; check network connectivity or run official doctor.',
   '内置完整 Windows 控制 MCP 升级未完成；请查看下方官方运行时状态后重试。':
@@ -594,7 +592,7 @@ let runtimeDiagnostic = null, runtimeDiagnosticBusy = false, runtimeDiagnosticSe
 let runtimeDiagnosticPromise = null, runtimeDiagnosticPromiseAudited = false;
 let runtimeDiagnosticFeedback = '尚未检查 MCP 与隧道。';
 let turnkeyBusy = false, turnkeyFeedback = '请先勾选上方风险同意后再运行快速配置。', turnkeySummaryItems = [];
-let turnkeyShowSetupGuide = false, turnkeyShowCopyPrompt = false;
+let turnkeyShowSetupGuide = false;
 let officialTunnelDiagnostic = null, officialTunnelDiagnosticBusy = false, officialTunnelDiagnosticSequence = 0, officialTunnelDiagnosticStale = false;
 let officialMcpToolsDiagnostic = null, officialMcpToolsBusy = false, officialMcpToolsSequence = 0;
 let officialTunnelDiagnosticFeedback = '尚未检查现有 MCP 与官方隧道。';
@@ -2822,16 +2820,17 @@ function invalidateRuntimeDiagnostics(feedback = '尚未检查 MCP 与隧道。'
   render();
 }
 
+function turnkeyTunnelReady(diagnostic, stale) {
+  const state = diagnostic?.state;
+  return diagnostic?.kind === 'observed' && !stale && state?.paused === false &&
+    state.configuration === 'configured' && state.mcp === 'configured' &&
+    state.tunnel === 'ready' && state.mcpHealth !== 'failed';
+}
+
 function renderTurnkeyHero(state = controller.getState()) {
   const busy = turnkeyBusy || officialControlBusy || officialStartupControlBusy ||
     state.requestingPermission || adminPermissionRefreshing;
-  const tunnelReady = Boolean(
-    officialTunnelDiagnostic?.kind === 'observed' &&
-    !officialTunnelDiagnosticStale &&
-    officialTunnelDiagnostic.state?.paused === false &&
-    officialTunnelDiagnostic.state?.tunnel === 'ready' &&
-    officialTunnelDiagnostic.state?.mcpHealth !== 'failed'
-  );
+  const tunnelReady = turnkeyTunnelReady(officialTunnelDiagnostic, officialTunnelDiagnosticStale);
   const bridgeMissing = Boolean(
     state.permission === 'granted' &&
     ((officialTunnelDiagnostic && officialTunnelDiagnostic.kind !== 'observed') ||
@@ -2844,7 +2843,7 @@ function renderTurnkeyHero(state = controller.getState()) {
     !$('turnkeyConsent').checked || busy;
   $('turnkeyOpenSetup').hidden = !(turnkeyShowSetupGuide || bridgeMissing);
   $('turnkeyOpenSetup').disabled = !state.initialized || busy;
-  $('turnkeyCopyPrompt').hidden = !(turnkeyShowCopyPrompt || tunnelReady);
+  $('turnkeyCopyPrompt').hidden = !tunnelReady;
   $('turnkeyCopyPrompt').disabled = !state.initialized || busy;
   text('turnkeyFeedback', t(turnkeyFeedback));
   const summaryEl = $('turnkeyStepSummary');
@@ -2868,6 +2867,7 @@ async function runTurnkeyFullSetup() {
   if (!initialState.initialized || !validSelection || target !== null || !$('turnkeyConsent').checked ||
       turnkeyBusy || officialControlBusy || officialStartupControlBusy ||
       initialState.requestingPermission || adminPermissionRefreshing) return;
+  turnkeySummaryItems = [];
 
   if (initialState.permission !== 'granted') {
     if (!initialState.journalHealthy || Boolean(initialState.priorityPause || initialState.pending) ||
@@ -3144,34 +3144,24 @@ async function runTurnkeyFullSetup() {
       if (!stillCurrent()) return;
       try { await runOfficialDoctor(); } catch { /* non-fatal */ }
       if (!stillCurrent()) return;
-      const finalState = officialTunnelDiagnostic?.state;
-      const isReady = Boolean(
-        finalState &&
-        finalState.paused === false &&
-        finalState.mcp === 'configured' &&
-        finalState.configuration === 'configured' &&
-        finalState.tunnel === 'ready' &&
-        finalState.mcpHealth !== 'failed'
-      );
+      const isReady = turnkeyTunnelReady(officialTunnelDiagnostic, officialTunnelDiagnosticStale);
       const isZh = getLanguage() === 'zh_CN';
       const doctorChecks = officialDoctorDiagnostic?.doctor?.checks;
       const docPass = Array.isArray(doctorChecks) ? doctorChecks.filter(c => c.status === 'PASS').length : 0;
       const docFail = Array.isArray(doctorChecks) ? doctorChecks.filter(c => c.status === 'FAIL').length : 0;
       const toolCount = officialMcpToolsDiagnostic?.tools?.length || 0;
       turnkeySummaryItems = [
-        isZh ? `✓ 本机桥接与官方配置已验证 (${isReady ? '隧道就绪' : '待复查'})` : `✓ Local bridge & official profile verified (${isReady ? 'tunnel ready' : 'check status'})`,
+        isReady ? (isZh ? '✓ 配置时本机隧道就绪' : '✓ Local tunnel ready at setup')
+          : (isZh ? '• 本机隧道待复查' : '• Local tunnel needs review'),
         isZh ? `✓ 内置 Windows MCP：${toolCount ? toolCount + ' 个工具就绪' : '已配置'}` : `✓ Built-in Windows MCP: ${toolCount ? toolCount + ' tools ready' : 'configured'}`,
         isZh ? '✓ 开机登录自动恢复与浏览器自愈：已启用' : '✓ Sign-in auto-recovery & browser auto-repair: enabled',
         Array.isArray(doctorChecks) && doctorChecks.length
-          ? (isZh ? `✓ 集成官方 Doctor：${docPass} PASS / ${docFail} FAIL` : `✓ Integrated Official Doctor: ${docPass} PASS / ${docFail} FAIL`)
+          ? `${docFail ? '•' : '✓'} Doctor: ${docPass} PASS / ${docFail} FAIL`
           : (isZh ? '• 官方 Doctor：本机桥接未返回结构化诊断' : '• Official Doctor: no structured checks returned'),
       ];
       turnkeyShowSetupGuide = false;
-      turnkeyShowCopyPrompt = isReady;
       turnkeyFeedback = isReady
-        ? (wantFullMcpUpgrade
-          ? '快速配置已完成：内置完整 Windows 控制 MCP、开机登录恢复与浏览器启动自愈均已开启，当前隧道已就绪。请在 ChatGPT 插件页点击刷新以加载最新 18 个工具。'
-          : '快速配置已完成：开机登录恢复与浏览器启动自愈均已开启，当前隧道已就绪。')
+        ? '本机快速配置已完成。ChatGPT 与 Dot 的实际调用需分别验证。'
         : '已完成自愈与配置，但当前隧道尚未报告就绪；请检查网络或运行官方 doctor。';
     });
   } finally {
@@ -3573,6 +3563,7 @@ $('turnkeyOpenSetup').addEventListener('click', () => {
   if (typeof globalThis.location?.assign === 'function') globalThis.location.assign('setup.html');
 });
 $('turnkeyCopyPrompt').addEventListener('click', async () => {
+  if ($('turnkeyCopyPrompt').disabled || !turnkeyTunnelReady(officialTunnelDiagnostic, officialTunnelDiagnosticStale)) return;
   try {
     if (typeof globalThis.navigator?.clipboard?.writeText !== 'function') throw new Error('clipboard_unavailable');
     await globalThis.navigator.clipboard.writeText(officialMaintenancePrompt);
