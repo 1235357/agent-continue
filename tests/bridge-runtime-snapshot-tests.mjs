@@ -1,4 +1,56 @@
 import { defaultStartupWorkspace, persistStartupConfig } from '../bridge/windows-bridge-cli.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { fileURLToPath } from 'node:url';
+
+test('manual pause and exact workspace survive a fresh local Bridge process without flags', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-restart-'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const port = String(server.address().port);
+  await new Promise(resolve => server.close(resolve));
+  const cli = fileURLToPath(new URL('../bridge/windows-bridge-cli.mjs', import.meta.url));
+  const args = ['--data-dir', dir, '--port', port];
+  const options = { windowsHide:true, env: { ...process.env, HOME:dir, USERPROFILE:dir,
+    LOCALAPPDATA:dir, APPDATA:dir, AC_DISABLE_BOOT_HEAL:'1' } };
+  function command(name, ...flags) {
+    const result = spawnSync(process.execPath, [cli, name, ...args, ...flags],
+      { ...options, encoding:'utf8', timeout:8000 });
+    assert.equal(result.status, 0, name);
+    return JSON.parse(result.stdout);
+  }
+  for (const fresh of [true, false]) {
+    const child = spawn(process.execPath, [cli, 'start', ...args, '--mode', 'local',
+      '--no-download', ...(fresh ? ['--workspace', dir] : [])], options);
+    const done = once(child, 'exit');
+    let timer;
+    try {
+      await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Bridge startup timeout')), 12000);
+        let output = '';
+        child.stdout.on('data', chunk => {
+          output += chunk;
+          if (output.includes('"uiUrl"')) resolve();
+        });
+        done.then(() => reject(new Error('Bridge exited before ready')), reject);
+      });
+      const status = command('status', '--workspace', dir);
+      assert.equal(status.paused, !fresh);
+      assert.equal(status.workspace.matchesRequested, true);
+      assert.equal(status.startupWorkspace.matchesRequested, true);
+      if (fresh) {
+        command('pause');
+        assert.equal(command('status').paused, true);
+      }
+    } finally {
+      clearTimeout(timer);
+      child.kill('SIGKILL');
+      await done;
+    }
+  }
+});
 test('failed startup saves preserve the previous scope and clean partial files', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-save-'));
   t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
