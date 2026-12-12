@@ -162,6 +162,23 @@ test('cached page resumes requested polling once and respects cancellation', () 
   assert.equal(ctx.diagFlight, null);
 });
 
+test('extension diagnostics separate native permission from Bridge health without prompting', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const code = source.slice(source.indexOf('async function extensionDiagnostics('),
+    source.indexOf('async function exportDiagLogs('));
+  for (const [declared, value, expected] of [[false, true, 'not-declared'], [true, true, 'granted'],
+    [true, false, 'not-granted'], [true, null, 'unknown']]) {
+    let reads = 0, prompts = 0;
+    const chrome = { runtime: { getManifest: () => ({version:'5.9.2', optional_permissions: declared ? ['nativeMessaging'] : []}) },
+      permissions: { request() { prompts++; }, async contains() { reads++; if (value === null) throw Error(); return value; } } };
+    const info = await runInNewContext(code + ';extensionDiagnostics()', { chrome });
+    assert.equal(info.version, '5.9.2');
+    assert.equal(info.nativePermission, expected);
+    assert.equal(reads, Number(declared));
+    assert.equal(prompts, 0);
+  }
+});
+
 test('diagnostic refresh shares a flight and discards stale Bridge responses', async () => {
   const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
   const calls = [], rendered = [];
@@ -169,7 +186,7 @@ test('diagnostic refresh shares a flight and discards stale Bridge responses', a
     hasHostPermission: async () => true, renderDiagLogs: data => rendered.push(data),
     fetchBridge: () => new Promise(resolve => calls.push(resolve)) };
   const { refresh, select } = runInNewContext(source.slice(source.indexOf('function selectBridgeOrigin('),
-    source.indexOf('function buildDiagSummaryMarkdown()')) + ';({refresh:fetchDiagLogs,select:selectBridgeOrigin})', ctx);
+    source.indexOf('function buildDiagSummaryMarkdown(')) + ';({refresh:fetchDiagLogs,select:selectBridgeOrigin})', ctx);
   const first = refresh();
   assert.equal(refresh(), first);
   await new Promise(setImmediate);

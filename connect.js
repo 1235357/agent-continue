@@ -1835,12 +1835,13 @@ function initConnectPage() {
     return flight.promise;
   }
 
-  function buildDiagSummaryMarkdown() {
+  function buildDiagSummaryMarkdown(extension) {
     const d = lastLogsData;
     const version = reportedBridgeVersion(d ?? lastStatus);
     const lines = [
       `## Agent Continue Bridge Diagnostics (${version ? 'v' + version : 'version unknown'})`,
       `- Generated: ${new Date().toISOString()}`,
+      `- Extension: ${extension.version ?? 'unknown'} | Native permission: ${extension.nativePermission}`,
       `- Mode: ${d?.tunnelMode || lastStatus?.tunnelMode || 'offline'} | Ready: ${Boolean(d?.tunnelHealth?.ready ?? lastStatus?.tunnelHealth?.ready)}`,
       d?.runtime ? `- Runtime: Node ${d.runtime.nodeVersion} · PID ${d.runtime.pid} · Uptime ${d.runtime.uptimeSec}s` : '- Runtime: Daemon unreachable from browser',
       d?.summary ? `- Alerts: errors=${d.summary.errorCount || 0}, warns=${d.summary.warnCount || 0}, events=${d.summary.eventTotal || 0}, audit=${d.summary.auditTotal || 0}` : `- Browser probes recorded: ${probeLog.length}`,
@@ -1883,6 +1884,25 @@ function initConnectPage() {
           }
         : null,
     };
+  }
+
+  async function extensionDiagnostics() {
+    const manifest = chrome.runtime?.getManifest?.();
+    const version = typeof manifest?.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(manifest.version)
+      ? manifest.version : null;
+    const info = { version, nativePermission: manifest ? 'not-declared' : 'unknown' };
+    /* @cws-device-start */
+    const permission = 'nativeMessaging';
+    if ([manifest?.permissions, manifest?.optional_permissions].some(list =>
+      Array.isArray(list) && list.includes(permission))) {
+      info.nativePermission = 'unknown';
+      try {
+        const granted = await chrome.permissions.contains({ permissions: [permission] });
+        if (typeof granted === 'boolean') info.nativePermission = granted ? 'granted' : 'not-granted';
+      } catch { /* Permission readback unavailable; do not prompt. */ }
+    }
+    /* @cws-device-end */
+    return info;
   }
 
   async function exportDiagLogs() {
@@ -1929,6 +1949,7 @@ function initConnectPage() {
             '%TEMP%\\agent-continue-install.log',
           ],
         };
+    payload.extension = await extensionDiagnostics();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2866,7 +2887,7 @@ function initConnectPage() {
     renderDiagLogs(lastLogsData);
   });
   $('copyDiagSummaryBtn')?.addEventListener('click', async () => {
-    await copyWithFeedback(buildDiagSummaryMarkdown(), 'diagCopiedSummaryToast');
+    await copyWithFeedback(buildDiagSummaryMarkdown(await extensionDiagnostics()), 'diagCopiedSummaryToast');
   });
   $('refreshDiagLogsBtn')?.addEventListener('click', async () => {
     const loadedLogs = await fetchDiagLogs();
