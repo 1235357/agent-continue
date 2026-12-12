@@ -87,6 +87,47 @@ Note on **Cloudflare Workers Relay & Zero-Quota Failover** (`cloudflare-worker` 
 
 ---
 
+## Workspace read check
+
+Use this first with an existing installation. A download, a running daemon,
+a working tunnel and a successful read from a particular client are four
+different observations. The public release may predate this candidate.
+
+1. Check the running package against the selected package. For the default
+   managed installation, use the read-only command below. A registration is
+   not evidence of a successful restart. Respect pause and review a changed
+   official profile with its owner before attempting a connection.
+2. Confirm **one** existing restricted workspace, also saved for startup.
+   Managed stdio in this mode offers `read_file` and `write_file`; this is not a
+   read-only credential. The check asks the client only to read. Local HTTP
+   also retains a diagnostic `echo`, which cannot confirm workspace access.
+3. Choose **Verify client read** on the extension connection page, or
+   **Verify client** on the local Bridge. Select one client and create the
+   test file. The command includes the local path, not the answer. Share it
+   only with the intended, authorized client. If it cannot use the tool, stop.
+4. Paste only the returned marker in the local panel. Record a positive
+   result only if you observed the requested client return the value **and**
+   the local check matched. Repeat separately with a fresh file on each client.
+
+```powershell
+node "$env:LOCALAPPDATA\AgentContinueBridge\launcher\bridge-launcher.mjs" status --workspace "C:\Projects\Example"
+```
+
+**How the check works.** The operator-only `POST /api/client-read` accepts
+`start(surface)`, `current()`, `finish(id,answer)` and `cancel(id)`. It keeps
+one five-minute check in memory. Reloading the panel restores the active
+request but not its answer. A matching ID is consumed on finish, including
+a failed attempt. A stale ID cannot cancel another check. Pause, a detected
+configuration change or a Bridge restart invalidate the check. Automatic
+cleanup only removes the original unchanged file and its empty directory.
+After an edit or an abnormal exit, review any leftover test file yourself.
+
+The Bridge matches the marker to a single new successful official stdio
+read of that file in the local audit. Other calls, log rotation or more
+than 64 KiB of new records leave the result unconfirmed. HTTP counters are
+process-local and do not count a separate stdio process. A match does **not**
+authenticate the client name, prove future access or certify a write.
+
 ## Built-In Security Guardrails
 
 From the repository root, check the running Bridge before a scoped client test:

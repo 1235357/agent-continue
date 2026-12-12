@@ -203,6 +203,10 @@ const I18N = {
     offlineL3Title: 'L3 官方隧道离线',
     profileReviewTitle: '官方隧道配置已变化',
     reviewProfileLink: '打开本机 Bridge 核对',
+    clientReadLink: '验证客户端读回',
+    clientReadVersion: '尚未验证客户端：当前运行的 Bridge 未提供读回核验。请先核对运行版本。',
+    clientReadWorkspace: '尚未验证客户端：请在本机 Bridge 核对一个受限工作目录。',
+    clientReadPending: '尚未验证客户端：正在等待可核对的本机与隧道状态。',
     profileReviewDesc: '请在本机 Bridge 中核对目标账户和隧道配置。确认前不会自动重连。',
     offlineL3Desc: port => `已配对本机连接器 127.0.0.1:${port}，但官方隧道未就绪。可重新检查并修复配置，无需重装连接器。`,
     offlineStatusUnverifiedTitle: '连接器可达，但状态未确认',
@@ -506,6 +510,10 @@ const I18N = {
     offlineL3Title: 'L3 Tunnel Down',
     profileReviewTitle: 'Official tunnel configuration changed',
     reviewProfileLink: 'Review in Local Bridge',
+    clientReadLink: 'Verify client read',
+    clientReadVersion: 'Client not verified. The running Bridge does not offer a read check. Check its version first.',
+    clientReadWorkspace: 'Client not verified. Review one restricted workspace in the local Bridge.',
+    clientReadPending: 'Client not verified. Waiting for a current Bridge and tunnel status.',
     profileReviewDesc: 'Review the target account and tunnel configuration in the local Bridge. Automatic reconnect is on hold.',
     offlineL3Desc: port => `The bridge at 127.0.0.1:${port} is paired, but the official tunnel is not ready. Check and repair setup without reinstalling.`,
     offlineStatusUnverifiedTitle: 'Bridge Status Unverified',
@@ -819,6 +827,35 @@ export function currentToolCount(status) {
   return count;
 }
 
+// Capability is optional. The extension can open the local panel but cannot
+// create a test file, see its value, or assert a successful hosted invocation.
+export function clientReadLink(status, origin) {
+  const sec = status?.security;
+  const health = status?.tunnelHealth;
+  const age = Date.now() - health?.checkedAt;
+  if (status?.ok !== true || status.clientReadCheckSupported !== true ||
+      sec?.paused !== false || sec.fullAccess !== false || !Array.isArray(sec.workspaceRoots) ||
+      sec.workspaceRoots.length !== 1 || !sec.workspaceRoots[0] || currentToolCount(status) !== 2 ||
+      readOpenAiTunnelReadiness(status) !== true || status.officialProfile?.valid !== true ||
+      !status.officialProfile.tunnelId || !health?.profile || status.officialProfile.alias !== health.profile ||
+      health.ready !== true || health.healthy !== true || health.reachable === false ||
+      health.paused || health.profileHold || status.profileHold || health.ambiguous ||
+      !Number.isSafeInteger(health.checkedAt) || age < 0 || age > 35000 || health.pollOverdue || health.pollRetrying ||
+      !Number.isInteger(status.port) || origin !== originForPort(status.port) ||
+      new URL(origin).port !== String(status.port)) return '';
+  return origin + '/ui#client-read';
+}
+
+// Pauses, profile holds and a disconnected tunnel already have dedicated actions.
+export function clientReadNotice(status, origin) {
+  if (status?.ok !== true || readOpenAiTunnelReadiness(status) !== true || clientReadLink(status, origin)) return '';
+  if (status.clientReadCheckSupported !== true) return 'clientReadVersion';
+  const sec = status.security;
+  if (sec?.fullAccess !== false || !Array.isArray(sec.workspaceRoots) || sec.workspaceRoots.length !== 1)
+    return 'clientReadWorkspace';
+  return 'clientReadPending';
+}
+
 export function clientHandoff(status, lang) {
   const zh = lang === 'zh_CN';
   if (isBridgePaused(status) || status?.paused || status?.tunnelHealth?.paused || status?.tunnelHealth?.profileHold || status?.profileHold) {
@@ -924,7 +961,7 @@ function initConnectPage() {
     const textIds = [
       'connectEyebrow', 'layerMatrixTitle', 'layerCodeL1', 'layerCodeL2', 'layerCodeL3', 'layerCodeL4', 'layerCodeL5', 'layerCodeL6', 'runSelfTestBtn',
       'pageSubtitle', 'langToggle', 'lblConnector', 'lblTunnel', 'lblTools', 'lblPersist',
-      'repairBtn', 'reviewProfileLink', 'ladderStep1', 'ladderStep2', 'ladderStep3',
+      'repairBtn', 'reviewProfileLink', 'clientReadLink', 'ladderStep1', 'ladderStep2', 'ladderStep3',
       'ladderRePairBtn', 'ladderHealTunnelBtn', 'ladderProbeBtn', 'ladderOpenLogsBtn', 'repairCopyCmdBtn',
       'step1Title', 'step1Desc',
       'copyInstallBtn', 'detectBridgeBtn', 'cmdFallbackLink', 'zipFallbackLink', 'kbd1Label', 'kbd2Label', 'kbd3Label',
@@ -1256,6 +1293,20 @@ function initConnectPage() {
     const cuEnabled = reportedDesktopScope(lastStatus);
     const tunnelId = resolveTunnelId(lastStatus);
     const toolsCount = currentToolCount(lastStatus);
+    const workspaceTools = connected && toolsCount === 2 && sec?.fullAccess === false;
+    const checkLink = $('clientReadLink');
+    const notice = $('clientReadNotice');
+    if (notice) {
+      const reason = connected && activeStep2Channel === 'openai' && clientReadNotice(lastStatus, activeBridgeOrigin);
+      notice.textContent = reason ? t(reason) : '';
+      notice.hidden = !reason;
+    }
+    if (checkLink) {
+      const href = connected && activeStep2Channel === 'openai' && clientReadLink(lastStatus, activeBridgeOrigin);
+      checkLink.hidden = !href;
+      if (href) checkLink.href = href;
+      else checkLink.removeAttribute('href');
+    }
     const pe = lastStatus?.publicEndpoint || {};
     const publicEndpointUrl = publicDiscoveryIdentity(pe);
     const peRunning = Boolean(pe.enabled && String(pe.state || '') === 'running' && pe.mcpUrl) || isPublicEndpointActive(pe);
@@ -1318,7 +1369,7 @@ function initConnectPage() {
       $('valTunnel').textContent = t('statusNeedKey');
     }
 
-    setDot('dotTools', toolsCount >= 26 ? 'green' : (toolsCount >= 18 ? 'amber' : 'muted'));
+    setDot('dotTools', workspaceTools || toolsCount >= 26 ? 'green' : (toolsCount >= 18 ? 'amber' : 'muted'));
     $('valTools').textContent = connected && toolsCount !== undefined ? t('toolsUnit', toolsCount) : '--';
 
     const persistActive = connected && hasVerifiedStartupRegistration(lastStatus);
@@ -1381,12 +1432,13 @@ function initConnectPage() {
     const activeSelfTest = connected && !isPaused && l5?.lastSelfTest;
     setLayerCell(
       5,
-      !connected ? 'muted' : (isPaused ? 'paused' : (activeSelfTest ? (activeSelfTest.ok ? 'ok' : 'error') : (toolsCount >= 18 ? 'ok' : 'warn'))),
+      !connected ? 'muted' : (isPaused ? 'paused' : (activeSelfTest ? (activeSelfTest.ok ? 'ok' : 'error') : (workspaceTools || toolsCount >= 18 ? 'ok' : 'warn'))),
       $('valTools').textContent,
       activeSelfTest
         ? (activeSelfTest.ok
             ? `Self-Test ✓ ${activeSelfTest.checks?.loopbackToolRoundTrip?.latencyMs ?? activeSelfTest.totalLatencyMs ?? '--'}ms`
             : `Self-Test FAIL (${activeSelfTest.failingLayer || 'L5'})`)
+        : workspaceTools ? t('badgeScopeWorkspace')
         : (toolsCount >= 18 && cuEnabled !== null && Number.isInteger(l5?.coreTools) && Number.isInteger(l5?.computerUseTools) && !isPaused
             ? `${l5.coreTools} Core + ${cuEnabled ? l5.computerUseTools : 0} Computer Use` : '--')
     );

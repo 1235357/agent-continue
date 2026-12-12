@@ -863,8 +863,14 @@ function managedRoots(file) {
     const config = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (config.fullAccess === true) return null;
     if (config.fullAccess !== false || !Array.isArray(config.workspaceRoots)) return [];
-    const controlDir = fs.realpathSync.native(path.dirname(file));
-    return config.workspaceRoots.map(root => {
+    return resolveWorkspaceRoots(config.workspaceRoots, path.dirname(file));
+  } catch { return []; }
+}
+
+export function resolveWorkspaceRoots(roots, dataDir) {
+  try {
+    const controlDir = fs.realpathSync.native(dataDir);
+    return roots.map(root => {
       if (!path.isAbsolute(root) || !fs.statSync(root).isDirectory()) throw new Error();
       const canonical = fs.realpathSync.native(root);
       const rel = path.relative(canonical, controlDir);
@@ -874,9 +880,9 @@ function managedRoots(file) {
   } catch { return []; }
 }
 
-const scopedTools = new Set(['read_file', 'write_file']);
-function managedTargetAllowed(roots, name, target) {
-  if (!scopedTools.has(name) || typeof target !== 'string' || !path.isAbsolute(target)) return false;
+export const WORKSPACE_TOOL_NAMES = Object.freeze(['read_file', 'write_file']);
+export function managedTargetAllowed(roots, name, target) {
+  if (!WORKSPACE_TOOL_NAMES.includes(name) || typeof target !== 'string' || !path.isAbsolute(target)) return false;
   try {
     if (path.basename(target).includes(':')) return false;
     const parent = fs.realpathSync.native(path.dirname(target));
@@ -900,7 +906,7 @@ export function createWindowsFullMcpRuntime(options = {}) {
   const activeEphemeralPids = new Set();
   const sessions = new Map();
 
-  const enforceSecurity = options.enforceSecurity === true;
+  const enforceSecurity = options.enforceSecurity === true || Boolean(options.managedConfig);
   const { policyFilePath: resolvedPolicyFilePath, auditLogPath: resolvedAuditLogPath } = resolveStdioSecurityPaths(options, baseEnv);
   const stdioPrincipal = options.principal ?? { type: 'openai-tunnel-stdio', clientId: 'openai-official-tunnel' };
   const security = options.securityGuard || (enforceSecurity
@@ -942,7 +948,9 @@ export function createWindowsFullMcpRuntime(options = {}) {
     if (enforceSecurity && security) {
       const cuEnabled = security.getState().computerUseEnabled;
       const filtered = cuEnabled ? TOOLS : TOOLS.filter(tool => !COMPUTER_USE_TOOLS.has(tool.name));
-      return filtered.map(annotateToolDefinition);
+      const roots = managedRoots(options.managedConfig);
+      return filtered.filter(tool => roots === null || (roots.length && WORKSPACE_TOOL_NAMES.includes(tool.name)))
+        .map(annotateToolDefinition);
     }
     const policy = readRuntimePolicy();
     if (policy.computerUseEnabled) return TOOLS;
@@ -2322,9 +2330,7 @@ export function createWindowsFullMcpRuntime(options = {}) {
       };
     }
     if (msg.method === 'tools/list') {
-      const roots = managedRoots(options.managedConfig);
-      return { jsonrpc: '2.0', id, result: { tools: getActiveTools().filter(tool =>
-        roots === null || (roots.length && scopedTools.has(tool.name))) } };
+      return { jsonrpc: '2.0', id, result: { tools: getActiveTools() } };
     }
     if (msg.method === 'tools/call') {
       const toolName = msg.params?.name;

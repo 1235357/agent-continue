@@ -9,7 +9,7 @@
 <br/>
 
 [![GitHub Release](https://img.shields.io/github/v/release/Spartina-Technology/agent-continue?style=flat-square&logo=github&color=002FA7)](https://github.com/Spartina-Technology/agent-continue/releases/latest)
-[![Version 5.9.2](https://img.shields.io/badge/Version-v5.9.2-002FA7?style=flat-square)](https://github.com/Spartina-Technology/agent-continue/releases/tag/v5.9.2)
+[![Source version 5.9.2](https://img.shields.io/badge/Source_Version-v5.9.2-002FA7?style=flat-square)](manifest.json)
 [![Extension CI](https://img.shields.io/github/actions/workflow/status/Spartina-Technology/agent-continue/test.yml?branch=main&style=flat-square&logo=githubactions&label=CI&color=0a0a0a)](https://github.com/Spartina-Technology/agent-continue/actions/workflows/test.yml)
 [![Chrome · Edge · Firefox](https://img.shields.io/badge/Browsers-Chrome_%C2%B7_Edge_%C2%B7_Firefox-002FA7?style=flat-square&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)
 [![Channels](https://img.shields.io/badge/AI_Channels-ChatGPT_%C2%B7_Gemini_%C2%B7_Claude_%C2%B7_CLI-047857?style=flat-square)](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md)
@@ -23,7 +23,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome Web Store</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads (v5.9.2)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">Downloads</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/README.md">Docs Index</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/TROUBLESHOOTING.md">L1–L6 Troubleshooting</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md">Assistants Guide</a> ·
@@ -40,23 +40,19 @@
 ---
 
 > [!TIP]
-> **v5.9.2 candidate: Windows setup and recovery**
-> The wizard separates local tunnel readiness from an actual ChatGPT call. If Tunnel IDs disagree, refresh status before copying. After a restart, review any unconfirmed manual send before trying again.
+> **v5.9.2 is a source candidate.** The [latest public release](https://github.com/Spartina-Technology/agent-continue/releases/latest) may differ. Check an existing installation before reinstalling or resetting a connection.
+>
+> On the connection page, choose **Verify client read**. Confirm one restricted directory in the local Bridge. Ask the intended client to read the temporary file once and check its returned marker locally. Test ChatGPT and Dot separately. If the action is unavailable, check the running release, authorization and workspace first. [Procedure and limits](bridge/README.md#workspace-read-check)
 
 <details>
-<summary><strong>Paste to Your Local Agent to Install &amp; Verify (`v5.9.2` · Zero Secrets)</strong></summary>
-
-Paste this prompt into a local IDE / CLI coding agent (Codex CLI, Claude Code, Cursor, or Antigravity) to verify your machine without touching private browser cookies or API keys:
+<summary><strong>Read-only check for a local assistant</strong></summary>
 
 ```text
-Install and verify Agent Continue v5.9.2 Windows Bridge cleanly without modifying my VPN adapters, browser logins, or secret files:
-1. Check prerequisites: verify Node.js >= 22, PowerShell, and ssh.exe (`ssh -V`).
-2. Install or update the non-admin loopback bridge:
-   irm https://github.com/Spartina-Technology/agent-continue/releases/latest/download/install-bridge.ps1 | iex
-3. Discover the bound loopback port (`%LOCALAPPDATA%\AgentContinueBridge\bridge-port.json`, range 127.0.0.1:39140..39150) and run read-only checks:
-   - Invoke-RestMethod http://127.0.0.1:<port>/readyz
-   - node "%LOCALAPPDATA%\AgentContinueBridge\app\bridge\windows-bridge-cli.mjs" status
-4. Summarize the L2 (Daemon/Watchdog), L3 (Tunnel/Relay), L4 (Identity), L5 (18 Core + 8 Toggleable CU = 26 Tools), and L6 (Kill Switch) state without printing any secret tokens.
+Check the installed Agent Continue Windows Bridge without installing software or changing pause, configuration, sign-in or network state.
+1. Run status with the installed launcher. If absent, report the version as unconfirmed. Do not substitute an installation command.
+2. Check the running package, selected package, login registration, workspace restrictions and official tunnel separately. Omit secrets and private paths.
+3. Report the actual tool scope. A restricted workspace does not require desktop permissions. Stop for account review when the profile changes.
+4. Local health and self-test are not client reads. Do not read the marker on the client's behalf or repeat unconfirmed requests.
 ```
 
 </details>

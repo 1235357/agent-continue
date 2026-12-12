@@ -29,7 +29,7 @@ import {
   readSanitizedLogTail,
 } from './bridge-events.mjs';
 import { sanitizeAuditString } from './mcp-security.mjs';
-import { acquireSingleInstanceFence } from './release-manager.mjs';
+import { acquireSingleInstanceFence, CURRENT_RELEASE_FILENAME, readReleasePointer } from './release-manager.mjs';
 
 function defaultDataDir() {
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
@@ -374,6 +374,54 @@ export function setupGuidance(status, hold, now = Date.now()) {
   return setupDecision(status, hold, now).guidance;
 }
 
+export function clientReadNextStep(status, hold, scopeCheck, selectedId) {
+  const next = setupDecision(status, hold);
+  if (next.code !== 'verify-client-read') return next;
+  if (status.clientReadCheckSupported !== true ||
+      bridgeRuntimeSnapshot(status, Date.now(), selectedId).releaseMatches !== true) {
+    return {code:'review-upgrade', guidance:'Confirm the running Bridge supports the check and matches the selected release.'};
+  }
+  if (scopeCheck !== 'matched' || status.security?.workspaceRoots?.length !== 1) {
+    return {code:'review-workspace', guidance:'Check one restricted directory with status --workspace <directory> before testing client access.'};
+  }
+  return next;
+}
+
+// Detect a rollback/reselect even if the final version and directory look identical.
+function clientReadGeneration(dataDir) {
+  return JSON.stringify(['bridge-config.json', CURRENT_RELEASE_FILENAME, 'bridge-policy.json'].map(name => {
+    const st = fs.lstatSync(path.join(dataDir, name), { bigint:true, throwIfNoEntry:false });
+    if (!st) return null;
+    if (!st.isFile() || st.nlink !== 1n || st.ino === 0n) throw Error('unverified_config');
+    return [st.dev, st.ino, st.birthtimeNs, st.ctimeNs, st.mtimeNs, st.size].map(String);
+  }));
+}
+
+// Resolve the path from the live allowlist, never from browser-supplied input.
+export function clientReadContext(status, dataDir, hold, managed = observeManagedCommand) {
+  const decision = setupDecision(status, hold);
+  if (decision.code !== 'verify-client-read') return {code:decision.code};
+  const profile = status.officialProfile;
+  if (status.security?.paused !== false) return {code:'bridge-paused'};
+  const roots = status.security.workspaceRoots;
+  const runtime = workspaceSnapshot(status.security);
+  if (runtime.mode !== 'restricted' || runtime.rootCount !== 1) return {code:'review-workspace'};
+  if (!profile?.valid || !profile.tunnelId || !profile.alias || profile.alias !== status.tunnelHealth.profile ||
+      managed(profile.alias, dataDir) !== true) return {code:'review-profile'};
+  try {
+    const generation = clientReadGeneration(dataDir);
+    if (readBridgePausedFailClosed(dataDir)) return {code:'bridge-paused'};
+    // Managed stdio requires an explicit fullAccess flag, not a legacy inferred scope.
+    const saved = workspaceSnapshot(readStartupConfig(path.join(dataDir, 'bridge-config.json')), roots);
+    if (saved.rootCount !== 1 || saved.matchesRequested !== true) return {code:'review-workspace'};
+    const release = readReleasePointer(dataDir);
+    if (!release.valid || release.pointer.releaseId !== status.runningReleaseId) return {code:'review-upgrade'};
+    if (generation !== clientReadGeneration(dataDir)) return {code:'context-changed'};
+    return {root:path.resolve(roots[0]), binding:JSON.stringify([profile.alias, profile.tunnelId,
+      release.pointer.releaseId, release.pointer.manifestSha256, generation])};
+  } catch { return {code:'not-ready'}; }
+}
+
 export async function inspectSetupStatus(raw, readHold = observeProfileHold, checkPoll = withLegacyPollCheck) {
   const profileHold = observeOfficialHold(raw, readHold);
   const status = profileHold || raw.tunnelHealth?.profileHold ? raw : await checkPoll(raw);
@@ -429,7 +477,8 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     const scopeCheck = workspaceCheck(workspace, startupWorkspace);
     const mismatch = [workspace, startupWorkspace].some(scope =>
       scope.matchesRequested === false || (!opts.fullAccess && scope.mode !== 'restricted'));
-    const next = setupDecision(status, profileHold);
+    const selectedId = readReleasePointer(opts.dataDir).pointer?.releaseId ?? null;
+    const next = clientReadNextStep(status, profileHold, scopeCheck, selectedId);
     if (mismatch) process.exitCode = 1;
     console.log(JSON.stringify({
       ok: !mismatch,
@@ -437,9 +486,9 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
       startupWorkspace,
       profileHold,
       scopeCheck,
-      nextStep: scopeCheck !== 'matched' && next.code === 'verify-client-read'
-        ? { code:'review-workspace', guidance:'Check both running and startup restrictions with status --workspace <directory> before testing client access.' }
-        : next,
+      nextStep: next,
+      clientReadCheckSupported: status.clientReadCheckSupported === true,
+      callCounterScope: 'current-http-process',
       profileAgreement: profileHold === 'profile_changed' ? observeProfileAgreement(status.tunnelHealth.profile) : null,
       managedCommandMatches: profileHold === 'profile_changed'
         ? observeManagedCommand(status.tunnelHealth.profile, opts.dataDir) : null,
@@ -451,7 +500,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
       totalCalls: status.security.totalCalls,
       blockedCalls: status.security.blockedCalls,
       ...bridgeRuntimeSnapshot(await withLegacyRelease(status, opts.dataDir, controlPort),
-        Date.now(), process.env.AC_BRIDGE_ACTIVE_RELEASE_ID, profileHold),
+        Date.now(), selectedId, profileHold),
       oneClick: status.oneClick || null,
     }, null, 2));
     return;
@@ -699,6 +748,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     deferLocalTokenWrite: true,
     requireExactPort: runtimeOpts.requireExactPort === true,
     releaseId: activeReleaseId,
+    getClientReadContext: status => clientReadContext(status, opts.dataDir, observeOfficialHold(status)),
     publicBaseUrl: opts.publicBaseUrl || savedConfig.publicBaseUrl || '',
     tunnelMode: effectiveMode,
     openaiProfile: effectiveProfile,

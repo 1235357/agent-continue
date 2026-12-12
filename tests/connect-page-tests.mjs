@@ -12,6 +12,8 @@ import {
   BRIDGE_ORIGIN,
   buildInstallCommand,
   clientHandoff,
+  clientReadLink,
+  clientReadNotice,
   currentToolCount,
   generatePairCode,
   hasVerifiedStartupRegistration,
@@ -185,6 +187,38 @@ test('current tool count rejects historic, conflicting or out-of-scope counts', 
   assert.equal(currentToolCount({...desktop, layers:{L5_tools:{activeToolCount:2}}}), undefined);
   assert.equal(currentToolCount({...desktop, security:{paused:true}}), 0);
   assert.equal(currentToolCount({...old, security:{fullAccess:false}, capabilities:{activeTools:2}}), 2);
+});
+
+test('client read link needs an authenticated scoped status and the discovered loopback port', () => {
+  const origin = 'http://127.0.0.1:39142';
+  const security = {fullAccess:false,workspaceRoots:['private'],paused:false};
+  const health = {ready:true, healthy:true, reachable:true, checkedAt:Date.now(), profile:'fixture'};
+  const status = {ok:true, port:39142, tunnelMode:'openai', officialProfile:{valid:true,alias:'fixture',tunnelId:'example'},
+    tunnelHealth:health, capabilities:{activeTools:2}, security, clientReadCheckSupported:true};
+  assert.equal(clientReadLink(status, origin), origin+'/ui#client-read');
+  assert.equal(clientReadNotice(status,origin),'');
+  assert.equal(clientReadNotice({...status,profileHold:'profile_changed'},origin),'');
+  assert.equal(clientReadNotice({...status,paused:true},origin),'');
+  assert.equal(clientReadNotice({...status,clientReadCheckSupported:undefined},origin),'clientReadVersion');
+  assert.equal(clientReadNotice({...status,security:{...security,fullAccess:true}},origin),'clientReadWorkspace');
+  assert.equal(clientReadNotice({...status,tunnelHealth:{...health,checkedAt:0}},origin),'clientReadPending');
+  for (const stale of [{checkedAt:Date.now()-36000},{checkedAt:Date.now()+60000},{checkedAt:null},
+    {profile:'other'}, {paused:true}, {pollOverdue:true}, {pollRetrying:true}, {ambiguous:true},
+    {healthy:false}, {reachable:false}, {profileHold:'profile_changed'}]) {
+    assert.equal(clientReadLink({...status,tunnelHealth:{...health,...stale}},origin),'');
+  }
+  for (const diff of [{ok:false}, {port:99999}, {port:39140}, {tunnelMode:'local'}, {paused:true},
+    {clientReadCheckSupported:undefined}, {capabilities:{activeTools:26}},
+    {security:{...security,fullAccess:true}}, {security:{...security,workspaceRoots:[]}},
+    {security:{...security,workspaceRoots:['one','two']}}, {tunnelHealth:{ready:false}},
+    {tunnelHealth:{ready:true,ambiguous:true}}, {tunnelHealth:{ready:true,profileHold:'profile_changed'}}]) {
+    assert.equal(clientReadLink({...status,...diff}, origin), '');
+  }
+  for (const invalid of [undefined,'https://example.invalid',origin+'@example.invalid',origin+'/?other']) {
+    assert.equal(clientReadLink(status, invalid), '');
+  }
+  const src = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
+  assert.doesNotMatch(src, /\/api\/client-read|AC_HOSTED_READ_/);
 });
 
 test('client handoff respects holds and never inherits desktop prompts for unknown or restricted scope', () => {
@@ -458,6 +492,29 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   assert.ok(bgJs.includes("connect.html"));
 });
 
+function setFixturePolicy(status, patch) {
+  Object.assign(status.security, patch);
+  const {paused, computerUseEnabled} = status.security;
+  const activeTools = paused ? 0 : (computerUseEnabled ? 26 : 18);
+  Object.assign(status.capabilities, {paused, computerUseEnabled, activeTools, computerUse:!paused && computerUseEnabled});
+  Object.assign(status.layers.L5_tools, {computerUseEnabled, activeToolCount:activeTools, state:paused ? 'warn' : 'ok'});
+  Object.assign(status.layers.L6_revocation, {paused, state:paused ? 'paused' : 'ok'});
+}
+
+test('scope and pause transitions agree across snapshots; a stale layer is not trusted', () => {
+  const status = {security:{paused:false}, capabilities:{}, layers:{L5_tools:{},L6_revocation:{}}};
+  for (const [patch,expected] of [[{computerUseEnabled:true},26],[{computerUseEnabled:false},18],
+      [{paused:true},0],[{paused:false},18]]) {
+    setFixturePolicy(status,patch);
+    assert.equal(currentToolCount(status),expected);
+    assert.equal(status.layers.L5_tools.activeToolCount,expected);
+    assert.equal(reportedDesktopScope(status),status.security.computerUseEnabled);
+  }
+  Object.assign(status.layers.L5_tools,{computerUseEnabled:true,activeToolCount:26});
+  assert.equal(currentToolCount(status),undefined);
+  assert.equal(reportedDesktopScope(status),null);
+});
+
 test('connect.html pairs automatically, handles project-key Tunnel ID prompt, connects, and keeps API key out of storage in Chromium MV3', async () => {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-connect-e2e-'));
   let context = null;
@@ -592,14 +649,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
       }
       if (pathname === '/ext/scope') {
         const body = JSON.parse(req.postData() || '{}');
-        const cu = body.computerUseEnabled !== false;
-        statusState.security = { ...(statusState.security || {}), computerUseEnabled: cu };
-        statusState.capabilities = {
-          ...statusState.capabilities,
-          computerUseEnabled: cu,
-          computerUse: !statusState.capabilities.paused && cu,
-          activeTools: statusState.capabilities.paused ? 0 : (cu ? 26 : 18),
-        };
+        setFixturePolicy(statusState,{computerUseEnabled:body.computerUseEnabled !== false});
         return route.fulfill({
           status: 200,
           headers: corsHeaders,
@@ -609,13 +659,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
       }
       if (pathname === '/ext/pause' || pathname === '/ext/resume') {
         const paused = pathname === '/ext/pause';
-        statusState.security = { ...(statusState.security || {}), paused };
-        statusState.capabilities = {
-          ...statusState.capabilities,
-          paused,
-          computerUse: !paused && statusState.capabilities.computerUseEnabled,
-          activeTools: paused ? 0 : (statusState.capabilities.computerUseEnabled ? 26 : 18),
-        };
+        setFixturePolicy(statusState,{paused});
         return route.fulfill({
           status: 200,
           headers: corsHeaders,

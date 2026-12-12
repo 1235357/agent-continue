@@ -9,7 +9,7 @@
 <br/>
 
 [![GitHub Release](https://img.shields.io/github/v/release/Spartina-Technology/agent-continue?style=flat-square&logo=github&color=002FA7)](https://github.com/Spartina-Technology/agent-continue/releases/latest)
-[![Version 5.9.2](https://img.shields.io/badge/Version-v5.9.2-002FA7?style=flat-square)](https://github.com/Spartina-Technology/agent-continue/releases/tag/v5.9.2)
+[![Source version 5.9.2](https://img.shields.io/badge/Source_Version-v5.9.2-002FA7?style=flat-square)](manifest.json)
 [![Extension CI](https://img.shields.io/github/actions/workflow/status/Spartina-Technology/agent-continue/test.yml?branch=main&style=flat-square&logo=githubactions&label=CI&color=0a0a0a)](https://github.com/Spartina-Technology/agent-continue/actions/workflows/test.yml)
 [![Chrome_Edge_Firefox](https://img.shields.io/badge/浏览器-Chrome_%C2%B7_Edge_%C2%B7_Firefox-002FA7?style=flat-square&logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga)
 [![Channels](https://img.shields.io/badge/支持平台-ChatGPT_%C2%B7_Gemini_%C2%B7_Claude_%C2%B7_CLI-047857?style=flat-square)](https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md)
@@ -23,7 +23,7 @@
 
 <p>
   <a href="https://chromewebstore.google.com/detail/agent-continue-background/jgjoeiidbnpmgbbhhmphicehbcdgbhga">Chrome 应用商店</a> ·
-  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">版本下载 (v5.9.2)</a> ·
+  <a href="https://github.com/Spartina-Technology/agent-continue/releases/latest">版本下载</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/README.md">文档导航</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/TROUBLESHOOTING.md">L1–L6 故障排查</a> ·
   <a href="https://github.com/Spartina-Technology/agent-continue/blob/main/docs/ASSISTANTS.md">多助手接入指南</a> ·
@@ -40,23 +40,19 @@
 ---
 
 > [!TIP]
-> **v5.9.2 候选版：Windows 安装与恢复**
-> 连接向导分别显示本机隧道状态和 ChatGPT 调用验证结果。Tunnel ID 不一致时，请刷新状态后再复制。重启后如有未确认的手动发送，请先核对原会话再决定是否重试。
+> **v5.9.2 是源码候选版。** [公开下载](https://github.com/Spartina-Technology/agent-continue/releases/latest)可能是其他版本。已安装时先检查，不要重新安装或重置已有连接。
+>
+> 在连接页选择“验证客户端读回”，在本机 Bridge 中确认一个受限目录。用目标客户端读取一次临时文件，将返回的标记交给本机核对。ChatGPT 与 Dot 分别验证。没有该入口时，先检查当前运行版本、授权状态和工作目录。[核对步骤与限制](bridge/README.md#workspace-read-check)
 
 <details>
-<summary><strong>复制给本机 AI 助手自动安装与验证（`v5.9.2` · 零密钥）</strong></summary>
-
-可将该提示词直接粘贴给本机 Codex CLI / Claude Code / Cursor，在不触碰任何私人登录态或密钥文件的前提下完成安装与六层只读体检：
+<summary><strong>交给本地助手的只读检查</strong></summary>
 
 ```text
-请在 Windows 本机合规安装并验证 Agent Continue v5.9.2 守护桥，严禁修改 VPN 网卡配置、读取浏览器 Cookie 或打印任何密钥文件：
-1. 检查基础环境：Node.js >= 22、PowerShell 与 ssh.exe (`ssh -V`)。
-2. 安装或升级非管理员回环守护桥：
-   irm https://github.com/Spartina-Technology/agent-continue/releases/latest/download/install-bridge.ps1 | iex
-3. 从 `%LOCALAPPDATA%\AgentContinueBridge\bridge-port.json` 读取当前活动端口（127.0.0.1:39140..39150），执行只读检查：
-   - Invoke-RestMethod http://127.0.0.1:<port>/readyz
-   - node "%LOCALAPPDATA%\AgentContinueBridge\app\bridge\windows-bridge-cli.mjs" status
-4. 汇总汇报 L2（守护进程/计划任务）、L3（隧道/中继）、L4（配对与 OAuth）、L5（18 核心 + 8 可切换 Computer Use = 26 工具）及 L6（急停开关）状态。
+请仅检查已安装的 Agent Continue Windows Bridge，不安装、不改变暂停、配置、登录或网络状态。
+1. 用已安装的启动器执行 status；如果没有启动器，报告版本未确认，不改用远程安装命令。
+2. 分别核对当前运行包、选中包、登录自启动注册、工作区限制和官方隧道。不要输出密钥或私人路径。
+3. 只报告实际可用工具范围。受限工作区不需要启用桌面权限。配置变化时停在核对账号这一步。
+4. 本机在线或自检通过不代表客户端已读到文件。不要代替客户端读取测试标记，也不要重复提交未确认的请求。
 ```
 
 </details>
