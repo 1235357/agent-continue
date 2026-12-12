@@ -106,7 +106,8 @@ foreach ($reused in @($matched, $previous, $legacy)) {
 $absent = @{State='Absent'}
 $script:failedStarts = 1
 $script:restores = 0
-function Restore-BridgePreviousRelease($TargetInstallDir,$ExpectedCurrent,$ExpectedPrevious) {
+function Restore-BridgePreviousRelease($TargetInstallDir,$ExpectedCurrent,$ExpectedPrevious,[switch]$FailedColdLaunch) {
+  Assert-Fixture $FailedColdLaunch.IsPresent 'failed launch never becomes the fallback'
   Assert-Fixture ($ExpectedCurrent -ceq $expected -and $ExpectedPrevious -ceq $older) 'compare both release IDs'
   $script:restores++
   return @{ActiveReleaseId=$older}

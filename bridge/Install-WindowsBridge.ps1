@@ -1031,7 +1031,8 @@ function Restore-BridgePreviousRelease {
     [Parameter(Mandatory = $true)][string]$TargetInstallDir,
     [string[]]$RequiredRelativeFiles = @(),
     [string]$ExpectedCurrent = '',
-    [string]$ExpectedPrevious = ''
+    [string]$ExpectedPrevious = '',
+    [switch]$FailedColdLaunch
   )
   $fence = Enter-BridgeInstallFence -TargetInstallDir $TargetInstallDir
   try {
@@ -1064,7 +1065,9 @@ function Restore-BridgePreviousRelease {
       activatedAt    = [DateTimeOffset]::UtcNow.ToString('o')
     }
     Write-BridgeFileAtomic -DestinationPath $currentPath -Bytes ([Text.UTF8Encoding]::new($false).GetBytes((($restored | ConvertTo-Json -Depth 5) + "`n")))
-    if ($displaced) {
+    # A failed launch is not a usable fallback. Keep the verified previous pointer
+    # until the next distinct activation, rather than swapping in the failed build.
+    if ($displaced -and -not $FailedColdLaunch) {
       Write-BridgeFileAtomic -DestinationPath $previousPath -Bytes ([Text.UTF8Encoding]::new($false).GetBytes((($displaced | ConvertTo-Json -Depth 5) + "`n")))
     }
     return @{ Ok = $true; ActiveReleaseId = $targetId; DisplacedReleaseId = if ($displaced) { [string]$displaced.releaseId } else { $null } }
@@ -1279,7 +1282,7 @@ function Start-BridgeDaemonWithVerifiedIdentity {
     $observed = Get-BridgeDaemonObservation -DataDir $InstallDir -RequestedPort $Port
     $startup = Assert-BridgeStartupPreflight
     if ($observed.State -eq 'Absent' -and !($startup.Task -and $startup.Task.State -in 'Running','Queued')) {
-      $restored = Restore-BridgePreviousRelease -TargetInstallDir $InstallDir -ExpectedCurrent $ExpectedReleaseId -ExpectedPrevious $FallbackReleaseId
+      $restored = Restore-BridgePreviousRelease -TargetInstallDir $InstallDir -ExpectedCurrent $ExpectedReleaseId -ExpectedPrevious $FallbackReleaseId -FailedColdLaunch
       # No fallback argument on retry: never oscillate between two failing releases.
       $retry = Start-BridgeDaemonWithVerifiedIdentity -ExpectedReleaseId $restored.ActiveReleaseId
       if ($retry.ReleaseId -cne $FallbackReleaseId) { throw 'BRIDGE_ROLLBACK_RUNTIME_UNVERIFIED' }

@@ -317,6 +317,8 @@ test('Windows installer recovers a failed cold launch with real processes', {ski
     Buffer.from(script, 'utf16le').toString('base64')], {encoding:'utf8', windowsHide:true});
   assert.match(output, /RecoveredVerified/);
   assert.equal(resolveLauncherTarget(installDir).releaseId, stable);
+  assert.equal(readReleasePointer(installDir, PREVIOUS_RELEASE_FILENAME).pointer.releaseId, stable,
+    'automatic recovery must not promote the failed build to fallback');
   assert.equal(await isPortFree(port), true);
 });
 
@@ -807,6 +809,7 @@ test('Windows PowerShell 5.1 Publish-BridgeImmutableRelease performs atomic swit
       'try { $null = Restore-BridgePreviousRelease -TargetInstallDir $installDir -ExpectedCurrent "stale" -ExpectedPrevious $r1.ReleaseId; throw "unexpected stale restore" }',
       'catch { if ($_.Exception.Message -notlike "BRIDGE_ROLLBACK_STALE:*") { throw } }',
       '$restored = Restore-BridgePreviousRelease -TargetInstallDir $installDir -ExpectedCurrent $r2.ReleaseId -ExpectedPrevious $r1.ReleaseId;',
+      'if ((Read-BridgeReleasePointer -TargetInstallDir $installDir -Filename "previous-release.json").Pointer.releaseId -cne $r2.ReleaseId) { throw "manual switch lost displaced version" }',
       '$afterRestorePtr = (Read-BridgeReleasePointer -TargetInstallDir $installDir).Pointer.releaseId;',
       '$lockMsg = "";',
       '$held = [IO.File]::Open((Join-Path $installDir "install.lock"), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None);',
