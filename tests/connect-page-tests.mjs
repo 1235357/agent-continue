@@ -11,6 +11,8 @@ import { runInNewContext } from 'node:vm';
 import {
   BRIDGE_ORIGIN,
   buildInstallCommand,
+  clientHandoff,
+  currentToolCount,
   generatePairCode,
   hasVerifiedStartupRegistration,
   reportedBridgeVersion,
@@ -160,6 +162,31 @@ test('cached page resumes requested polling once and respects cancellation', () 
   events.pageshow({persisted:true});
   assert.equal(timers.size, 0);
   assert.equal(ctx.diagFlight, null);
+});
+
+test('current tool count rejects historic, conflicting or out-of-scope counts', () => {
+  const old = {oneClick:{mcpTools:26}};
+  const desktop = {...old, capabilities:{activeTools:26}};
+  assert.equal(currentToolCount(old), undefined);
+  assert.equal(currentToolCount({...desktop, security:{fullAccess:false}}), undefined);
+  assert.equal(currentToolCount({...desktop, layers:{L5_tools:{activeToolCount:2}}}), undefined);
+  assert.equal(currentToolCount({...desktop, security:{paused:true}}), 0);
+  assert.equal(currentToolCount({...old, security:{fullAccess:false}, capabilities:{activeTools:2}}), 2);
+});
+
+test('client handoff respects holds and never inherits desktop prompts for unknown or restricted scope', () => {
+  const legacy = {dotPrompt:'desktop-tool', dotPromptZh:'desktop-cn', security:{fullAccess:true}};
+  for (const lang of ['en', 'zh_CN']) {
+    assert.equal(clientHandoff(legacy, lang), lang === 'en' ? legacy.dotPrompt : legacy.dotPromptZh);
+    for (const security of [undefined, {fullAccess:false}, {fullAccess:true,workspaceRoots:['private']}]) {
+      const prompt = clientHandoff({...legacy,security}, lang);
+      assert.match(prompt, /read_file/);
+      assert.doesNotMatch(prompt, /desktop|private|write_file|powershell|ssh/i);
+    }
+    for (const hold of [{paused:true}, {security:{paused:true}}, {tunnelHealth:{profileHold:'profile_changed'}}]) {
+      assert.match(clientHandoff({...legacy,...hold}, lang), /Do not call tools|不要调用工具/);
+    }
+  }
 });
 
 test('extension diagnostics separate native permission from Bridge health without prompting', async () => {

@@ -228,7 +228,7 @@ const I18N = {
     kbd2Label: '粘贴命令',
     kbd3Label: '回车自动装好并回连本页',
     step2Title: '选择并激活你的 AI 连接通道',
-    step2Desc: '按需选择 ChatGPT / Your Dot（OpenAI 官方隧道）、Google Gemini / Claude（Workers Relay + OAuth 2.1）或本机 CLI / IDE（18 核心 + 8 可切换 Computer Use = 26 工具）。',
+    step2Desc: '选择 ChatGPT / Your Dot、Gemini / Claude 或本机 CLI / IDE。可用工具取决于本机授权。',
     chanOpenaiBtn: 'ChatGPT / Dot [OpenAI 隧道]',
     chanRelayBtn: 'Gemini / Claude [Workers 中转 + OAuth]',
     chanCliBtn: '本机 CLI / IDE [回环直连]',
@@ -403,10 +403,10 @@ const I18N = {
     enterKeyPrompt: '请先输入你的 OpenAI API Key（sk-admin-... 或 sk-proj-...）。',
     pairingSuccess: '此浏览器已与本机连接器配对。',
     repairing: '正在执行一键自检与修复…',
-    configuring: '正在全自动安装隧道客户端、配置 26 工具 MCP（含 Computer Use）并运行官方 Doctor…',
+    configuring: '正在配置隧道客户端并检查 MCP 工具权限…',
     copiedTunnelId: '已复制 Tunnel ID。',
     conflictingTunnelId: 'Tunnel ID 不一致，请刷新状态。',
-    copiedPrompt: '已复制交接提示词，可直接粘贴发送给 Dot / ChatGPT 验证 26 个 Windows + Computer Use 工具。',
+    copiedPrompt: '已复制交接提示词，尚未验证客户端连接。',
     statusPaused: '已急停暂停',
     scopeTitle: '授权范围与本机安全控制',
     scopeDesc: '严格以当前登录的 Windows 用户身份运行（无静默提权），可随时按类别关闭 Computer Use、急停暂停或立即撤销全部授权。',
@@ -530,7 +530,7 @@ const I18N = {
     kbd2Label: 'Paste command',
     kbd3Label: 'Auto-install & pair',
     step2Title: 'Choose & activate your AI channel',
-    step2Desc: 'Select ChatGPT / Your Dot (OpenAI Tunnel), Google Gemini / Claude (Workers Relay + OAuth 2.1), or Local CLI / IDE (18 core + 8 toggleable Computer Use = 26 tools).',
+    step2Desc: 'Select ChatGPT / Your Dot, Gemini / Claude, or local CLI / IDE. Available tools depend on local permissions.',
     chanOpenaiBtn: 'ChatGPT / Your Dot [OpenAI Tunnel]',
     chanRelayBtn: 'Google Gemini / Claude [Workers Relay + OAuth]',
     chanCliBtn: 'Local CLI / IDE [Loopback HTTP]',
@@ -705,10 +705,10 @@ const I18N = {
     enterKeyPrompt: 'Enter your OpenAI API Key first (sk-admin-... or sk-proj-...).',
     pairingSuccess: 'This browser is paired with the local connector.',
     repairing: 'Running one-click self-check and repair...',
-    configuring: 'Installing tunnel-client, configuring 26-tool MCP (with Computer Use), and running official doctor...',
+    configuring: 'Configuring the tunnel client and checking MCP permissions...',
     copiedTunnelId: 'Tunnel ID copied.',
     conflictingTunnelId: 'Tunnel IDs differ. Refresh status.',
-    copiedPrompt: 'Handoff prompt copied — paste into Dot or ChatGPT to verify Windows + Computer Use control.',
+    copiedPrompt: 'Handoff prompt copied. Client access is not yet verified.',
     statusPaused: 'Paused',
     scopeTitle: 'Authorized Scope & Local Safety Controls',
     scopeDesc: 'Runs strictly as the current logged-in Windows user (zero silent privilege elevation). Toggle Computer Use, engage Kill Switch pause, or revoke all access anytime.',
@@ -793,6 +793,31 @@ const DEFAULT_DOT_PROMPT = [
   '4. If any call hits a transport, 409 init-gate, or OAuth error: run non-destructive `tunnel-client doctor --json` or verify `.well-known` discovery, confirm `mcp.stdio_send_initialized_notification: true` and single client ownership; never overwrite profiles, alter active VPN / SSH jump-host routes, bypass the Kill Switch, or schedule tasks outside explicit user-approved scope (click Refresh in ChatGPT Plugins / Connectors after updates).',
   '5. Before claiming success, report observed core + Computer Use tool health and channel receipts concisely.',
 ].join('\n');
+
+export function currentToolCount(status) {
+  if (isBridgePaused(status) || status?.paused) return 0;
+  const counts = [status?.capabilities?.activeTools, status?.layers?.L5_tools?.activeToolCount]
+    .filter(value => value !== undefined);
+  const count = counts[0];
+  if (!Number.isInteger(count) || count < 0 || counts.some(value => value !== count)) return undefined;
+  if ((status?.security?.fullAccess === false || status?.security?.workspaceRoots?.length) && count > 2) return undefined;
+  return count;
+}
+
+export function clientHandoff(status, lang) {
+  const zh = lang === 'zh_CN';
+  if (isBridgePaused(status) || status?.paused || status?.tunnelHealth?.paused || status?.tunnelHealth?.profileHold || status?.profileHold) {
+    return zh ? '连接已暂停或配置待核对。不要调用工具或自动重连。' :
+      'Connection paused or awaiting review. Do not call tools or reconnect.';
+  }
+  if (status?.security?.fullAccess !== true || status?.security?.workspaceRoots?.length) {
+    return zh
+      ? '仅使用 read_file 读取我明确指定的工作区测试文件一次。未指定时先问我文件路径，不要猜测。只返回测试标记和调用结果，不修改文件。工具不可用时停止并说明原因。'
+      : 'Use read_file once on the workspace test file I explicitly name. Ask for its path if missing. Do not guess or modify files. Report only the test marker and call result. Stop if the tool is unavailable.';
+  }
+  return (zh ? status.dotPromptZh || status.dotPrompt : status.dotPrompt)
+    || (zh ? DEFAULT_DOT_PROMPT_ZH : DEFAULT_DOT_PROMPT);
+}
 
 function initConnectPage() {
   const $ = id => document.getElementById(id);
@@ -1215,8 +1240,7 @@ function initConnectPage() {
     const isPaused = isBridgePaused(lastStatus);
     const cuEnabled = reportedDesktopScope(lastStatus);
     const tunnelId = resolveTunnelId(lastStatus);
-    const toolsCount = isPaused ? 0 : [cap?.activeTools, l5?.activeToolCount, oc?.mcpTools]
-      .find(count => Number.isInteger(count) && count >= 0);
+    const toolsCount = currentToolCount(lastStatus);
     const pe = lastStatus?.publicEndpoint || {};
     const publicEndpointUrl = publicDiscoveryIdentity(pe);
     const peRunning = Boolean(pe.enabled && String(pe.state || '') === 'running' && pe.mcpUrl) || isPublicEndpointActive(pe);
@@ -1348,7 +1372,7 @@ function initConnectPage() {
         ? (activeSelfTest.ok
             ? `Self-Test ✓ ${activeSelfTest.checks?.loopbackToolRoundTrip?.latencyMs ?? activeSelfTest.totalLatencyMs ?? '--'}ms`
             : `Self-Test FAIL (${activeSelfTest.failingLayer || 'L5'})`)
-        : (cuEnabled !== null && Number.isInteger(l5?.coreTools) && Number.isInteger(l5?.computerUseTools) && !isPaused
+        : (toolsCount >= 18 && cuEnabled !== null && Number.isInteger(l5?.coreTools) && Number.isInteger(l5?.computerUseTools) && !isPaused
             ? `${l5.coreTools} Core + ${cuEnabled ? l5.computerUseTools : 0} Computer Use` : '--')
     );
     const revCheck = activeSelfTest || l6?.lastRevocationCheck || null;
@@ -1745,7 +1769,7 @@ function initConnectPage() {
       right: p.paused ? 'PAUSED' : (p.healthy ? 'READY' : 'UNHEALTHY'),
       body: [
         p.tunnelId ? `tunnel: ${p.tunnelId}` : 'tunnel: none',
-        p.hasFullMcp ? 'MCP: 26-tool' : 'MCP: missing',
+        p.hasFullMcp ? 'MCP: configured' : 'MCP: missing',
         p.managed ? 'managed' : (p.externalPid ? `external PID ${p.externalPid}` : 'standby'),
       ].join(' · '),
     }));
@@ -2666,8 +2690,7 @@ function initConnectPage() {
   }
 
   async function copyDotHandoffPrompt() {
-    const prompt = (lang === 'zh_CN' ? (lastStatus?.dotPromptZh || lastStatus?.dotPrompt) : lastStatus?.dotPrompt)
-      || (lang === 'zh_CN' ? DEFAULT_DOT_PROMPT_ZH : DEFAULT_DOT_PROMPT);
+    const prompt = clientHandoff(lastStatus, lang);
     await copyWithFeedback(prompt, 'copiedPrompt');
   }
 
