@@ -1,5 +1,34 @@
 import { withLegacyRelease } from '../bridge/windows-bridge-cli.mjs';
 import { configureOrUpgradeOfficialProfile } from '../bridge/one-click-engine.mjs';
+test('watchdog respects disabled and starting endpoints and drops stale restore results', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const src = fs.readFileSync(new URL('../bridge/windows-bridge-cli.mjs', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('const runBootSelfCheckAndHeal ='), src.indexOf('bootHealTimer = setTimeout'));
+  for (const state of ['disabled', 'starting', 'paused', 'changed', 'held']) {
+    let attempts = 0, writes = 0, paused = false;
+    const manager = {
+      getState: () => ({enabled: state !== 'disabled', state: state === 'starting' ? state : 'stopped'}),
+      async enable() {
+        attempts++;
+        if (state === 'paused') paused = true;
+        if (state === 'changed') ctx.bootRestoreToken++;
+        return {state:'running'};
+      }
+    };
+    const ctx = { process:{env:{}}, publicEndpointManager:manager, publicEndpointInitialized:true,
+      savedConfig:{publicEndpoint:{enabled:true}}, bootRestoreToken:0, bootHealInFlight:false,
+      bridge:{security:{isPaused:()=>paused}, setPublicEndpoint(){ writes++; }},
+      ensurePublicEndpointManager:()=>manager, boundPort:1, writeNonSecretConfig(){ writes++; },
+      eventLog:{record(e){ assert.notEqual(e.level, 'warn'); }}, effectiveMode:'openai',
+      effectiveProfile:'fixture', observeProfileHold:()=> 'profile_changed', sanitizeAuditString:String };
+    const run = runInNewContext(body.slice(0, body.lastIndexOf('};') + 2) + 'runBootSelfCheckAndHeal', ctx);
+    await run('watchdog');
+    assert.equal(attempts, ['disabled','starting'].includes(state) ? 0 : 1);
+    assert.equal(writes, state === 'held' ? 2 : 0);
+    assert.equal(ctx.bootHealInFlight, false);
+  }
+});
+
 test('console labels historical setup and prefers current holds without erasing action feedback', async () => {
   const { runInNewContext } = await import('node:vm');
   const src = fs.readFileSync(new URL('../bridge/streamable-http-server.mjs', import.meta.url), 'utf8');

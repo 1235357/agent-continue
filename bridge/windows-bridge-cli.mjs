@@ -733,8 +733,10 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     try {
       // Check non-OpenAI public endpoints (cloudflare-worker, cloudflare-named, tailscale-funnel, cloudflare-quick) during boot & 15m watchdog.
       const currentPe = publicEndpointManager ? publicEndpointManager.getState() : null;
-      const savedPe = currentPe?.enabled ? currentPe : (savedConfig.publicEndpoint?.enabled ? savedConfig.publicEndpoint : null);
-      if (savedPe?.enabled && currentPe?.state !== 'running') {
+      // A live manager's disabled state supersedes the startup snapshot.
+      const savedPe = publicEndpointManager || publicEndpointInitialized ? currentPe : savedConfig.publicEndpoint;
+      if (savedPe?.enabled && currentPe?.state !== 'running' && currentPe?.state !== 'starting') {
+        const token = bootRestoreToken;
         try {
           const restored = await ensurePublicEndpointManager().enable({
             provider: savedPe.provider || 'cloudflare-worker',
@@ -744,6 +746,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
             backupHostname: savedPe.backupHostname || '',
             allowDownload: true,
           });
+          if (token !== bootRestoreToken || bridge.security.isPaused()) return;
           bridge.setPublicEndpoint(restored);
           writeNonSecretConfig(boundPort);
           eventLog.record({
@@ -753,6 +756,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
             message: `Restored ${savedPe.provider || 'public'} endpoint (${restored.mcpUrl || restored.state}).`,
           });
         } catch (peErr) {
+          if (token !== bootRestoreToken || bridge.security.isPaused()) return;
           eventLog.record({
             level: 'warn',
             category: 'relay',
@@ -761,7 +765,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
           });
         }
       }
-      if (effectiveMode !== 'openai') {
+      if (effectiveMode !== 'openai' || bridge.security.isPaused() || observeProfileHold(effectiveProfile)) {
         return;
       }
       const prof = inspectOfficialProfile({ profile: effectiveProfile });
