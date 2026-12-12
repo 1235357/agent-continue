@@ -16,6 +16,8 @@ function Get-Snapshot {
         $rows["$($p.IDProcess):$($p.ElapsedTime)"] = $p
     }
     if (!$rows.Count -or !$memory.CommitLimit) { throw 'Memory counters unavailable' }
+    # Counters are sampled separately. Do not attribute the difference to a leak.
+    $private = ($rows.Values | Measure-Object -Property PrivateBytes -Sum).Sum
     [pscustomobject]@{
         Rows = $rows
         System = [ordered]@{
@@ -24,6 +26,10 @@ function Get-Snapshot {
             PagesInPerSecond = $memory.PagesInputPersec
             PagesOutPerSecond = $memory.PagesOutputPersec
             CommitMiB = [math]::Round($memory.CommittedBytes / 1MB)
+            ObservedProcesses = $rows.Count
+            ObservedPrivateMiB = [math]::Round($private / 1MB)
+            PagedPoolMiB = if ($null -ne $memory.PoolPagedBytes) { [math]::Round($memory.PoolPagedBytes / 1MB) }
+            NonPagedPoolMiB = if ($null -ne $memory.PoolNonpagedBytes) { [math]::Round($memory.PoolNonpagedBytes / 1MB) }
             LimitMiB = [math]::Round($memory.CommitLimit / 1MB)
         }
     }

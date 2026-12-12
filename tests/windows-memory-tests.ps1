@@ -5,7 +5,8 @@ function Get-CimInstance {
     param($ClassName, $Property)
     if ($ClassName -eq 'Win32_PerfFormattedData_PerfOS_Memory') {
         $script:sample++
-        return [pscustomobject]@{CommitLimit=8GB;CommittedBytes=4GB;AvailableMBytes=1000}
+        if ($script:sample -eq 2) { return [pscustomobject]@{CommitLimit=8GB;CommittedBytes=4GB;AvailableMBytes=1000} }
+        return [pscustomobject]@{CommitLimit=8GB;CommittedBytes=4GB;AvailableMBytes=1000;PoolPagedBytes=42MB;PoolNonpagedBytes=17MB}
     }
     if ($ClassName -ne 'Win32_PerfRawData_PerfProc_Process') { throw 'unexpected counter' }
     foreach ($id in 11,12,13) {
@@ -18,6 +19,9 @@ function Get-CimInstance {
 $scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/observe-windows-memory.ps1'
 $result = & $scriptPath -Samples 3 -TrackProcessId 11,12,13,14,11 | ConvertFrom-Json
 $rows = $result.TrackedProcesses
+if ($result.System[0].ObservedPrivateMiB -ne 15 -or $result.System[1].ObservedPrivateMiB -ne 8 -or
+    $result.System[1].ObservedProcesses -ne 2 -or $result.System[0].PagedPoolMiB -ne 42 -or
+    $result.System[0].NonPagedPoolMiB -ne 17 -or $null -ne $result.System[1].NonPagedPoolMiB) { throw 'system counters' }
 if ($rows.Count -ne 4 -or $rows[0].CommitDeltaMiB -ne -2 -or $rows[0].HandleDelta -ne -2 -or
     $rows[0].PeakCommitMiB -ne 5 -or $rows[0].State -ne 'ObservedThroughout') { throw 'stable delta' }
 foreach ($row in $rows[1..2]) {
