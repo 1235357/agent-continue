@@ -133,7 +133,7 @@ test('cached page resumes requested polling once and respects cancellation', () 
   const ctx = { window: target, document: target, $: () => target,
     setInterval(fn, ms) { timers.set(id, ms); return id++; }, clearInterval(key) { timers.delete(key); },
     pageSuspended: false, pollingRequested: false, pollTimer: null, diagPollTimer: null,
-    diagFlight: {}, statusRevision: 0, lastLogsData: null, renderDiagLogs() {}, fetchDiagLogs() {} };
+    diagFlight: {}, statusRevision: 0, lastLogsData: null, renderDiagLogs() {}, fetchDiagLogs() {}, refreshExtensionLine() {} };
   runInNewContext([
     section('function startPolling()', 'async function copyPairInstallCommand'),
     section('function syncDiagnosticPolling()', 'for (const [btnId, mode]'),
@@ -177,6 +177,24 @@ test('extension diagnostics separate native permission from Bridge health withou
     assert.equal(reads, Number(declared));
     assert.equal(prompts, 0);
   }
+});
+
+test('offline extension line ignores stale permission reads and clears old grants on error', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const line = {}, reads = [];
+  const ctx = { lang: 'en', $: () => line, extensionDiagnostics: () => new Promise(resolve => reads.push(resolve)) };
+  const refresh = runInNewContext(source.slice(source.indexOf('let extensionRevision ='),
+    source.indexOf('async function exportDiagLogs(')) + ';refreshExtensionLine', ctx);
+  const first = refresh(), second = refresh();
+  reads[1]({ version: '5.9.2', nativePermission: 'granted' });
+  await second;
+  reads[0]({ version: '5.9.1', nativePermission: 'not-granted' });
+  await first;
+  assert.match(line.textContent, /5\.9\.2.*Granted/);
+  ctx.lang = 'zh_CN';
+  ctx.extensionDiagnostics = async () => { throw Error('unavailable'); };
+  await refresh();
+  assert.equal(line.textContent, '扩展 未知 · 原生消息权限：未知');
 });
 
 test('diagnostic refresh shares a flight and discards stale Bridge responses', async () => {

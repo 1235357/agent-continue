@@ -1905,6 +1905,24 @@ function initConnectPage() {
     return info;
   }
 
+  let extensionRevision = 0;
+  async function refreshExtensionLine() {
+    const line = $('diagExtension');
+    if (!line) return;
+    const revision = ++extensionRevision;
+    line.textContent = '';
+    const info = await extensionDiagnostics().catch(() => ({}));
+    if (revision !== extensionRevision) return;
+    const zh = lang === 'zh_CN';
+    const labels = zh
+      ? { 'not-declared': '此版本未声明', 'not-granted': '未授权', granted: '已授权', unknown: '未知' }
+      : { 'not-declared': 'Not declared in this build', 'not-granted': 'Not granted', granted: 'Granted', unknown: 'Unknown' };
+    const version = info.version ?? labels.unknown;
+    const permission = labels[info.nativePermission] ?? labels.unknown;
+    line.textContent = zh ? `扩展 ${version} · 原生消息权限：${permission}`
+      : `Extension ${version} · Native messaging permission: ${permission}`;
+  }
+
   async function exportDiagLogs() {
     let d = lastLogsData;
     if (!d && extToken) d = await fetchDiagLogs();
@@ -2864,6 +2882,7 @@ function initConnectPage() {
     const isOpen = !pageSuspended && !document.hidden && $('diagDrawer')?.open;
     if (isOpen) {
       if (diagPollTimer !== null) return;
+      void refreshExtensionLine();
       renderDiagLogs(lastLogsData);
       void fetchDiagLogs();
       diagPollTimer = setInterval(() => {
@@ -2890,6 +2909,7 @@ function initConnectPage() {
     await copyWithFeedback(buildDiagSummaryMarkdown(await extensionDiagnostics()), 'diagCopiedSummaryToast');
   });
   $('refreshDiagLogsBtn')?.addEventListener('click', async () => {
+    void refreshExtensionLine();
     const loadedLogs = await fetchDiagLogs();
     showToast(loadedLogs ? t('diagRefreshedToast') : t('diagExportUnavailable'), !loadedLogs);
   });
