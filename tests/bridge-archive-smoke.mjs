@@ -1,7 +1,33 @@
 // Run via stdin from an isolated, extracted Windows Bridge archive.
 import assert from 'node:assert/strict';
-import { createStreamableHttpBridge } from './bridge/streamable-http-server.mjs';
-import { startTunnelSupervisor } from './bridge/tunnel-supervisor.mjs';
+import { mkdtempSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { activateImmutableRelease, resolveActiveRelease, rollbackImmutableRelease,
+  stageImmutableRelease } from './bridge/release-manager.mjs';
+
+const installDir = mkdtempSync(path.resolve('smoke-install-'));
+const stage = version => stageImmutableRelease({
+  installDir, version, sourceBridgeDir: path.resolve('bridge'),
+  sourceMcpPath: path.resolve('native/desktop-commander/windows-full-mcp.mjs'),
+});
+const activate = (releaseId, preflightCheck) =>
+  activateImmutableRelease({ installDir, releaseId, preflightCheck });
+const resolve = () => resolveActiveRelease({ installDir, allowLegacyFallback: false });
+
+// Synthetic prior pointer only; the candidate itself must pass a real startup.
+const prior = stage('0.0.1');
+const candidate = stage();
+assert.notEqual(candidate.releaseId, prior.releaseId);
+assert.equal((await activate(prior.releaseId)).ok, true);
+assert.equal((await activate(candidate.releaseId, () => false)).rolledBack, true);
+assert.equal(resolve().releaseId, prior.releaseId);
+assert.equal((await activate(candidate.releaseId)).ok, true);
+const active = resolve();
+assert.equal(active.releaseId, candidate.releaseId);
+const load = name => import(pathToFileURL(path.join(active.releaseDir, 'bridge', name)));
+const { createStreamableHttpBridge } = await load('streamable-http-server.mjs');
+const { startTunnelSupervisor } = await load('tunnel-supervisor.mjs');
 assert.equal(typeof startTunnelSupervisor, 'function');
 const bridge = createStreamableHttpBridge({ dataDir: process.cwd() + '/state', port: 0, tunnelMode: 'local' });
 try {
@@ -15,6 +41,7 @@ try {
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.bridge, true);
+    assert.equal(data.version, active.pointer.version);
     assert.equal(data.paused, paused);
     assert.equal(data.tunnelMode, 'local');
     assert.equal(data.port, port);
@@ -23,3 +50,5 @@ try {
 } finally {
   await bridge.stop();
 }
+assert.equal((await rollbackImmutableRelease({ installDir })).ok, true);
+assert.equal(resolve().releaseId, prior.releaseId);
