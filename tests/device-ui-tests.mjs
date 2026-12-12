@@ -3337,6 +3337,12 @@ try {
       assert.equal(await page.locator('#turnkeyStepSummary li').count(), 4);
       assert.match(await page.locator('#turnkeyFeedback').textContent(), /Verify calls separately in ChatGPT and Dot/);
       assert.equal(await page.locator('#turnkeyCopyPrompt').isVisible(), true);
+      await page.evaluate(() => {
+        __deviceMock.officialState = { ...__deviceMock.officialState, paused: true };
+        document.querySelector('#checkOfficialTunnelStatus').click();
+      });
+      await page.waitForFunction(() => document.querySelector('#turnkeyFeedback').textContent.includes('Tunnel paused.'));
+      assert.equal(await page.locator('#turnkeyCopyPrompt').isVisible(), false);
       assert.ok(await page.evaluate(() => __deviceMock.doctorCalls.length >= 1), '#turnkeyFullSetup automatically integrates official doctor');
       assert.equal(await page.evaluate(() => __deviceMock.data.officialRuntimeRepairBlockedV1 ?? null), null);
       assert.ok(await page.evaluate(() => __deviceMock.officialControlCalls.some(c => c.request.action === 'official-runtime-upgrade-mcp')));

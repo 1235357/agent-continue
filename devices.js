@@ -76,6 +76,7 @@ const catalog = {
     'Could not contact the local bridge; register the current-user Windows bridge via the Installation guide first.',
   '本机快速配置已完成。ChatGPT 与 Dot 的实际调用需分别验证。':
     'Express setup complete on this PC. Verify calls separately in ChatGPT and Dot.',
+  '本机配置已保存，当前隧道已暂停。': 'Local settings saved. Tunnel paused.',
   '已完成自愈与配置，但当前隧道尚未报告就绪；请检查网络或运行官方 doctor。':
     'Configuration and auto-recovery saved, but the tunnel is not reporting ready yet; check network connectivity or run official doctor.',
   '内置完整 Windows 控制 MCP 升级未完成；请查看下方官方运行时状态后重试。':
@@ -2845,7 +2846,10 @@ function renderTurnkeyHero(state = controller.getState()) {
   $('turnkeyOpenSetup').disabled = !state.initialized || busy;
   $('turnkeyCopyPrompt').hidden = !tunnelReady;
   $('turnkeyCopyPrompt').disabled = !state.initialized || busy;
-  text('turnkeyFeedback', t(turnkeyFeedback));
+  const pausedAfterSetup = !busy && turnkeySummaryItems.length > 0 &&
+    officialTunnelDiagnostic?.kind === 'observed' && !officialTunnelDiagnosticStale &&
+    officialTunnelDiagnostic.state?.paused === true;
+  text('turnkeyFeedback', t(pausedAfterSetup ? '本机配置已保存，当前隧道已暂停。' : turnkeyFeedback));
   const summaryEl = $('turnkeyStepSummary');
   if (summaryEl) {
     if (Array.isArray(turnkeySummaryItems) && turnkeySummaryItems.length) {
