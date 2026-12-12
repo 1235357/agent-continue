@@ -68,7 +68,15 @@ test('manual pause and exact workspace survive a fresh local Bridge process with
     assert.equal(result.status, 0, name);
     return JSON.parse(result.stdout);
   }
-  for (const fresh of [true, false]) {
+  for (const phase of ['initial', 'restart', 'legacy']) {
+    const fresh = phase === 'initial';
+    if (phase === 'legacy') {
+      const file = path.join(dir, 'bridge-config.json');
+      const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.deepEqual(config.workspaceRoots, [dir]);
+      delete config.fullAccess;
+      persistStartupConfig(file, config);
+    }
     const child = spawn(process.execPath, [cli, 'start', ...args, '--mode', 'local',
       '--no-download', ...(fresh ? ['--workspace', dir] : [])], options);
     const done = once(child, 'exit');
@@ -151,6 +159,10 @@ test('restart retains restricted roots unless access mode is explicitly changed'
   const saved = { fullAccess:false, workspaceRoots:[process.cwd()] };
   const scope = (...args) => resolveStartupScope(parseBridgeCliArgs(args), saved);
   assert.deepEqual(scope(), saved);
+  const legacy = {workspaceRoots:saved.workspaceRoots};
+  assert.deepEqual(resolveStartupScope(parseBridgeCliArgs([]), legacy), saved);
+  assert.equal(resolveStartupScope(parseBridgeCliArgs([]), {...legacy,fullAccess:true}).fullAccess, true);
+  assert.throws(() => resolveStartupScope(parseBridgeCliArgs([]), {workspaceRoots:null}), /invalid_workspace_scope/);
   assert.equal(scope('--full-access').fullAccess, true);
   assert.equal(scope('--workspace', 'other').fullAccess, false);
   const scoped = parseBridgeCliArgs(['--workspace', 'other']);

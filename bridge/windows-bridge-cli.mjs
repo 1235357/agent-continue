@@ -160,10 +160,13 @@ export function resolveStartupScope(opts, saved) {
       (saved.fullAccess !== undefined && typeof saved.fullAccess !== 'boolean')) {
     throw new Error('invalid_bridge_config');
   }
-  const workspaceRoots = opts.workspaceRoots.length ? opts.workspaceRoots : (saved.workspaceRoots ?? []);
+  const workspaceRoots = opts.workspaceRoots.length ? opts.workspaceRoots :
+    (saved.workspaceRoots === undefined ? [] : saved.workspaceRoots);
+  if (!Array.isArray(workspaceRoots)) throw new Error('invalid_workspace_scope');
+  // A saved directory without an access flag must not become unrestricted on restart.
   const fullAccess = opts.accessExplicit ? opts.fullAccess :
-    (opts.workspaceRoots.length ? false : (saved.fullAccess ?? true));
-  if (!Array.isArray(workspaceRoots) || (!fullAccess && !workspaceRoots.length) ||
+    (opts.workspaceRoots.length ? false : (saved.fullAccess ?? (workspaceRoots.length === 0)));
+  if ((!fullAccess && !workspaceRoots.length) ||
       workspaceRoots.some(root => typeof root !== 'string' || !path.isAbsolute(root) || root.includes('\0'))) {
     throw new Error('invalid_workspace_scope');
   }
