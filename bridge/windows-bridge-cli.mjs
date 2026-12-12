@@ -212,7 +212,13 @@ export async function withLegacyPollCheck(status, probe = probeTunnelLoopbackHea
   } catch { return status; }
 }
 
-export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = null) {
+export function observeOfficialHold(status, readHold = observeProfileHold) {
+  if (status.tunnelMode !== 'openai') return null;
+  const alias = status.tunnelHealth?.profile;
+  return alias ? readHold(alias) : 'unknown';
+}
+
+export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = null, hold = null) {
   const health = status.tunnelHealth;
   const at = health?.checkedAt;
   const observed = Number.isSafeInteger(at) && at > 0 && at <= now;
@@ -220,7 +226,7 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
   const stale = observed && now - at > 35000;
   const paused = status.security?.paused === true || health?.paused === true;
   const ambiguous = health?.ambiguous === true;
-  const unavailable = paused || ambiguous || health?.pollOverdue || health?.pollRetrying;
+  const unavailable = hold || paused || ambiguous || health?.pollOverdue || health?.pollRetrying;
   const validId = id => typeof id === 'string' && /^\d+\.\d+\.\d+-[a-f0-9]{12}$/.test(id) ? id : null;
   const runningReleaseId = validId(status.runningReleaseId);
   const selectedReleaseId = validId(selectedId);
@@ -295,8 +301,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
 
   if (opts.command === 'status') {
     const status = await withLegacyPollCheck(await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status'));
-    const profileHold = status.tunnelMode === 'openai' && status.tunnelHealth?.paused === true
-      ? observeProfileHold(status.tunnelHealth.profile) : null;
+    const profileHold = observeOfficialHold(status);
     console.log(JSON.stringify({
       ok: true,
       profileHold,
@@ -310,7 +315,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
       clients: status.clients.length,
       totalCalls: status.security.totalCalls,
       blockedCalls: status.security.blockedCalls,
-      ...bridgeRuntimeSnapshot(status, Date.now(), process.env.AC_BRIDGE_ACTIVE_RELEASE_ID),
+      ...bridgeRuntimeSnapshot(status, Date.now(), process.env.AC_BRIDGE_ACTIVE_RELEASE_ID, profileHold),
       oneClick: status.oneClick || null,
     }, null, 2));
     return;

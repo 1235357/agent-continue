@@ -7,7 +7,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { observeProfileHold, discoverOfficialProfiles } from '../bridge/one-click-engine.mjs';
-import { bridgeRuntimeSnapshot, withLegacyPollCheck } from '../bridge/windows-bridge-cli.mjs';
+import { bridgeRuntimeSnapshot, withLegacyPollCheck, observeOfficialHold } from '../bridge/windows-bridge-cli.mjs';
+
+test('profile change overrides the last good poll before the supervisor pauses', () => {
+  const health = {profile:'test', checkedAt:90, paused:false, ready:true, healthy:true, mcpState:'ready'};
+  const status = {tunnelMode:'openai', tunnelHealth:health};
+  const hold = observeOfficialHold(status, alias => alias === 'test' ? 'profile_changed' : null);
+  assert.equal(hold, 'profile_changed');
+  const current = bridgeRuntimeSnapshot(status, 100, null, hold).tunnelObservation;
+  assert.equal(current.ready, false);
+  assert.equal(current.healthy, false);
+  assert.equal(current.mcpState, 'not_observed');
+  assert.equal(current.paused, false);
+  assert.equal(health.ready, true);
+  assert.equal(observeOfficialHold({tunnelMode:'openai'}), 'unknown');
+  assert.equal(observeOfficialHold({tunnelMode:'local'}, () => assert.fail()), null);
+  assert.equal(observeOfficialHold(status, () => null), null);
+});
 
 test('secondary bridge cannot stage files or rewrite the desktop profile', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-secondary-'));
