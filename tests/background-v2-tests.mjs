@@ -2567,7 +2567,7 @@ for (const variant of ['adapter unknown', 'missing trace', 'retryable result', '
     const h = await harness();
     await h.start({ mode: 'queue-loop', queue: [{ text: 'SYNTHETIC_FIRST' }, { text: 'SYNTHETIC_SECOND' }] });
     if (variant === 'missing trace') h.beforeStorageGet = (area, key) => {
-      if (area === 'local' && key === 'deliveryDiagnostics') throw new Error('SYNTHETIC_TRACE_UNAVAILABLE');
+      if (area === 'local' && [key].flat().includes('deliveryDiagnostics')) throw new Error('SYNTHETIC_TRACE_UNAVAILABLE');
     };
     const execute = h.chrome.scripting.executeScript;
     const sendMessage = h.chrome.tabs.sendMessage;
@@ -4669,7 +4669,7 @@ await scenario('A permanently pending diagnostics write cannot retain send compl
 await scenario('Clear during diagnostic allocation fences the old delivery without preventing its authorized send', async () => {
   const h = await harness(); await h.start(); const reading = deferred(); let entered = false;
   h.beforeStorageGet = (name, key) => {
-    if (name === 'local' && key === 'deliveryDiagnostics' && !entered) { entered = true; return reading.promise; }
+    if (name === 'local' && [key].flat().includes('deliveryDiagnostics') && !entered) { entered = true; return reading.promise; }
   };
   const sending = h.message({ type: 'SEND_NOW' }); await until(() => entered);
   await h.message({ type: 'CLEAR_LOGS' }); reading.resolve();
@@ -4677,6 +4677,19 @@ await scenario('Clear during diagnostic allocation fences the old delivery witho
   assert.equal(Object.hasOwn(h.state.local, 'deliveryDiagnostics'), false);
   await h.message({ type: 'PAUSE' });
 });
+await scenario('Rolling diagnostics count evictions once and clear the aggregate', async () => {
+  const h = await harness(); await h.start();
+  for (let n = 1; n <= 21; n++) {
+    assert.equal((await h.message({ type: 'SEND_NOW' })).job.sentCount, n);
+    await until(() => h.state.local.deliveryDiagnostics?.at(-1)?.sequence === n &&
+      h.state.local.deliveryDiagnostics.at(-1).state === 'sent');
+  }
+  assert.equal(h.state.local.deliveryDiagnostics.length, 20);
+  assert.equal(h.state.local.deliveryEvictions.sent, 1);
+  assert.equal((await h.message({type:'CLEAR_LOGS'})).ok, true);
+  await until(() => !Object.hasOwn(h.state.local, 'deliveryEvictions'));
+});
+
 await scenario('A stalled old diagnostic persistence read cannot block a new epoch after Clear Logs', async () => {
   const h = await harness(); await h.start();
   assert.equal((await h.message({ type: 'SEND_NOW' })).job.sentCount, 1);
@@ -4686,7 +4699,7 @@ await scenario('A stalled old diagnostic persistence read cannot block a new epo
   const get = h.chrome.storage.local.get; let reads = 0, captured;
   h.chrome.storage.local.get = async key => {
     const value = await get(key);
-    if (key === 'deliveryDiagnostics' && ++reads === 2) {
+    if ([key].flat().includes('deliveryDiagnostics') && ++reads === 2) {
       captured = copy(value.deliveryDiagnostics);
       await reading.promise;
     }
@@ -4765,7 +4778,7 @@ await scenario('A retired diagnostic write cannot restore cleared history or hea
 });
 await scenario('Clear fences a pending health write without retaining the Pause queue', async () => {
   const h = await harness(); await h.start(); const healthWrite = deferred(); let entered = false;
-  h.beforeStorageGet = (name, key) => { if (name === 'local' && key === 'deliveryDiagnostics') throw new Error('SYNTHETIC_READ_FAILURE'); };
+  h.beforeStorageGet = (name, key) => { if (name === 'local' && [key].flat().includes('deliveryDiagnostics')) throw new Error('SYNTHETIC_READ_FAILURE'); };
   h.beforeStorageSet = (name, value) => {
     if (name === 'session' && Object.hasOwn(value, 'diagnosticsHealth')) { entered = true; return healthWrite.promise; }
   };

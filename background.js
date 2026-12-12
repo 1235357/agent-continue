@@ -7,7 +7,7 @@ import { DEFAULT_CONFIG, DELIVERY_BEHAVIOR_VERSION, OPTIONAL_SITE_ORIGIN_MAP, no
 import { DEFAULT_BRIDGE_ORIGIN, discoverBridgeOrigin, getDeclaredBridgeHostPattern, getDeclaredBridgeHostPatterns, getSupportedBridgePorts } from './bridge-origin.mjs';
 import { pageAction, pageInvocationState, translatePageResult } from './adapter.js';
 import { editorCommit } from './editor-commit.js';
-import { createDeliveryTrace, updateDeliveryTrace, sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
+import { createDeliveryTrace, updateDeliveryTrace, sanitizeDeliveryDiagnostics, evictionCounts } from './delivery-diagnostics.js';
 import { BUNDLED_PROMPT } from './preset.js';
 /* @cws-device-start */
 import { sanitizeNativeBridgeDiagnostic, nativeBridgeEvent, nativeBridgeDedupKey } from './native-bridge-diagnostics.js';
@@ -393,7 +393,7 @@ function clearDeliveryDiagnostics() {
   const priorWrite = diagnosticStorageWrite;
   diagnosticClearBarrier = Promise.all([diagnosticClearBarrier.catch(() => undefined), priorHealth.catch(() => undefined), priorWrite.catch(() => undefined)])
     .then(async () => {
-      await chrome.storage.local.remove(['deliveryDiagnostics', 'incidentDeliveries', 'diagnosticsHealth']);
+      await chrome.storage.local.remove(['deliveryDiagnostics', 'incidentDeliveries', 'diagnosticsHealth', 'deliveryEvictions']);
       await chrome.storage.session.remove('diagnosticsHealth');
       if (epoch === diagnosticEpoch) {
         diagnosticDiscardPrevious = false;
@@ -428,7 +428,7 @@ function persistDeliveryTrace(trace, epoch = diagnosticEpoch) {
       const signal = diagnosticReadInvalidation;
       const healthTimer = setTimeout(() => diagnosticFailure(currentEpoch), 2000);
       try {
-        const result = await readUntilInvalidated(() => chrome.storage.local.get('deliveryDiagnostics'), signal);
+        const result = await readUntilInvalidated(() => chrome.storage.local.get(['deliveryDiagnostics', 'deliveryEvictions']), signal);
         if (result.invalidated || currentEpoch !== diagnosticEpoch) continue;
         if (result.error) throw result.error;
         const stored = result.value;
@@ -465,7 +465,9 @@ function persistDeliveryTrace(trace, epoch = diagnosticEpoch) {
             }
           } catch { diagnosticFailure(currentEpoch); }
         }
-        const write = chrome.storage.local.set({ deliveryDiagnostics: [...traces, ...fresh].sort((a, b) => a.sequence - b.sequence).slice(-20),
+        const ordered = [...traces, ...fresh].sort((a, b) => a.sequence - b.sequence);
+        const write = chrome.storage.local.set({ deliveryDiagnostics: ordered.slice(-20),
+          deliveryEvictions: evictionCounts(diagnosticDiscardPrevious ? null : stored.deliveryEvictions, ordered.slice(0, -20)),
           ...incidentUpdate,
           diagnosticsHealth: { persistence: diagnosticWriteFailures ? 'degraded' : 'available', writeFailures: diagnosticWriteFailures } });
         diagnosticStorageWrite = write;

@@ -1,4 +1,4 @@
-import { sanitizeDeliveryDiagnostics } from './delivery-diagnostics.js';
+import { sanitizeDeliveryDiagnostics, evictionCounts } from './delivery-diagnostics.js';
 /* @cws-device-start */
 import { sanitizeNativeBridgeDiagnostic } from './native-bridge-diagnostics.js';
 /* @cws-device-end */
@@ -266,6 +266,8 @@ export function buildActivityExport(options = {}) {
     historyCoverage: sentEvents > sentSnapshots.length ? 'insufficient-snapshots' : 'unverified',
   };
   const nativeBridge = summarizeNativeBridge(output);
+  const evicted = own(input, 'deliveryEvictions');
+  if (record(evicted)) coverage.evictedSnapshots = evictionCounts(evicted);
   return {
     format: 'agent-continue-activity', version: 7,
     extensionVersion: versionMatch?.[0] === extensionVersion ? extensionVersion : 'unknown',

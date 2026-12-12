@@ -1,3 +1,4 @@
+import { evictionCounts } from '../delivery-diagnostics.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sanitizeDeliveryDiagnostics, createDeliveryTrace, updateDeliveryTrace } from '../delivery-diagnostics.js';
@@ -13,6 +14,18 @@ test('session read failure preserves local diagnostics without claiming current 
     assert.deepEqual(report.diagnosticsHealth, { writeFailures: 2, persistence: 'unknown' });
     assert.ok(!JSON.stringify(report).includes(secret));
   }
+});
+
+test('rolling eviction totals retain only bounded state and receipt counts', () => {
+  const totals = evictionCounts({sent: 110, error: -1, secret: 'private'}, [
+    {state:'sent',stage:'receipt',reason:'receipt-confirmed'},
+    {state:'unknown'}, {state:'running'}, {state:'error'}, {state:'sent',stage:'dispatch'}
+  ]);
+  const exported = exportActivity({deliveryEvictions:{...totals, extra:'private'}});
+  assert.deepEqual(exported.coverage.evictedSnapshots, {
+    sent:112, 'manual-sent':0, unknown:1, running:1, error:1, blocked:0,
+    interrupted:0, cancelled:0, confirmedReceipts:1
+  });
 });
 
 const now = Date.UTC(2026, 10, 10, 12);

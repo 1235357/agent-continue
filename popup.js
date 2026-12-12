@@ -1641,9 +1641,10 @@ $('clearLogs').addEventListener('click', () => act('CLEAR_LOGS'));
 $('exportLogs').addEventListener('click', async () => {
   try {
     const extensionVersion = chrome.runtime.getManifest?.()?.version;
-    const stored = await chrome.storage.local.get(['logs', 'deliveryDiagnostics', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']);
+    const stored = await chrome.storage.local.get(['logs', 'deliveryDiagnostics', 'deliveryEvictions', 'incidentLogs', 'incidentDeliveries', 'activityStats', 'diagnosticsHealth']);
     const health = await readExportHealth(chrome.storage.session, stored.diagnosticsHealth);
     downloadJson('agent-continue-activity.json', buildActivityExport({ logs: stored.logs, deliveries: stored.deliveryDiagnostics,
+      deliveryEvictions: stored.deliveryEvictions,
       incidentLogs: stored.incidentLogs, incidentDeliveries: stored.incidentDeliveries, activityStats: stored.activityStats,
       diagnosticsHealth: health, extensionVersion }));
     tell(t('已请求下载诊断日志。分享前请检查文件。'));
