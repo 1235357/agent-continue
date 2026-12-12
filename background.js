@@ -2989,7 +2989,7 @@ async function initialize() {
       if (job.runKind === 'approval-check') {
         job = { ...job, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, runId: token(), runDeadline: null,
           nextAt: job.enabled ? Math.max(job.nextAt || 0, Date.now() + RETRY_MS) : null };
-      } else if (job.preDispatch === true && ['send', 'takeover-reply'].includes(job.runKind)) {
+      } else if (job.preDispatch === true && job.manualSubmissionPending !== true && ['send', 'takeover-reply'].includes(job.runKind)) {
         const preDispatchRunKind = job.runKind;
         job = { ...job, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, runId: token(), runDeadline: null,
           needsAttention: false, nextAt: job.enabled ? Math.max(job.nextAt || 0, Date.now() + 3000) : null,

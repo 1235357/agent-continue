@@ -5473,6 +5473,32 @@ for (const type of ['CLEAR_LOGS', 'CLEAR_DATA']) {
     assert.equal(response.ok, false, 'The failed removal must not report a successful clear');
   });
 }
+for (const runKind of ['send', 'takeover-reply']) for (const manualSubmissionPending of [false, true]) {
+  await scenario(`Cold restart of preDispatch ${runKind} with manualSubmissionPending=${manualSubmissionPending}`, async () => {
+    const resumeJob = {
+      ...DEFAULT_CONFIG, id: 'job-predispatch', runId: 'successor', enabled: true, tabId: 7,
+      url: originalUrl, phase: 'sending', runKind, preDispatch: true, manualSubmissionPending,
+      runDeadline: Date.now() + 60_000, nextAt: Date.now() - 1,
+      prompt: 'SYNTHETIC_CONTINUE', sentCount: 2, unknownCount: 0, queueIndex: 0,
+    };
+    const h = await harness({ local: { resumeJob } });
+    for (const job of [h.state.session.job, h.state.local.resumeJob]) {
+      assert.equal(job.enabled, !manualSubmissionPending);
+      assert.equal(job.phase, 'idle');
+      assert.equal(job.unknownCount, manualSubmissionPending ? 1 : 0);
+      assert.equal(job.sentCount, 2);
+      assert.equal(job.queueIndex, 0);
+      if (manualSubmissionPending) assert.equal(job.nextAt, null);
+      else assert.ok(job.nextAt > Date.now());
+    }
+    assert.equal(h.state.alarms.has(alarmName), !manualSubmissionPending);
+    if (manualSubmissionPending) {
+      await h.tick({ due: false });
+      assert.equal(h.sends().length, 0);
+    }
+  });
+}
+
 await scenario('initialize deduplicates browser-restored across worker wakes and preserves preDispatch interrupted runs', async () => {
   const preDispatchJob = {
     ...DEFAULT_CONFIG, id: 'job-predispatch-1', runId: 'run-pd-1', enabled: true, tabId: 7,
