@@ -15,6 +15,7 @@ import {
   REQUIRED_BRIDGE_FILES,
   acquireSingleInstanceFence,
   activateImmutableRelease,
+  activateSupervisedLocalRelease,
   installLauncherShims,
   pruneInactiveReleases,
   readReleasePointer,
@@ -22,7 +23,7 @@ import {
   stageImmutableRelease,
   verifyImmutableReleaseDir,
 } from './release-manager.mjs';
-import { resolveLauncherTarget, replaceLocalBridge, requestIdleHandoff } from './bridge-launcher.mjs';
+import { resolveLauncherTarget, requestIdleHandoff } from './bridge-launcher.mjs';
 import { resolveMcpLauncherTarget } from './mcp-stdio-launcher.mjs';
 import { ensureWindowsPersistenceTask } from './one-click-engine.mjs';
 
@@ -299,25 +300,43 @@ for (const fail of [false, true]) test('local supervised upgrade preserves port:
   }
   await activateImmutableRelease({installDir,releaseId:from});
   const old = await launch(from);
+  const observeDaemon = async () => {
+    const {identity} = await waitForDaemonReady(installDir, port);
+    return {state:'Authenticated', pid:identity.pid, port:identity.port, releaseId:identity.releaseId};
+  };
+  const publish = extra => activateSupervisedLocalRelease({installDir,releaseId:to,
+    child:old,observeDaemon,...extra});
+  const denied = await publish({preflightCheck:() => false});
+  assert.equal(denied.state, 'publication-failed');
+  let observations = 0;
+  await assert.rejects(publish({observeDaemon:async () => {
+    const info = await observeDaemon();
+    return ++observations === 1 ? info : {...info, pid:info.pid + 1};
+  }}), /BRIDGE_HANDOFF_DAEMON_CHANGED/);
+  assert.equal(resolveLauncherTarget(installDir).releaseId, from);
+  assert.equal(old.exitCode, null);
   const request = {type:'bridge-upgrade-if-idle',from,to,requestId:crypto.randomUUID()};
-  await activateImmutableRelease({installDir,releaseId:to});
   const blocked = await rollbackImmutableRelease({installDir,failedRelease:{current:to,previous:from}});
   assert.equal(blocked.error, 'daemon_already_running');
   const socket = net.connect(port, '127.0.0.1');
   t.after(() => socket.destroy());
   await wait(socket,'connect');
   socket.write('GET / HTTP/1.1\r\n');
-  for (const [message, reason] of [[{...request,to:'wrong'},'identity'],[request,'busy']]) {
-    const reply = wait(old,'message');
-    old.send(message);
-    assert.deepEqual((await reply)[0], {type:'bridge-upgrade-deferred',reason,requestId:request.requestId});
-  }
-  const closed = wait(socket,'close');
-  socket.destroy();
-  await closed;
-  const result = await replaceLocalBridge(old, installDir, from, to, port, rollbackImmutableRelease);
+  const result = await publish({preflightCheck:async () => {
+    for (const [message, reason] of [[{...request,to:'wrong'},'identity'],[request,'busy']]) {
+      const reply = wait(old,'message');
+      old.send(message);
+      assert.deepEqual((await reply)[0], {type:'bridge-upgrade-deferred',reason,requestId:request.requestId});
+    }
+    const closed = wait(socket,'close');
+    socket.destroy();
+    await closed;
+    return true;
+  }});
   if (result.child) children.push(result.child);
   assert.equal(result.state, fail ? 'recovered' : 'started');
+  assert.equal(result.ok, !fail);
+  assert.equal(result.servingReleaseId, fail ? from : to);
   assert.equal(old.exitCode, 0);
   const {identity} = await waitForDaemonReady(installDir, port);
   assert.equal(identity.pid, result.child.pid);

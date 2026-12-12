@@ -612,6 +612,43 @@ function restoreReleasePointer(installDir, filename, expected) {
   throw new Error(`BRIDGE_RELEASE_ROLLBACK_FAILED: Could not confirm restoration of ${filename}.`);
 }
 
+// Publication owns the install fence. Release it before the child can request rollback.
+export async function activateSupervisedLocalRelease({ child, observeDaemon, ...options }) {
+  const { replaceLocalBridge } = await import('./bridge-launcher.mjs');
+  const live = await observeDaemon();
+  if (!child?.connected || child.exitCode !== null || live?.state !== 'Authenticated' ||
+      !Number.isInteger(child.pid) || live.pid !== child.pid || !live.releaseId ||
+      !Number.isInteger(live.port) || live.port < 1 || live.port > 65535) {
+    return { ok:false, state:'unverified', child };
+  }
+  const publication = await activateImmutableRelease({
+    ...options, rollbackOnFailure:true,
+    observeDaemon: async () => {
+      const current = await observeDaemon();
+      if (!child.connected || current?.state !== 'Authenticated' || current.pid !== live.pid ||
+          current.port !== live.port || current.releaseId !== live.releaseId) {
+        throw new Error('BRIDGE_HANDOFF_DAEMON_CHANGED');
+      }
+      return current;
+    },
+  });
+  if (!publication.ok) return { ok:false, state:'publication-failed', child, publication };
+  if (live.releaseId === publication.activeReleaseId) return { ok:true, state:'unchanged', child };
+  const result = await replaceLocalBridge(child, options.installDir, live.releaseId,
+    publication.activeReleaseId, live.port, rollbackImmutableRelease);
+  if (!['started','recovered'].includes(result.state)) {
+    return { ok:false, state:result.state, child:result.child ?? child };
+  }
+  const expected = result.state === 'started' ? publication.activeReleaseId : live.releaseId;
+  let observed;
+  try { observed = await observeDaemon(); } catch { /* Preserve the live child on observation failure. */ }
+  if (observed?.state !== 'Authenticated' || observed.pid !== result.child.pid ||
+      observed.port !== live.port || observed.releaseId !== expected || !result.child.connected) {
+    return { ok:false, state:'unverified', child:result.child };
+  }
+  return { ...result, ok:result.state === 'started', servingReleaseId:expected };
+}
+
 export async function activateImmutableRelease({
   installDir,
   releaseId,
