@@ -2249,8 +2249,8 @@ export function createStreamableHttpBridge(options = {}) {
         <div class="meta-strip">
           <div class="chip"><strong data-i18n="chipMode">Mode</strong><span id="tunnelMode">${escapeHtml(tunnelMode)}</span></div>
           <div class="chip"><strong data-i18n="chipProfile">Profile</strong><span id="profileChip" title="${escapeHtml(openaiProfile)}">${escapeHtml(openaiProfile)}</span></div>
-          <div class="chip"><strong data-i18n="chipTools">MCP Tools</strong><span id="toolsChip">26</span></div>
-          <div class="chip"><strong data-i18n="chipPersist">OS Service</strong><span id="persistChip">Task Scheduler</span></div>
+          <div class="chip"><strong data-i18n="chipTools">Local tools</strong><span id="toolsChip">--</span></div>
+          <div class="chip"><strong data-i18n="chipPersist">OS Service</strong><span id="persistChip">--</span></div>
         </div>
 
         <div class="cta-row cta-row-4">
@@ -2489,7 +2489,7 @@ export function createStreamableHttpBridge(options = {}) {
         publicTitle: '多助手公网 HTTPS 通道（Gemini / Claude / DeepSeek · Kimi · GLM · MiniMax）',
         enablePublicBtn: '启用公网 HTTPS MCP',
         disablePublicBtn: '停止公网通道',
-        chipMode: '托管模式', chipProfile: '官方配置', chipTools: 'MCP 工具', chipPersist: '系统常驻',
+        chipMode: '托管模式', chipProfile: '官方配置', chipTools: '本地工具', chipPersist: '系统常驻',
         oneClickBtn: '健康自检与自愈',
         oneClickBusy: '正在检测环境、运行官方 doctor 并修复隧道…',
         genPairBtn: '浏览器配对码 (3 分钟)',
@@ -2560,7 +2560,7 @@ export function createStreamableHttpBridge(options = {}) {
         publicTitle: 'Multi-Assistant Public HTTPS Endpoint (Gemini / Claude / DeepSeek · Kimi · GLM · MiniMax)',
         enablePublicBtn: 'Enable Public HTTPS MCP',
         disablePublicBtn: 'Disable Public Endpoint',
-        chipMode: 'Mode', chipProfile: 'Profile', chipTools: 'MCP Tools', chipPersist: 'OS Service',
+        chipMode: 'Mode', chipProfile: 'Profile', chipTools: 'Local tools', chipPersist: 'OS Service',
         oneClickBtn: 'Health Check & Heal',
         oneClickBusy: 'Checking environment, running official doctor and auto-heal...',
         genPairBtn: 'Pair Browser (3 min)',
@@ -2791,7 +2791,7 @@ export function createStreamableHttpBridge(options = {}) {
         } else if (status.startupRegistrationVerified === false) {
           persistEl.textContent = lang === 'zh' ? '降级自启（待验证）' : 'Task · Fallback';
         } else {
-          persistEl.textContent = lang === 'zh' ? '计划任务' : 'Task Scheduler';
+          persistEl.textContent = lang === 'zh' ? '未确认' : 'Unconfirmed';
         }
       }
       const cuBtn = document.getElementById('toggleCuBtn');
@@ -2805,13 +2805,21 @@ export function createStreamableHttpBridge(options = {}) {
       document.getElementById('pinValue').textContent = pinVisible ? status.operatorPin : '••••-••••-••••';
       document.getElementById('accessScope').textContent = status.security.fullAccess
         ? 'Full current-user access'
-        : ('Workspace allowlist (' + status.security.workspaceRoots.length + ' roots)');
-      document.getElementById('sensitiveGuard').textContent = status.security.protectSensitivePaths ? 'Enabled' : 'Disabled';
-      document.getElementById('callStats').textContent = status.security.totalCalls + ' / ' + status.security.blockedCalls;
+        : Array.isArray(status.security.workspaceRoots)
+          ? ('Workspace allowlist (' + status.security.workspaceRoots.length + ' roots)')
+          : (lang === 'zh' ? '未确认' : 'Unconfirmed');
+      const guard = status.security.protectSensitivePaths;
+      document.getElementById('sensitiveGuard').textContent = typeof guard !== 'boolean'
+        ? (lang === 'zh' ? '未确认' : 'Unconfirmed')
+        : (lang === 'zh' ? (guard ? '已启用' : '已关闭') : (guard ? 'Enabled' : 'Disabled'));
+      document.getElementById('callStats').textContent = [status.security.totalCalls, status.security.blockedCalls]
+        .map(n => Number.isSafeInteger(n) && n >= 0 ? n : '--').join(' / ');
 
       const clientsEl = document.getElementById('clientsList');
       clientsEl.replaceChildren();
-      if (!status.clients.length) {
+      if (!Array.isArray(status.clients)) {
+        clientsEl.textContent = lang === 'zh' ? '未确认' : 'Unconfirmed';
+      } else if (!status.clients.length) {
         clientsEl.textContent = lang === 'zh' ? '暂无已授权的外部 OAuth 客户端。' : 'No external OAuth clients authorized yet.';
       } else {
         for (const c of status.clients) {
