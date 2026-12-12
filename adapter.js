@@ -2176,9 +2176,9 @@ export async function pageAction(args) {
       }
       if (modal) {
         const prev = modalRetryState.get(modalTextKey);
-        // Never retry a stuck persistent modal that was replaced in-place without
-        // closing or receiving a fresh inline approval or assistant turn.
-        if (prev && prev.stuckOpen && !prev.sawClosed && prev.inlineClickSeq === inlineClickSeq && prev.turnKey === currentTurnKey) {
+        // A same-text replacement can detach the clicked node before a rescan marks it stuck.
+        if (prev && (prev.stuckOpen || prev.node === null) && !prev.sawClosed
+            && prev.inlineClickSeq === inlineClickSeq && prev.turnKey === currentTurnKey) {
           return approvalWait(found);
         }
       }

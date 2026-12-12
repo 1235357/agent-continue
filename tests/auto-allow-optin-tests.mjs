@@ -1552,12 +1552,13 @@ document.getElementById('card-always').addEventListener('click', () => {
     });
     assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'a still-open persistent grant must not be retried after cooldown');
     assert.equal(await page.evaluate(() => window.__modalClicks), 2);
-    const original = await page.locator('#sticky-confirmation').evaluateHandle(dlg => {
+    const replaceSticky = () => page.locator('#sticky-confirmation').evaluateHandle(dlg => {
       const replacement = dlg.cloneNode(true);
       for (const el of replacement.querySelectorAll('[data-agent-continue-allowed]')) el.removeAttribute('data-agent-continue-allowed');
       dlg.replaceWith(replacement);
       return dlg;
     });
+    const original = await replaceSticky();
     const stickyKey = await original.evaluate(dlg =>
       [...globalThis.__agentContinuePersistentModalState.values()].find(entry => entry.node === dlg).text);
     assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'a replacement without a request binding cannot reuse the old grant');
@@ -1601,16 +1602,27 @@ document.getElementById('card-always').addEventListener('click', () => {
     assert.equal(await page.evaluate(() => window.__modalClicks), 2);
     assert.equal(await page.evaluate(key => globalThis.__agentContinuePersistentModalState.get(key).stuckOpen, stickyKey),
       true, 'reattaching the previously clicked node must restore the stuck guard');
-    await page.locator('#sticky-confirmation').evaluate(dlg => {
+    const nextDialog = await page.locator('#sticky-confirmation').evaluateHandle(dlg => {
       dlg.remove();
       window.__cleanupClicks = 0;
       document.addEventListener('click', () => window.__cleanupClicks++, { capture: true, once: true });
+      return dlg.cloneNode(true);
     });
     await inspectApproval({ autoAllow: false });
     assert.deepEqual(await page.evaluate(() => ({
       size: globalThis.__agentContinuePersistentModalState.size,
       clicks: window.__cleanupClicks,
     })), { size: 0, clicks: 0 }, 'observing the final close must release the guard without clicking');
+
+    await nextDialog.evaluate(dlg => { document.body.appendChild(dlg); });
+    await nextDialog.dispose();
+    assert.equal((await inspectApproval()).diagnosticCode, 'auto-allowed-prompt', 'a confirmed close permits a new same-text request');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 3);
+    // Replace before any further scan can mark the clicked dialog stuck.
+    const justClicked = await replaceSticky();
+    await justClicked.dispose();
+    assert.equal((await inspectApproval()).diagnosticCode, 'approval-required', 'an immediate same-turn replacement must not be granted again');
+    assert.equal(await page.evaluate(() => window.__modalClicks), 3);
 
     // Verify content.js skips duplicate ROUTINE_APPROVAL_OBSERVED for inline cards within the 4s cooldown
     // using a clean page (lastScanAt = 0 so 2s inter-scan guard does not mask anything)
@@ -1800,6 +1812,10 @@ document.querySelector('button[aria-label="Send"]').addEventListener('click', ()
     assert.equal(step2.surface, 'modal');
     assert.equal(step2.optionKind, 'always-allow');
     assert.deepEqual(await page.evaluate(() => window.__clicks), ['inline-always', 'modal-always']);
+
+    // Observe the close before mounting a separate request with identical dialog text.
+    const afterAsync = await page.evaluate(pageAction, { ...base, mode: 'check', runId: 'after-async' });
+    assert.equal(afterAsync.status, 'ready');
 
     // 3. Standalone direct "Always allow this tool?" modal (without any preceding inline click) + repeated closed cycle
     for (const seq of [1, 2]) {
