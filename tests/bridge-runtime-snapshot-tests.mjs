@@ -1,4 +1,18 @@
+import { withLegacyRelease } from '../bridge/windows-bridge-cli.mjs';
 import { configureOrUpgradeOfficialProfile } from '../bridge/one-click-engine.mjs';
+test('legacy status distinguishes selected and observed releases without changing readiness', async () => {
+  const status = { tunnelMode: 'openai', security: { paused: false }, pid: 42 };
+  const identity = { state: 'ReleaseObserved', pid: 42, port: 39140, releaseId: '5.6.0-abcdef123456' };
+  const read = changes => withLegacyRelease(status, '.', 39140, async () => ({ ...identity, ...changes }));
+  const observed = await read({});
+  assert.deepEqual(observed, { ...status, runningReleaseId: identity.releaseId });
+  assert.equal(bridgeRuntimeSnapshot(observed, 100, '5.9.2-abcdef123456').releaseMatches, false);
+  for (const changes of [{ state: 'Unknown' }, { pid: 43 }, { port: 39141 }]) assert.equal(await read(changes), status);
+  for (const item of [observed, { ...status, security: { paused: true } }, { ...status, tunnelMode: 'local' }]) {
+    assert.equal(await withLegacyRelease(item, '.', 39140, assert.fail), item);
+  }
+});
+
 import { observeProfileAgreement } from '../bridge/one-click-engine.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';

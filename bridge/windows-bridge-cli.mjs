@@ -180,6 +180,16 @@ export async function observeOpenAIRelease(dataDir, port) {
   return {...result, state:'ReleaseObserved'};
 }
 
+// Only supplement legacy status for display; never use this fallback for handoff.
+export async function withLegacyRelease(status, dataDir, port, observe = observeOpenAIRelease) {
+  if (status.tunnelMode !== 'openai' || status.security?.paused !== false ||
+      status.runningReleaseId != null) return status;
+  const identity = await observe(dataDir, port);
+  if (identity.state !== 'ReleaseObserved' || identity.port !== port ||
+      (status.pid != null && status.pid !== identity.pid)) return status;
+  return { ...status, runningReleaseId: identity.releaseId };
+}
+
 async function observeBridgeIdentity(dataDir, port, mode) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) return {state:'Unknown'};
   try {
@@ -335,7 +345,8 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
       clients: status.clients.length,
       totalCalls: status.security.totalCalls,
       blockedCalls: status.security.blockedCalls,
-      ...bridgeRuntimeSnapshot(status, Date.now(), process.env.AC_BRIDGE_ACTIVE_RELEASE_ID, profileHold),
+      ...bridgeRuntimeSnapshot(await withLegacyRelease(status, opts.dataDir, controlPort),
+        Date.now(), process.env.AC_BRIDGE_ACTIVE_RELEASE_ID, profileHold),
       oneClick: status.oneClick || null,
     }, null, 2));
     return;
