@@ -11,6 +11,28 @@ import * as deviceControl from '../device-control.js';
 // Synthetic page/worker contract: no browser, native host, network or installed files.
 const source = (await fs.readFile(new URL('../devices.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
 const html = await fs.readFile(new URL('../devices.html', import.meta.url), 'utf8');
+test('express setup cannot reuse a previous multi-account scan after a transport failure', async () => {
+  const previous = { kind: 'observed', fleet: { aliases: [{}, {}], clientCount: 2 } };
+  const ctx = vm.createContext({
+    controller: { getState: () => ({}) }, runtimeDiagnosticEligible: () => true,
+    officialFleetBusy: false, officialControlBusy: false, turnkeyBusy: true,
+    officialFleetSequence: 0, officialFleetDiagnostic: previous,
+    setOfficialFleetFeedback() {}, render() {},
+    runOfficialFleetBridge: async () => ({ kind: 'unavailable' }),
+  });
+  vm.runInContext(source.slice(source.indexOf('async function scanOfficialFleet('),
+    source.indexOf('async function mutateOfficialFleetAlias(')), ctx);
+  const scan = () => ctx.scanOfficialFleet({ fromTurnkey: true });
+  assert.equal(await scan(), undefined);
+  assert.equal(ctx.officialFleetDiagnostic, null);
+  ctx.runOfficialFleetBridge = async () => previous;
+  assert.equal(await scan(), previous.fleet);
+  ctx.runOfficialFleetBridge = async () => { throw new Error('timeout'); };
+  assert.equal(await scan(), undefined);
+  assert.equal(ctx.officialFleetDiagnostic, null);
+  assert.match(source, /const multiAliasFleet = \(scannedFleet\?\.aliases\?\.length/);
+});
+
 test('tool discovery drops stale inventory and isolates setup from failed or superseded checks', async () => {
   const state = { available: true, serverDiscoverOk: true, toolCount: 26 };
   const success = { kind: 'observed', state };

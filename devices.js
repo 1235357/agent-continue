@@ -2404,6 +2404,7 @@ async function scanOfficialFleet({ fromTurnkey = false } = {}) {
   if (!runtimeDiagnosticEligible(state) || officialFleetBusy || officialControlBusy || (!fromTurnkey && turnkeyBusy)) return;
   const revision = ++officialFleetSequence;
   officialFleetBusy = true;
+  officialFleetDiagnostic = null;
   setOfficialFleetFeedback('正在扫描全部独立账号隧道配置。');
   render();
   try {
@@ -2413,6 +2414,7 @@ async function scanOfficialFleet({ fromTurnkey = false } = {}) {
       officialFleetDiagnostic = result;
       if (!result.fleet.aliases.length) setOfficialFleetFeedback('未发现任何官方 tunnel-client profile。');
       else setOfficialFleetFeedback('已扫描 {0} 个隧道配置（运行中进程：{1}）。', result.fleet.aliases.length, result.fleet.clientCount);
+      return result.fleet;
     } else {
       setOfficialFleetFeedback('无法读取多账号隧道列表；请确认本机桥接可用。');
     }
@@ -3114,9 +3116,9 @@ async function runTurnkeyFullSetup() {
         return;
       }
 
-      await scanOfficialFleet({ fromTurnkey: true });
+      const scannedFleet = await scanOfficialFleet({ fromTurnkey: true });
       if (!stillCurrent()) return;
-      const multiAliasFleet = (officialFleetDiagnostic?.fleet?.aliases?.length ?? 0) > 1;
+      const multiAliasFleet = (scannedFleet?.aliases?.length ?? 0) > 1;
       const storageUpdates = {
         [OFFICIAL_AUTO_REPAIR_KEY]: true,
         ...(multiAliasFleet ? { [OFFICIAL_FLEET_AUTO_REPAIR_KEY]: true } : {}),
