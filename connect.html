@@ -61,15 +61,17 @@
       </div>
     </div>
     <div class="status-actions">
+      <a id="clientReadLink" class="primary-btn link-btn" target="_blank" rel="noopener noreferrer" hidden>Verify client read</a>
       <button id="repairBtn" type="button" class="secondary-btn">One-Click Repair</button>
     </div>
+    <p id="clientReadNotice" role="status" hidden></p>
   </section>
 
   <section id="layerMatrixSection" class="layer-matrix-wrap" aria-label="6-Layer Architecture Diagnostics">
     <div class="layer-matrix-head">
       <h2 id="layerMatrixTitle" class="layer-matrix-title">6-Layer Verification Architecture (L1–L6)</h2>
       <div class="cta-row">
-        <button id="runSelfTestBtn" type="button" class="secondary-btn small" disabled>Run Bounded Self-Test (L5 &amp; L6)</button>
+        <button id="runSelfTestBtn" type="button" class="secondary-btn small" disabled>Test Bridge</button>
       </div>
     </div>
     <div class="layer-grid">
@@ -95,8 +97,8 @@
       </div>
       <div class="layer-cell" id="layerCellL5" data-state="muted">
         <span class="layer-code" id="layerCodeL5">L5 · Tools</span>
-        <strong class="layer-val" id="layerValL5">26 Tools</strong>
-        <span class="layer-sub" id="layerSubL5">18 Core + 8 Computer Use</span>
+        <strong class="layer-val" id="layerValL5">--</strong>
+        <span class="layer-sub" id="layerSubL5">--</span>
       </div>
       <div class="layer-cell" id="layerCellL6" data-state="muted">
         <span class="layer-code" id="layerCodeL6">L6 · Safety</span>
@@ -124,6 +126,7 @@
       </div>
     </div>
     <div class="offline-actions">
+      <a id="reviewProfileLink" class="secondary-btn small link-btn" target="_blank" rel="noopener noreferrer" hidden>Open Local Bridge</a>
       <button id="ladderRePairBtn" type="button" class="primary-btn" hidden>Open Local Console &amp; Re-Pair</button>
       <button id="ladderHealTunnelBtn" type="button" class="primary-btn" hidden>Heal Tunnel Only</button>
       <button id="ladderProbeBtn" type="button" class="secondary-btn">Re-scan Ports 39140–39150</button>
@@ -316,9 +319,9 @@
           </div>
 
           <ol class="checklist" id="chatgptChecklist">
-            <li id="chk1">Open <strong>Plugins</strong> in the target workspace. If already set up, skip to verification.</li>
+            <li id="chk1">Check <strong>Plugins → Manage</strong> in the target workspace for your custom name. If this device is already set up, skip to verification.</li>
             <li id="chk2">First setup: <strong>Add → Add custom MCP server → Tunnel</strong>.</li>
-            <li id="chk3">Match the <strong>Tunnel ID</strong> above, configure authentication and review access before choosing <strong>Create as a plugin</strong>.</li>
+            <li id="chk3">Enter a name (e.g. AgentContinue Work PC) and paste the <strong>Tunnel ID</strong> above. Configure authentication and review access before choosing <strong>Create as a plugin</strong>.</li>
             <li id="chk4">Run one read-only test in each client. Compare the tool result with the local record.</li>
           </ol>
 
@@ -541,6 +544,7 @@
         <span id="diagBadge" class="quiet-tag">Offline / Unpaired</span>
       </summary>
       <div class="diag-body">
+        <div id="diagExtension" class="muted-hint" role="status"></div>
         <div class="diag-toolbar">
           <span id="diagSummaryLine" class="muted-hint">Loads live daemon telemetry on open (browser probe timeline &amp; JSON export also work offline); sanitized with zero secrets.</span>
           <div class="cta-row">

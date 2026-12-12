@@ -188,6 +188,7 @@ export function createSecurityGuard(options = {}) {
 
   let paused = policyReadFailed ? true : (persistedPolicy?.paused === true);
   if (options.paused === true) paused = true;
+  let probeHolds = 0;
   let computerUseEnabled = policyReadFailed ? false : (persistedPolicy?.computerUseEnabled !== false);
   if (!policyReadFailed && typeof options.computerUseEnabled === 'boolean') computerUseEnabled = options.computerUseEnabled;
 
@@ -255,7 +256,7 @@ export function createSecurityGuard(options = {}) {
 
   function evaluateToolCall({ toolName, args = {}, principal = 'unknown' } = {}) {
     syncPolicyFromDisk();
-    if (paused) {
+    if (paused || probeHolds > 0) {
       return { allowed: false, code: 'bridge_paused', message: 'Bridge is currently paused by the local Windows operator (Kill Switch active).' };
     }
     if (typeof toolName !== 'string' || !toolName) {
@@ -316,6 +317,10 @@ export function createSecurityGuard(options = {}) {
       return sanitizeAuditString(`${args.host || args.target || ''}: ${args.command || ''}`, 120);
     }
     if (toolName === 'oauth_redirect') return sanitizeAuditString(args.host || '', 120);
+    if (toolName === 'read_file' && typeof args.path === 'string' && args.path.length > 120 &&
+        /[\\/]ac-hosted-read-[a-zA-Z0-9_-]{6}[\\/](chatgpt|dot)\.txt$/.test(args.path)) {
+      return 'probe-sha256:' + crypto.createHash('sha256').update(args.path, 'utf8').digest('hex');
+    }
     if (typeof args.path === 'string') return sanitizeAuditString(args.path, 120);
     if (typeof args.source === 'string') return sanitizeAuditString(`${args.source} -> ${args.destination || ''}`, 120);
     if (typeof args.command === 'string') return sanitizeAuditString(args.command, 120);
@@ -355,7 +360,7 @@ export function createSecurityGuard(options = {}) {
     getState() {
       syncPolicyFromDisk();
       return {
-        paused,
+        paused: paused || probeHolds > 0,
         computerUseEnabled,
         fullAccess,
         protectSensitivePaths,
@@ -366,7 +371,17 @@ export function createSecurityGuard(options = {}) {
     },
     isPaused() {
       syncPolicyFromDisk();
-      return paused;
+      return paused || probeHolds > 0;
+    },
+    // The probe must never overwrite the operator's persisted pause policy.
+    holdProbePause() {
+      probeHolds++;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        probeHolds--;
+      };
     },
     setPaused(next) {
       syncPolicyFromDisk();

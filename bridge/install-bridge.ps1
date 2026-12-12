@@ -2,6 +2,8 @@
 .SYNOPSIS
   Zero-Git One-Line Bootstrapper for Agent Continue Windows Bridge.
 .EXAMPLE
+  .\install-bridge.ps1 -Workspace 'D:\Work\[Project] Demo' -NoOpenBrowser
+.EXAMPLE
   powershell -NoP -EP Bypass -c "try{[Net.ServicePointManager]::SecurityProtocol=3072;irm https://github.com/Spartina-Technology/agent-continue/releases/latest/download/install-bridge.ps1|iex}catch{''+$_|tee ~\ac.log;pause}"
 #>
 & {
@@ -13,10 +15,23 @@
     [int]$Port = 39140,
     [string]$InstallDir = '',
     [string]$PairCode = '',
-    [switch]$NoOpenBrowser
+    [switch]$NoOpenBrowser,
+    [string]$Workspace
   )
 
   $ErrorActionPreference = 'Stop'
+  # Resolve before staging. Piped installs can supply the same single root via AC_INSTALL_WORKSPACE.
+  $hasWorkspace = $PSBoundParameters.ContainsKey('Workspace')
+  if (!$hasWorkspace -and $null -ne $env:AC_INSTALL_WORKSPACE) {
+    $Workspace = $env:AC_INSTALL_WORKSPACE
+    $hasWorkspace = $true
+  }
+  if ($hasWorkspace) {
+    if ([string]::IsNullOrWhiteSpace($Workspace)) { throw 'BRIDGE_WORKSPACE_REQUIRED' }
+    $folder = Get-Item -LiteralPath $Workspace -Force -ErrorAction Stop
+    if ($folder -isnot [IO.DirectoryInfo]) { throw 'BRIDGE_WORKSPACE_DIRECTORY_REQUIRED' }
+    $Workspace = $folder.FullName
+  }
   $ProgressPreference = 'SilentlyContinue'
   try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
@@ -123,6 +138,10 @@
       OpenAIProfile = $OpenAIProfile
       Port          = $Port
       InstallDir    = $InstallDir
+    }
+    if ($hasWorkspace) {
+      $passParams.Workspace = @($Workspace)
+      $passParams.WorkspaceOnly = $true
     }
     if ($effectivePairCode) {
       $passParams.PairCode = $effectivePairCode

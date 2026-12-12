@@ -395,8 +395,20 @@ html[data-theme="dark"] .dot-red { background: #fb923c; }
 .status-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 10px 14px;
   border-left: 1px solid var(--line-subtle);
+}
+
+#clientReadNotice {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 9px 15px;
+  border-top: 1px solid var(--line-subtle);
+  color: var(--text-helper);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 /* ---------- Notifications & Offline Recovery ---------- */

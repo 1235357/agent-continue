@@ -47,12 +47,17 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
   const bridge = createStreamableHttpBridge({
     dataDir,
     profileDir,
+    openaiProfile: 'pairing-test',
     port: 0,
     now: () => clock,
     getStartupRegistrationVerified: () => startupRegistration,
     onRunOneClick: async opts => {
       runnerCalls.push(opts);
       if (holdRunner) await holdRunner;
+      fs.writeFileSync(path.join(profileDir, 'pairing-test.yaml'), JSON.stringify({
+        config_version: 1,
+        control_plane: { tunnel_id: opts.tunnelId || 'tunnel_mocked_12345', api_key: 'env:PAIRING_TEST' },
+      }));
       return {
         ok: true,
         needsInput: false,
@@ -105,7 +110,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(helloClosed.headers.get('access-control-allow-origin'), devOrigin);
     assert.deepEqual(await helloClosed.json(), {
       bridge: true,
-      version: '5.9.1',
+      version: '5.9.2',
       paired: false,
       pairingOpen: false,
       port,
@@ -177,7 +182,7 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     assert.equal(statusJson.capabilities.computerUseEnabled, true);
     assert.ok(statusJson.dotPrompt.includes('windows_powershell'));
 
-    // 6. /ext/one-click, /ext/repair (empty payload), /ext/pause, /ext/resume
+    // 6. /ext/repair ignores client input and always selects background policy.
     const ocRes = await fetch(`${base}/ext/one-click`, {
       method: 'POST',
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
@@ -197,10 +202,10 @@ test('Bridge /ext/* enforces strict Origin allowlist, single-use TTL pairing, or
     const repairRes = await fetch(`${base}/ext/repair`, {
       method: 'POST',
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey: 'should-be-ignored' }),
+      body: JSON.stringify({ apiKey: 'should-be-ignored', backgroundRepair:false }),
     });
     assert.equal(repairRes.status, 200);
-    assert.deepEqual(runnerCalls.at(-1), {});
+    assert.deepEqual(runnerCalls.at(-1), {backgroundRepair:true});
 
     // 409 in-flight lock
     let release;
@@ -347,6 +352,7 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
   assert.equal(fallbackOrg, 'org_projfallback');
 
   const dataDir = makeTempDir('ac-auto-tun-data-');
+  fs.writeFileSync(path.join(dataDir, 'bridge-config.json'), JSON.stringify({fullAccess:true}));
   const profileDir = makeTempDir('ac-auto-tun-prof-');
   const fakeBin = path.join(dataDir, 'bin', process.platform === 'win32' ? 'tunnel-client.exe' : 'tunnel-client');
   fs.mkdirSync(path.dirname(fakeBin), { recursive: true });
@@ -405,7 +411,12 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
     assert.deepEqual(needTid.needs, ['tunnelId']);
 
     // 2. Admin key auto-creates tunnel & configures everything without tunnelId!
+    const stateDir = path.join(dataDir, 'synthetic-state');
+    fs.mkdirSync(path.join(stateDir, 'health'), {recursive:true});
+    fs.writeFileSync(path.join(stateDir, 'health', 'auto-test.url'), 'http://127.0.0.1:18888');
     const adminRes = await runOneClickSetupAndHeal({
+      stateDir,
+      inspectProcesses: () => ({ok:true, entries:[]}),
       dataDir,
       profileDir,
       profile: 'auto-test',
@@ -416,6 +427,7 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
       createPollIntervalMs: 1,
       spawnSync: mockSpawnSync,
       fetch: async url => {
+        if (url === 'http://127.0.0.1:18888/readyz') return new Response('{}', {status:200});
         if (String(url).endsWith('/v1/me')) {
           return new Response(JSON.stringify({ orgs: { data: [{ id: 'org-autocreated', role: 'owner' }] } }), { status: 200 });
         }
@@ -423,6 +435,7 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
       },
     });
     assert.equal(adminRes.ok, true, JSON.stringify(adminRes));
+    assert.equal(adminRes.tunnelReady, true);
     assert.equal(adminRes.tunnelId, 'tunnel_auto_987654');
     assert.equal(adminRes.steps.find(s => s.id === 'tunnel')?.status, 'fixed');
     assert.ok(!JSON.stringify(adminRes).includes('sk-admin-fake-secret'));
@@ -730,7 +743,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: devOrigin, 'X-Agent-Continue-Ext-Token': extToken },
     })).json();
     assert.equal(extLogs.ok, true);
-    assert.equal(extLogs.version, '5.9.1');
+    assert.equal(extLogs.version, '5.9.2');
     assert.equal(extLogs.tunnelHealth.ready, true);
     assert.equal(extLogs.fleet.totalProfiles, 2);
     assert.ok(Array.isArray(extLogs.events) && extLogs.events.length <= 10);
@@ -748,7 +761,7 @@ test('v5.0.0 Bridge hardening: bridge-events ring buffer & redaction, /ui Origin
       headers: { Origin: base, 'X-Bridge-Local-Token': localToken },
     })).json();
     assert.equal(apiLogs.ok, true);
-    assert.equal(apiLogs.version, '5.9.1');
+    assert.equal(apiLogs.version, '5.9.2');
     assert.ok(Array.isArray(apiLogs.daemonLog) && apiLogs.daemonLog.length >= 1);
 
     // 6. Pause triggers onPauseChanged(true) & Kill Switch enforces HTTP 423 on one-click, repair, and public-endpoint
@@ -890,7 +903,7 @@ test('v5.4.0 bridge falls back past occupied port, discovers live port via bridg
     const helloA = await fetch(`${fallbackBase}/ext/hello`, { headers: { Origin: unpackedA } });
     assert.equal(helloA.status, 200);
     const helloBody = await helloA.json();
-    assert.equal(helloBody.version, '5.9.1');
+    assert.equal(helloBody.version, '5.9.2');
     assert.equal(helloBody.port, started.port);
 
     const { pairCode } = await (await fetch(`${fallbackBase}/api/open-pairing`, {

@@ -11,10 +11,17 @@ import { runInNewContext } from 'node:vm';
 import {
   BRIDGE_ORIGIN,
   buildInstallCommand,
+  clientHandoff,
+  clientReadLink,
+  clientReadNotice,
+  currentToolCount,
   generatePairCode,
   hasVerifiedStartupRegistration,
   reportedBridgeVersion,
+  reportedDesktopScope,
+  scopeBadges,
   isBridgeStatusReady,
+  readOpenAiTunnelReadiness,
   resolveConnectLocale,
   buildBearerMcpSnippet,
   buildClaudeCliMcpCommand,
@@ -52,12 +59,61 @@ test('pairing success requires a current authenticated status for both entry poi
   }
 });
 
+test('desktop scope uses explicit consistent settings and never infers permission from counts', () => {
+  const off = { computerUseEnabled: false }, on = { computerUseEnabled: true };
+  assert.equal(reportedDesktopScope({ capabilities: { activeTools: 26 } }), null);
+  assert.equal(reportedDesktopScope({ capabilities: {}, security: off }), false);
+  assert.equal(reportedDesktopScope({ layers: { L5_tools: on } }), true);
+  assert.equal(reportedDesktopScope({ security: off, layers: { L5_tools: on } }), null);
+  assert.equal(reportedDesktopScope({ security: on, capabilities: { computerUseEnabled: 'false' } }), null);
+  assert.equal(reportedDesktopScope({ security: on, capabilities: on }), true);
+});
+
+test('desktop scope click does not dispatch for uncertain or busy states', () => {
+  const source = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
+  const handler = source.slice(source.indexOf("$('toggleComputerUseBtn')?.addEventListener"),
+    source.indexOf("$('togglePauseBtn')?.addEventListener"));
+  const calls = [];
+  const ctx = {
+    $: () => ({ addEventListener: (_, fn) => fn() }), reportedDesktopScope,
+    runControlAction: (url, body) => calls.push([url, body.computerUseEnabled]), t: s => s,
+    busy: false, lastStatus: {},
+  };
+  runInNewContext(handler, ctx);
+  ctx.lastStatus = { security: { computerUseEnabled: false }, layers: { L5_tools: { computerUseEnabled: true } } };
+  runInNewContext(handler, ctx);
+  delete ctx.lastStatus.security;
+  ctx.busy = true;
+  runInNewContext(handler, ctx);
+  assert.deepEqual(calls, []);
+  ctx.busy = false;
+  runInNewContext(handler, ctx);
+  assert.deepEqual(calls, [['/ext/scope', false]]);
+});
+
+test('popup Bridge version is independent of the extension release', () => {
+  const source = fs.readFileSync(path.join(root, 'popup.js'), 'utf8');
+  const handler = source.slice(source.indexOf("$('exportBridgeDiagBtn')?.addEventListener"),
+    source.indexOf("$('clearLogs').addEventListener"));
+  for (const [data, expected] of [[{}, null], [{ version: 'invalid' }, null],
+    [{ version: '5.7.0', layers: { L2_device: { version: '5.8.0' } } }, '5.8.0']]) {
+    let report;
+    runInNewContext(handler, {
+      $: () => ({ addEventListener: (_, fn) => fn() }), lastBridgeLogsData: data,
+      reportedBridgeVersion, chrome: { runtime: { getManifest: () => ({ version: '9.0.0' }) } },
+      downloadJson: (_, value) => { report = value; }, tell() {}, t: s => s,
+    });
+    assert.equal(report.version, expected);
+    assert.equal(report.extensionVersion, '9.0.0');
+  }
+});
+
 test('the Bridge version is a runtime observation, never a bundled release fallback', () => {
   assert.equal(reportedBridgeVersion(null), null);
   assert.equal(reportedBridgeVersion({ ok: true, runtime: { nodeVersion: '22.5.0' } }), null);
   assert.equal(reportedBridgeVersion({ version: 'not a version' }), null);
   assert.equal(reportedBridgeVersion({ version: '5.7.0' }), '5.7.0');
-  assert.equal(reportedBridgeVersion({ layers: { L2_device: { version: '5.9.1-beta.3' } } }), '5.9.1-beta.3');
+  assert.equal(reportedBridgeVersion({ layers: { L2_device: { version: '5.9.2-beta.3' } } }), '5.9.2-beta.3');
 });
 
 test('startup chip requires explicit readback, not valid profile or legacy setup result', () => {
@@ -71,6 +127,286 @@ test('startup chip requires explicit readback, not valid profile or legacy setup
   assert.equal(hasVerifiedStartupRegistration({ ...status, startupRegistrationVerified: null }), false);
   assert.equal(hasVerifiedStartupRegistration({ ...status, startupRegistrationVerified: true }), true);
   assert.equal(hasVerifiedStartupRegistration({ ...status, ok: false }), false);
+});
+
+test('cached page resumes requested polling once and respects cancellation', () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const section = (a, b) => source.slice(source.indexOf(a), source.indexOf(b, source.indexOf(a)));
+  const timers = new Map(), events = {};
+  let id = 0;
+  const target = { addEventListener(name, handler) { events[name] = handler; }, open: true };
+  const ctx = { window: target, document: target, $: () => target,
+    setInterval(fn, ms) { timers.set(id, ms); return id++; }, clearInterval(key) { timers.delete(key); },
+    pageSuspended: false, pollingRequested: false, pollTimer: null, diagPollTimer: null,
+    diagFlight: {}, statusRevision: 0, lastLogsData: null, renderDiagLogs() {}, fetchDiagLogs() {}, refreshExtensionLine() {} };
+  runInNewContext([
+    section('function startPolling()', 'async function copyPairInstallCommand'),
+    section('function syncDiagnosticPolling()', 'for (const [btnId, mode]'),
+    section("window.addEventListener('pagehide'", "$('copyTunnelIdBtn').addEventListener")
+  ].join('\n'), ctx);
+  ctx.startPolling();
+  events.toggle();
+  for (let i = 0; i < 100; i++) {
+    target.hidden = true;
+    events.visibilitychange();
+    assert.deepEqual([...timers.values()], [2000]);
+    events.pagehide();
+    assert.equal(timers.size, 0);
+    target.hidden = false;
+    events.visibilitychange();
+    assert.equal(timers.size, 0);
+    events.pageshow({persisted:true});
+    events.pageshow({persisted:true});
+    assert.deepEqual([...timers.values()], [2000, 5000]);
+  }
+  events.pagehide();
+  ctx.stopPolling();
+  target.open = false;
+  events.pageshow({persisted:true});
+  assert.equal(timers.size, 0);
+  assert.equal(ctx.diagFlight, null);
+});
+
+test('Bridge connectivity alone does not grant shell or SSH badges', () => {
+  const capabilities = {shellAndFiles:true,sshJumpHost:true,computerUseEnabled:true};
+  const restricted = {capabilities,security:{fullAccess:false,workspaceRoots:['fixture']}};
+  assert.equal(reportedDesktopScope(restricted), null);
+  assert.deepEqual(scopeBadges(restricted), {label:'badgeScopeWorkspace',shell:false,ssh:false});
+  assert.deepEqual(scopeBadges({capabilities}), {label:'cuUnknown',shell:false,ssh:false});
+  const full = {capabilities,security:{fullAccess:true}};
+  assert.deepEqual(scopeBadges(full), {label:'badgeScopeAuthorized',shell:true,ssh:true});
+  assert.deepEqual(scopeBadges({...full,paused:true}), {label:'badgeScopePaused',shell:false,ssh:false});
+  assert.equal(scopeBadges({security:full.security,capabilities:{shellAndFiles:true}}).ssh, false);
+});
+
+test('current tool count rejects historic, conflicting or out-of-scope counts', () => {
+  const old = {oneClick:{mcpTools:26}};
+  const desktop = {...old, capabilities:{activeTools:26}};
+  assert.equal(currentToolCount(old), undefined);
+  assert.equal(currentToolCount({...desktop, security:{fullAccess:false}}), undefined);
+  assert.equal(currentToolCount({...desktop, layers:{L5_tools:{activeToolCount:2}}}), undefined);
+  assert.equal(currentToolCount({...desktop, security:{paused:true}}), 0);
+  assert.equal(currentToolCount({...old, security:{fullAccess:false}, capabilities:{activeTools:2}}), 2);
+});
+
+test('client read link needs an authenticated scoped status and the discovered loopback port', () => {
+  const origin = 'http://127.0.0.1:39142';
+  const security = {fullAccess:false,workspaceRoots:['private'],paused:false};
+  const health = {ready:true, healthy:true, reachable:true, checkedAt:Date.now(), profile:'fixture'};
+  const status = {ok:true, port:39142, tunnelMode:'openai', officialProfile:{valid:true,alias:'fixture',tunnelId:'example'},
+    tunnelHealth:health, capabilities:{activeTools:2}, security, clientReadCheckSupported:true};
+  assert.equal(clientReadLink(status, origin), origin+'/ui#client-read');
+  assert.equal(clientReadNotice(status,origin),'');
+  assert.equal(clientReadNotice({...status,profileHold:'profile_changed'},origin),'');
+  assert.equal(clientReadNotice({...status,paused:true},origin),'');
+  assert.equal(clientReadNotice({...status,clientReadCheckSupported:undefined},origin),'clientReadVersion');
+  assert.equal(clientReadNotice({...status,security:{...security,fullAccess:true}},origin),'clientReadWorkspace');
+  assert.equal(clientReadNotice({...status,tunnelHealth:{...health,checkedAt:0}},origin),'clientReadPending');
+  for (const stale of [{checkedAt:Date.now()-36000},{checkedAt:Date.now()+60000},{checkedAt:null},
+    {profile:'other'}, {paused:true}, {pollOverdue:true}, {pollRetrying:true}, {ambiguous:true},
+    {healthy:false}, {reachable:false}, {profileHold:'profile_changed'}]) {
+    assert.equal(clientReadLink({...status,tunnelHealth:{...health,...stale}},origin),'');
+  }
+  for (const diff of [{ok:false}, {port:99999}, {port:39140}, {tunnelMode:'local'}, {paused:true},
+    {clientReadCheckSupported:undefined}, {capabilities:{activeTools:26}},
+    {security:{...security,fullAccess:true}}, {security:{...security,workspaceRoots:[]}},
+    {security:{...security,workspaceRoots:['one','two']}}, {tunnelHealth:{ready:false}},
+    {tunnelHealth:{ready:true,ambiguous:true}}, {tunnelHealth:{ready:true,profileHold:'profile_changed'}}]) {
+    assert.equal(clientReadLink({...status,...diff}, origin), '');
+  }
+  for (const invalid of [undefined,'https://example.invalid',origin+'@example.invalid',origin+'/?other']) {
+    assert.equal(clientReadLink(status, invalid), '');
+  }
+  const src = fs.readFileSync(path.join(root, 'connect.js'), 'utf8');
+  assert.doesNotMatch(src, /\/api\/client-read|AC_HOSTED_READ_/);
+});
+
+test('client handoff respects holds and never inherits desktop prompts for unknown or restricted scope', () => {
+  const legacy = {dotPrompt:'desktop-tool', dotPromptZh:'desktop-cn', security:{fullAccess:true}};
+  for (const lang of ['en', 'zh_CN']) {
+    assert.equal(clientHandoff(legacy, lang), lang === 'en' ? legacy.dotPrompt : legacy.dotPromptZh);
+    for (const security of [undefined, {fullAccess:false}, {fullAccess:true,workspaceRoots:['private']}]) {
+      const prompt = clientHandoff({...legacy,security}, lang);
+      assert.match(prompt, /read_file/);
+      assert.doesNotMatch(prompt, /desktop|private|write_file|powershell|ssh/i);
+    }
+    for (const hold of [{paused:true}, {security:{paused:true}}, {tunnelHealth:{profileHold:'profile_changed'}}]) {
+      assert.match(clientHandoff({...legacy,...hold}, lang), /Do not call tools|不要调用工具/);
+    }
+  }
+});
+
+test('extension diagnostics separate native permission from Bridge health without prompting', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const code = source.slice(source.indexOf('async function extensionDiagnostics('),
+    source.indexOf('async function exportDiagLogs('));
+  for (const [declared, value, expected] of [[false, true, 'not-declared'], [true, true, 'granted'],
+    [true, false, 'not-granted'], [true, null, 'unknown']]) {
+    let reads = 0, prompts = 0;
+    const chrome = { runtime: { getManifest: () => ({version:'5.9.2', optional_permissions: declared ? ['nativeMessaging'] : []}) },
+      permissions: { request() { prompts++; }, async contains() { reads++; if (value === null) throw Error(); return value; } } };
+    const info = await runInNewContext(code + ';extensionDiagnostics()', { chrome });
+    assert.equal(info.version, '5.9.2');
+    assert.equal(info.nativePermission, expected);
+    assert.equal(reads, Number(declared));
+    assert.equal(prompts, 0);
+  }
+});
+
+test('loopback revocation invalidates pending reads immediately and regrant wins a late snapshot', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const start = source.indexOf('let permissionRevision =');
+  const reads = [], states = [];
+  const ctx = { statusRevision: 5, diagFlight: {}, hostPermissionMissing: false,
+    renderState() { states.push(ctx.hostPermissionMissing); },
+    hasHostPermission: () => new Promise(resolve => reads.push(resolve)) };
+  const sync = runInNewContext(source.slice(start, source.indexOf("if (typeof chrome !== 'undefined')", start))
+    + ';syncHostPermission', ctx);
+  await sync({ origins: ['https://claude.ai/*'] }, true);
+  assert.equal(ctx.statusRevision, 5);
+  assert.equal(reads.length, 0);
+  const revoke = sync({ origins: ['http://127.0.0.1:39140/*'] }, true);
+  assert.equal(ctx.statusRevision, 6);
+  assert.equal(ctx.diagFlight, null);
+  assert.deepEqual(states, [true]);
+  const grant = sync({ origins: ['http://127.0.0.1/*'] }, false);
+  reads[1](true);
+  await grant;
+  reads[0](false);
+  await revoke;
+  assert.deepEqual(states, [true, false]);
+});
+
+test('identity hint does not suggest pairing without a reachable Bridge', () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const start = source.indexOf('const identityHint =');
+  const code = source.slice(start, source.indexOf(';', start)) + ';identityHint';
+  const hint = (effectiveHello, permissionMissing=false, statusUnverified=false) =>
+    runInNewContext(code, { effectiveHello, permissionMissing, statusUnverified });
+  assert.equal(hint(null), 'pairingUnknown');
+  assert.equal(hint({bridge:false}), 'pairingUnknown');
+  assert.equal(hint({bridge:true}, true), 'statusNeedPerm');
+  assert.equal(hint({bridge:true}, false, true), 'offlineStatusUnverifiedTitle');
+  assert.equal(hint({bridge:true}), 'statusRunningNeedPair');
+});
+
+test('permission and locale refresh only query the visible diagnostics drawer', () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const drawer = {open:false};
+  let queries = 0;
+  const ctx = { document:{hidden:false}, pageSuspended:false, $: () => drawer,
+    refreshExtensionLine() { queries++; } };
+  const refresh = runInNewContext(source.slice(source.indexOf('function refreshVisibleExtensionLine()'),
+    source.indexOf('async function refreshExtensionLine()')) + ';refreshVisibleExtensionLine', ctx);
+  refresh();
+  drawer.open = true;
+  ctx.document.hidden = true;
+  refresh();
+  ctx.document.hidden = false;
+  ctx.pageSuspended = true;
+  refresh();
+  assert.equal(queries, 0);
+  ctx.pageSuspended = false;
+  refresh();
+  assert.equal(queries, 1);
+});
+
+test('offline extension line ignores stale permission reads and clears old grants on error', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const line = {}, reads = [];
+  const ctx = { lang: 'en', $: () => line, extensionDiagnostics: () => new Promise(resolve => reads.push(resolve)) };
+  const refresh = runInNewContext(source.slice(source.indexOf('let extensionRevision ='),
+    source.indexOf('async function exportDiagLogs(')) + ';refreshExtensionLine', ctx);
+  const first = refresh(), second = refresh();
+  reads[1]({ version: '5.9.2', nativePermission: 'granted' });
+  await second;
+  reads[0]({ version: '5.9.1', nativePermission: 'not-granted' });
+  await first;
+  assert.match(line.textContent, /5\.9\.2.*Granted/);
+  ctx.lang = 'zh_CN';
+  ctx.extensionDiagnostics = async () => { throw Error('unavailable'); };
+  await refresh();
+  assert.equal(line.textContent, '扩展 未知 · 原生消息权限：未知');
+});
+
+test('diagnostic refresh shares a flight and discards stale Bridge responses', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const calls = [], rendered = [];
+  const ctx = { diagFlight: null, activeBridgeOrigin: 'first', extToken: 'fixture', lastStatus: {ok:true},
+    hasHostPermission: async () => true, renderDiagLogs: data => rendered.push(data),
+    fetchBridge: () => new Promise(resolve => calls.push(resolve)) };
+  const { refresh, select } = runInNewContext(source.slice(source.indexOf('function selectBridgeOrigin('),
+    source.indexOf('function buildDiagSummaryMarkdown(')) + ';({refresh:fetchDiagLogs,select:selectBridgeOrigin})', ctx);
+  const first = refresh();
+  assert.equal(refresh(), first);
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 1);
+  ctx.lastLogsData = {ok:true, id:0};
+  select('second');
+  assert.equal(ctx.lastLogsData, null);
+  assert.equal(rendered.shift(), null);
+  const second = refresh();
+  await new Promise(setImmediate);
+  calls[0]({ok:true, data:{ok:true, id:1}});
+  assert.equal(await first, null);
+  assert.equal(refresh(), second);
+  calls[1]({ok:true, data:{ok:true, id:2}});
+  assert.equal((await second).id, 2);
+  assert.deepEqual(rendered, [{ok:true, id:2}]);
+  assert.equal(ctx.diagFlight, null);
+  const pending = refresh();
+  ctx.extToken = 'changed';
+  assert.equal(await pending, null);
+  assert.equal(calls.length, 2);
+});
+
+test('empty repair stops before dispatch when profile changes during refresh', async () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const fn = source.slice(source.indexOf('async function runConfigure(')).split('\n  }')[0] + '\n  }';
+  const holds = source.slice(source.indexOf('function officialHold('), source.indexOf('export function isBridgeStatusReady'));
+  for (const initiallyHeld of [true, false]) {
+    const status = { ok: true, tunnelMode: 'openai', tunnelHealth: {} };
+    const hold = () => { status.tunnelHealth.profileHold = 'profile_changed'; };
+    if (initiallyHeld) hold();
+    let dispatched = 0;
+    let refreshed = 0;
+    await runInNewContext(holds + fn + '; runConfigure(true)', {
+      lastStatus: status, extToken: 'fixture', activeStep2Channel: 'openai', busy: false,
+      isBridgePaused: () => false, renderState() {}, showToast() {}, t: k => k,
+      refreshBridgeState() { refreshed++; hold(); }, fetchBridge() { dispatched++; }
+    });
+    assert.equal(refreshed, initiallyHeld ? 0 : 1);
+    assert.equal(dispatched, 0);
+  }
+});
+
+test('profile review banner distinguishes a held connection from an offline tunnel', () => {
+  const source = fs.readFileSync(new URL('../connect.js', import.meta.url), 'utf8');
+  const start = source.indexOf('const reviewProfile =');
+  const end = source.indexOf('// Step 1', start);
+  assert.ok(start >= 0 && end > start);
+  function render(overrides) {
+    const elements = { reviewProfileLink: { removeAttribute(key) { delete this[key]; } } };
+    runInNewContext(source.slice(start, end), {
+      activeBridgeOrigin: 'http://127.0.0.1:39142',
+      $: id => elements[id] ??= {}, t: key => key, connected: true, isPaused: false,
+      activeStep2Channel: 'openai', openaiReadiness: null, unreachable: false,
+      recoveryLadder: { mode: 'l3-tunnel-down', port: 39140 }, busy: false, openaiConfigured: true,
+      lastStatus: { tunnelMode: 'openai', tunnelHealth: { profileHold: 'profile_changed' } },
+      ...overrides
+    });
+    return elements;
+  }
+  const held = render({});
+  assert.equal(held.offlineNotice.hidden, false);
+  assert.equal(held.offlineTitle.textContent, 'profileReviewTitle');
+  assert.equal(held.reviewProfileLink.href, 'http://127.0.0.1:39142/ui');
+  assert.equal(held.reviewProfileLink.hidden, false);
+  assert.equal(render({ isPaused: true }).reviewProfileLink.href, undefined);
+  for (const key of ['repairCopyCmdBtn', 'ladderRePairBtn', 'ladderHealTunnelBtn']) assert.equal(held[key].hidden, true);
+  assert.equal(render({ isPaused: true }).offlineNotice.hidden, true);
+  assert.equal(render({ activeStep2Channel: 'public' }).offlineNotice.hidden, true);
+  assert.equal(render({ lastStatus: {}, openaiReadiness: false }).ladderHealTunnelBtn.hidden, false);
 });
 
 test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static guards', () => {
@@ -89,6 +425,13 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   assert.equal(resolveConnectLocale('en', 'zh-CN'), 'en');
   assert.equal(isBridgeStatusReady({ ok: true, oneClick: { ok: true, tunnelReady: true } }), true);
   assert.equal(isBridgeStatusReady({ ok: true, oneClick: { ok: true } }), false);
+  const changed = { ok: true, tunnelMode: 'openai', officialProfile: { valid: true },
+    tunnelHealth: { ready: true, profileHold: 'profile_changed' }, layers: { L3_transport: { anyChannelReady: true } } };
+  assert.equal(isBridgeStatusReady(changed), false);
+  assert.equal(readOpenAiTunnelReadiness(changed), null);
+  for (const hold of [{paused:true}, {profileHold:'profile_changed'}]) {
+    assert.equal(isBridgeStatusReady({ok:true, tunnelMode:'openai', tunnelHealth:{ready:true}, ...hold}), false);
+  }
   assert.equal(isBridgeStatusReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: true } }), false);
   assert.equal(isBridgeStatusReady({ ok: true, capabilities: { paused: true }, layers: { L3_transport: { anyChannelReady: true } } }), false);
   assert.equal(isBridgeStatusReady({ ok: true, tunnelHealth: { ready: false, healthy: true } }), false);
@@ -115,7 +458,22 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   const connectHtml = fs.readFileSync(path.join(root, 'connect.html'), 'utf8');
   assert.equal(/window\.open\s*\(|windows\.create/.test(connectJs + connectHtml), false, 'connect page must never open popups');
   assert.equal(/chrome\.storage\.(?:local|session)\.set\([^)]*(?:apiKey|cloudflareToken|operatorPin|staticBearerToken|relaySecret)/.test(connectJs), false, 'Secrets must never be stored in extension storage');
-  for (const banned of ['nativeMessaging', 'install.ps1', 'install-administrator.ps1', 'devices.html', 'setup.html']) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  assert.ok(manifest.optional_permissions.includes('nativeMessaging'));
+  assert.ok(!manifest.permissions.includes('nativeMessaging'));
+  const diagnostics = connectJs.match(/async function extensionDiagnostics\(\) \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(diagnostics);
+  assert.deepEqual(diagnostics.match(/nativeMessaging/g), ['nativeMessaging']);
+  assert.match(diagnostics, /chrome\.permissions\.contains\(\{ permissions: \[permission\] \}\)/);
+  assert.doesNotMatch(diagnostics, /permissions\.request/);
+  assert.doesNotMatch(connectJs.replace(diagnostics, '') + connectHtml, /nativeMessaging/);
+  assert.doesNotMatch(connectJs + connectHtml, /\b(?:connectNative|sendNativeMessage)\b/);
+  for (const request of connectJs.matchAll(/chrome\.permissions\.request\(([^)]*)\)/g)) {
+    assert.match(request[1], /^\{ origins: (?:patterns|\[origin\]) \}$/);
+  }
+  const storeJs = connectJs.replace(/\/\*\s*@cws-device-start\s*\*\/.*?\/\*\s*@cws-device-end\s*\*\//gs, '');
+  assert.doesNotMatch(storeJs, /nativeMessaging/);
+  for (const banned of ['install.ps1', 'install-administrator.ps1', 'devices.html', 'setup.html']) {
     if (banned === 'install.ps1') {
       // install-bridge.ps1 is allowed; bare install.ps1 is banned
       assert.equal(/(?<![\w-])install\.ps1/.test(connectJs + connectHtml), false);
@@ -134,6 +492,29 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
   assert.ok(bgJs.includes("connect.html"));
 });
 
+function setFixturePolicy(status, patch) {
+  Object.assign(status.security, patch);
+  const {paused, computerUseEnabled} = status.security;
+  const activeTools = paused ? 0 : (computerUseEnabled ? 26 : 18);
+  Object.assign(status.capabilities, {paused, computerUseEnabled, activeTools, computerUse:!paused && computerUseEnabled});
+  Object.assign(status.layers.L5_tools, {computerUseEnabled, activeToolCount:activeTools, state:paused ? 'warn' : 'ok'});
+  Object.assign(status.layers.L6_revocation, {paused, state:paused ? 'paused' : 'ok'});
+}
+
+test('scope and pause transitions agree across snapshots; a stale layer is not trusted', () => {
+  const status = {security:{paused:false}, capabilities:{}, layers:{L5_tools:{},L6_revocation:{}}};
+  for (const [patch,expected] of [[{computerUseEnabled:true},26],[{computerUseEnabled:false},18],
+      [{paused:true},0],[{paused:false},18]]) {
+    setFixturePolicy(status,patch);
+    assert.equal(currentToolCount(status),expected);
+    assert.equal(status.layers.L5_tools.activeToolCount,expected);
+    assert.equal(reportedDesktopScope(status),status.security.computerUseEnabled);
+  }
+  Object.assign(status.layers.L5_tools,{computerUseEnabled:true,activeToolCount:26});
+  assert.equal(currentToolCount(status),undefined);
+  assert.equal(reportedDesktopScope(status),null);
+});
+
 test('connect.html pairs automatically, handles project-key Tunnel ID prompt, connects, and keeps API key out of storage in Chromium MV3', async () => {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-connect-e2e-'));
   let context = null;
@@ -142,6 +523,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
   let expectedCode = '';
   let pairedToken = '';
   let statusState = null;
+  let selfTestBusy = false;
 
   try {
     context = await chromium.launchPersistentContext(userDataDir, {
@@ -267,14 +649,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
       }
       if (pathname === '/ext/scope') {
         const body = JSON.parse(req.postData() || '{}');
-        const cu = body.computerUseEnabled !== false;
-        statusState.security = { ...(statusState.security || {}), computerUseEnabled: cu };
-        statusState.capabilities = {
-          ...statusState.capabilities,
-          computerUseEnabled: cu,
-          computerUse: !statusState.capabilities.paused && cu,
-          activeTools: statusState.capabilities.paused ? 0 : (cu ? 26 : 18),
-        };
+        setFixturePolicy(statusState,{computerUseEnabled:body.computerUseEnabled !== false});
         return route.fulfill({
           status: 200,
           headers: corsHeaders,
@@ -284,13 +659,7 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
       }
       if (pathname === '/ext/pause' || pathname === '/ext/resume') {
         const paused = pathname === '/ext/pause';
-        statusState.security = { ...(statusState.security || {}), paused };
-        statusState.capabilities = {
-          ...statusState.capabilities,
-          paused,
-          computerUse: !paused && statusState.capabilities.computerUseEnabled,
-          activeTools: paused ? 0 : (statusState.capabilities.computerUseEnabled ? 26 : 18),
-        };
+        setFixturePolicy(statusState,{paused});
         return route.fulfill({
           status: 200,
           headers: corsHeaders,
@@ -369,6 +738,8 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
         });
       }
       if (pathname === '/ext/self-test') {
+        if (selfTestBusy) return route.fulfill({status:409, headers:corsHeaders,
+          contentType:'application/json', body:JSON.stringify({ok:false, error:'self_test_already_running'})});
         const body = JSON.parse(req.postData() || '{}');
         const selfTestReceipt = {
           ok: true,
@@ -496,7 +867,14 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.click('#runSelfTestBtn');
     await page.waitForSelector('#selfTestResult:not([hidden])', { timeout: 5000 });
     assert.equal(await page.locator('#selfTestStatusPill').textContent(), 'PASS');
+    assert.match(await page.locator('#selfTestSummaryText').textContent(), /Hosted client calls not tested|未测试外部客户端调用/);
     assert.ok((await page.locator('#selfTestChecks').textContent()).includes('echo+windows_status: ok 14ms'));
+    selfTestBusy = true;
+    await page.click('#runSelfTestBtn');
+    await page.waitForFunction(() => !document.getElementById('runSelfTestBtn').disabled);
+    assert.equal(await page.locator('#selfTestResult').isVisible(), true);
+    assert.equal(await page.locator('#selfTestStatusPill').textContent(), 'PASS');
+    selfTestBusy = false;
     assert.ok((await page.locator('#layerValL4').textContent()).includes('OAuth 2'));
 
     await page.click('#chanRelayBtn');
@@ -531,6 +909,8 @@ test('connect.html pairs automatically, handles project-key Tunnel ID prompt, co
     await page.waitForFunction(() => document.getElementById('publicDiscoveryStatus')?.textContent
       === 'The probed public address was not confirmed.', null, { timeout: 5000 });
     publicProbeWrongTarget = false;
+    assert.equal(await page.locator('#selfTestResult').getAttribute('hidden') !== null, true,
+      'a replacement status without a Bridge receipt must clear the old PASS');
     await page.click('#verifyPublicDiscoveryBtn');
     await page.waitForFunction(() => (document.getElementById('publicDiscoveryStatus')?.textContent || '').includes('verified'), null, { timeout: 5000 });
     assert.equal(await page.locator('#publicDiscoveryStatus').isVisible(), true);
