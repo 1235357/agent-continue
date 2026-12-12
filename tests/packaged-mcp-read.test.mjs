@@ -9,7 +9,9 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { buildPackage } from '../native/bootstrap/build-package.mjs';
 
-test('packaged MCP reads fresh fixtures and reverses one delivery across a restart', async t => {
+for (const loseReceipt of [false, true]) test(
+  'packaged MCP reads fresh fixtures and reverses one delivery across a restart' +
+    (loseReceipt ? ' after an unobserved edit receipt' : ''), async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-local-read-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const pkg = path.join(root, 'bootstrap');
@@ -17,7 +19,15 @@ test('packaged MCP reads fresh fixtures and reverses one delivery across a resta
   const name = 'windows-full-mcp.mjs';
   const entry = path.join(root, name);
   const manifest = JSON.parse(fs.readFileSync(path.join(pkg, 'payload-manifest.json'), 'utf8'));
-  const bytes = fs.readFileSync(path.join(pkg, 'payload', name));
+  const kit = process.env.AC_REHEARSAL_PACKAGE;
+  const bytes = fs.readFileSync(path.join(kit || pkg, 'payload', name));
+  if (kit) {
+    assert.ok(path.isAbsolute(kit));
+    assert.ok(bytes.equals(fs.readFileSync(path.join(pkg, 'payload', name))), 'kit entry differs from build');
+    assert.ok(fs.readFileSync(path.join(kit, 'payload-manifest.json')).equals(
+      fs.readFileSync(path.join(pkg, 'payload-manifest.json'))), 'kit manifest differs from build');
+    t.diagnostic('Verified extracted WindowsSetup manifest and MCP entry against fresh build');
+  }
   assert.equal(createHash('sha256').update(bytes).digest('hex'), manifest.files.find(f => f.path === name).sha256);
   fs.writeFileSync(entry, bytes, { flag: 'wx' });
   const file = path.join(root, 'probe.txt');
@@ -64,9 +74,15 @@ test('packaged MCP reads fresh fixtures and reverses one delivery across a resta
       assert.equal(observed.isError, false);
       assert.equal(observed.structuredContent.content.replace(/\r\n/g, '\n'), before.replace(/\r\n/g, '\n'));
       assert.deepEqual(fs.readFileSync(artifact), Buffer.from(before));
-      const edited = await call(5, 'tools/call', { name: 'edit_file', arguments: {
+      const edit = { name: 'edit_file', arguments: {
         path: artifact, edits: [{ target: before.split('\r\n')[1], replacement: after.split('\r\n')[1] }],
-      } });
+      } };
+      if (!attempt && loseReceipt) {
+        // Drop the application receipt. The next process must reconcile by reading the same task.
+        send({ id: 5, method: 'tools/call', params: edit });
+        continue;
+      }
+      const edited = await call(5, 'tools/call', edit);
       assert.equal(edited.isError, false);
       assert.deepEqual(fs.readFileSync(artifact), Buffer.from(after));
     } finally {
