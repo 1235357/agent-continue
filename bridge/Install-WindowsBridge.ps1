@@ -841,6 +841,19 @@ function Publish-BridgeImmutableRelease {
     $filesMap[$mcpRel] = Get-BridgeSha256 $stageMcpPath
     $requiredRel.Add($mcpRel)
 
+    # Hashes alone cannot distinguish a consistent bundle from mixed builds.
+    $components = @(
+      @{ Path = (Join-Path $stageBridge 'streamable-http-server.mjs'); Label = 'const BRIDGE_VERSION' }
+      @{ Path = $stageMcpPath; Label = 'export const SERVER_VERSION' }
+    )
+    foreach ($component in $components) {
+      $pattern = '(?m)^' + [regex]::Escape($component.Label) + '\s*=\s*([''"])(\d+\.\d+\.\d+)\1\s*;?[ \t]*\r?$'
+      $labels = [regex]::Matches([IO.File]::ReadAllText($component.Path), $pattern)
+      if ($labels.Count -ne 1 -or $labels[0].Groups[2].Value -cne $Version) {
+        throw "BRIDGE_VERSION_MISMATCH: $($component.Label) must uniquely declare $Version"
+      }
+    }
+
     $effectiveReleaseId = $ReleaseId
     if (-not $effectiveReleaseId) {
       $digestHex = ''

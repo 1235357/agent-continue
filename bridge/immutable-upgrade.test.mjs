@@ -42,7 +42,7 @@ function makeTempDir(prefix = 'ac-immutable-test-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function makeBridgeSourceCopy(baseDir, tagComment = '') {
+function makeBridgeSourceCopy(baseDir, tagComment = '', version = '') {
   const srcBridge = path.join(baseDir, 'bridge');
   const srcMcpDir = path.join(baseDir, 'native', 'desktop-commander');
   fs.mkdirSync(srcBridge, { recursive: true });
@@ -56,6 +56,12 @@ function makeBridgeSourceCopy(baseDir, tagComment = '') {
   }
   const mcpPath = path.join(srcMcpDir, 'windows-full-mcp.mjs');
   fs.copyFileSync(SOURCE_MCP_PATH, mcpPath);
+  if (version) {
+    for (const [file, label] of [[path.join(srcBridge, 'streamable-http-server.mjs'), 'BRIDGE_VERSION'], [mcpPath, 'SERVER_VERSION']]) {
+      const source = fs.readFileSync(file, 'utf8');
+      fs.writeFileSync(file, source.replace(new RegExp(label + " = '[^']+'"), label + " = '" + version + "'"));
+    }
+  }
   return { srcBridge, mcpPath };
 }
 
@@ -946,9 +952,9 @@ test('frozen launcher\\windows-full-mcp.mjs executes real stdio MCP handshake an
 test('Windows PowerShell 5.1 Publish-BridgeImmutableRelease performs atomic switch, preflight rollback, explicit restore, and install.lock fencing', { skip: process.platform !== 'win32' }, () => {
   const tmpRoot = makeTempDir('ac-imm-ps51-');
   const installDir = path.join(tmpRoot, 'install');
-  const srcV1 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v1'), 'ps-v1');
-  const srcV2 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v2'), 'ps-v2');
-  const srcV3 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v3'), 'ps-v3');
+  const srcV1 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v1'), 'ps-v1', '5.6.0');
+  const srcV2 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v2'), 'ps-v2', '5.7.0');
+  const srcV3 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v3'), 'ps-v3', '5.8.0');
   const { psExe, q, psLoader } = powerShellReleaseFixture();
 
   try {
@@ -958,6 +964,11 @@ test('Windows PowerShell 5.1 Publish-BridgeImmutableRelease performs atomic swit
       '$files=@(' + REQUIRED_BRIDGE_FILES.map(q).join(',') + ');',
       '$r1 = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV1.srcBridge) + ' -SourceMcpPath ' + q(srcV1.mcpPath) + ' -BridgeFiles $files -Version "5.6.0" -PreflightCheck { $true };',
       '$r2 = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV2.srcBridge) + ' -SourceMcpPath ' + q(srcV2.mcpPath) + ' -BridgeFiles $files -Version "5.7.0" -PreflightCheck { [pscustomobject]@{ok=$true} };',
+      'foreach ($pair in @(@{dir=' + q(srcV1.srcBridge) + ';mcp=' + q(srcV3.mcpPath) + '},@{dir=' + q(srcV3.srcBridge) + ';mcp=' + q(srcV1.mcpPath) + '})) {',
+      '  try { $null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir $pair.dir -SourceMcpPath $pair.mcp -BridgeFiles $files -Version "5.8.0"; throw "Mixed release accepted" }',
+      '  catch { if ($_.Exception.Message -notlike "BRIDGE_VERSION_MISMATCH:*") { throw } }',
+      '  if ((Read-BridgeReleasePointer $installDir).Pointer.releaseId -cne $r2.ReleaseId -or (Read-BridgeReleasePointer $installDir "previous-release.json").Pointer.releaseId -cne $r1.ReleaseId) { throw "Mixed release moved a pointer" }',
+      '}',
       '$lock = [IO.File]::Open((Join-Path $installDir "current-release.json"), "Open", "Read", "ReadWrite");',
       'try {',
       '  $null = Publish-BridgeImmutableRelease -TargetInstallDir $installDir -SourceBridgeDir ' + q(srcV3.srcBridge) + ' -SourceMcpPath ' + q(srcV3.mcpPath) + ' -BridgeFiles $files -Version "5.8.0"',
@@ -1185,8 +1196,8 @@ test('fresh-install rollback deletion failure: PowerShell throws on a locked poi
 test('Windows JS and PS 5.1 share identical releaseId, bidirectional install pipe fence, and reject pre-planted junctions', { skip: process.platform !== 'win32' }, async () => {
   const tmpRoot = makeTempDir('ac-imm-interop-');
   const installDir = path.join(tmpRoot, 'install');
-  const srcV1 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v1'), 'parity-v1');
-  const srcV2 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v2'), 'parity-v2');
+  const srcV1 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v1'), 'parity-v1', '5.6.0');
+  const srcV2 = makeBridgeSourceCopy(path.join(tmpRoot, 'src-v2'), 'parity-v2', '5.7.0');
   const { psExe, q, psLoader } = powerShellReleaseFixture();
 
   let psHolder = null;
