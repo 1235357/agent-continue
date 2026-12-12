@@ -2070,7 +2070,7 @@ test('YAML 1.2 profile parsing, dual health paths, OS process fence, fail-closed
       fs.writeFileSync(ftPath, JSON.stringify({ format: 'agent-continue-official-fleet', version: 1, entries: { 'sync-main': { alias: 'sync-main', paused: false, profileSha256: staleSha } } }), 'utf8');
 
       // (a) Upgrade path (needsWrite === true) updates SHA in both unpaused files
-      const upgRes = configureOrUpgradeOfficialProfile({
+      const upgradeOptions = {
         dataDir: syncDataDir,
         profileDir: syncProfiles,
         profile: 'sync-main',
@@ -2078,7 +2078,17 @@ test('YAML 1.2 profile parsing, dual health paths, OS process fence, fail-closed
         env: syncEnv,
         platform: 'win32',
         spawnSync: () => ({ status: 1, stdout: '' }),
-      });
+      };
+      const originalBytes = fs.readFileSync(staleYamlPath);
+      const backupPath = staleYamlPath + '.bak';
+      fs.mkdirSync(backupPath);
+      assert.throws(() => configureOrUpgradeOfficialProfile(upgradeOptions), /official_profile_backup_failed/);
+      assert.deepEqual(fs.readFileSync(staleYamlPath), originalBytes);
+      assert.equal(fs.readdirSync(syncProfiles).some(name => name.includes('.bak.tmp.')), false);
+      for (const file of [rtPath, ftPath]) assert.ok(fs.readFileSync(file, 'utf8').includes(staleSha));
+      fs.rmdirSync(backupPath);
+      const upgRes = configureOrUpgradeOfficialProfile(upgradeOptions);
+      assert.deepEqual(fs.readFileSync(backupPath), originalBytes);
       assert.equal(upgRes.action, 'upgraded');
       let discSync = discoverOfficialProfiles({ profileDir: syncProfiles, env: syncEnv, platform: 'win32' });
       assert.equal(discSync[0].paused, false, 'upgraded profile must sync unpaused SHA and clear shaDrift');

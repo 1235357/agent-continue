@@ -1617,10 +1617,28 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
   let effectiveTunnelId = inputTunnelId || existing.tunnelId || '';
   let effectiveApiKeyRef = existing.parsed?.control_plane?.api_key || '';
 
+  let backupReady = false;
+  function ensureProfileBackup() {
+    if (!existing.exists || backupReady) return;
+    const backup = existing.profilePath + '.bak';
+    const temp = backup + '.tmp.' + crypto.randomUUID();
+    try {
+      if (!isRegularNonSymlinkFile(existing.profilePath)) throw new Error();
+      fs.copyFileSync(existing.profilePath, temp, fs.constants.COPYFILE_EXCL);
+      if (!fs.readFileSync(temp).equals(fs.readFileSync(existing.profilePath))) throw new Error();
+      fs.renameSync(temp, backup);
+      backupReady = true;
+    } catch {
+      try { fs.unlinkSync(temp); } catch { /* not created */ }
+      throw new Error('official_profile_backup_failed');
+    }
+  }
+
   if (inputApiKey) {
     if (inputApiKey.startsWith('file:') || inputApiKey.startsWith('env:')) {
       effectiveApiKeyRef = inputApiKey;
     } else {
+      ensureProfileBackup();
       const secretsDir = path.join(dataDir, 'secrets');
       fs.mkdirSync(secretsDir, { recursive: true });
       const keyFile = path.join(secretsDir, `${alias}.key`);
@@ -1699,10 +1717,7 @@ export function configureOrUpgradeOfficialProfile(options = {}) {
   fs.mkdirSync(path.join(stateDir, 'health'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
 
-  if (existing.exists) {
-    const bakPath = `${existing.profilePath}.bak`;
-    try { fs.copyFileSync(existing.profilePath, bakPath); } catch { /* ignore */ }
-  }
+  ensureProfileBackup();
 
   const baseObj = existing.parsed && typeof existing.parsed === 'object'
     ? JSON.parse(JSON.stringify(existing.parsed))
