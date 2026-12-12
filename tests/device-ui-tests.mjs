@@ -442,7 +442,14 @@ try {
         ? 'Use an existing MCP connection' : '使用已有 MCP 连接' });
       assert.equal(await shortcut.count(), 1, `${uiLanguage}: Devices has one existing MCP shortcut`);
       assert.equal(await shortcut.evaluate(element => element === document.querySelector('main').firstElementChild), true);
-      const link = shortcut.getByRole('link', { name: uiLanguage === 'en' ? /ChatGPT Plugins/ : /ChatGPT 插件/ });
+      const link = shortcut.getByRole('link', {
+        name: uiLanguage === 'en' ? 'Open ChatGPT Plugins' : '打开 ChatGPT 插件', exact: true
+      });
+      const settings = shortcut.getByRole('link', {
+        name: uiLanguage === 'en' ? 'Manage installed ChatGPT plugins' : '管理已安装的 ChatGPT 插件', exact: true
+      });
+      assert.equal(await settings.count(), 1, `${uiLanguage}: one installed-plugin settings link`);
+      assert.equal(await settings.getAttribute('href'), 'https://chatgpt.com/settings/plugins-settings');
       assert.equal(await link.count(), 1, `${uiLanguage}: shortcut names its ChatGPT Plugins destination`);
       assert.equal(await link.getAttribute('href'), pluginsUrl);
       assert.equal(await link.getAttribute('target'), '_blank');
