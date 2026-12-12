@@ -269,19 +269,23 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
   };
 }
 
-export function setupGuidance(status, hold, now = Date.now()) {
-  if (status.security?.paused) return 'Bridge paused. Resume only when you intend to reconnect.';
-  if (status.tunnelMode !== 'openai') return 'Official tunnel not selected. Local availability does not verify client access.';
+export function setupDecision(status, hold, now = Date.now()) {
+  if (status.security?.paused) return { code: 'bridge-paused', guidance: 'Bridge paused. Resume only when you intend to reconnect.' };
+  if (status.tunnelMode !== 'openai') return { code: 'official-not-selected', guidance: 'Official tunnel not selected. Local availability does not verify client access.' };
   const t = bridgeRuntimeSnapshot(status, now, null, hold).tunnelObservation;
   if (hold === 'profile_changed' || status.tunnelHealth?.profileHold === 'profile_changed') {
-    return 'Configuration changed. Review the official profile and account before reconnecting. Do not reset trust automatically.';
+    return { code: 'review-profile', guidance: 'Configuration changed. Review the official profile and account before reconnecting. Do not reset trust automatically.' };
   }
-  if (hold || status.tunnelHealth?.profileHold || status.tunnelHealth?.paused) return 'Check the official profile and pause state in the local panel before connecting.';
-  if (!t || t.stale) return 'No recent tunnel observation. Refresh status before testing.';
-  if (t.ambiguous) return 'Confirm which tunnel belongs to this account. Do not start a duplicate.';
-  if (t.pollOverdue || t.pollRetrying) return 'Control poll delayed. Check network and wait for a fresh poll before retrying.';
-  if (!t.ready || !t.healthy) return 'Tunnel not ready. Check diagnostics in the local panel.';
-  return 'Verify access with a read-only call from the intended client and match its local receipt.';
+  if (hold || status.tunnelHealth?.profileHold || status.tunnelHealth?.paused) return { code: 'check-pause', guidance: 'Check the official profile and pause state in the local panel before connecting.' };
+  if (!t || t.stale) return { code: 'refresh-observation', guidance: 'No recent tunnel observation. Refresh status before testing.' };
+  if (t.ambiguous) return { code: 'resolve-ambiguity', guidance: 'Confirm which tunnel belongs to this account. Do not start a duplicate.' };
+  if (t.pollOverdue || t.pollRetrying) return { code: 'wait-for-poll', guidance: 'Control poll delayed. Check network and wait for a fresh poll before retrying.' };
+  if (t.ready !== true || t.healthy !== true || t.reachable === false) return { code: 'check-tunnel', guidance: 'Tunnel not ready. Check diagnostics in the local panel.' };
+  return { code: 'verify-client-read', guidance: 'Verify access with a read-only call from the intended client and match its local receipt.' };
+}
+
+export function setupGuidance(status, hold, now = Date.now()) {
+  return setupDecision(status, hold, now).guidance;
 }
 
 export async function inspectSetupStatus(raw, readHold = observeProfileHold, checkPoll = withLegacyPollCheck) {
@@ -337,6 +341,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
     console.log(JSON.stringify({
       ok: true,
       profileHold,
+      nextStep: setupDecision(status, profileHold),
       profileAgreement: profileHold === 'profile_changed' ? observeProfileAgreement(status.tunnelHealth.profile) : null,
       managedCommandMatches: profileHold === 'profile_changed'
         ? observeManagedCommand(status.tunnelHealth.profile, opts.dataDir) : null,

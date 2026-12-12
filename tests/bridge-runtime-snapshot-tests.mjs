@@ -72,7 +72,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { observeProfileHold, discoverOfficialProfiles } from '../bridge/one-click-engine.mjs';
-import { bridgeRuntimeSnapshot, withLegacyPollCheck, observeOfficialHold, setupGuidance, inspectSetupStatus } from '../bridge/windows-bridge-cli.mjs';
+import { bridgeRuntimeSnapshot, withLegacyPollCheck, observeOfficialHold, setupDecision, setupGuidance, inspectSetupStatus } from '../bridge/windows-bridge-cli.mjs';
+
+test('machine-readable setup decision does not equate reachability with client acceptance', () => {
+  const status = { tunnelMode: 'openai', tunnelHealth: { checkedAt: 100, ready: true, healthy: true, reachable: true } };
+  const code = (fields, hold) => setupDecision({ ...status, tunnelHealth: { ...status.tunnelHealth, ...fields } }, hold, 101).code;
+  assert.equal(code({ paused:true, ambiguous:true }, 'profile_changed'), 'review-profile');
+  assert.equal(setupDecision({ ...status, security:{paused:true} }, 'profile_changed', 101).code, 'bridge-paused');
+  assert.equal(code({ checkedAt:0 }), 'refresh-observation');
+  assert.equal(code({ ambiguous:true }), 'resolve-ambiguity');
+  assert.equal(code({ pollRetrying:true }), 'wait-for-poll');
+  for (const bad of [{ healthy:false }, { reachable:false }, { ready:'false' }]) assert.equal(code(bad), 'check-tunnel');
+  assert.equal(code({}), 'verify-client-read');
+});
 
 test('held profiles skip supplemental poll checks for setup and status', async () => {
   const raw = { tunnelMode: 'openai', tunnelHealth: { profile: 'demo', ready: true } };
