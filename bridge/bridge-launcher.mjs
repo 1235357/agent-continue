@@ -77,7 +77,24 @@ function resolveInstallDirFromArgs(argv) {
 }
 
 export function resolveLauncherTarget(installDir, { verifyIntegrity = true } = {}) {
-  const pointerPath = path.join(installDir, CURRENT_RELEASE_FILENAME);
+  return resolvePointer(installDir, CURRENT_RELEASE_FILENAME, verifyIntegrity);
+}
+
+// Read-only preflight. The installer must still serialize pointer changes and
+// the running daemon must independently close admission while idle.
+export function verifyUpgradePair(installDir, runningReleaseId) {
+  if (!runningReleaseId) throw new Error('launcher_running_release_unknown');
+  const target = resolveLauncherTarget(installDir);
+  if (!target.releaseId || target.releaseId === runningReleaseId) {
+    throw new Error('launcher_no_staged_upgrade');
+  }
+  const rollback = resolvePointer(installDir, 'previous-release.json', true);
+  if (rollback.releaseId !== runningReleaseId) throw new Error('launcher_rollback_identity_mismatch');
+  return { target, rollback };
+}
+
+function resolvePointer(installDir, filename, verifyIntegrity) {
+  const pointerPath = path.join(installDir, filename);
   let pointerStat = null;
   try {
     pointerStat = fs.lstatSync(pointerPath);
@@ -155,6 +172,7 @@ export function resolveLauncherTarget(installDir, { verifyIntegrity = true } = {
     };
   }
 
+  if (filename !== CURRENT_RELEASE_FILENAME) throw new Error('launcher_rollback_missing');
   const legacyCli = path.join(installDir, 'app', 'bridge', 'windows-bridge-cli.mjs');
   if (!isRegularFile(legacyCli)) {
     throw new Error('launcher_no_active_or_legacy_release');
@@ -169,6 +187,14 @@ export function resolveLauncherTarget(installDir, { verifyIntegrity = true } = {
 
 export async function launchBridgeCli(argv = process.argv.slice(2), { installDir = null } = {}) {
   const resolvedInstallDir = installDir ? path.resolve(installDir) : resolveInstallDirFromArgs(argv);
+  if (argv[0] === 'verify-upgrade-pair') {
+    // The caller supplies the expected identity; this does not authenticate a daemon.
+    const { target, rollback } = verifyUpgradePair(resolvedInstallDir, argv[1]);
+    console.log(JSON.stringify({
+      integrityVerified: true, targetId: target.releaseId, rollbackId: rollback.releaseId,
+    }));
+    return;
+  }
   const target = resolveLauncherTarget(resolvedInstallDir, { verifyIntegrity: true });
   if (target.releaseId) {
     process.env.AC_BRIDGE_ACTIVE_RELEASE_ID = target.releaseId;
