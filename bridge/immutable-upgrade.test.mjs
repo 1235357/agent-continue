@@ -215,6 +215,60 @@ test('immutable releases stage versioned directories, switch atomically, preserv
   }
 });
 
+test('failed cold launch rolls back to a serving Bridge on the original port', async () => {
+  const root = makeTempDir('ac-cold-fallback-');
+  const installDir = path.join(root, 'install');
+  const children = [];
+  try {
+    const port = await findAdjacentFreePorts(2);
+    const good = makeBridgeSourceCopy(path.join(root, 'good'));
+    const bad = makeBridgeSourceCopy(path.join(root, 'bad'));
+    fs.writeFileSync(path.join(bad.srcBridge, 'windows-bridge-cli.mjs'),
+      'export async function runBridgeCli() { process.exitCode = 42; }');
+    const {installed} = installLauncherShims({installDir, sourceBridgeDir:good.srcBridge});
+    const stage = (src, version) => stageImmutableRelease({
+      installDir, version, sourceBridgeDir:src.srcBridge, sourceMcpPath:src.mcpPath,
+    }).releaseId;
+    const stable = stage(good, '5.6.0');
+    const candidate = stage(bad, '5.7.0');
+    const launch = () => {
+      const child = spawn(process.execPath, [installed['bridge-launcher.mjs'], 'start',
+        '--mode', 'local', '--port', String(port), '--data-dir', installDir], {
+        env:{...process.env, AC_DISABLE_BOOT_HEAL:'1', AC_BRIDGE_INSTALL_DIR:installDir},
+        windowsHide:true, stdio:'ignore', timeout:20000,
+      });
+      children.push(child);
+      return child;
+    };
+    const verifyStable = async () => {
+      const child = launch();
+      const {identity} = await waitForDaemonReady(installDir, port);
+      assert.equal(identity.pid, child.pid);
+      assert.equal(identity.port, port);
+      assert.equal(identity.releaseId, stable);
+      return child;
+    };
+    await activateImmutableRelease({installDir, releaseId:stable, preflightCheck:() => ({ok:true})});
+    await stopChild(await verifyStable());
+    let exitCode;
+    const result = await activateImmutableRelease({installDir, releaseId:candidate, preflightCheck:async () => {
+      const child = launch();
+      exitCode = await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('exit', resolve);
+      });
+      // No readiness receipt: even a missing return must not approve the candidate.
+    }});
+    assert.equal(exitCode, 42);
+    assert.equal(result.rolledBack, true);
+    assert.equal(result.activeReleaseId, stable);
+    await verifyStable();
+  } finally {
+    for (const child of children) await stopChild(child);
+    fs.rmSync(root, {recursive:true, force:true});
+  }
+});
+
 test('atomic pointer swap rolls back cleanly when new release fails preflight and supports explicit rollback', async () => {
   const tmpRoot = makeTempDir('ac-imm-rollback-');
   const installDir = path.join(tmpRoot, 'install');

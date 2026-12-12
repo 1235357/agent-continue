@@ -677,8 +677,11 @@ export async function activateImmutableRelease({
           priorPointer,
           verified,
         });
-        if (res === false || (res && typeof res === 'object' && res.ok === false)) {
-          checkError = new Error(String(res?.error || res?.detail || 'preflight_returned_false'));
+        const confirmed = res === true || (res !== null && typeof res === 'object' &&
+          !Array.isArray(res) && Object.hasOwn(res, 'ok') && res.ok === true);
+        if (!confirmed) {
+          checkError = new Error(String(res?.error || res?.detail ||
+            (res === false || res?.ok === false ? 'preflight_returned_false' : 'preflight_not_confirmed')));
         }
       } catch (err) {
         checkError = err instanceof Error ? err : new Error(String(err));
