@@ -2246,6 +2246,25 @@ export async function runOneClickSetupAndHeal(options = {}) {
     };
   }
 
+  const currentHold = () => profileHold(profile, path.join(profileDir, profile + '.yaml'),
+    readLocalPausedAliasesFailClosed(options.env ?? process.env, options.platform ?? process.platform));
+  const heldResult = reason => {
+    const summary = 'Official profile held: ' + reason;
+    steps.push({ id: 'profile', title: 'Official Tunnel Profile', titleZh: '官方隧道配置',
+      status: 'action_needed', detail: summary });
+    return { ok: false, paused: true, error: 'profile_held', profileHold: reason,
+      needsInput: false, needs: [], profile, mode, steps, durationMs: Date.now() - startedAt,
+      doctor: null, mcpTools: 0, tunnelReady: false, mcpHealth: 'not_observed',
+      summary, summaryZh: '隧道配置处于保护状态，未继续启动。' };
+  };
+  const before = currentHold();
+  if (before && before !== 'profile_changed') return heldResult(before);
+  if (before === 'profile_changed') {
+    const inspected = inspectOfficialProfile({ profile, profileDir, env: options.env, platform: options.platform });
+    if (!isStrictBridgeManagedProfile(inspected, options.mcpScriptPath || defaultWindowsMcpScriptPath(dataDir),
+      options.platform ?? process.platform, options.spawnSync ?? spawnSync, dataDir)) return heldResult(before);
+  }
+
   // Step 1: Environment check
   const envInfo = detectEnvironment(options);
   steps.push({
@@ -2421,6 +2440,9 @@ export async function runOneClickSetupAndHeal(options = {}) {
     }
   }
 
+  // A verified command alone does not prove native registration was synchronized.
+  const remainingHold = currentHold();
+  if (remainingHold) return heldResult(remainingHold);
   if (profileRes.needsInput) {
     steps.push({
       id: 'profile',

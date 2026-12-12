@@ -2737,6 +2737,21 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
       assert.equal(JSON.parse(fs.readFileSync(ftPath, 'utf8')).entries['startup-sync'].profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs official-tunnels.json when unpaused');
       assert.equal(JSON.parse(fs.readFileSync(startupPath, 'utf8')).profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs matching official-runtime-startup.json when unpaused');
 
+      // A well-formed but unselected release must not get a green boot receipt.
+      fs.writeFileSync(rtPath, JSON.stringify({ alias: 'rogue-rel', paused: false, profileSha256: zeroSha }));
+      fs.writeFileSync(ftPath, JSON.stringify({ entries: { 'rogue-rel': {
+        alias: 'rogue-rel', paused: false, profileSha256: zeroSha } } }));
+      const held = await runOneClickSetupAndHeal({
+        bootVerifyOnly:true, dataDir, profileDir, profile:'rogue-rel', mcpScriptPath:launcherMcp,
+        tunnelClientPath:fakeBin, env:bootEnv, platform:'win32', skipPersistence:true,
+        allowDownload:false, allowProcessTerminate:false, spawnSync:mockBootSpawn,
+      });
+      assert.equal(held.profileHold, 'profile_changed');
+      assert.equal(held.tunnelReady, false);
+      assert.equal(held.doctor, null);
+      assert.equal(held.steps.at(-1).id, 'profile');
+      assert.equal(JSON.parse(fs.readFileSync(rtPath)).profileSha256, zeroSha);
+
       // When bridge-policy.json is paused, bootVerifyOnly must fail closed and NEVER sync SHAs
       fs.writeFileSync(path.join(dataDir, 'bridge-policy.json'), JSON.stringify({ paused: true }), 'utf8');
       fs.writeFileSync(rtPath, JSON.stringify({ alias: 'startup-sync', paused: true, profileSha256: zeroSha }), 'utf8');
