@@ -40,7 +40,7 @@ function event() {
   const listeners=[];
   return {listeners,addListener:fn=>listeners.push(fn),emit(...args){for(const fn of listeners) fn(...args);}};
 }
-async function harness(seed={}) {
+async function harness(seed={}, workerRoot=root) {
   const state={
     session:copy(seed.session||{}),local:copy(seed.local||{}),
     alarms:new Map(seed.alarms||[]),
@@ -97,13 +97,51 @@ async function harness(seed={}) {
   globalThis.chrome=chrome;
   // Use the actual shared translator; legacy assertions intentionally use Chinese.
   await setLanguage(seed.language || 'zh_CN');
-  await import(pathToFileURL(path.join(root,'background.js')).href+`?test=${++importId}`);
+  await import(pathToFileURL(path.join(workerRoot,'background.js')).href+`?test=${++importId}`);
   if(!seed.skipReady) await h.message({type:'GET_STATE'});
   return h;
 }
 async function scenario(name,body){
+  if(process.argv.includes('--migration-only') && !name.startsWith('Package migration:')) return;
   try{await body();results.push({name,status:'PASS'});console.log('PASS '+name);}
   catch(error){results.push({name,status:'FAIL',error:error.stack});console.error('FAIL '+name+': '+error.message);}
+}
+
+// Opt-in migration run: point both roots at matching extracted developer packages.
+if (process.argv.includes('--migration-only')) assert.ok(process.env.PREVIOUS_EXTENSION_ROOT);
+if (process.env.PREVIOUS_EXTENSION_ROOT) {
+  const previous = path.resolve(process.env.PREVIOUS_EXTENSION_ROOT);
+  const manifest = dir => JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  const identity = m => m.key || m.browser_specific_settings?.gecko?.id;
+  assert.ok(process.env.EXTENSION_ROOT && identity(manifest(root)));
+  assert.equal(identity(manifest(previous)), identity(manifest(root)));
+  assert.notEqual(manifest(previous).version, manifest(root).version);
+  for (const mode of ['pause', 'unknown', 'idle']) {
+    await scenario('Package migration: local-only restore after ' + mode, async () => {
+      const first = await harness({}, previous);
+      await first.start({intervalMinutes:37, maxSends:6});
+      if (mode === 'pause') await first.message({type:'PAUSE'});
+      if (mode === 'unknown') {
+        first.pageResult = async () => ({status:'unknown', message:'Unconfirmed'});
+        await first.message({type:'SEND_NOW'});
+      }
+      const job = first.state.local.resumeJob;
+      assert.ok(job.id);
+      assert.equal(job.enabled, mode === 'idle');
+      const h = await harness({local:copy(first.state.local)});
+      const next = h.state.session.job;
+      assert.equal(next.id, job.id);
+      assert.equal(next.intervalMinutes, 37);
+      assert.equal(next.maxSends, 6);
+      assert.equal(next.prompt, 'Continue mock task.');
+      assert.equal(next.enabled, job.enabled);
+      assert.equal(next.unknownCount, mode === 'unknown' ? 1 : 0);
+      assert.deepEqual(next.promptDelivery, job.promptDelivery);
+      assert.equal(h.state.alarms.size, mode === 'idle' ? 1 : 0);
+      if (mode === 'unknown') assert.equal((await h.message({type:'SEND_NOW'})).ok, false);
+      assert.equal(h.state.injections.length, 0);
+    });
+  }
 }
 
 await scenario('Starting schedules the first send after the interval',async()=>{
