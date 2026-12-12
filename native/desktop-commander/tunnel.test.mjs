@@ -27,7 +27,7 @@ const sealedFixture = process.env.AC_SEALED_TUNNEL_FIXTURE;
 if (packaged || guided || guidedChromium) assert.ok(executable && process.platform === 'win32' && pins.platforms['win32-' + process.arch],
   'packaged Windows acceptance requires the pinned executable for this architecture');
 if (coldCmd) assert.ok(guided && process.arch === 'x64', 'cold CMD test requires guided Windows x64');
-if (previewKit) assert.ok(guidedChromium && path.isAbsolute(previewKit), 'preview kit requires guided Chromium and an absolute path');
+if (previewKit) assert.ok((guided || guidedChromium) && path.isAbsolute(previewKit), 'preview kit requires guided installation and an absolute path');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function acquisitionDiagnostic(installDir) {
@@ -139,7 +139,7 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
     const provisionNode = guidedCmd && coldCmd;
     const browserRoundtrip = mode === 'guided-installer-chromium';
     const browserManaged = mode === 'guided-installer-browser-managed';
-    const fromPreview = browserRoundtrip || browserManaged;
+    const fromPreview = browserRoundtrip || browserManaged || (guidedInstall && Boolean(previewKit));
     const replayedWrite = mode === 'replayed-write';
     const sealed = mode === 'sealed-profile';
     const guardedAcceptance = sealed && process.env.AC_SEALED_HOSTED_ADMISSION === '1';
@@ -409,7 +409,7 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
       assert.deepEqual(fs.readdirSync(payload).filter(name => name.startsWith('guided-')), []);
       packageBin = path.join(payload, 'bin.mjs');
       let extensionId = 'a'.repeat(32);
-      if (fromPreview) {
+      if (browserRoundtrip || browserManaged) {
         const extension = path.join(extracted, 'AgentContinue');
         const manifestFile = path.join(extension, 'manifest.json');
         const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
@@ -969,7 +969,7 @@ for (const mode of ['arguments', 'generated-profile', 'owned-lifecycle', 'replay
       hostGuardInstrumented: mode === 'arguments', ownedStarts, pauseCycleVerified, packagedManagerIPC: installed,
       installerConnectAndReconcile: installed, packagedBrowserControl: installed && !guidedInstall, actualGuidedPowerShell: guidedInstall,
       guidedPairing, guidedPairingSkipped: guidedInstall && !guidedPairing, actualPackagedChromiumControl: browserRoundtrip,
-      guidedCmd, portableNodeProvisioned: provisionNode, harmlessShellRoundtrip: provisionNode || exactShell,
+      guidedCmd, setupFromPreviewKit: fromPreview, portableNodeProvisioned: provisionNode, harmlessShellRoundtrip: provisionNode || exactShell,
       exactShellReceiptVerified: exactShell,
       pathDriftRestartVerified: provisionNode,
       realOpenAITunnelTested: false, realChatGrantTested: false, stderrBytes }));
