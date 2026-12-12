@@ -3334,6 +3334,7 @@ try {
       assert.equal(await page.locator('#officialRuntimeAutoRepair').isChecked(), true);
       assert.equal(await page.locator('#officialFleetAutoRepair').isChecked(), true);
       assert.match(await page.locator('#officialMcpTools').textContent(), /^18 tools:/);
+      assert.match(await page.locator('#turnkeyStepSummary').textContent(), /MCP: 18 tools discovered/);
       assert.equal(await page.locator('#turnkeyStepSummary li').count(), 4);
       assert.match(await page.locator('#turnkeyFeedback').textContent(), /Verify calls separately in ChatGPT and Dot/);
       assert.equal(await page.locator('#turnkeyCopyPrompt').isVisible(), true);
