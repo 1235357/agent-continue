@@ -1517,6 +1517,7 @@ export function syncNativeProfileShaIfUnpaused({
     }
 
     let updated = false;
+    const pending = [];
 
     if (
       rt
@@ -1526,10 +1527,7 @@ export function syncNativeProfileShaIfUnpaused({
       && rt.profileSha256.toLowerCase() !== newSha
     ) {
       const nextRt = { ...rt, profileSha256: newSha };
-      const tmpRt = `${rtPath}.tmp.${process.pid}`;
-      fs.writeFileSync(tmpRt, JSON.stringify(nextRt) + '\n', 'utf8');
-      fs.renameSync(tmpRt, rtPath);
-      updated = true;
+      pending.push([rtPath, nextRt]);
     }
 
     if (
@@ -1545,10 +1543,28 @@ export function syncNativeProfileShaIfUnpaused({
           [alias]: { ...targetEntry, profileSha256: newSha },
         },
       };
-      const tmpTunnels = `${tunnelsPath}.tmp.${process.pid}`;
-      fs.writeFileSync(tmpTunnels, JSON.stringify(nextData) + '\n', 'utf8');
-      fs.renameSync(tmpTunnels, tunnelsPath);
-      updated = true;
+      pending.push([tunnelsPath, nextData]);
+    }
+
+    // Stage both before publishing either. Separate renames are not crash-atomic.
+    const staged = new Map();
+    try {
+      for (const [dest, data] of pending) {
+        const temp = `${dest}.tmp.${process.pid}`;
+        const fd = fs.openSync(temp, 'wx', 0o600);
+        staged.set(temp, dest);
+        try { fs.writeFileSync(fd, JSON.stringify(data) + '\n', 'utf8'); }
+        finally { fs.closeSync(fd); }
+      }
+      for (const [temp, dest] of staged) {
+        fs.renameSync(temp, dest);
+        staged.delete(temp);
+        updated = true;
+      }
+    } finally {
+      for (const temp of staged.keys()) {
+        try { fs.unlinkSync(temp); } catch { /* best effort */ }
+      }
     }
 
     const expectedStartupPrevSha = typeof previousProfileSha === 'string' && shaHexRe.test(previousProfileSha)

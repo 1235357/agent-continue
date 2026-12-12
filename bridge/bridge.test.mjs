@@ -2096,6 +2096,16 @@ test('YAML 1.2 profile parsing, dual health paths, OS process fence, fail-closed
       // (b) Re-verify path (needsWrite === false) also refreshes stale SHA
       fs.writeFileSync(rtPath, JSON.stringify({ format: 'agent-continue-official-runtime', version: 1, alias: 'sync-main', paused: false, profileSha256: staleSha }), 'utf8');
       fs.writeFileSync(ftPath, JSON.stringify({ format: 'agent-continue-official-fleet', version: 1, entries: { 'sync-main': { alias: 'sync-main', paused: false, profileSha256: staleSha } } }), 'utf8');
+      const blockedStage = ftPath + '.tmp.' + process.pid;
+      fs.mkdirSync(blockedStage);
+      try {
+        const before = [rtPath, ftPath].map(file => fs.readFileSync(file));
+        assert.equal(syncNativeProfileShaIfUnpaused({
+          ...upgradeOptions, alias: 'sync-main', profilePath: staleYamlPath, mcpScript: syncMcpScript,
+        }), false);
+        assert.deepEqual([rtPath, ftPath].map(file => fs.readFileSync(file)), before);
+        assert.equal(fs.existsSync(rtPath + '.tmp.' + process.pid), false);
+      } finally { fs.rmdirSync(blockedStage); }
       const verRes = configureOrUpgradeOfficialProfile({
         dataDir: syncDataDir,
         profileDir: syncProfiles,
