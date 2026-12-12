@@ -2261,6 +2261,7 @@ export function createStreamableHttpBridge(options = {}) {
         </div>
         <div class="cta-row" style="margin-top:8px">
           <button id="selfTestBtn" type="button" data-i18n="selfTestBtn">Test Bridge</button>
+          <a id="checkChatPlugin" href="https://chatgpt.com/settings/plugins-settings" target="_blank" rel="noopener noreferrer" hidden></a>
         </div>
         <div id="pairCodeBox" class="cred-box" hidden>
           <strong data-i18n="pairCodeTitle">One-time browser pair code (expires in 3 min):</strong>
@@ -2737,7 +2738,22 @@ export function createStreamableHttpBridge(options = {}) {
       return [false, zh ? '等待客户端初始化' : 'Awaiting initialization'];
     }
 
+    function pluginCheckLabel(status, zh) {
+      const profile = status.officialProfile;
+      const health = status.tunnelHealth;
+      if (status.tunnelMode !== 'openai' || status.security?.paused !== false ||
+          !profile?.valid || !health?.ready || health.paused ||
+          (health.profile && health.profile !== profile.alias) ||
+          !['not_observed', 'unknown'].includes(health.mcpState)) return '';
+      const id = profile.tunnelId;
+      if (typeof id !== 'string' || !/^tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}$/.test(id)) return '';
+      return (zh ? '核对 ChatGPT 插件 · 隧道尾号 ' : 'Check ChatGPT plugins · Tunnel ending ') + id.slice(-8);
+    }
+
     function renderStatus(status) {
+      const pluginCheck = document.getElementById('checkChatPlugin');
+      pluginCheck.textContent = pluginCheckLabel(status, lang === 'zh');
+      pluginCheck.hidden = !pluginCheck.textContent;
       const pill = document.getElementById('statusPill');
       const pillText = document.getElementById('statusPillText');
       const pauseBtn = document.getElementById('togglePauseBtn');

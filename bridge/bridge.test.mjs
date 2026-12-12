@@ -2729,7 +2729,17 @@ test('Phase 8: canonical layers L2-L6 schema, /ext/* secret redaction, POST /api
     assert.ok(!uiHtml.includes('Online · 26 Tools'));
     const {runInNewContext} = await import('node:vm');
     const pill = runInNewContext('(' + uiHtml.slice(uiHtml.indexOf('function discoveryPill('),
+      uiHtml.indexOf('function pluginCheckLabel(')) + ')');
+    const pluginLabel = runInNewContext('(' + uiHtml.slice(uiHtml.indexOf('function pluginCheckLabel('),
       uiHtml.indexOf('function renderStatus(')) + ')');
+    const waiting = {tunnelMode: 'openai', security: {paused: false},
+      officialProfile: {valid: true, alias: 'one', tunnelId: 'tunnel_' + 'a'.repeat(24) + 'abcd1234'},
+      tunnelHealth: {ready: true, profile: 'one', mcpState: 'not_observed'}};
+    assert.equal(pluginLabel(waiting, true), '核对 ChatGPT 插件 · 隧道尾号 abcd1234');
+    assert.equal(pluginLabel({...waiting, security: {paused: true}}, false), '');
+    for (const change of [{profile: 'two'}, {ready: false}, {mcpState: 'discovered'}, {paused: true}]) {
+      assert.equal(pluginLabel({...waiting, tunnelHealth: {...waiting.tunnelHealth, ...change}}, false), '');
+    }
     const health = {ready: true, mcpState: 'not_observed'};
     assert.equal(pill(health, true)[1], '隧道就绪 · 等待客户端');
     health.mcpState = 'initialized';
