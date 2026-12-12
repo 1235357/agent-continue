@@ -589,12 +589,12 @@ function bridgeChannelState(data) {
   const profileId = data.officialProfile?.tunnelId;
   const runtimeId = data.oneClick?.tunnelId;
   const conflictingIds = profileId && runtimeId && profileId !== runtimeId;
-  const held = data.tunnelHealth?.paused === true || data.tunnelHealth?.ambiguous === true || Boolean(data.tunnelHealth?.profileHold);
+  const held = data.tunnelHealth?.paused === true || data.tunnelHealth?.ambiguous === true || Boolean(data.tunnelHealth?.profileHold || data.profileHold);
   const official = !held && !conflictingIds && data.tunnelMode === 'openai' && (transport?.openaiTunnel?.ready ??
     (data.officialProfile?.valid === true && legacyReady)) === true;
   const tunnelOk = official || publicOk || (data.tunnelMode !== 'openai' &&
     (transport?.anyChannelReady ?? legacyReady) === true);
-  const paused = data.security?.paused === true || data.capabilities?.paused === true ||
+  const paused = data.paused === true || data.security?.paused === true || data.capabilities?.paused === true ||
     data.layers?.L6_revocation?.paused === true;
   const liveState = paused ? 'paused' : (tunnelOk ? 'ok' : 'degraded');
   return { liveState, official, paused };

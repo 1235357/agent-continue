@@ -72,7 +72,7 @@ function publicDiscoveryIdentity(pe) {
 
 function officialHold(status) {
   return status?.tunnelMode === 'openai' &&
-    (status.tunnelHealth?.paused === true || status.tunnelHealth?.ambiguous === true || Boolean(status.tunnelHealth?.profileHold));
+    (status.tunnelHealth?.paused === true || status.tunnelHealth?.ambiguous === true || Boolean(status.tunnelHealth?.profileHold || status.profileHold));
 }
 
 export function isBridgeStatusReady(status) {
@@ -106,7 +106,7 @@ export function readOpenAiTunnelReadiness(status) {
 }
 
 function isBridgePaused(status) {
-  return status?.capabilities?.paused === true || status?.security?.paused === true
+  return status?.paused === true || status?.capabilities?.paused === true || status?.security?.paused === true
     || status?.layers?.L6_revocation?.paused === true;
 }
 
@@ -1433,7 +1433,7 @@ function initConnectPage() {
 
     // Targeted Post-Reboot Recovery Ladder banner
     const reviewProfile = connected && !isPaused && activeStep2Channel === 'openai'
-      && lastStatus?.tunnelMode === 'openai' && lastStatus.tunnelHealth?.profileHold === 'profile_changed';
+      && lastStatus?.tunnelMode === 'openai' && (lastStatus.tunnelHealth?.profileHold || lastStatus.profileHold) === 'profile_changed';
     const showOpenAiRecovery = connected && !isPaused && activeStep2Channel === 'openai'
       && openaiReadiness === false && (openaiConfigured || recoveryLadder.mode === 'l3-tunnel-down');
     const ladderMode = reviewProfile ? 'profile-review' : showOpenAiRecovery ? 'l3-tunnel-down'

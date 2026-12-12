@@ -206,6 +206,7 @@ function popupBridgeFixture(acBridgeHealth) {
 
 function openaiLogs(pausedBy) {
   const data = {
+    paused: pausedBy === 'root',
     ok: true, tunnelMode: 'openai', audit: [],
     officialProfile: { valid: true, tunnelId: 'tunnel_fixture' },
     security: { paused: pausedBy === 'security' },
@@ -256,7 +257,7 @@ test('popup clears conflicting OpenAI identity and recovers when the IDs agree',
   assert.equal(ui.openConnectWizard.textContent, '继续配置 ChatGPT');
 });
 
-for (const source of ['security', 'capabilities', 'L6_revocation']) {
+for (const source of ['root', 'security', 'capabilities', 'L6_revocation']) {
   test(`popup clears ChatGPT setup and readiness when ${source} reports a pause`, async () => {
     const ui = popupBridgeFixture();
     await ui.render(openaiLogs());

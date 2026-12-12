@@ -395,6 +395,9 @@ test('connect.js generates Win+R-safe commands (<= 259 chars) and safe static gu
     tunnelHealth: { ready: true, profileHold: 'profile_changed' }, layers: { L3_transport: { anyChannelReady: true } } };
   assert.equal(isBridgeStatusReady(changed), false);
   assert.equal(readOpenAiTunnelReadiness(changed), null);
+  for (const hold of [{paused:true}, {profileHold:'profile_changed'}]) {
+    assert.equal(isBridgeStatusReady({ok:true, tunnelMode:'openai', tunnelHealth:{ready:true}, ...hold}), false);
+  }
   assert.equal(isBridgeStatusReady({ ok: true, tunnelMode: 'openai', officialProfile: { valid: true } }), false);
   assert.equal(isBridgeStatusReady({ ok: true, capabilities: { paused: true }, layers: { L3_transport: { anyChannelReady: true } } }), false);
   assert.equal(isBridgeStatusReady({ ok: true, tunnelHealth: { ready: false, healthy: true } }), false);
