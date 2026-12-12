@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { setImmediate as tick } from 'node:timers/promises';
 import { startStdioServer } from '../native/desktop-commander/windows-full-mcp.mjs';
@@ -30,6 +32,60 @@ test('partial frame, dispatch, pending output and child each prevent idle', asyn
   assert.equal(getActivity().idle, true);
   runtime.hasRunningChildren = () => true;
   assert.equal(getActivity().idle, false);
+});
+
+test('deadline invalidates idle evidence even before the timer runs', t => {
+  const {tryHoldIdle} = fixture(t);
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const lease = tryHoldIdle();
+  now = 2001;
+  assert.equal(lease.valid(), false);
+  assert.equal(lease.release(), true);
+});
+
+test('expired hold cannot release a later hold or accept a partial frame', async t => {
+  const {input, tryHoldIdle} = fixture(t);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const old = tryHoldIdle();
+  assert.ok(old.valid());
+  assert.equal(tryHoldIdle(), null);
+  t.mock.timers.tick(2000);
+  assert.equal(old.valid(), false);
+  const current = tryHoldIdle();
+  assert.equal(old.release(), false);
+  input.write('{"id":');
+  assert.equal(current.valid(), false);
+  current.release();
+  await tick();
+  assert.equal(tryHoldIdle(), null);
+});
+
+test('real stdio child buffers a racing ping and dispatches once on release', {timeout:8000}, async t => {
+  const url = new URL('../native/desktop-commander/windows-full-mcp.mjs', import.meta.url);
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { startStdioServer } from '${url.href}';
+    const server = startStdioServer();
+    const lease = server.tryHoldIdle();
+    process.stdin.once('readable', () => {
+      process.send({ buffered: server.getActivity().buffered, valid: lease.valid() });
+    });
+    process.once('message', () => lease.release());
+    process.send({held: lease.valid()});
+  `], {windowsHide:true, stdio:['pipe','pipe','ignore','ipc']});
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  let output = '';
+  child.stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
+  const closed = once(child, 'close');
+  assert.deepEqual(await once(child, 'message').then(([msg]) => msg), {held:true});
+  const queued = once(child, 'message');
+  child.stdin.write('{"jsonrpc":"2.0","method":"ping","id":42}\n');
+  assert.deepEqual((await queued)[0], {buffered:true, valid:false});
+  assert.equal(output, '');
+  child.send('release');
+  child.stdin.end();
+  assert.deepEqual(await closed, [0,null]);
+  assert.deepEqual(JSON.parse(output), {jsonrpc:'2.0', id:42, result:{}});
 });
 
 test('stalled output cannot hold shutdown indefinitely or report idle', async t => {

@@ -2536,6 +2536,7 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
   let writes = 0;
   let drainTimer;
   let draining = false;
+  let hold = null;
 
   function finishDrain() {
     if (draining && !pendingDispatches.size && !writes) shutdown(0);
@@ -2561,6 +2562,8 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
     if (closed) return;
     closed = true;
     clearTimeout(drainTimer);
+    clearTimeout(hold?.timer);
+    hold = null;
     runtime.cleanupAllChildren();
     if (exitOnClose) process.exit(code);
   };
@@ -2606,10 +2609,39 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
     const partial = parser.hasPartialFrame();
     const children = runtime.hasRunningChildren();
     const dispatches = pendingDispatches.size;
-    return { closed, draining, partial, dispatches, writes, children,
-      idle: !closed && !draining && !partial && !dispatches && !writes && children === false };
+    const buffered = input.readableLength !== 0;
+    return { closed, draining, partial, dispatches, writes, children, buffered, held: !!hold,
+      idle: !closed && !draining && !hold && !partial && !dispatches && !writes &&
+        !buffered && input.readable === true && children === false };
   }
-  return { runtime, shutdown, getActivity };
+
+  // Only freezes local dispatch. The upstream must separately stop accepting work.
+  function tryHoldIdle() {
+    if (input.readableFlowing !== true || !getActivity().idle) return null;
+    const expires = performance.now() + 2000;
+    const lease = {};
+    hold = lease;
+    input.pause();
+    function release() {
+      if (hold !== lease) return false;
+      clearTimeout(lease.timer);
+      hold = null;
+      if (!closed && !draining) input.resume();
+      return true;
+    }
+    function valid() {
+      return hold === lease && performance.now() < expires && !closed && !draining && input.isPaused() &&
+        input.readable && input.readableLength === 0 && !parser.hasPartialFrame() &&
+        !pendingDispatches.size && !writes && runtime.hasRunningChildren() === false;
+    }
+    lease.timer = setTimeout(release, 2000);
+    if (!valid()) {
+      release();
+      return null;
+    }
+    return { valid, release };
+  }
+  return { runtime, shutdown, getActivity, tryHoldIdle };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
