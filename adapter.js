@@ -2654,7 +2654,7 @@ export async function pageAction(args) {
         actualExpected = logicalActual;
         // Probe once after an isolated stall, never after rejection or a rewrite.
         const isolatedStall = prevSlowRate > 0 && chunkSize === 250 && metrics.counters.slowChunks === 1;
-        const moderateBackoff = chunkSize === 128 && metrics.counters.slowChunks === 0;
+        const moderateBackoff = chunkSize >= 128 && chunkSize < 1000 && metrics.counters.slowChunks === 0;
         if (!recoveryProbeUsed && !fixedOverheadDetected && (isolatedStall || moderateBackoff) &&
             !metrics.counters.rejectedChunks && !metrics.counters.chunkRestarts &&
             !metrics.counters.chunkDifferences && chunkElapsed < 200) {
@@ -2662,7 +2662,7 @@ export async function pageAction(args) {
           fastUnits += chunk.length;
           if (fastUnits >= 4 * chunkSize) {
             recoveryProbeUsed = true;
-            chunkSize = moderateBackoff ? 250 : 500;
+            chunkSize = chunkSize === 128 ? 250 : chunkSize * 2;
           }
         } else {
           fastUnits = 0;
