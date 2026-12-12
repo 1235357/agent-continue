@@ -183,6 +183,23 @@ export function workspaceSnapshot(security, expected = []) {
       [...wanted].every(root => actual.has(root)) };
 }
 
+function readStartupConfig(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw new Error('invalid_bridge_config');
+  }
+}
+
+// A status probe's --workspace must not override what a plain login launch would load.
+export function defaultStartupWorkspace(file, expected) {
+  try {
+    return workspaceSnapshot(resolveStartupScope(parseBridgeCliArgs([]), readStartupConfig(file)), expected);
+  } catch {
+    return workspaceSnapshot(null, expected);
+  }
+}
+
 async function localControlRequest(dataDir, port, method, apiPath, bodyObj = null) {
   const tokenFile = path.join(dataDir, 'local-control-token.txt');
   const token = fs.readFileSync(tokenFile, 'utf8').trim();
@@ -374,12 +391,15 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
   if (opts.command === 'status') {
     const { status, profileHold } = await inspectSetupStatus(await localControlRequest(opts.dataDir, controlPort, 'GET', '/api/status'));
     const workspace = workspaceSnapshot(status.security, opts.workspaceRoots);
-    const mismatch = workspace.matchesRequested === false || (!opts.fullAccess && workspace.mode !== 'restricted');
+    const startupWorkspace = defaultStartupWorkspace(configFile, opts.workspaceRoots);
+    const mismatch = [workspace, startupWorkspace].some(scope =>
+      scope.matchesRequested === false || (!opts.fullAccess && scope.mode !== 'restricted'));
     const next = setupDecision(status, profileHold);
     if (mismatch) process.exitCode = 1;
     console.log(JSON.stringify({
       ok: !mismatch,
       workspace,
+      startupWorkspace,
       profileHold,
       nextStep: mismatch && next.code === 'verify-client-read'
         ? { code:'review-workspace', guidance:'Confirm the requested workspace scope before testing client access.' }
@@ -469,10 +489,7 @@ export async function runBridgeCli(argv = process.argv.slice(2), runtimeOpts = {
   }
   let savedConfig = {};
   try {
-    try { savedConfig = JSON.parse(fs.readFileSync(configFile, 'utf8')); }
-    catch (error) {
-      if (error.code !== 'ENOENT') throw new Error('invalid_bridge_config');
-    }
+    savedConfig = readStartupConfig(configFile);
     Object.assign(opts, resolveStartupScope(opts, savedConfig));
   } catch (error) {
     await instanceFence.release();

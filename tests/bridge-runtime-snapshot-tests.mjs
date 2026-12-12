@@ -1,3 +1,18 @@
+import { defaultStartupWorkspace } from '../bridge/windows-bridge-cli.mjs';
+test('status checks default login separately without applying requested roots', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-login-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const file = path.join(dir, 'bridge-config.json');
+  const inspect = () => defaultStartupWorkspace(file, [dir]);
+  assert.deepEqual(inspect(), {mode:'full-access', rootCount:0, matchesRequested:false});
+  fs.writeFileSync(file, '{');
+  assert.deepEqual(inspect(), {mode:'unconfirmed', rootCount:null, matchesRequested:false});
+  for (const [fullAccess, roots, match] of [[true,[dir],false],[false,[dir,os.tmpdir()],false],[false,[dir],true]]) {
+    fs.writeFileSync(file, JSON.stringify({fullAccess,workspaceRoots:roots}));
+    assert.equal(inspect().matchesRequested, match);
+    assert.equal(JSON.stringify(inspect()).includes('ac-login-'), false);
+  }
+});
 import { withLegacyRelease, parseBridgeCliArgs, resolveStartupScope, workspaceSnapshot } from '../bridge/windows-bridge-cli.mjs';
 test('status requires exact restricted workspace sets and never prints their names', () => {
   const root = process.cwd();
