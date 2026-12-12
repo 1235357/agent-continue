@@ -805,6 +805,7 @@
 
   let scanTimer = null;
   let scanTimerTargetAt = 0;
+  let idleScanPending = false;
   let scanEpoch = 0;
   let scanInFlight = false;
   let scanRescheduleQueued = false;
@@ -824,6 +825,8 @@
 
   function scheduleDialogCheck(delay = 500, bypassMinGap = false) {
     if (typeof chrome === 'undefined' || !chrome.runtime?.id) return;
+    // The queued callback reads the live DOM and current epoch, including resets.
+    if (idleScanPending) return;
     const waitMs = bypassMinGap ? Math.max(0, delay) : Math.max(delay, lastScanAt + 2000 - Date.now());
     const targetAt = Date.now() + waitMs;
     if (scanTimer !== null) {
@@ -840,7 +843,9 @@
         scheduleDialogCheck(450 - sinceScroll + 50);
         return;
       }
+      idleScanPending = true;
       scheduleIdle(async () => {
+        idleScanPending = false;
         if (typeof chrome === 'undefined' || !chrome.runtime?.id) return;
         if (scanInFlight) {
           scanRescheduleQueued = true;
