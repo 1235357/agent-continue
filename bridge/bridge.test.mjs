@@ -2402,6 +2402,18 @@ test('overdue control poll invalidates readiness without killing a reachable tun
     await tick();
     assert.equal(sup.getHealth().ready, true);
     assert.equal(sup.getHealth().pollOverdue, false);
+    failures = 2;
+    await tick();
+    assert.equal(sup.getHealth().pollRetrying, true);
+    assert.equal(sup.getHealth().ready, false);
+    failures = 0;
+    await tick();
+    assert.equal(sup.getHealth().ready, false, 'old success cannot clear a retry');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    success = new Date().toISOString();
+    await tick();
+    assert.equal(sup.getHealth().pollRetrying, false);
+    assert.equal(sup.getHealth().ready, true);
     let release;
     holdPoll = new Promise(resolve => { release = resolve; });
     const pending = tick();

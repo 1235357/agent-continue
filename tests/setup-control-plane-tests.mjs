@@ -18,6 +18,17 @@ test('overdue poll overrides reachable local setup without mutating process evid
   assert.equal(health.ready, true);
 });
 
+test('short poll after failure is not proof of recovery', async () => {
+  const result = await checkSetupControlPlane(health, async () => Response.json({
+    schema_version:1, component:'control-plane', state:'polling', status:'ok',
+    details:{current_poll_age_seconds:1, deadline_seconds:35, consecutive_failures:2}
+  }));
+  assert.equal(result.pollRetrying, true);
+  assert.equal(result.ready, false);
+  assert.equal(result.reachable, true);
+  assert.equal(result.pollOverdue, undefined);
+});
+
 test('ignore invalid timing, unrelated components and legacy health endpoints', async () => {
   for (const fetch of [probe(35), probe('99'), probe(99, 'mcp'), async () => new Response(null, {status:404})]) {
     assert.equal(await checkSetupControlPlane(health, fetch), health);

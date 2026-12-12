@@ -1854,6 +1854,12 @@ export async function probeTunnelLoopbackHealth(healthUrlOrCandidates, fetchImpl
   return { reachable: false, ready: false, mcpState: sawUnreachableUrl ? 'unreachable' : 'not_observed' };
 }
 
+export function controlPollRetrying(data) {
+  const failures = data?.details?.consecutive_failures;
+  return data?.schema_version === 1 && data.component === 'control-plane' &&
+    data.state === 'polling' && Number.isSafeInteger(failures) && failures > 0;
+}
+
 export async function checkSetupControlPlane(health, fetchImpl = globalThis.fetch) {
   if (!health.ready || !/^http:\/\/127\.0\.0\.1:\d+$/.test(health.healthUrl)) return health;
   try {
@@ -1867,6 +1873,9 @@ export async function checkSetupControlPlane(health, fetchImpl = globalThis.fetc
         data.state === 'polling' && Number.isFinite(age) && Number.isFinite(deadline) &&
         deadline > 0 && age > deadline) {
       return {...health, ready:false, pollOverdue:true, mcpState:'not_observed', mcpObservation:null};
+    }
+    if (controlPollRetrying(data)) {
+      return {...health, ready:false, pollRetrying:true, mcpState:'not_observed', mcpObservation:null};
     }
   } catch { /* Older clients may not expose control-plane timing. */ }
   return health;
@@ -2562,8 +2571,9 @@ export async function runOneClickSetupAndHeal(options = {}) {
     id: 'doctor',
     title: 'Integrated Official Doctor & Live Tunnel',
     titleZh: '集成官方 Doctor 与实时隧道健康',
-    status: health.pollOverdue ? 'fail' : doctorRes.ok ? (healed ? 'fixed' : 'pass') : (health.ready ? 'warn' : 'fail'),
+    status: health.pollOverdue ? 'fail' : health.pollRetrying ? 'warn' : doctorRes.ok ? (healed ? 'fixed' : 'pass') : (health.ready ? 'warn' : 'fail'),
     detail: health.pollOverdue ? 'Control-plane poll exceeded its deadline; local HTTP is reachable.'
+      : health.pollRetrying ? 'Control-plane retry in progress; waiting for a successful poll.'
       : sanitizeAuditString(`${doctorRes.detail}${health.ready ? ' · Loopback /readyz OK' : ''}`, 180),
     passed: doctorRes.passed,
     failed: doctorRes.failed,
@@ -2575,7 +2585,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     binaryRes.ok &&
     profileRes.ok &&
     mcpCheck.ok &&
-    !health.pollOverdue && (doctorRes.ok || health.ready)
+    !health.pollOverdue && !health.pollRetrying && (doctorRes.ok || health.ready)
   );
 
   const sanitizedSteps = steps.map(s => ({
@@ -2596,6 +2606,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     mcpTools: mcpCheck.tools,
     tunnelReady: health.ready,
     pollOverdue: health.pollOverdue ?? null,
+    pollRetrying: health.pollRetrying ?? null,
     reachable: health.reachable,
     mcpHealth: health.mcpState,
     tunnelProcesses: {

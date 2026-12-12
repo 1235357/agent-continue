@@ -193,9 +193,10 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
       checkedAt: at,
       ageMs: now - at,
       pollOverdue: health.pollOverdue ?? null,
-      ready: health.pollOverdue === true ? false : health.ready ?? null,
+      pollRetrying: health.pollRetrying ?? null,
+      ready: health.pollOverdue || health.pollRetrying ? false : health.ready ?? null,
       reachable: health.reachable ?? null,
-      healthy: health.pollOverdue === true ? false : health.healthy ?? null,
+      healthy: health.pollOverdue || health.pollRetrying ? false : health.healthy ?? null,
       mcpState: health.mcpState ?? 'not_observed',
     } : null,
   };

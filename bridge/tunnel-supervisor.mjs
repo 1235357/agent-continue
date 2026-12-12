@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   analyzeTunnelProcessEntries,
+  controlPollRetrying,
   discoverOfficialProfiles,
   inspectOfficialProfile,
   inspectRunningTunnelProcesses,
@@ -487,7 +488,7 @@ export async function startTunnelSupervisor(options = {}) {
           slot.busy = true;
           try {
             const h = await probeSlot(slot);
-            if (stopped || checkPaused() || slot.paused || (h.ready && slot.pollOverdue)) return;
+            if (stopped || checkPaused() || slot.paused || (h.ready && (slot.pollOverdue || slot.pollRetrying))) return;
             const procs = inspectRunningTunnelProcesses({ platform, env, inspectProcesses: options.inspectProcesses, spawnSync: runSpawnSync });
             const hasExt = procs.ok && procs.entries.some(e => e.alias === slot.alias);
             if (h.ready || hasExt) {
@@ -532,6 +533,10 @@ export async function startTunnelSupervisor(options = {}) {
         if (data?.schema_version === 1 && data.component === 'control-plane' &&
             data.state === 'polling' && Number.isFinite(age) && age >= 0 &&
             Number.isFinite(deadline) && deadline > 0) {
+          if (controlPollRetrying(data)) {
+            if (!slot.pollRetrying && !slot.pollOverdue) slot.stallObservedAt = Date.now();
+            slot.pollRetrying = true;
+          }
           if (age > deadline) {
             if (!slot.pollOverdue) slot.stallObservedAt = Date.now();
             slot.pollOverdue = true;
@@ -539,16 +544,17 @@ export async function startTunnelSupervisor(options = {}) {
             // A retry resets the poll age even when the previous request failed.
             const success = controlTime(data.details.last_success);
             const snapshot = controlTime(data.snapshot_at);
-            if (!slot.pollOverdue || (data.details.consecutive_failures === 0 &&
+            if ((!slot.pollOverdue && !slot.pollRetrying) || (data.details.consecutive_failures === 0 &&
                 success > slot.stallObservedAt && success <= snapshot && snapshot <= Date.now())) {
               slot.pollOverdue = false;
+              slot.pollRetrying = false;
               slot.stallObservedAt = null;
             }
           }
         }
       } catch { /* retain previous observation */ }
       // Do not feed a control-plane delay into the process termination path.
-      if (slot.pollOverdue) {
+      if (slot.pollOverdue || slot.pollRetrying) {
         slot.ready = slot.healthy = false;
         slot.reachable = true;
         slot.checkedAt = Date.now();
@@ -556,9 +562,10 @@ export async function startTunnelSupervisor(options = {}) {
         slot.mcpState = 'not_observed';
         if (slot.lastAnnouncedHealthy !== false && !stopped && !checkPaused() && !slot.paused) {
           slot.lastAnnouncedHealthy = false;
+          const message = slot.pollOverdue ? 'Control-plane poll exceeded its deadline.' : 'Waiting for a successful control-plane retry.';
           onEvent({ level: 'warn', category: slot.isPrimary ? 'tunnel' : 'fleet',
-            code: 'tunnel_poll_overdue', message: 'Control-plane poll exceeded its deadline.' });
-          if (slot.isPrimary) emitPrimaryState('Control-plane poll overdue.', { healthy: false });
+            code: slot.pollOverdue ? 'tunnel_poll_overdue' : 'tunnel_poll_retrying', message });
+          if (slot.isPrimary) emitPrimaryState(message, { healthy: false });
         }
       }
       return h;
@@ -569,7 +576,7 @@ export async function startTunnelSupervisor(options = {}) {
       slot.busy = true;
       try {
         const h = await probeSlot(slot);
-        if (stopped || checkPaused() || slot.paused || (h.ready && slot.pollOverdue)) return;
+        if (stopped || checkPaused() || slot.paused || (h.ready && (slot.pollOverdue || slot.pollRetrying))) return;
         slot.ready = h.ready;
         slot.reachable = h.reachable;
         slot.mcpState = h.mcpState;
@@ -698,6 +705,7 @@ export async function startTunnelSupervisor(options = {}) {
       return {
         ready: Boolean(p?.ready && !p.paused && !checkPaused()),
         pollOverdue: p?.pollOverdue ?? null,
+        pollRetrying: p?.pollRetrying ?? null,
         reachable: Boolean(p?.reachable),
         mcpState: p?.mcpState || 'not_observed',
         mcpObservation: p?.ready && !p.paused && !checkPaused() ? p.mcpObservation ?? null : null,
@@ -723,6 +731,7 @@ export async function startTunnelSupervisor(options = {}) {
         initGateEnabled: Boolean(s.initGateEnabled),
         ready: Boolean(s.ready && !s.paused && !checkPaused()),
         pollOverdue: s.pollOverdue ?? null,
+        pollRetrying: s.pollRetrying ?? null,
         reachable: Boolean(s.reachable),
         mcpState: s.mcpState || 'not_observed',
         mcpObservation: s.ready && !s.paused && !checkPaused() ? s.mcpObservation ?? null : null,
@@ -807,7 +816,7 @@ export async function startTunnelSupervisor(options = {}) {
           slot.consecutiveFailures = 0;
           const procs = inspectRunningTunnelProcesses({ platform, env, inspectProcesses: options.inspectProcesses, spawnSync: runSpawnSync });
           const preHealth = await probeSlot(slot);
-          if (stopped || checkPaused() || slot.paused || (preHealth.ready && slot.pollOverdue)) return { healthy: false };
+          if (stopped || checkPaused() || slot.paused || (preHealth.ready && (slot.pollOverdue || slot.pollRetrying))) return { healthy: false };
           if (preHealth.ready) {
             const cleanReady = reconcileSlotProcesses(slot, procs, { healthReady: true, terminateHung: false });
             slot.ready = true;
@@ -824,7 +833,7 @@ export async function startTunnelSupervisor(options = {}) {
             for (let i = 0; i < 12; i++) {
               await new Promise(r => setTimeout(r, 500));
               const h = await probeSlot(slot);
-              if (stopped || checkPaused() || slot.paused || (h.ready && slot.pollOverdue)) return { healthy: false };
+              if (stopped || checkPaused() || slot.paused || (h.ready && (slot.pollOverdue || slot.pollRetrying))) return { healthy: false };
               if (h.ready) {
                 slot.ready = true;
                 slot.reachable = true;
