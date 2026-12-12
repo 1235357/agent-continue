@@ -275,6 +275,22 @@ test('pinned handoff refuses an occupied port without disturbing ordinary startu
 for (const fail of [false, true]) test('local supervised upgrade preserves port: ' + (fail ? 'rollback' : 'handoff'), async t => {
   const root = makeTempDir('ac-idle-');
   const installDir = path.join(root, 'install');
+  const workspace = path.join(root, 'Scoped work');
+  fs.mkdirSync(workspace);
+  async function verifyScope() {
+    const saved = JSON.parse(fs.readFileSync(path.join(installDir, 'bridge-config.json'), 'utf8'));
+    const {token} = await waitForDaemonReady(installDir, port);
+    const response = await fetch(`http://127.0.0.1:${port}/api/status`, {
+      headers: {'X-Bridge-Local-Token':token, Connection:'close'},
+      signal: AbortSignal.timeout(3000),
+    });
+    assert.equal(response.status, 200);
+    const {security} = await response.json();
+    for (const scope of [saved, security]) {
+      assert.equal(scope.fullAccess, false);
+      assert.deepEqual(scope.workspaceRoots, [workspace]);
+    }
+  }
   const children = [];
   t.after(async () => {
     for (const child of children) await stopChild(child);
@@ -290,8 +306,9 @@ for (const fail of [false, true]) test('local supervised upgrade preserves port:
     'export async function runBridgeCli() { process.exitCode = 42; }');
   const to = stage('5.7.0');
   const wait = (emitter, event) => once(emitter, event, {signal: AbortSignal.timeout(8000)});
-  async function launch(id) {
+  async function launch(id, scopeArgs) {
     const child = spawn(process.execPath, [installed['bridge-launcher.mjs'], 'start',
+      ...scopeArgs,
       '--mode', 'local', '--port', String(port), '--data-dir', installDir], {
       env:{...process.env, AC_DISABLE_BOOT_HEAL:'1', AC_BRIDGE_INSTALL_DIR:installDir},
       windowsHide:true, stdio:['ignore','ignore','ignore','ipc'], timeout:25000,
@@ -305,7 +322,8 @@ for (const fail of [false, true]) test('local supervised upgrade preserves port:
     return child;
   }
   await activateImmutableRelease({installDir,releaseId:from});
-  const old = await launch(from);
+  const old = await launch(from, ['--workspace-only', '--workspace', workspace]);
+  await verifyScope();
   const observeDaemon = async () => {
     const {identity} = await waitForDaemonReady(installDir, port);
     return {state:'Authenticated', pid:identity.pid, port:identity.port, releaseId:identity.releaseId};
@@ -348,8 +366,15 @@ for (const fail of [false, true]) test('local supervised upgrade preserves port:
   assert.equal(identity.pid, result.child.pid);
   assert.equal(identity.port, port);
   assert.equal(identity.releaseId, fail ? from : to);
+  await verifyScope();
   assert.equal(resolveLauncherTarget(installDir).releaseId, identity.releaseId);
   assert.equal(readReleasePointer(installDir, PREVIOUS_RELEASE_FILENAME).pointer.releaseId, from);
+  // Handoff preserves argv. A separate launch must restore scope from disk alone.
+  if (!fail) {
+    await stopChild(result.child);
+    await launch(to, []);
+    await verifyScope();
+  }
 });
 
 test('failed cold launch rolls back to a serving Bridge on the original port', async () => {
