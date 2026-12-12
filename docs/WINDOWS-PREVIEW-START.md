@@ -59,6 +59,16 @@ and supply the extension ID shown in Setup (replace `EXTENSION_ID`):
 .\install.ps1 -DeviceAction browser-installer-status -InstallDir "$env:LOCALAPPDATA\AgentContinue" -ExtensionId 'EXTENSION_ID'
 ```
 
+If the reason is `receipt-missing-protected`, the browser setup receipt is
+absent but a runtime or startup marker exists. Preserve the installation.
+Run the read-only payload audit below from the extracted kit root before
+planning a maintenance handoff. Even `upgrade-required` does not authorize
+replacement. Do not delete the markers, recreate receipts or rerun fresh setup.
+
+```powershell
+node .\WindowsSetup\payload-audit.mjs --install-dir "$env:LOCALAPPDATA\AgentContinue"
+```
+
 `existing-matched` means the verified installation belongs to that exact
 extension, not that a browser has launched it or a chat is authorized. An older
 extension yields `existing-incompatible` with `extension-mismatch`. Omitting

@@ -367,8 +367,17 @@ export async function inspectExistingBrowserWake({ installDir, extensionId }, { 
     let receipt;
     try { receipt = snapshot(path.join(installDir, 'setup-receipt.json')); }
     catch (error) {
-      if (error.code === 'ENOENT') return result('existing-partial', 'receipt-missing');
-      throw error;
+      if (error.code !== 'ENOENT') throw error;
+      // Mirror the replacement veto without opening connection state or trusting it.
+      for (const marker of ['official-runtime.json', 'official-runtime-startup.json']) {
+        try { fs.lstatSync(path.join(installDir, marker)); }
+        catch (markerError) {
+          if (markerError.code === 'ENOENT') continue;
+          throw markerError;
+        }
+        return result('existing-partial', 'receipt-missing-protected');
+      }
+      return result('existing-partial', 'receipt-missing');
     }
     const saved = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(receipt.bytes));
     const expected = { format: 'agent-continue-device-setup-result', version: 1, status: 'configured',
