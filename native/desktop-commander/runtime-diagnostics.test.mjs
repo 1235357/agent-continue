@@ -320,7 +320,7 @@ test('native host reports official tunnel status without starting an owner or cr
   assert.equal(response.state.mcp, 'configured'); assert.equal(response.state.configuration, 'configured');
   assert.equal(response.state.tunnel, 'not-observed'); assert.equal(response.state.paused, null);
   assert.equal(response.state.chatAuthorization, 'not-observed');
-  assert.ok(['running', 'stopped', 'unknown'].includes(response.state.client));
+  assert.ok(['running', 'stopped', 'ambiguous', 'unknown'].includes(response.state.client));
   assert.deepEqual(snapshot(fixture.state), before);
   assert.equal(fs.existsSync(path.join(fixture.state, 'device-channel.json')), false);
   assert.equal(fs.existsSync(path.join(fixture.state, 'lifecycle.json')), false);
@@ -377,22 +377,43 @@ test('native hosts reject extra official doctor fields with sanitized failure', 
 });
 
 test('native hosts expose explicit official runtime adoption without starting an owner', { skip: process.platform !== 'win32' }, async t => {
-  const fixture = await hostFixture(t), env = officialHostFixture(fixture);
-  env.AGENT_CONTINUE_TUNNEL_CLIENT = process.execPath;
-  const before = snapshot(fixture.state);
   for (const args of [[], ['--browser-wake']]) {
+    const fixture = await hostFixture(t), env = officialHostFixture(fixture);
+    env.AGENT_CONTINUE_TUNNEL_CLIENT = process.execPath;
+    const before = snapshot(fixture.state);
+    const record = path.join(env.LOCALAPPDATA, 'AgentContinue', 'official-runtime.json');
+    // Isolate the process census from other live Windows accounts in the test runner.
+    const inspect = count => ['--import', 'data:text/javascript,' + encodeURIComponent(`
+      import cp from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      const spawnSync = cp.spawnSync;
+      cp.spawnSync = (file, args, options) => {
+        if (args?.at(-1)?.includes('Get-Process tunnel-client')) {
+          return { status: 0, stdout: JSON.stringify({ Count: ${count} }) };
+        }
+        return spawnSync(file, args, options);
+      };
+      syncBuiltinESMExports();
+    `)];
     const request = { version: 1, id: args.length ? 'browser-adopt' : 'native-adopt', action: 'official-runtime-adopt' };
-    const result = await runHost(fixture, request, fixture.origin, args, env);
+    const refused = await runHost(fixture, { ...request, id: request.id + '-multiple' }, fixture.origin, args, env, inspect(2));
+    assert.equal(refused.code, 0, refused.error);
+    const ambiguous = JSON.parse(refused.out.subarray(4).toString('utf8'));
+    assert.equal(ambiguous.state.client, 'ambiguous');
+    assert.equal(ambiguous.operation.status, 'not-executed');
+    assert.equal(fs.existsSync(record), false);
+    const result = await runHost(fixture, request, fixture.origin, args, env, inspect(1));
     assert.equal(result.code, 0, result.error);
     assert.equal(result.error, '');
     const response = JSON.parse(result.out.subarray(4).toString('utf8'));
     assert.deepEqual(Object.keys(response).sort(), ['action', 'id', 'ok', 'operation', 'state', 'version']);
     assert.equal(response.ok, true);
     assert.deepEqual(response.operation, { id: request.id, action: 'adopt', status: 'settled' });
+    assert.equal(response.state.client, 'running');
     assert.equal(response.state.paused, false);
     assert.deepEqual(snapshot(fixture.state), before);
+    assert.equal(fs.existsSync(record), true);
   }
-  assert.equal(fs.existsSync(path.join(env.LOCALAPPDATA, 'AgentContinue', 'official-runtime.json')), true);
 });
 
 test('native hosts expose bounded startup status without creating tasks or runtime state', { skip: process.platform !== 'win32' }, async t => {
