@@ -2494,11 +2494,12 @@ export async function runOneClickSetupAndHeal(options = {}) {
     platform: options.platform,
   });
   let externalProcAlive = procCheck.ok && reconcileRes.sameAliasAliveAfter;
-  let healed = false;
+  let healAttempted = false;
   const wantsHeal = !health.ready
     || (!options.bootVerifyOnly && !externalProcAlive && (profileRes.action === 'created' || profileRes.action === 'upgraded' || binaryRes.action === 'upgraded'));
   if (wantsHeal && !pausedNow && !externalProcAlive && typeof options.onHealTunnel === 'function') {
     try {
+      healAttempted = true;
       await options.onHealTunnel({
         mode,
         profile,
@@ -2506,7 +2507,6 @@ export async function runOneClickSetupAndHeal(options = {}) {
         profileDir: profileRes.profilePath ? path.dirname(profileRes.profilePath) : resolveProfileDir(options.env ?? process.env, options.platform ?? process.platform),
         healthUrlFile: profileRes.healthUrlFile,
       });
-      healed = true;
       health = await probeTunnelLoopbackHealth(healthCandidates, options.fetch ?? globalThis.fetch);
       procCheck = inspectRunningTunnelProcesses(options);
     } catch { /* doctor will report */ }
@@ -2528,6 +2528,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
 
   // Only affect the reported outcome, never authorize termination from a slow poll.
   health = await checkSetupControlPlane(health, options.fetch ?? globalThis.fetch);
+  const healed = healAttempted && health.ready === true;
   const isAuthFailureWithAdminKey = isAdminKey
     && !doctorRes.ok
     && ((doctorRes.failedIds || []).some(id => /auth|key|control|permission|tunnel/i.test(id))
@@ -2571,9 +2572,10 @@ export async function runOneClickSetupAndHeal(options = {}) {
     id: 'doctor',
     title: 'Integrated Official Doctor & Live Tunnel',
     titleZh: '集成官方 Doctor 与实时隧道健康',
-    status: health.pollOverdue ? 'fail' : health.pollRetrying ? 'warn' : doctorRes.ok ? (healed ? 'fixed' : 'pass') : (health.ready ? 'warn' : 'fail'),
+    status: health.pollOverdue ? 'fail' : health.pollRetrying ? 'warn' : !health.ready ? 'fail' : doctorRes.ok ? (healed ? 'fixed' : 'pass') : 'warn',
     detail: health.pollOverdue ? 'Control-plane poll exceeded its deadline; local HTTP is reachable.'
       : health.pollRetrying ? 'Control-plane retry in progress; waiting for a successful poll.'
+      : !health.ready && doctorRes.ok ? 'Configuration passed; local tunnel readiness not confirmed.'
       : sanitizeAuditString(`${doctorRes.detail}${health.ready ? ' · Loopback /readyz OK' : ''}`, 180),
     passed: doctorRes.passed,
     failed: doctorRes.failed,
@@ -2585,7 +2587,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     binaryRes.ok &&
     profileRes.ok &&
     mcpCheck.ok &&
-    !health.pollOverdue && !health.pollRetrying && (doctorRes.ok || health.ready)
+    !health.pollOverdue && !health.pollRetrying && health.ready === true
   );
 
   const sanitizedSteps = steps.map(s => ({
@@ -2598,6 +2600,7 @@ export async function runOneClickSetupAndHeal(options = {}) {
     needsInput: false,
     needs: [],
     healed,
+    healAttempted,
     durationMs: Date.now() - startedAt,
     profile,
     mode,

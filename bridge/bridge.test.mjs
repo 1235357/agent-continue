@@ -1501,11 +1501,16 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
       profile: 'demo-workstation',
       tunnelId: 'tunnel_demo_12345678',
       apiKey: 'sk-synthetic-demo-key-value',
+      onHealTunnel: async () => ({ healthy: false }),
+      fetch: async () => ({ok:false,status:503}),
       allowDownload: false,
       skipPersistence: true,
       spawnSync: mockSpawnSync,
     });
-    assert.equal(full.ok, true, JSON.stringify(full));
+    assert.equal(full.ok, false, 'doctor alone cannot confirm runtime readiness');
+    assert.equal(full.healAttempted, true);
+    assert.equal(full.healed, false);
+    assert.equal(full.steps.find(step => step.id === 'doctor').status, 'fail');
     assert.equal(full.needsInput, false);
     assert.equal(full.mcpTools, 26);
     assert.equal(full.doctor.passed, 3);
@@ -1596,7 +1601,9 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
       });
       assert.equal(okRes.status, 200);
       const payload = await okRes.json();
-      assert.equal(payload.ok, true);
+      assert.equal(payload.ok, false, 'HTTP 200 is not proof of tunnel readiness');
+      assert.equal(payload.tunnelReady, false);
+      assert.equal(payload.doctor.ok, true);
       assert.equal(payload.mcpTools, 26);
     } finally {
       await bridge.stop();
@@ -2723,7 +2730,8 @@ test('Phase 6 D1: syncNativeProfileShaIfUnpaused accepts launcher/app/active rel
         inspectProcesses: () => ({ ok: true, entries: [{ pid: 99999, alias: 'startup-sync' }] }),
         spawnSync: mockBootSpawn,
       });
-      assert.equal(verifyRes.ok, true, JSON.stringify(verifyRes));
+      assert.equal(verifyRes.ok, verifyRes.tunnelReady, 'profile sync alone does not establish readiness');
+      assert.equal(verifyRes.doctor.ok, true);
       const verifiedProfileSha = shaFile(upgradeProfilePath);
       assert.equal(JSON.parse(fs.readFileSync(rtPath, 'utf8')).profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs official-runtime.json when unpaused');
       assert.equal(JSON.parse(fs.readFileSync(ftPath, 'utf8')).entries['startup-sync'].profileSha256, verifiedProfileSha, 'bootVerifyOnly syncs official-tunnels.json when unpaused');
