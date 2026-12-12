@@ -1239,6 +1239,12 @@ function evidenceMatchesJob(pending, job) {
   return job?.enabled && job.phase === 'sending' && job.runId === runId
     && job.tabId === pending.tabId && job.url === pending.url;
 }
+function hasInterruptedSubmission(job) {
+  if (job?.phase !== 'sending' || ['reply-check', 'approval-check'].includes(job.runKind)) return false;
+  // Manual input can reach the page before the worker commits its own dispatch.
+  return job.preDispatch !== true || job.manualSubmissionPending === true
+    || [...pendingPageResults.values()].some(pending => pending.manualSubmission && evidenceMatchesJob(pending, job));
+}
 async function pauseLocked(job, message, event = 'paused', diagnostic = null, interruptedTarget = false) {
   if (!job) { await syncAlarm(null); await syncPower(null); await updateBadge(null); return null; }
   if (job.phase === 'sending' && typeof job.runId === 'string') revokedRuns.add(job.runId);
@@ -2985,8 +2991,10 @@ async function initialize() {
       if (unresolved) await recordActivityEvent('unconfirmed', t('提交结果未确认；已暂停，请检查会话后再继续。'),
         jobLogContext(job, null, { code: 'pause-unconfirmed', trigger: 'initialize' }));
     }
-    if (job?.phase === 'sending') {
-      if (job.runKind === 'approval-check') {
+    // Older workers could return to idle on tab loss without clearing a manual intent.
+    const orphanedManual = job?.enabled && job.phase === 'idle' && job.manualSubmissionPending === true;
+    if (job?.phase === 'sending' || orphanedManual) {
+      if (!orphanedManual && job.runKind === 'approval-check') {
         job = { ...job, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, runId: token(), runDeadline: null,
           nextAt: job.enabled ? Math.max(job.nextAt || 0, Date.now() + RETRY_MS) : null };
       } else if (job.preDispatch === true && job.manualSubmissionPending !== true && ['send', 'takeover-reply'].includes(job.runKind)) {
@@ -2998,7 +3006,7 @@ async function initialize() {
           jobLogContext({ ...job, runKind: preDispatchRunKind }, null, { code: 'worker-interrupted', trigger: 'initialize' }));
       } else {
         const interruptedRunKind = job.runKind;
-        const readOnly = job.runKind === 'reply-check';
+        const readOnly = !orphanedManual && job.runKind === 'reply-check';
         const manualUnconfirmed = job.manualSubmissionPending === true;
         const deadline = job.runDeadline;
         const submissionFenceUntil = !readOnly && Number.isFinite(deadline) && deadline > Date.now()
@@ -3014,7 +3022,7 @@ async function initialize() {
     }
     if (job) {
       const deadlines = [job.submissionFenceUntil, saved?.submissionFenceUntil,
-        saved?.phase === 'sending' && !['reply-check', 'approval-check'].includes(saved.runKind) && saved.preDispatch !== true ? saved.runDeadline : null]
+        hasInterruptedSubmission(saved) ? saved.runDeadline : null]
         .filter(value => Number.isFinite(value) && value > Date.now());
       if (deadlines.length) job = { ...job, submissionFenceUntil: Math.max(...deadlines) };
     }
@@ -3652,7 +3660,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
   ensureInitialized().then(() => transact(async () => {
     const job = await getJob();
     if (job?.tabId !== tabId) return;
-    const interrupted = job.phase === 'sending' && !['reply-check', 'approval-check'].includes(job.runKind) && job.preDispatch !== true;
+    const interrupted = hasInterruptedSubmission(job);
     if (interrupted) {
       const paused = await pauseLocked(job, t('发送期间目标关闭，结果未确认；已暂停，请检查会话后再继续。'), 'unconfirmed',
         jobLogContext(job, null, { code: 'target-closed', trigger: 'tab-removed' }), true);
@@ -3697,7 +3705,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         let currentTab;
         try { currentTab = await chrome.tabs.get(tabId); } catch { return { done: true, leftTarget: true }; }
         if (normalizeUrl(currentTab.url) === job.url) return { done: false, leftTarget: false };
-        const interrupted = job.phase === 'sending' && !['reply-check', 'approval-check'].includes(job.runKind) && job.preDispatch !== true;
+        const interrupted = hasInterruptedSubmission(job);
         if (!interrupted) {
           await restoreDiscard(job);
           const waiting = { ...job, tabId: null, runId: token(), runDeadline: null, phase: 'idle', runKind: null, preDispatch: undefined, pendingTakeoverToken: undefined, pendingTakeoverLanguage: undefined, pendingTakeoverTrigger: undefined, nextAt: Math.max(job.nextAt || 0, Date.now() + RETRY_MS), autoDiscardableChanged: false, discardProtection: 'pending', statusText: t('原目标页面已离开；等待原地址重新打开，不会给其他会话发送。') };
@@ -3744,8 +3752,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
           let currentTab;
           try { currentTab = await chrome.tabs.get(tabId); } catch { return true; }
           if (normalizeUrl(currentTab.url) === current.url) return false;
-          const stillInterrupted = current.phase === 'sending' && current.runId === runId
-            && !['reply-check', 'approval-check'].includes(current.runKind) && current.preDispatch !== true;
+          const stillInterrupted = current.runId === runId && hasInterruptedSubmission(current);
           if (stillInterrupted && provenZeroWrite && version === intentVersion && !hasRecordedSendMutation(current, pending)) {
             revokedRuns.add(current.runId);
             wakeRunWaiters(current.runId);
