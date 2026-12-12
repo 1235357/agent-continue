@@ -31,15 +31,20 @@ export async function pageAction(args) {
     const invocations = globalThis.__agentContinuePageInvocationsV1 ??= new Map();
     const previous = invocations.get(args.resultToken);
     if (previous) return previous.runId === args.runId ? previous.promise : { status: 'cancelled' };
+    // Never evict an in-flight submission or allocate another listener when full.
+    for (const [key, entry] of invocations) {
+      if (invocations.size < 8) break;
+      if (entry.state === 'settled') invocations.delete(key);
+    }
+    if (invocations.size >= 8) return {
+      status: 'busy', diagnosticCode: 'agent-busy', retryable: true,
+      diagnosticProgress: { counters: { pageAdmissions: 0, dispatchAttempts: 0, manualIntents: 0 } },
+    };
     // Reserve synchronously before the first await: concurrent or late injection
     // requests must join this exact execution, never run another submission.
     const promise = new Promise(resolve => { completeInvocation = resolve; });
     invocation = { runId: args.runId, state: 'running', promise };
     invocations.set(args.resultToken, invocation);
-    for (const [key, entry] of invocations) {
-      if (invocations.size <= 8) break;
-      if (key !== args.resultToken && entry.state === 'settled') invocations.delete(key);
-    }
   }
   const startedAt = Date.now();
   let stageStartedAt = startedAt;

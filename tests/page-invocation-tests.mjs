@@ -7,9 +7,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(process.env.EXTENSION_ROOT || fileURLToPath(new URL('..', import.meta.url)));
 const { pageAction, pageInvocationState } = await import(pathToFileURL(path.join(root, 'adapter.js')));
 
-function harness() {
+function harness(pending = new Map()) {
   const listeners = new Set();
-  const context = vm.createContext({ URL, chrome: { runtime: { id: 'synthetic-extension',
+  const context = vm.createContext({ URL, __agentContinuePageInvocationsV1: pending, chrome: { runtime: { id: 'synthetic-extension',
     onMessage: { addListener: listener => listeners.add(listener), removeListener: listener => listeners.delete(listener) },
   } } });
   const invoke = vm.runInContext(`(${pageAction.toString()})`, context);
@@ -41,6 +41,35 @@ test('invocation tokens cannot join another run and unknown tokens expose no reg
   assert.equal(h.observe(foreign).state, 'absent');
   assert.equal(h.observe({ ...h.args, resultToken: 'missing-token' }).state, 'absent');
   assert.equal(h.size(), 1);
+});
+
+test('saturated page refuses new work but joins existing runs and reuses settled capacity', async () => {
+  const pending = new Map();
+  const h = harness(pending);
+  const response = { status: 'sent' };
+  for (let i = 0; i < 8; i++) pending.set('pending-' + i, {
+    runId: h.args.runId, state: 'running', promise: Promise.resolve(response),
+  });
+  for (let i = 0; i < 50; i++) {
+    const args = { ...h.args, resultToken: 'new-' + i };
+    const rejected = await h.invoke(args);
+    assert.equal(rejected.status, 'busy');
+    assert.equal(rejected.diagnosticCode, 'agent-busy');
+    assert.equal(rejected.retryable, true);
+    assert.deepEqual({ ...rejected.diagnosticProgress.counters }, { pageAdmissions: 0, dispatchAttempts: 0, manualIntents: 0 });
+    assert.equal(h.observe(args).state, 'absent');
+  }
+  assert.equal(h.size(), 8);
+  assert.equal(h.listeners.size, 0);
+  const original = { ...h.args, resultToken: 'pending-0' };
+  assert.equal(await h.invoke(original), response);
+  assert.equal((await h.invoke({ ...original, runId: 'foreign' })).status, 'cancelled');
+  pending.get('pending-3').state = 'settled';
+  await h.invoke(h.args);
+  assert.equal(h.size(), 8);
+  assert.equal(h.observe(h.args).state, 'settled');
+  assert.equal(h.observe(original).state, 'running');
+  assert.equal(pending.has('pending-3'), false);
 });
 
 test('settled page entries remain bounded while the newest result stays readable', async () => {
