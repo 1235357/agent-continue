@@ -6,7 +6,22 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { verifyUpgradePair } from '../bridge/bridge-launcher.mjs';
+import { legacyStartArgs, verifyUpgradePair } from '../bridge/bridge-launcher.mjs';
+
+test('legacy rollback keeps explicit and persisted workspace restrictions', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-legacy-'));
+  t.after(() => fs.rmSync(root, {recursive:true, force:true}));
+  const args = (...flags) => legacyStartArgs(['start', ...flags], '5.6.0-aaaaaaaaaaaa', root);
+  assert.deepEqual(args('--workspace', root), ['start', '--workspace', root, '--workspace-only']);
+  const file = path.join(root, 'bridge-config.json');
+  fs.writeFileSync(file, JSON.stringify({fullAccess:false, workspaceRoots:[root]}));
+  assert.deepEqual(args(), ['start', '--workspace-only']);
+  assert.deepEqual(args('--workspace-only'), ['start', '--workspace-only']);
+  assert.throws(() => args('--full-access'), /scope_conflict/);
+  fs.writeFileSync(file, '{');
+  assert.throws(() => args(), /scope_unreadable/);
+  assert.deepEqual(legacyStartArgs(['start'], '5.9.2-aaaaaaaaaaaa', root), ['start']);
+});
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 

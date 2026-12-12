@@ -267,6 +267,23 @@ function launchPinned(launcher, args, to, port) {
   });
 }
 
+// 5.6.0 defaults fullAccess to true even when it loads saved workspace roots.
+export function legacyStartArgs(argv, releaseId, installDir) {
+  if (argv[0] !== 'start' || !releaseId?.startsWith('5.6.0-')) return argv;
+  const file = path.join(installDir, 'bridge-config.json');
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw new Error('launcher_scope_unreadable');
+  }
+  const restricted = argv.includes('--workspace') || argv.includes('--workspace-only') ||
+    saved?.fullAccess === false || saved?.workspaceRoots?.length > 0;
+  if (!restricted) return argv;
+  if (argv.includes('--full-access')) throw new Error('launcher_legacy_scope_conflict');
+  return argv.includes('--workspace-only') ? argv : [...argv, '--workspace-only'];
+}
+
 export async function launchBridgeCli(argv = process.argv.slice(2), { installDir = null } = {}) {
   const resolvedInstallDir = installDir ? path.resolve(installDir) : resolveInstallDirFromArgs(argv);
   if (argv[0] === 'verify-upgrade-pair') {
@@ -295,7 +312,7 @@ export async function launchBridgeCli(argv = process.argv.slice(2), { installDir
     throw new Error('launcher_target_missing_runBridgeCli');
   }
   try {
-    return await mod.runBridgeCli(argv, {
+    return await mod.runBridgeCli(legacyStartArgs(argv, target.releaseId, resolvedInstallDir), {
       requireExactPort: Boolean(expectedRelease),
       verifyHandoff: nextId => verifyUpgradePair(resolvedInstallDir, target.releaseId).target.releaseId === nextId,
     });
