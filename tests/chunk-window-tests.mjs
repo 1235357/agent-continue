@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Script } from 'node:vm';
 
 // The injected adapter is self-contained. Exercise its actual synchronous blocks.
-const source = readFileSync(new URL('../adapter.js', import.meta.url), 'utf8');
+const source = readFileSync(process.env.EXTENSION_ROOT
+  ? resolve(process.env.EXTENSION_ROOT, 'adapter.js')
+  : new URL('../adapter.js', import.meta.url), 'utf8');
 function block(start, stop) {
   const i = source.indexOf(start);
   const j = source.indexOf(stop, i);
@@ -80,6 +83,14 @@ function paragraphWrites(label) {
 const chunks = [];
 paragraphWrites(chunks);
 assert.equal(chunks.length, 48);
+// Five 200-unit writes recover from a stall. Interrupted streaks must start over.
+const shortWrites = [2100, 90, 90, 90, 90, 90];
+assert.deepEqual([...simulate(shortWrites, {slowChunks: 0}, () => 200)], [250, 250, 250, 250, 250, 500]);
+for (const key of ['chunkDifferences', 'chunkRestarts', 'rejectedChunks']) {
+  assert.equal(simulate(shortWrites, {slowChunks: 0, [key]: 1}, () => 200).at(-1), 250);
+}
+assert.deepEqual([...simulate([2100, 90, 90, 90, 90, 200, 90, 90, 90, 90, 90],
+  {slowChunks: 0}, () => 200)].slice(5), [250, 250, 250, 250, 250, 500]);
 assert.equal(simulate([2100, 90, 90, 90, 90, 210, 90], {slowChunks: 0}, () => 200).at(-1), 250);
 
 // A suspended renderer may never deliver frames before the fallback timer.
