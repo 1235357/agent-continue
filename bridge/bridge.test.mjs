@@ -1462,6 +1462,28 @@ test('Tunnel supervisor parses Tailscale DNSName and Cloudflare Quick Tunnel URL
   await cfSup.stop();
 });
 
+test('workspace doctor checks the exact managed tools without expecting desktop access', async t => {
+  const {verifyMcpToolsHandshake} = await import('./one-click-engine.mjs');
+  const {fileURLToPath} = await import('node:url');
+  const dataDir = makeTempDir('ac-scoped-doctor-');
+  t.after(() => fs.rmSync(dataDir, { recursive:true, force:true }));
+  const cfg = path.join(dataDir, 'bridge-config.json');
+  const mcpScriptPath = fileURLToPath(new URL('../native/desktop-commander/windows-full-mcp.mjs', import.meta.url));
+  const check = spawnSync => verifyMcpToolsHandshake({dataDir, mcpScriptPath, spawnSync});
+  const list = (...names) => JSON.stringify({id:2,result:{tools:names.map(name => ({name}))}});
+  const pair = list('read_file','write_file');
+  assert.equal(check(() => ({status:0, stdout:pair})).ok, false);
+  fs.writeFileSync(cfg, JSON.stringify({fullAccess:false, workspaceRoots:[fs.mkdtempSync(path.join(dataDir,'work-'))]}));
+  const real = check();
+  assert.equal(real.ok, true, real.detail);
+  assert.equal(real.tools, 2);
+  for (const stdout of [list('read_file'), list('read_file','read_file'), list('read_file','write_file','echo'),
+    list(...Array(26).fill('echo')), pair + '\n' + pair]) {
+    assert.equal(check(() => ({status:0,stdout})).ok, false);
+  }
+  assert.equal(check(() => ({status:1,stdout:pair})).ok, false);
+});
+
 test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integrated doctor, and exposes /api/one-click safely', async () => {
   assert.equal(compareSemver('0.0.22', '0.0.19'), 1);
   assert.equal(compareSemver('0.0.22', '0.0.22'), 0);

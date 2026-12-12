@@ -2016,13 +2016,32 @@ export function verifyMcpToolsHandshake(options = {}) {
   });
   const lines = String(r.stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   let toolCount = 0;
+  let names = [];
+  let replies = 0;
   for (const line of lines) {
     try {
       const msg = JSON.parse(line);
+      if (msg.id === 2) replies++;
       if (msg.id === 2 && Array.isArray(msg.result?.tools)) {
         toolCount = msg.result.tools.length;
+        if (!msg.error && !msg.result.nextCursor) names = msg.result.tools.map(tool => tool?.name);
       }
     } catch { /* ignore */ }
+  }
+  if (dataDir) {
+    let config;
+    try {
+      config = JSON.parse(fs.readFileSync(path.join(dataDir, 'bridge-config.json'), 'utf8'));
+    } catch { /* No verified workspace configuration. */ }
+    if (config?.fullAccess !== true) {
+      const roots = config?.workspaceRoots;
+      const ok = config?.fullAccess === false && Array.isArray(roots) && roots.length > 0 &&
+        roots.every(root => typeof root === 'string' && path.isAbsolute(root)) &&
+        r.status === 0 && !r.error && replies === 1 && names.length === 2 &&
+        names.includes('read_file') && names.includes('write_file');
+      return { ok, tools: toolCount, restricted: true,
+        detail: ok ? 'Workspace MCP read/write tool list verified.' : 'Workspace MCP scope or tool list unverified.' };
+    }
   }
   return {
     ok: toolCount >= 18,
@@ -2583,12 +2602,12 @@ export async function runOneClickSetupAndHeal(options = {}) {
     state: persistRes.state,
   });
 
-  // Step 6: 26-Tool Windows + OpenSSH + Computer Use MCP Handshake + Official `tunnel-client doctor --json`
+  // Step 6: Check the tool set for the configured scope independently of tunnel health.
   const mcpCheck = verifyMcpToolsHandshake({ ...options, dataDir });
   steps.push({
     id: 'mcp',
-    title: 'Windows + SSH + Computer Use MCP Self-Test',
-    titleZh: 'Windows + SSH + Computer Use MCP 握手校验',
+    title: mcpCheck.restricted ? 'Workspace MCP Self-Test' : 'Windows + SSH + Computer Use MCP Self-Test',
+    titleZh: mcpCheck.restricted ? '工作区 MCP 握手校验' : 'Windows + SSH + Computer Use MCP 握手校验',
     status: mcpCheck.ok ? 'pass' : 'fail',
     detail: sanitizeAuditString(mcpCheck.detail, 180),
     tools: mcpCheck.tools,
