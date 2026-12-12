@@ -1650,6 +1650,7 @@ async function executePage(args, tabId, deadline = Date.now() + EXECUTION_MS, tr
                 renewed.statusText = t('仍在等待目标页面或发送回执；无固定等待时限，可随时暂停。');
                 await recordActivityEvent('busy', t('仍在等待目标页面或发送回执；无固定等待时限，可随时暂停。'),
                   { code: rejectedResult ? 'execution-exception' : missingResult ? 'no-valid-result' : 'adapter-result',
+                    sequence: traceEpoch === diagnosticEpoch ? trace?.sequence : undefined,
                     durationMs: Date.now() - current.lastRunAt, ...executionDiagnostic() });
                 waitingReported = true;
               }
@@ -1789,6 +1790,10 @@ async function receivePageResult(message, sender) {
         if (pending.delivery?.ambiguousRecovery) {
           await pauseLocked(job, t('提交结果未确认；已暂停，请检查会话后再继续。'), 'unconfirmed', { code: 'document-replaced' });
         } else {
+          // A page receipt can settle before the lifecycle builds its trace summary.
+          if (pending.delivery && pending.trace && pending.diagnosticEpoch === diagnosticEpoch) {
+            pending.delivery.traceSummary ??= { sequence: pending.trace.sequence };
+          }
           receiptSettlement = await finishRoundLocked(job, {
             status: value.status,
             identity: typeof value.identity === 'string' ? value.identity.slice(0, 500) : null,

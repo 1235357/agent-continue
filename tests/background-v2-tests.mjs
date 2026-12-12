@@ -3605,6 +3605,12 @@ await scenario('Twenty seconds without page evidence does not report send-not-re
     assert.equal(observedJob.sentCount, 0);
     assert.equal(h.sends().length, 1);
     assert.equal(waiting.diagnostic.code, 'adapter-result', 'Waiting alone does not establish that the send control is not ready');
+    assert.ok(Number.isSafeInteger(waiting.diagnostic.sequence));
+    pending.resolve({ status: 'sent' });
+    await sending;
+    const receipt = h.state.local.logs.findLast(entry => entry.event === 'sent');
+    assert.equal(receipt.diagnostic.sequence, waiting.diagnostic.sequence);
+    assert.equal(h.sends().length, 1);
   } finally {
     Date.now = realNow;
     globalThis.setTimeout = realSetTimeout;
