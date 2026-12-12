@@ -269,6 +269,57 @@ test('failed cold launch rolls back to a serving Bridge on the original port', a
   }
 });
 
+test('Windows installer recovers a failed cold launch with real processes', {skip:process.platform !== 'win32'}, async t => {
+  const root = makeTempDir('ac-real-rollback-');
+  t.after(() => fs.rmSync(root, {recursive:true, force:true}));
+  const installDir = path.join(root, 'install');
+  const port = await findAdjacentFreePorts(11);
+  const good = makeBridgeSourceCopy(path.join(root, 'good'));
+  const bad = makeBridgeSourceCopy(path.join(root, 'bad'));
+  fs.writeFileSync(path.join(bad.srcBridge, 'windows-bridge-cli.mjs'),
+    'export async function runBridgeCli() { process.exitCode = 42; }');
+  const {installed} = installLauncherShims({installDir, sourceBridgeDir:good.srcBridge});
+  const activate = async (src, version) => {
+    const {releaseId} = stageImmutableRelease({
+      installDir, version, sourceBridgeDir:src.srcBridge, sourceMcpPath:src.mcpPath,
+    });
+    await activateImmutableRelease({installDir, releaseId});
+    return releaseId;
+  };
+  const stable = await activate(good, '5.6.0');
+  const candidate = await activate(bad, '5.7.0');
+  const {psExe, psLoader, q} = powerShellReleaseFixture();
+  const script = [
+    psLoader,
+    "foreach ($name in 'Read-BridgeRuntimeFile','Get-BridgeDaemonObservation','Test-BridgeSameDaemonObservation','Start-BridgeDaemonWithVerifiedIdentity') {",
+    "  $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)",
+    "  . ([scriptblock]::Create($fn.Extent.Text))",
+    "}",
+    "function Assert-BridgeStartupPreflight { @{Task=$null; Shortcut=$null} }",
+    "$script:children = [Collections.ArrayList]::new()",
+    "function Start-Process {",
+    "  $p = Microsoft.PowerShell.Management\\Start-Process @args",
+    "  [void]$script:children.Add($p); return $p",
+    "}",
+    "$env:AC_DISABLE_BOOT_HEAL='1'; $effectiveMode='local'; $OpenAIProfile='fixture'",
+    "$InstallDir=$env:AC_BRIDGE_INSTALL_DIR=" + q(installDir),
+    "$Port=" + port + "; $nodeExe=" + q(process.execPath),
+    "$launcherCliEntry=" + q(installed['bridge-launcher.mjs']),
+    "$launcherArgLine=" + q(`"${installed['bridge-launcher.mjs']}" start --mode local --profile fixture --port ${port} --data-dir "${installDir}"`),
+    'try {',
+    '  $result = Start-BridgeDaemonWithVerifiedIdentity ' + q(candidate) + ' ' + q(stable),
+    '  if ($children.Count -ne 2 -or $children[0].ExitCode -ne 42 -or $children[1].HasExited) { throw "wrong launch sequence" }',
+    '  if ($result.Origin -ne "recovered" -or $result.Port -ne $Port -or $result.ReleaseId -cne ' + q(stable) + ') { throw "wrong recovery" }',
+    '  "RecoveredVerified"',
+    '} finally { foreach ($p in $children) { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } } }',
+  ].join('\n');
+  const output = execFileSync(psExe, ['-NoProfile','-NonInteractive','-EncodedCommand',
+    Buffer.from(script, 'utf16le').toString('base64')], {encoding:'utf8', windowsHide:true});
+  assert.match(output, /RecoveredVerified/);
+  assert.equal(resolveLauncherTarget(installDir).releaseId, stable);
+  assert.equal(await isPortFree(port), true);
+});
+
 test('atomic pointer swap rolls back cleanly when new release fails preflight and supports explicit rollback', async () => {
   const tmpRoot = makeTempDir('ac-imm-rollback-');
   const installDir = path.join(tmpRoot, 'install');
