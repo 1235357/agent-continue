@@ -1216,6 +1216,16 @@ function Register-BridgeTrayShortcut {
   return $preferredTrayArgs
 }
 
+function Write-BridgeActivationLog([string]$Prepared, [string]$Running) {
+  if ($Running -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z') {
+    Write-BridgeInstallLog 'Activation=Unverified; running release identity unavailable.' 'WARN'
+  } elseif ($Running -cne $Prepared) {
+    Write-BridgeInstallLog 'Activation=Pending; different release still running. Recheck after next daemon start.' 'WARN'
+  } else {
+    Write-BridgeInstallLog 'Activation=Matched; running release matches prepared release.' 'INFO'
+  }
+}
+
 function Start-BridgeDaemonWithVerifiedIdentity {
   param([Parameter(Mandatory)][string]$ExpectedReleaseId)
   if ($ExpectedReleaseId -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\z') { throw 'Invalid prepared Bridge release ID.' }
@@ -1324,6 +1334,7 @@ if (-not $NoStart) {
   $daemonSummary = if ($reusedDaemon) { 'Existing authenticated Bridge daemon reused; no new daemon was launched.' }
     else { 'New Bridge daemon matched authenticated readiness.' }
   Write-BridgeInstallLog "$daemonSummary Port $actualPort."
+  Write-BridgeActivationLog $publishedRelease.ReleaseId $readyInfo.ReleaseId
   $trayArgs = Register-BridgeTrayShortcut -LivePort $actualPort
 
   # 3. Auto-run unified One-Click Setup when not browser Step 1

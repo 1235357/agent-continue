@@ -16,6 +16,17 @@ $Port = 39140
 $nodeExe = 'C:\fixture\node.exe'
 $expected = '5.9.1-deadbeef'
 $older = '5.6.0-cafebabe'
+$activation = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Write-BridgeActivationLog' }, $true)
+& {
+  . ([scriptblock]::Create($activation.Extent.Text))
+  function Write-BridgeInstallLog($Message, $Level) { "$Level $Message" }
+  Assert-Fixture ((Write-BridgeActivationLog $expected $expected) -like 'INFO Activation=Matched;*') 'matched activation'
+  Assert-Fixture ((Write-BridgeActivationLog $expected $older) -like 'WARN Activation=Pending;*') 'pending activation'
+  foreach ($unknown in @('', "$expected`nprivate")) {
+    $entry = Write-BridgeActivationLog $expected $unknown
+    Assert-Fixture ($entry -like 'WARN Activation=Unverified;*' -and $entry -notmatch 'private') 'unknown activation redacted'
+  }
+}
 $effectiveMode = 'openai'
 $OpenAIProfile = 'fixture'
 $launcherArgLine = 'fixture-immutable-launcher'
