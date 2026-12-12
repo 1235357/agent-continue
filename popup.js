@@ -585,7 +585,10 @@ function bridgeChannelState(data) {
   );
   const transport = data.layers?.L3_transport;
   const legacyReady = (data.tunnelHealth?.ready ?? data.tunnelHealth?.healthy) === true;
-  const official = data.tunnelMode === 'openai' && (transport?.openaiTunnel?.ready ??
+  const profileId = data.officialProfile?.tunnelId;
+  const runtimeId = data.oneClick?.tunnelId;
+  const conflictingIds = profileId && runtimeId && profileId !== runtimeId;
+  const official = !conflictingIds && data.tunnelMode === 'openai' && (transport?.openaiTunnel?.ready ??
     (data.officialProfile?.valid === true && legacyReady)) === true;
   const tunnelOk = official || publicOk || (data.tunnelMode !== 'openai' &&
     (transport?.anyChannelReady ?? legacyReady) === true);
