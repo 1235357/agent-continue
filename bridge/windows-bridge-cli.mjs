@@ -194,6 +194,8 @@ export function bridgeRuntimeSnapshot(status, now = Date.now(), selectedId = nul
       ageMs: now - at,
       pollOverdue: health.pollOverdue ?? null,
       pollRetrying: health.pollRetrying ?? null,
+      stdioActivity: health.stdioActivity ?? null,
+      stdioObservedAt: health.stdioObservedAt ?? null,
       ready: health.pollOverdue || health.pollRetrying ? false : health.ready ?? null,
       reachable: health.reachable ?? null,
       healthy: health.pollOverdue || health.pollRetrying ? false : health.healthy ?? null,

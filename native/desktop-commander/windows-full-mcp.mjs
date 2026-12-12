@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -2533,6 +2534,7 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
   });
   let closed = false;
   const pendingDispatches = new Set();
+  let activityServer;
   let writes = 0;
   let drainTimer;
   let draining = false;
@@ -2564,6 +2566,7 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
     clearTimeout(drainTimer);
     clearTimeout(hold?.timer);
     hold = null;
+    activityServer?.close();
     runtime.cleanupAllChildren();
     if (exitOnClose) process.exit(code);
   };
@@ -2652,6 +2655,20 @@ export function startStdioServer({ input = process.stdin, output = process.stdou
       return null;
     }
     return { valid, release };
+  }
+  const activityId = effectiveEnv.AC_STDIO_OBSERVATION_ID;
+  if (effectiveEnv === process.env) delete process.env.AC_STDIO_OBSERVATION_ID;
+  if (process.platform === 'win32' && /^[a-f0-9]{32}$/.test(activityId ?? '')) {
+    // One-way diagnostic snapshot, never a stop or restart authorization.
+    activityServer = net.createServer(socket => {
+      socket.on('error', () => socket.destroy());
+      socket.setTimeout(500, () => socket.destroy());
+      socket.end(JSON.stringify({ parent:process.ppid, idle:getActivity().idle }));
+    });
+    activityServer.maxConnections = 2;
+    activityServer.on('error', () => activityServer.close());
+    activityServer.listen('\\\\.\\pipe\\ac-stdio-' + activityId);
+    activityServer.unref();
   }
   return { runtime, shutdown, getActivity, tryHoldIdle };
 }

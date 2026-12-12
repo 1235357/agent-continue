@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { observeStdioActivity } from '../bridge/tunnel-supervisor.mjs';
 import { once } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { setImmediate as tick } from 'node:timers/promises';
@@ -111,6 +113,35 @@ test('expiry dispatches a split request once in wire order', async t => {
   callbacks.shift()();
   await tick();
   assert.equal(getActivity().idle, true);
+});
+
+test('Windows pipe observes actual stdio entrypoint without IPC or request content',
+  {skip:process.platform !== 'win32', timeout:8000}, async t => {
+  const id = randomBytes(16).toString('hex');
+  const child = spawn(process.execPath, ['native/desktop-commander/windows-full-mcp.mjs'], {
+    windowsHide:true, stdio:['pipe','pipe','ignore'],
+    env:{...process.env, AC_STDIO_OBSERVATION_ID:id}
+  });
+  t.after(() => { if (child.exitCode === null) child.kill(); });
+  const closed = once(child, 'close');
+  async function expectState(expected) {
+    for (let i = 0; i < 50; i++) {
+      if (await observeStdioActivity(id, process.pid) === expected) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.fail('missing activity: ' + expected);
+  }
+  await expectState('idle');
+  assert.equal(await observeStdioActivity(id, process.pid + 1), null);
+  child.stdin.write('{"jsonrpc":"2.0",');
+  await expectState('busy');
+  const reply = once(child.stdout, 'data');
+  child.stdin.write('"method":"ping","id":12}\n');
+  assert.equal(JSON.parse((await reply)[0]).id, 12);
+  await expectState('idle');
+  child.stdin.end();
+  await closed;
+  assert.equal(await observeStdioActivity(id, process.pid), null);
 });
 
 test('stalled output cannot hold shutdown indefinitely or report idle', async t => {
