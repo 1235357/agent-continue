@@ -87,7 +87,8 @@ function readRegular(file, maxBytes) {
   }
 }
 
-function prepare(names = surfaces) {
+export function prepareHostedRead({ comparison = false } = {}) {
+  const names = comparison ? probeNames : surfaces;
   const root = tempRoot();
   const runDir = fs.mkdtempSync(path.join(root, prefix));
   directoryStat(runDir, root);
@@ -169,7 +170,7 @@ async function compare(runDir, surface) {
 
 // The installed stdio audit has no tool output or authenticated client identity.
 // Correlate a disposable audit and independent result without feeding the history gate.
-function correlateAudit(runDir, surface, returnedText, openedAt, closedAt) {
+export function correlateAudit(runDir, surface, returnedText, openedAt, closedAt) {
   requireValid(Number.isSafeInteger(openedAt) && Number.isSafeInteger(closedAt) &&
     openedAt > 0 && openedAt < closedAt && closedAt <= Date.now() && closedAt - openedAt <= 120_000);
   const { file, expected, assertCurrent } = probe(runDir, surface);
@@ -558,9 +559,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   let result;
   if (args.length === 1 && args[0] === 'prepare') {
-    result = checked('PREPARE_FAILED', prepare);
+    result = checked('PREPARE_FAILED', prepareHostedRead);
   } else if (args.length === 2 && args[0] === 'prepare' && args[1] === '--comparison') {
-    result = checked('PREPARE_FAILED', () => prepare(probeNames));
+    result = checked('PREPARE_FAILED', () => prepareHostedRead({comparison:true}));
   } else if (args.length === 3 && args[0] === 'compare' && probeNames.includes(args[2])) {
     result = await compare(args[1], args[2]);
   } else if (args.length === 5 && args[0] === 'audit' && surfaces.includes(args[2]) &&

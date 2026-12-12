@@ -4,7 +4,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
+import {setTimeout as delay} from 'node:timers/promises';
+import {prepareHostedRead, correlateAudit} from '../scripts/hosted-read-acceptance.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
@@ -23,7 +24,7 @@ test('installed launchers agree and selected MCP answers an isolated handshake',
     assert.equal(resolveMcpLauncherTarget(root).releaseId, expected);
   }
   verifyPair();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-installed-'));
+  const {runDir:dir, probes} = prepareHostedRead();
   t.after(() => fs.promises.rm(dir, {recursive:true, force:true, maxRetries:5}));
   async function startClient() {
     verifyPair();
@@ -67,6 +68,31 @@ test('installed launchers agree and selected MCP answers an isolated handshake',
   }
   const first = await startClient();
   const {rpc} = first;
+  // Local stdio exercises the receipt format, not the identity of a hosted client.
+  let requestId = 10;
+  const bothOpenedAt = Date.now();
+  let priorText;
+  for (const [surface, probe] of Object.entries(probes)) {
+    await delay(20);
+    const openedAt = Date.now();
+    const result = await rpc('tools/call',{name:'read_file',arguments:{path:probe.file}},requestId++);
+    assert.equal(result.isError, false);
+    await delay(20);
+    const closedAt = Date.now();
+    const receipt = correlateAudit(dir, surface, result.structuredContent.content, openedAt, closedAt);
+    assert.deepEqual(receipt, {surface, callsInWindow:1, auditMatched:true, markerMatched:true,
+      correlated:true, toolInvocationVerified:false});
+    if (priorText) {
+      const mixed = correlateAudit(dir, surface, priorText, openedAt, closedAt);
+      assert.equal(mixed.auditMatched, true);
+      assert.equal(mixed.correlated, false);
+      const overlapping = correlateAudit(dir, surface, result.structuredContent.content, bothOpenedAt, closedAt);
+      assert.equal(overlapping.callsInWindow, 2);
+      assert.equal(overlapping.correlated, false);
+    }
+    priorText = result.structuredContent.content;
+    t.diagnostic(surface + ' fixture: installed stdio receipt correlated, hosted identity unverified');
+  }
   const source = path.join(dir,'input.txt');
   const target = path.join(dir,'result.txt');
   const marker = randomBytes(16).toString('hex');
