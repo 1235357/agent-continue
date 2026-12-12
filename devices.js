@@ -1,3 +1,4 @@
+import { officialStartupReady } from './device-control.js';
 import { createTranslator, initializeLanguage, subscribeLanguage, setLanguage, getLanguage } from './i18n.js';
 import { createDeviceController, deviceScope, HOST, PENDING_KEY, PRIORITY_PAUSE_KEY, REVISION_KEY, readRuntimeStatus, readOfficialTunnelStatus, readOfficialTunnelDoctor, readOfficialMcpTools, readOfficialTunnelFleet, controlOfficialTunnelAlias, provisionOfficialTunnelAlias, recoverOfficialTunnelFleet, controlOfficialRuntime, upgradeOfficialRuntimeMcp, readOfficialStartupStatus, readOfficialStartupOperation, observeOfficialStartupBridge, controlOfficialStartup, canResolveOfficialStartupUnknown, hasOwnedStartupDuplicate, OFFICIAL_STARTUP_OPERATION_KEY, createOfficialStartupJournal, sameStartupReceipt, unresolvedOfficialStartup } from './device-control.js';
 import { BROWSER_WAKE_HOST, controlPrepared, validPreparedReference } from './browser-wake.js';
@@ -236,6 +237,7 @@ const catalog = {
     'Sign-in recovery checks completed; tunnel startup or a successful chat call is not established.',
   '登录恢复诊断不可用；未创建、启用或停用计划任务。':
     'Sign-in recovery diagnostics are unavailable; no scheduled task or Startup entry was created, enabled or disabled.',
+  '已登记，恢复未就绪': 'Registered, recovery not ready',
   '正在启用登录恢复。': 'Enabling sign-in recovery.',
   '正在停用登录恢复。': 'Disabling sign-in recovery.',
   '登录恢复已启用；需在一次自然登录后验证，不代表隧道或调用已成功。':
@@ -1662,6 +1664,9 @@ function renderOfficialStartup(state = controller.getState()) {
     ['startupMechanism', 'mechanism'], ['startupHelper', 'helper'], ['startupProfile', 'profile'], ['startupUser', 'user']]) {
     text(id, t(value ? officialStartupLabelKeys[value[key]] : '未验证'));
   }
+  if (value?.enabled === 'enabled' && !officialStartupReady(value)) {
+    text('startupEnabled', t('已登记，恢复未就绪'));
+  }
   text('startupFeedback', t(officialStartupControlFeedback));
   $('checkOfficialStartup').disabled = !runtimeDiagnosticEligible(state) || officialStartupDiagnosticBusy || officialStartupControlBusy || officialControlBusy || turnkeyBusy;
   $('officialStartupEnable').disabled = !officialStartupActionPermitted('enable', state);
@@ -2193,16 +2198,7 @@ async function executeOfficialControl(action, automatic = false) {
         }
 
         const verifiedSt = officialStartupDiagnostic?.state;
-        const startupVerified = Boolean(
-          verifiedSt &&
-          verifiedSt.profile === 'bound' &&
-          verifiedSt.enabled === 'enabled' &&
-          verifiedSt.helper === 'valid' &&
-          verifiedSt.user === 'current' &&
-          ['task-scheduler', 'startup-folder'].includes(verifiedSt.mechanism) &&
-          verifiedSt.task !== 'conflict' &&
-          verifiedSt.entry !== 'conflict'
-        );
+        const startupVerified = officialStartupReady(verifiedSt);
         if (!startupVerified) {
           officialControlFeedback = '启用登录恢复未完成；自动修复保持关闭。';
           return;
@@ -3101,16 +3097,7 @@ async function runTurnkeyFullSetup() {
       }
 
       const verifiedSt = officialStartupDiagnostic?.state;
-      const startupVerified = Boolean(
-        verifiedSt &&
-        verifiedSt.profile === 'bound' &&
-        verifiedSt.enabled === 'enabled' &&
-        verifiedSt.helper === 'valid' &&
-        verifiedSt.user === 'current' &&
-        ['task-scheduler', 'startup-folder'].includes(verifiedSt.mechanism) &&
-        verifiedSt.task !== 'conflict' &&
-        verifiedSt.entry !== 'conflict'
-      );
+      const startupVerified = officialStartupReady(verifiedSt);
       if (!startupVerified) {
         turnkeyFeedback = '启用登录恢复未完成；自动修复保持关闭。';
         return;

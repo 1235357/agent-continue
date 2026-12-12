@@ -1,6 +1,19 @@
+import { officialStartupReady } from '../device-control.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+test('sign-in recovery requires the matching live mechanism and current binding', () => {
+  const base = {enabled:'enabled', user:'current', helper:'valid', profile:'bound',
+    mechanism:'task-scheduler', task:'ready', entry:'not-observed'};
+  assert.equal(officialStartupReady(base), true);
+  assert.equal(officialStartupReady({...base,mechanism:'startup-folder',entry:'ready',task:'disabled'}), true);
+  for (const change of [{profile:'drift',mechanism:'none',task:'not-observed'}, {profile:'drift'},
+    {task:'disabled'}, {entry:'ready'}, {entry:'unknown'}, {task:'not-observed'},
+    {mechanism:'startup-folder'}, {helper:'invalid'}, {user:'mismatch'}, {enabled:'disabled'}]) {
+    assert.equal(officialStartupReady({...base,...change}), false);
+  }
+});
+
 import { BROWSER_WAKE_HOST } from '../browser-wake.js';
 import { sanitizeNativeBridgeDiagnostic } from '../native-bridge-diagnostics.js';
 

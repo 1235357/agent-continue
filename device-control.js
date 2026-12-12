@@ -578,19 +578,27 @@ export async function observeOfficialStartupBridge(runtime, { allowWake = () => 
 export const hasOwnedStartupDuplicate = state => Boolean(state && state.mechanism === 'conflict' &&
   state.task === 'ready' && state.entry === 'ready');
 
+function hasReadyStartupEntry(state) {
+  return state.mechanism === 'task-scheduler' && state.task === 'ready' && state.entry === 'not-observed' ||
+    state.mechanism === 'startup-folder' && ['disabled', 'not-observed'].includes(state.task) && state.entry === 'ready';
+}
+
+export function officialStartupReady(state) {
+  return Boolean(state && state.enabled === 'enabled' && state.user === 'current' &&
+    state.helper === 'valid' && state.profile === 'bound' && hasReadyStartupEntry(state));
+}
+
 export function canResolveOfficialStartupUnknown(operation, state) {
   if (operation?.status !== 'unknown' || operation.replyObserved !== true ||
       !validOfficialStartupState(state) || state.user !== 'current') return false;
   const taskInactive = ['disabled', 'not-observed'].includes(state.task);
-  const ownedMechanism = state.mechanism === 'task-scheduler' && state.task === 'ready' && state.entry === 'not-observed' ||
-    state.mechanism === 'startup-folder' && taskInactive && state.entry === 'ready';
+  const ownedMechanism = hasReadyStartupEntry(state);
   if (!['enable', 'disable'].includes(operation.action)) return false;
   if (state.enabled === 'disabled') {
     return ownedMechanism || hasOwnedStartupDuplicate(state) ||
       state.mechanism === 'none' && taskInactive && state.entry === 'not-observed';
   }
-  return operation.action === 'enable' && state.enabled === 'enabled' &&
-    state.helper === 'valid' && state.profile === 'bound' && ownedMechanism;
+  return operation.action === 'enable' && officialStartupReady(state);
 }
 
 const startupReceiptKeys = ['id', 'action', 'host', 'status', 'replyObserved', 'readbackConfirmed'];
