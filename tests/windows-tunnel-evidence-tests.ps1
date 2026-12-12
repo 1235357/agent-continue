@@ -159,6 +159,7 @@ Assert-ComponentProjection $nonJson 200
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 $file = Join-Path $root 'current-release.json'
+$previousFile = Join-Path $root 'previous-release.json'
 [void][IO.Directory]::CreateDirectory($root)
 try {
     Assert-Fixture ((Get-DefaultInstallLabel '5.7.0' $root).Comparison -eq 'NotObserved') 'absent pointer'
@@ -166,9 +167,15 @@ try {
     Assert-Fixture ((Get-DefaultInstallLabel '5.7.0' $root).Comparison -eq 'LabelsDiffer') 'different labels'
     Assert-Fixture ((Get-DefaultInstallLabel '5.6.0' $root).Comparison -eq 'LabelsMatch') 'matching labels'
     Assert-Fixture ((Get-DefaultInstallLabel '' $root).Comparison -eq 'NotObserved') 'missing runtime'
+    Assert-Fixture ((Get-DefaultInstallLabel '5.7.0' $root).PreviousComparison -eq 'NotObserved') 'missing previous'
+    [IO.File]::WriteAllText($previousFile, '{"schemaVersion":1,"capability":"immutable-release-v1","version":"5.5.0"}')
+    $labels = Get-DefaultInstallLabel '5.7.0' $root
+    Assert-Fixture ($labels.PreviousPointerVersion -eq '5.5.0' -and $labels.PreviousComparison -eq 'LabelsDiffer' -and $labels.PointerVersion -eq '5.6.0') 'three distinct versions'
     [IO.File]::WriteAllText($file, '{"schemaVersion":1,"capability":"immutable-release-v1","version":"fixture_private_marker"}')
     Assert-Fixture (-not (Get-DefaultInstallLabel '5.7.0' $root).PointerVersion) 'invalid version redacted'
+    Assert-Fixture ((Get-DefaultInstallLabel '5.5.0' $root).PreviousComparison -eq 'LabelsMatch') 'previous independent of invalid current'
 } finally {
+    [IO.File]::Delete($previousFile)
     [IO.File]::Delete($file)
     [IO.Directory]::Delete($root)
 }
