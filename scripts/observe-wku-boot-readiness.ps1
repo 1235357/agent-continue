@@ -177,7 +177,8 @@ $auditInfo = if ($auditFile -and (Test-Path -LiteralPath $auditFile -PathType Le
 $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
     $_.TaskName -in @('WKU-EasyConnect-Route-Reconcile', 'WKU-EasyConnect-Transport-Observation',
         'WKU-EasyConnect-User-Tray', 'WKU-Kean-VPN-Tray', 'Private Research MCP Admin',
-        'Private Research MCP Login Resume', 'AgentContinue Official Runtime')
+        'Private Research MCP Login Resume', 'AgentContinue Official Runtime',
+        'AgentContinue Bridge Daemon', 'WKU-EasyConnect-Private-LLM-Relay')
 } | ForEach-Object {
     $task = $_
     $runInfo = $null

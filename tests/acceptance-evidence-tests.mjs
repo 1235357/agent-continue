@@ -944,6 +944,8 @@ test('boot readiness observer reads run information separately from task registr
       [pscustomobject]@{ TaskName = 'Private Research MCP Admin'; State = 'Ready' }
       [pscustomobject]@{ TaskName = 'Private Research MCP Login Resume'; State = 'Ready' }
       [pscustomobject]@{ TaskName = 'AgentContinue Official Runtime'; State = 'Running' }
+      [pscustomobject]@{ TaskName = 'AgentContinue Bridge Daemon'; State = 'Running' }
+      [pscustomobject]@{ TaskName = 'WKU-EasyConnect-Private-LLM-Relay'; State = 'Disabled' }
       [pscustomobject]@{ TaskName = 'Unrelated Startup Task'; State = 'Ready' }
     }
     function Get-ScheduledTaskInfo {
@@ -953,6 +955,10 @@ test('boot readiness observer reads run information separately from task registr
           [pscustomobject]@{ LastRunTime = [datetime]::new(2026, 11, 29, 8, 16, 6, [DateTimeKind]::Utc); LastTaskResult = 0 }
         }
         'Private Research MCP Login Resume' { throw 'runtime information unavailable' }
+        'AgentContinue Bridge Daemon' {
+          [pscustomobject]@{ LastRunTime = [datetime]::new(2026, 11, 29, 8, 16, 8, [DateTimeKind]::Utc); LastTaskResult = 267009 }
+        }
+        'WKU-EasyConnect-Private-LLM-Relay' { throw 'no run information' }
         'AgentContinue Official Runtime' {
           [pscustomobject]@{ LastRunTime = [datetime]::new(2026, 11, 29, 8, 16, 7, [DateTimeKind]::Utc); LastTaskResult = 1 }
         }
@@ -968,6 +974,8 @@ test('boot readiness observer reads run information separately from task registr
     { TaskName: 'Private Research MCP Admin', State: 'Ready', LastRunTime: '2026-11-29T08:16:06.0000000Z', LastTaskResult: 0 },
     { TaskName: 'Private Research MCP Login Resume', State: 'Ready', LastRunTime: null, LastTaskResult: null },
     { TaskName: 'AgentContinue Official Runtime', State: 'Running', LastRunTime: '2026-11-29T08:16:07.0000000Z', LastTaskResult: 1 },
+    { TaskName: 'AgentContinue Bridge Daemon', State: 'Running', LastRunTime: '2026-11-29T08:16:08.0000000Z', LastTaskResult: 267009 },
+    { TaskName: 'WKU-EasyConnect-Private-LLM-Relay', State: 'Disabled', LastRunTime: null, LastTaskResult: null },
   ]);
   assert.deepEqual(value.ActionsTaken, []);
 });
