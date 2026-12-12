@@ -1469,6 +1469,7 @@ test('One-Click Engine configures profile, upgrades 409/18-tool MCP, runs integr
   assert.equal(sums.get('tunnel-client-v0.0.22-windows-amd64.zip'), 'a'.repeat(64));
 
   const dataDir = makeTempDir('ac-oneclick-data-');
+  fs.writeFileSync(path.join(dataDir, 'bridge-config.json'), JSON.stringify({fullAccess:true}));
   const profileDir = makeTempDir('ac-oneclick-prof-');
   const fakeBin = path.join(dataDir, 'bin', process.platform === 'win32' ? 'tunnel-client.exe' : 'tunnel-client');
   fs.mkdirSync(path.dirname(fakeBin), { recursive: true });

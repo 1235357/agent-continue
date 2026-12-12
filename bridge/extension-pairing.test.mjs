@@ -352,6 +352,7 @@ test('Auto tunnel creation classifies keys, discovers org IDs, auto-creates for 
   assert.equal(fallbackOrg, 'org_projfallback');
 
   const dataDir = makeTempDir('ac-auto-tun-data-');
+  fs.writeFileSync(path.join(dataDir, 'bridge-config.json'), JSON.stringify({fullAccess:true}));
   const profileDir = makeTempDir('ac-auto-tun-prof-');
   const fakeBin = path.join(dataDir, 'bin', process.platform === 'win32' ? 'tunnel-client.exe' : 'tunnel-client');
   fs.mkdirSync(path.dirname(fakeBin), { recursive: true });

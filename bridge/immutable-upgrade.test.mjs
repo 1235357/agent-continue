@@ -904,6 +904,7 @@ test('frozen launcher\\windows-full-mcp.mjs executes real stdio MCP handshake an
 
   try {
     const { installed } = installLauncherShims({ installDir, sourceBridgeDir: srcV1.srcBridge });
+    fs.writeFileSync(path.join(installDir, 'bridge-config.json'), JSON.stringify({fullAccess:true}));
     const staged = stageImmutableRelease({
       installDir,
       sourceBridgeDir: srcV1.srcBridge,
@@ -1098,6 +1099,7 @@ test('launcher\\windows-full-mcp.mjs enforces Kill Switch without env overrides 
 
   try {
     const { installed } = installLauncherShims({ installDir, sourceBridgeDir: srcV1.srcBridge });
+    fs.writeFileSync(path.join(installDir, 'bridge-config.json'), JSON.stringify({fullAccess:true}));
     const staged = stageImmutableRelease({
       installDir,
       sourceBridgeDir: srcV1.srcBridge,
