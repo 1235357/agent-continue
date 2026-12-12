@@ -10,8 +10,64 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { observeStdioActivity } from '../bridge/tunnel-supervisor.mjs';
+import os from 'node:os';
+import net from 'node:net';
+import { readReleasePointer, verifyImmutableReleaseDir, inspectReleaseLabels, REQUIRED_RELEASE_FILES } from '../bridge/release-manager.mjs';
+import { observeLocalBridge } from '../bridge/windows-bridge-cli.mjs';
 
 const expected = process.env.AC_TEST_INSTALLED_RELEASE;
+test('installed Bridge cold starts twice with the selected identity and isolated local state',
+  {skip:!expected || process.platform !== 'win32', timeout:30000}, async t => {
+  assert.match(expected, /^\d+\.\d+\.\d+-[a-f0-9]{12}$/);
+  const root = path.join(process.env.LOCALAPPDATA, 'AgentContinueBridge');
+  const {pointer} = readReleasePointer(root);
+  assert.equal(pointer.releaseId, expected);
+  const release = verifyImmutableReleaseDir(root, expected, {expectedManifestSha256:pointer.manifestSha256});
+  assert.equal(release.ok, true);
+  assert.equal(inspectReleaseLabels(release, pointer.version).state, 'LabelsMatch');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-cold-'));
+  t.after(() => fs.promises.rm(dir, {recursive:true, force:true, maxRetries:5}));
+  const copy = rel => {
+    const dest = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(dest), {recursive:true});
+    fs.copyFileSync(path.join(root, rel), dest);
+  };
+  copy('launcher/bridge-launcher.mjs');
+  copy('current-release.json');
+  for (const file of ['release-manifest.json', ...REQUIRED_RELEASE_FILES]) {
+    copy(path.join('releases', expected, file));
+  }
+  const server = net.createServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const {port} = server.address();
+  await new Promise(resolve => server.close(resolve));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const child = spawn(process.execPath, [path.join(dir,'launcher','bridge-launcher.mjs'),
+      'start','--mode','local','--host','127.0.0.1','--port',String(port),'--data-dir',dir,'--no-download'],
+      {cwd:dir, windowsHide:true, timeout:12000, stdio:'ignore',
+        env:{PATH:process.env.PATH, SystemRoot:process.env.SystemRoot, HOME:dir, USERPROFILE:dir,
+          TEMP:dir, TMP:dir, APPDATA:dir, LOCALAPPDATA:dir, AC_BRIDGE_EXPECTED_RELEASE:expected}});
+    const closed = once(child, 'close');
+    try {
+      let identity;
+      for (let i = 0; i < 80 && child.exitCode === null; i++) {
+        await delay(100);
+        if (!fs.existsSync(path.join(dir, 'bridge-config.json'))) continue;
+        identity = await observeLocalBridge(dir, port);
+        if (identity.pid === child.pid) break;
+      }
+      assert.equal(identity?.state, 'Authenticated');
+      assert.equal(identity.pid, child.pid);
+      assert.equal(identity.releaseId, expected);
+      t.diagnostic('Local launch ' + (attempt + 1) + ' verified ' + expected);
+    } finally {
+      if (child.exitCode === null && !child.signalCode) child.kill();
+      await closed;
+    }
+  }
+});
+
 test('installed launchers agree and selected MCP answers an isolated handshake',
   {skip:!expected || process.platform !== 'win32', timeout:12000}, async t => {
   assert.match(expected, /^\d+\.\d+\.\d+-[a-f0-9]{12}$/);
