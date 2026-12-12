@@ -9,13 +9,15 @@ test('managed stdio reads saved scope and delivers a reversible local file', asy
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-stdio-'));
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(dir, 'work-')));
   const cfg = path.join(dir, 'bridge-config.json');
-  const file = path.join(root, 'delivery.txt');
+  const task = randomUUID();
+  const file = path.join(root, task + '.txt');
   const audit = path.join(dir, 'audit.jsonl');
   persistStartupConfig(cfg, {fullAccess:false, workspaceRoots:[root]});
   const entry = fileURLToPath(new URL('../native/desktop-commander/windows-full-mcp.mjs', import.meta.url));
-  const proc = spawn(process.execPath, [entry], {windowsHide:true, cwd:dir, timeout:10000,
+  const options = {windowsHide:true, cwd:dir, timeout:10000,
     env:{SystemRoot:process.env.SystemRoot, HOME:dir, USERPROFILE:dir, LOCALAPPDATA:dir,
-      AC_BRIDGE_POLICY_FILE:path.join(dir,'bridge-policy.json'), AC_BRIDGE_AUDIT_LOG:audit}});
+      AC_BRIDGE_POLICY_FILE:path.join(dir,'bridge-policy.json'), AC_BRIDGE_AUDIT_LOG:audit}};
+  const proc = spawn(process.execPath, [entry], options);
   const done = once(proc,'exit');
   t.after(async () => {
     proc.kill('SIGKILL');
@@ -31,10 +33,10 @@ test('managed stdio reads saved scope and delivers a reversible local file', asy
     return reply.result;
   }
   const call = (name, target) => rpc('tools/call',{name,arguments:name === 'read_file'
-    ? {path:target} : {path:target,content:'local delivery'}});
+    ? {path:target} : {path:target,content:'local delivery ' + task}});
   assert.deepEqual((await rpc('tools/list')).tools.map(x=>x.name).sort(), ['read_file','write_file']);
   assert.equal((await call('write_file',file)).isError,false);
-  assert.equal(fs.readFileSync(file,'utf8'),'local delivery');
+  assert.equal(fs.readFileSync(file,'utf8'),'local delivery ' + task);
   assert.equal((await call('write_file',path.join(dir,'outside.txt'))).isError,true);
   assert.equal(fs.existsSync(path.join(dir,'outside.txt')),false);
   fs.writeFileSync(cfg,'{');
@@ -45,8 +47,23 @@ test('managed stdio reads saved scope and delivers a reversible local file', asy
   const read = await call('read_file',file);
   assert.equal(read.isError,false);
   assert.match(read.content[0].text,/local delivery/);
-  assert.deepEqual(fs.readFileSync(audit,'utf8').trim().split('\n').map(line=>JSON.parse(line).outcome),
-    ['ok','blocked','blocked','ok']);
+  proc.stdin.end();
+  assert.equal((await done)[0], 0);
+  const request = {jsonrpc:'2.0',id:task,method:'tools/call',params:{name:'read_file',arguments:{path:file}}};
+  const restarted = spawnSync(process.execPath, [entry], {
+    ...options, encoding:'utf8', input:JSON.stringify(request)+'\n',
+  });
+  assert.equal(restarted.status, 0);
+  const reply = JSON.parse(restarted.stdout);
+  assert.equal(reply.id, task);
+  assert.equal(reply.result.isError, false);
+  assert.ok(reply.result.content[0].text.includes(task));
+  assert.equal(fs.readFileSync(file,'utf8'), 'local delivery ' + task);
+  assert.deepEqual(fs.readdirSync(root), [task + '.txt']);
+  const events = fs.readFileSync(audit,'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(events.map(e => e.outcome), ['ok','blocked','blocked','ok','ok']);
+  assert.deepEqual(events.filter(e => e.outcome === 'ok').map(e => e.tool),
+    ['write_file', 'read_file', 'read_file']);
   fs.unlinkSync(file);
   assert.equal(fs.existsSync(file),false);
 });
@@ -249,7 +266,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { observeProfileHold, discoverOfficialProfiles } from '../bridge/one-click-engine.mjs';
 import { workspaceCheck } from '../bridge/windows-bridge-cli.mjs';
 test('workspace check requires explicit agreement on both sides regardless of legacy ok', () => {
