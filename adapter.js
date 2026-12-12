@@ -1757,10 +1757,11 @@ export async function pageAction(args) {
       } else if (!dlg.closest?.(excludedSelector) && !dlg.closest?.('[inert]')) dialogs.push(dlg);
     }
     const visibleDialogTexts = new Set(dialogs.map(dlg => clean(extractOptionText(dlg, 4000)).slice(0, 240)).filter(Boolean));
-    for (const entry of persistentModalState.values()) {
-      if (!entry.node?.isConnected || !dialogs.includes(entry.node)) {
-        if (!visibleDialogTexts.has(entry.text)) entry.sawClosed = true;
-      }
+    for (const [key, entry] of persistentModalState) {
+      if (entry.node?.isConnected && dialogs.includes(entry.node)) continue;
+      // A same-text replacement is not a confirmed close. Keep its guard, not the old DOM.
+      if (visibleDialogTexts.has(key)) entry.node = null;
+      else persistentModalState.delete(key);
     }
     const isToolDialog = dlg => {
       const snippet = extractOptionText(dlg, 4000);
@@ -2168,7 +2169,8 @@ export async function pageAction(args) {
       if (clicks.has(modal || groupContainer) || clicks.has(target.pillEl)) {
         if (modal && modalTextKey) {
           const prev = modalRetryState.get(modalTextKey);
-          if (prev && prev.node === modal) prev.stuckOpen = true;
+          // A previously clicked node can reappear after an in-place replacement.
+          if (prev && (prev.node === modal || prev.node === null)) prev.stuckOpen = true;
         }
         return approvalWait(found);
       }
